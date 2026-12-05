@@ -1,0 +1,172 @@
+#include "dsp_internal.h"
+#include "morse.h"
+#include <stdio.h>
+#include <math.h>
+
+static double eval_ring_hop_mag(const DecoderState *state, int start_idx, double dphi, double phase) {
+    double w_step_r = cos(dphi), w_step_i = -sin(dphi);
+    double w_r = cos(phase), w_i = -sin(phase);
+    double sum_i = 0.0, sum_q = 0.0;
+    int idx = start_idx;
+    for (int n = 0; n < WIN_SIZE; n++) {
+        double x = (double)state->corr_ring[idx] * state->hann_window[n];
+        sum_i += x * w_r;
+        sum_q += x * w_i;
+        double next_w_r = w_r * w_step_r - w_i * w_step_i;
+        w_i = w_r * w_step_i + w_i * w_step_r;
+        w_r = next_w_r;
+        if (++idx >= PRETRIG_RING_SIZE) idx = 0;
+    }
+    return sqrt(sum_i * sum_i + sum_q * sum_q);
+}
+
+static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
+                                      double peak_mag, double step_ms, double effective_sql) {
+    const int max_rewind = 95; /* 95 hops = 475 ms pre-trigger recovery */
+    double dphi = (2.0 * M_PI * st->kf_freq_hz) / SAMPLE_RATE;
+    double band_noise_floor = state->local_noise_floor[st->tracked_bin];
+    if (band_noise_floor < 1e-4) band_noise_floor = state->avg_noise_floor;
+    if (band_noise_floor < 1e-4) band_noise_floor = 1e-4;
+
+    st->env_low = band_noise_floor;
+    st->env_high = (peak_mag > band_noise_floor * 3.0) ? (peak_mag * 0.85) : 0.0;
+    st->env_hold_frames = (st->env_high > 0.0) ? 60 : 0;
+    st->is_tone_active = 0;
+    st->p_tone = 0.05;
+    st->prev_p_tone = 0.05;
+    for (int h = 0; h < 5; h++) st->tone_hist[h] = 0;
+
+    int oldest_start = (state->corr_head + PRETRIG_RING_SIZE - WIN_SIZE - (max_rewind * HOP_SIZE)) % PRETRIG_RING_SIZE;
+    double mags[96];
+    for (int r = 0; r <= max_rewind; r++) {
+        int s_idx = (oldest_start + r * HOP_SIZE) % PRETRIG_RING_SIZE;
+        mags[r] = eval_ring_hop_mag(state, s_idx, dphi, dphi * (r * HOP_SIZE));
+    }
+
+    double onset_thresh = band_noise_floor * (effective_sql * 0.88);
+    int cold_run = 0, first_hot = max_rewind;
+    for (int r = max_rewind; r >= 1; r--) {
+        if (mags[r] > onset_thresh && mags[r - 1] > onset_thresh) {
+            first_hot = r - 1;
+            cold_run = 0;
+        } else if (++cold_run >= 34 && first_hot < max_rewind) {
+            break;
+        }
+    }
+    int start_r = (first_hot >= 2) ? (first_hot - 2) : 0;
+    if (start_r == 0 && mags[0] > onset_thresh) {
+        st->p_tone = 0.85;
+        st->prev_p_tone = 0.85;
+    }
+
+    for (int r = start_r; r <= max_rewind; r++) {
+        double mag = mags[r];
+        if (mag > st->env_high) {
+            st->env_high = mag;
+            st->env_hold_frames = 60;
+        }
+        double snr = mag / st->env_low;
+        if (st->env_high / st->env_low > 5.0 && mag > band_noise_floor * 0.35) {
+            double slicer = 0.36 * st->env_high + 0.64 * st->env_low;
+            snr = (mag / slicer) * 3.8;
+        }
+
+        int tone_detected = bayesian_tone_detect(st, snr, effective_sql);
+        double dt = (r == start_r) ? (step_ms + (WIN_SIZE * 500.0) / SAMPLE_RATE) : step_ms;
+        process_station_morse(state, st, tone_detected, dt);
+        if (!st->active) break;
+    }
+
+    st->iq_phase = fmod(dphi * (max_rewind * HOP_SIZE), 2.0 * M_PI);
+    if (st->iq_phase < 0.0) st->iq_phase += 2.0 * M_PI;
+}
+
+static int find_best_peak_bin(const DecoderState *state, const double *residual_mags,
+                              const int *bin_cooldown, double rel_floor,
+                              double sql_scale, double *out_score) {
+    int peak_bin = -1;
+    double best_score = 0.0;
+    for (int b = 5; b < NUM_BINS - 5; b++) {
+        if (bin_cooldown[b] > 0) continue;
+        double inst_snr = residual_mags[b] / state->local_noise_floor[b];
+        int strong_onset = (inst_snr >= (3.65 * sql_scale) && state->acq_accum[b] >= (2.15 * sql_scale));
+        int weak_sustained = (inst_snr >= (3.10 * sql_scale) && state->acq_accum[b] >= (2.75 * sql_scale));
+        if (!strong_onset && !weak_sustained) continue;
+
+        int is_peak = 1;
+        for (int d = -3; d <= 3; d++) {
+            if (d != 0 && residual_mags[b] < residual_mags[b + d]) { is_peak = 0; break; }
+        }
+        if (!is_peak) continue;
+
+        if (residual_mags[b] > rel_floor && inst_snr > best_score &&
+            residual_mags[b] > residual_mags[b - 5] * 1.25 &&
+            residual_mags[b] > residual_mags[b + 5] * 1.25) {
+            best_score = inst_snr;
+            peak_bin = b;
+        }
+    }
+    *out_score = best_score;
+    return peak_bin;
+}
+
+static int alloc_station_slot(DecoderState *state, double cand_hz, double best_score) {
+    for (int j = 0; j < MAX_STATIONS; j++) {
+        if (!state->stations[j].active) continue;
+        double min_sep = state->stations[j].verified ? 185.0 : 145.0;
+        if (fabs(cand_hz - state->stations[j].kf_freq_hz) < min_sep) {
+            if (!state->stations[j].verified && state->stations[j].early_buf_len == 0 &&
+                !state->stations[j].is_tone_active && best_score > state->stations[j].last_frame_snr * 1.5) {
+                state->stations[j].active = 0;
+            } else {
+                return -1;
+            }
+        }
+    }
+    for (int s = 0; s < MAX_STATIONS; s++) {
+        if (!state->stations[s].active) return s;
+    }
+    int slot = -1;
+    double worst_snr = best_score * 0.85;
+    for (int s = 0; s < MAX_STATIONS; s++) {
+        if (!state->stations[s].verified && !state->stations[s].is_tone_active &&
+            state->stations[s].last_frame_snr < worst_snr) {
+            worst_snr = state->stations[s].last_frame_snr;
+            slot = s;
+        }
+    }
+    return slot;
+}
+
+void acquire_new_stations(DecoderState *state, double *residual_mags,
+                          int *bin_cooldown, double band_max_mag,
+                          double effective_sql, double step_ms) {
+    double rel_floor = band_max_mag * 0.015;
+    double sql_scale = effective_sql / 3.8;
+
+    for (int attempt = 0; attempt < MAX_STATIONS; attempt++) {
+        double best_score = 0.0;
+        int peak_bin = find_best_peak_bin(state, residual_mags, bin_cooldown, rel_floor, sql_scale, &best_score);
+        if (peak_bin < 0 || residual_mags[peak_bin] <= (MIN_ABS_MAG * 0.20)) break;
+
+        int slot = alloc_station_slot(state, bin_to_hz(peak_bin), best_score);
+        if (slot >= 0) {
+            double peak_mag = residual_mags[peak_bin];
+            init_tracker(&state->stations[slot], state->next_track_id++, peak_bin, residual_mags);
+            if (state->debug_elements) {
+                fprintf(stderr, "[ACQ TRK %02d] bin=%d (%.1f Hz) inst_snr=%.2f acq=%.2f local_nf=%.2f\n",
+                        state->stations[slot].track_id, peak_bin, state->stations[slot].kf_freq_hz,
+                        best_score, state->acq_accum[peak_bin], state->local_noise_floor[peak_bin]);
+                if (state->log_file) {
+                    fprintf(state->log_file, "[ACQ TRK %02d] bin=%d (%.1f Hz) inst_snr=%.2f acq=%.2f local_nf=%.2f\n",
+                            state->stations[slot].track_id, peak_bin, state->stations[slot].kf_freq_hz,
+                            best_score, state->acq_accum[peak_bin], state->local_noise_floor[peak_bin]);
+                    fflush(state->log_file);
+                }
+            }
+            state->stations[slot].last_frame_snr = best_score;
+            replay_pretrigger_history(state, &state->stations[slot], peak_mag, step_ms, effective_sql);
+        }
+        mask_guard_band(residual_mags, peak_bin);
+    }
+}

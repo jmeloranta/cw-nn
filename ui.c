@@ -1,0 +1,134 @@
+#include "ui.h"
+#include "ui_toolbar.h"
+#include "ui_channels.h"
+#include "ui_spectrum.h"
+#include <gtk/gtk.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef struct {
+    DecoderState *state;
+    AudioSession *session;
+    UiToolbar *toolbar;
+    UiChannels *channels;
+    UiSpectrum *spectrum;
+    GtkWidget *spot_label;
+    GtkWidget *nb_label;
+    guint tick_id;
+    int shutting_down;
+    char last_spot[96];
+    unsigned long last_nb;
+} SkimmerAppCtx;
+
+static SkimmerAppCtx g_ctx;
+
+static gboolean on_ui_tick(gpointer user_data) {
+    (void)user_data;
+    if (g_ctx.shutting_down || !g_ctx.state) {
+        g_ctx.tick_id = 0;
+        return G_SOURCE_REMOVE;
+    }
+
+    ma_mutex_lock(&g_ctx.state->state_mutex);
+    ui_toolbar_update(g_ctx.toolbar);
+    ui_channels_update(g_ctx.channels);
+
+    if (strcmp(g_ctx.last_spot, g_ctx.state->last_spot_banner) != 0) {
+        gtk_label_set_text(GTK_LABEL(g_ctx.spot_label), g_ctx.state->last_spot_banner);
+        snprintf(g_ctx.last_spot, sizeof(g_ctx.last_spot), "%s", g_ctx.state->last_spot_banner);
+    }
+    if (g_ctx.last_nb != g_ctx.state->nb_blanked_frames) {
+        char nb_buf[48];
+        snprintf(nb_buf, sizeof(nb_buf), "NB Blanked: %lu", g_ctx.state->nb_blanked_frames);
+        gtk_label_set_text(GTK_LABEL(g_ctx.nb_label), nb_buf);
+        g_ctx.last_nb = g_ctx.state->nb_blanked_frames;
+    }
+    ma_mutex_unlock(&g_ctx.state->state_mutex);
+
+    ui_spectrum_tick(g_ctx.spectrum);
+    return G_SOURCE_CONTINUE;
+}
+
+static gboolean on_window_close_request(GtkWindow *win, gpointer user_data) {
+    (void)win;
+    (void)user_data;
+    g_ctx.shutting_down = 1;
+    if (g_ctx.tick_id != 0) {
+        g_source_remove(g_ctx.tick_id);
+        g_ctx.tick_id = 0;
+    }
+    if (g_ctx.session) {
+        audio_session_stop(g_ctx.session);
+    }
+    return FALSE;
+}
+
+static void apply_dark_css(void) {
+    GtkCssProvider *provider = gtk_css_provider_new();
+    const char *css =
+        "window { background-color: #0d1117; color: #e6edf3; font-family: Monospace; }"
+        ".toolbar { background-color: #161b22; padding: 8px; border-bottom: 1px solid #30363d; }"
+        ".toolbar button, .toolbar togglebutton { background-color: #21262d; color: #e6edf3; border: 1px solid #30363d; border-radius: 5px; padding: 4px 10px; }"
+        ".toolbar button:hover, .toolbar togglebutton:hover { background-color: #30363d; }"
+        ".toolbar togglebutton:checked { background-color: #1f6feb; color: #ffffff; border-color: #388bfd; font-weight: bold; }"
+        ".channel-row { background-color: #161b22; border: 1px solid #21262d; border-radius: 6px; padding: 4px 10px; }"
+        ".status-bar { background-color: #161b22; padding: 6px 10px; border-top: 1px solid #30363d; }";
+    gtk_css_provider_load_from_string(provider, css);
+    gtk_style_context_add_provider_for_display(
+        gdk_display_get_default(), GTK_STYLE_PROVIDER(provider), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_unref(provider);
+}
+
+static void on_app_activate(GtkApplication *app, gpointer user_data) {
+    (void)user_data;
+    apply_dark_css();
+
+    GtkWidget *window = gtk_application_window_new(app);
+    gtk_window_set_title(GTK_WINDOW(window), "Multi-Channel CW Skimmer (50 Hz – 5000 Hz)");
+    gtk_window_set_default_size(GTK_WINDOW(window), 1080, 740);
+    g_signal_connect(window, "close-request", G_CALLBACK(on_window_close_request), NULL);
+
+    GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    gtk_window_set_child(GTK_WINDOW(window), root);
+
+    int default_dev = 0;
+    g_ctx.toolbar = ui_toolbar_create(root, g_ctx.state, g_ctx.session, &default_dev);
+    g_ctx.spectrum = ui_spectrum_create(root, g_ctx.state);
+    g_ctx.channels = ui_channels_create(root, g_ctx.state);
+
+    GtkWidget *status_bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    gtk_widget_add_css_class(status_bar, "status-bar");
+    gtk_box_append(GTK_BOX(root), status_bar);
+
+    g_ctx.spot_label = gtk_label_new(g_ctx.state->last_spot_banner);
+    gtk_widget_set_hexpand(g_ctx.spot_label, TRUE);
+    gtk_label_set_xalign(GTK_LABEL(g_ctx.spot_label), 0.0f);
+    gtk_box_append(GTK_BOX(status_bar), g_ctx.spot_label);
+
+    g_ctx.nb_label = gtk_label_new("NB Blanked: 0");
+    gtk_box_append(GTK_BOX(status_bar), g_ctx.nb_label);
+
+    audio_session_start(g_ctx.session, g_ctx.state->is_wav_mode ? -1 : default_dev);
+    g_ctx.tick_id = g_timeout_add(40, on_ui_tick, NULL);
+
+    gtk_window_present(GTK_WINDOW(window));
+}
+
+int run_gtk_ui(DecoderState *state, AudioSession *session) {
+    memset(&g_ctx, 0, sizeof(g_ctx));
+    g_ctx.state = state;
+    g_ctx.session = session;
+    g_ctx.last_nb = (unsigned long)-1;
+
+    GtkApplication *app = gtk_application_new("org.hamradio.cwskimmer", G_APPLICATION_NON_UNIQUE);
+    g_signal_connect(app, "activate", G_CALLBACK(on_app_activate), NULL);
+    int status = g_application_run(G_APPLICATION(app), 0, NULL);
+
+    g_ctx.shutting_down = 1;
+    if (g_ctx.tick_id != 0) {
+        g_source_remove(g_ctx.tick_id);
+        g_ctx.tick_id = 0;
+    }
+    g_object_unref(app);
+    return status == 0;
+}

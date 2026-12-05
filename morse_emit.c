@@ -1,0 +1,144 @@
+#include "morse_emit_internal.h"
+#include "calldb.h"
+#include <stdio.h>
+#include <string.h>
+#include <ctype.h>
+#include <time.h>
+
+void spotter_process_station_text(DecoderState *state, StationTracker *st);
+
+void append_char_display(StationTracker *st, char c) {
+    if (!st || (st->text_len == 0 && c == ' ')) return;
+    if (st->text_len > 0 && c == ' ' && st->rolling_text[st->text_len - 1] == ' ') return;
+    if (st->text_len >= TEXT_VIEW_LEN) {
+        memmove(st->rolling_text, st->rolling_text + 1, TEXT_VIEW_LEN - 1);
+        st->text_len = TEXT_VIEW_LEN - 1;
+    }
+    st->rolling_text[st->text_len++] = c;
+    st->rolling_text[st->text_len] = '\0';
+}
+
+void append_char_log(StationTracker *st, char c) {
+    if (!st || (st->log_idx == 0 && c == ' ')) return;
+    if (st->log_idx > 0 && c == ' ' && st->log_buf[st->log_idx - 1] == ' ') return;
+    if (st->log_idx < (int)sizeof(st->log_buf) - 1) {
+        st->log_buf[st->log_idx++] = c;
+        st->log_buf[st->log_idx] = '\0';
+    }
+}
+
+void flush_station_log(DecoderState *state, StationTracker *st) {
+    if (!st || !st->verified || st->log_idx <= 0) return;
+    spotter_process_station_text(state, st);
+    time_t now = time(NULL);
+    char ts[16];
+    strftime(ts, sizeof(ts), "%H:%M:%S", localtime(&now));
+    int wpm = (int)(1200.0 / st->est_dot_ms + 0.5);
+    if (state->quiet_mode) {
+        if (state->dial_khz > 0.0) printf("[%s] [TRK %02d @ %8.2f kHz | %2d WPM]: %s\n", ts, st->track_id, state->dial_khz + (st->kf_freq_hz / 1000.0), wpm, st->log_buf);
+        else printf("[%s] [TRK %02d @ %6.1f Hz | %2d WPM]: %s\n", ts, st->track_id, st->kf_freq_hz, wpm, st->log_buf);
+        fflush(stdout);
+    }
+    if (state->log_file) {
+        if (state->dial_khz > 0.0) fprintf(state->log_file, "[%s] [TRK %02d @ %8.2f kHz | %2d WPM]: %s\n", ts, st->track_id, state->dial_khz + (st->kf_freq_hz / 1000.0), wpm, st->log_buf);
+        else fprintf(state->log_file, "[%s] [TRK %02d @ %6.1f Hz | %2d WPM]: %s\n", ts, st->track_id, st->kf_freq_hz, wpm, st->log_buf);
+        fflush(state->log_file);
+    }
+    st->log_idx = 0;
+    st->log_buf[0] = '\0';
+}
+
+static int is_all_alpha(const char *s) {
+    for (size_t i = 0; s[i] != '\0'; i++) if (!isalpha((unsigned char)s[i])) return 0;
+    return s[0] != '\0';
+}
+
+static void rejoin_split_tokens(StationTracker *st, const char *corrected, int wlen) {
+    if (st->log_idx < 2 || st->log_buf[st->log_idx - 1] != ' ') return;
+    int p = st->log_idx - 2;
+    while (p > 0 && st->log_buf[p - 1] != ' ') p--;
+    char prev[16] = {0};
+    snprintf(prev, sizeof(prev), "%.*s", (st->log_idx - 1) - p, st->log_buf + p);
+    int should_join = 0;
+    if (wlen <= 4 && strchr(corrected, '/') != NULL && has_callsign_shape(prev)) should_join = 1;
+    else if (strcmp(prev, "7") == 0 && strcmp(corrected, "3") == 0) should_join = 1;
+    else if (wlen >= 1 && wlen <= 3 && strlen(prev) >= 3 && strlen(prev) <= 5 &&
+             !is_valid_cw_abbrev(prev) && !is_valid_cw_abbrev(corrected)) {
+        char joined[24];
+        snprintf(joined, sizeof(joined), "%s%s", prev, corrected);
+        int scp_hit = (calldb_count() > 0 && calldb_exists(joined));
+        int split_2x3 = (strlen(prev) <= 4 && wlen <= 2 && is_all_alpha(corrected) &&
+                         has_callsign_shape(prev) && has_callsign_shape(joined) && strlen(joined) <= 6);
+        if (has_callsign_shape(joined) && (scp_hit || split_2x3)) {
+            should_join = 1;
+            snprintf(st->last_callsign, sizeof(st->last_callsign), "%s", joined);
+        }
+    }
+    if (should_join) {
+        st->log_buf[--st->log_idx] = '\0';
+        if (st->text_len > 0 && st->rolling_text[st->text_len - 1] == ' ') st->rolling_text[--st->text_len] = '\0';
+    } else if (calldb_count() > 0 && p >= 2 && st->log_buf[p - 1] == ' ' && strlen(prev) == 1 && wlen == 1) {
+        int p2 = p - 2;
+        while (p2 > 0 && st->log_buf[p2 - 1] != ' ') p2--;
+        char prev2[16] = {0};
+        int len2 = (p - 1) - p2;
+        if (len2 > 0 && len2 < (int)sizeof(prev2)) { memcpy(prev2, st->log_buf + p2, (size_t)len2); prev2[len2] = '\0'; }
+        if (strlen(prev2) >= 2 && strlen(prev2) <= 3 && !calldb_exists(prev2)) {
+            char joined3[24];
+            snprintf(joined3, sizeof(joined3), "%s%s%s", prev2, prev, corrected);
+            if (has_callsign_shape(joined3) && calldb_exists(joined3)) {
+                st->log_buf[p - 1] = prev[0]; st->log_buf[p] = '\0'; st->log_idx = p;
+                if (st->text_len >= 2 && st->rolling_text[st->text_len - 1] == ' ') {
+                    st->rolling_text[st->text_len - 2] = prev[0]; st->rolling_text[st->text_len - 1] = '\0'; st->text_len--;
+                }
+                snprintf(st->last_callsign, sizeof(st->last_callsign), "%s", joined3);
+            }
+        }
+    }
+}
+
+static void emit_single_token(DecoderState *state, StationTracker *st, const char *tok, int add_space) {
+    char corrected[64];
+    correct_callsign_with_db(st, tok, corrected, sizeof(corrected));
+    int wlen = (int)strlen(corrected);
+    rejoin_split_tokens(st, corrected, wlen);
+
+    int has_qmark = (strchr(corrected, '?') != NULL), noise_chars = 0;
+    for (int k = 0; k < wlen; k++) {
+        char ch = corrected[k];
+        if (ch == 'E' || ch == 'I' || ch == 'S' || ch == 'H' || ch == '5' || ch == 'T' || ch == '?') noise_chars++;
+    }
+    int is_noise = (wlen >= 1 && strcmp(corrected, "TEST") != 0 && (noise_chars * 100 >= wlen * 65));
+    int is_call = has_callsign_shape(corrected), is_abbrev = is_valid_cw_abbrev(corrected);
+
+    if (is_noise || has_qmark || (wlen <= 2 && !is_abbrev)) {
+        if (!st->verified) st->valid_elements = 0;
+        if (st->verified && ++st->consec_et >= 6) { flush_station_log(state, st); st->active = 0; return; }
+    } else st->consec_et = 0;
+
+    int realistic_speed = (st->est_dot_ms >= 26.0 && st->est_dot_ms <= 115.0);
+    for (size_t i = 0; corrected[i] != '\0'; i++) {
+        if (!is_noise && !has_qmark) st->valid_elements++;
+        if (!st->verified && realistic_speed && !is_noise && !has_qmark) {
+            if ((is_call && (calldb_exists(corrected) || st->valid_elements >= 5)) ||
+                (is_abbrev && (wlen >= 3 || st->valid_elements >= 4 || (st->early_redecoded && strcmp(corrected, "CQ") == 0)))) st->verified = 1;
+        }
+        append_char_display(st, corrected[i]);
+        append_char_log(st, corrected[i]);
+    }
+    if (st->verified && st->log_idx > 0) spotter_process_station_text(state, st);
+    if (add_space) { append_char_display(st, ' '); append_char_log(st, ' '); }
+    if (st->verified && st->log_idx >= (int)sizeof(st->log_buf) - 20) flush_station_log(state, st);
+}
+
+void emit_word_and_space(DecoderState *state, StationTracker *st, const char *word, int add_space) {
+    if (!st || !word || word[0] == '\0') return;
+    char tmp[72];
+    snprintf(tmp, sizeof(tmp), "%s", word);
+    char *saveptr = NULL, *tok = strtok_r(tmp, " ", &saveptr);
+    while (tok && st->active) {
+        char *next = strtok_r(NULL, " ", &saveptr);
+        emit_single_token(state, st, tok, (next != NULL) ? 1 : add_space);
+        tok = next;
+    }
+}

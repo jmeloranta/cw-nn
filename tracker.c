@@ -1,0 +1,129 @@
+#include "dsp.h"
+#include <string.h>
+#include <math.h>
+
+void init_tracker(StationTracker *st, int track_id, int bin_idx, const double *mags) {
+    memset(st, 0, sizeof(StationTracker));
+    st->active = 1;
+    st->verified = 0;
+    st->valid_elements = 0;
+    st->track_id = track_id;
+    st->tracked_bin = bin_idx;
+    st->anchor_bin = bin_idx;
+
+    double init_hz = interpolate_subbin_hz(mags, bin_idx);
+    st->kf_freq_hz = init_hz;
+    st->kf_drift_hz_s = 0.0;
+    st->kf_p00 = 25.0;
+    st->kf_p01 = 0.0;
+    st->kf_p10 = 0.0;
+    st->kf_p11 = 4.0;
+
+    st->iq_phase = 0.0;
+    st->has_prev_iq = 0;
+    st->prev_long_win = 0;
+    st->env_high = 0.0;
+    st->env_low = 0.0;
+    st->env_hold_frames = 25;
+    st->last_frame_snr = 0.0;
+    st->qrm_collision = 0;
+
+    st->p_tone = 0.5;
+    st->is_tone_active = 1;
+    for (int h = 0; h < 5; h++) {
+        st->tone_hist[h] = 1;
+    }
+
+    st->est_dot_ms = 60.0;
+    st->est_dah_ms = 180.0;
+    st->locked_dot_ms = 0.0;
+    st->est_char_gap_ms = 180.0;
+    st->active_ms = 0.0;
+    st->silence_ms = 0.0;
+    st->pending_gap_ms = 240.0;
+    st->time_since_last_tone = 0.0;
+}
+
+void kalman_update_freq(StationTracker *st, double z_hz, double dt_s) {
+    double f_pred = st->kf_freq_hz + st->kf_drift_hz_s * dt_s;
+    double d_pred = st->kf_drift_hz_s;
+
+    const double q_freq  = 0.8;
+    const double q_drift = 0.20;
+
+    double p00 = st->kf_p00 + dt_s * (st->kf_p10 + st->kf_p01) + dt_s * dt_s * st->kf_p11 + q_freq * dt_s;
+    double p01 = st->kf_p01 + dt_s * st->kf_p11;
+    double p10 = st->kf_p10 + dt_s * st->kf_p11;
+    double p11 = st->kf_p11 + q_drift * dt_s;
+
+    const double r_meas = 3.5;
+    double y = z_hz - f_pred;
+    double s = p00 + r_meas;
+
+    double k0 = p00 / s;
+    double k1 = p10 / s;
+
+    st->kf_freq_hz = f_pred + k0 * y;
+    st->kf_drift_hz_s = d_pred + k1 * y;
+
+    if (st->kf_drift_hz_s > 6.0) st->kf_drift_hz_s = 6.0;
+    if (st->kf_drift_hz_s < -6.0) st->kf_drift_hz_s = -6.0;
+
+    st->kf_p00 = (1.0 - k0) * p00;
+    st->kf_p01 = (1.0 - k0) * p01;
+    st->kf_p10 = p10 - k1 * p00;
+    st->kf_p11 = p11 - k1 * p01;
+}
+
+void update_station_frequency(StationTracker *st, const double *mags, const double *local_nf, double dt_s, double *out_snr) {
+    int pred_bin = (int)round(st->kf_freq_hz / BIN_HZ) - MIN_BIN;
+    if (pred_bin < 0) pred_bin = 0;
+    if (pred_bin >= NUM_BINS) pred_bin = NUM_BINS - 1;
+
+    int best_bin = pred_bin;
+    double best_mag = mags[pred_bin];
+    int search_radius = st->verified ? 1 : 2;
+    for (int d = -search_radius; d <= search_radius; d++) {
+        int b = pred_bin + d;
+        if (b >= 0 && b < NUM_BINS && mags[b] > best_mag) {
+            best_mag = mags[b];
+            best_bin = b;
+        }
+    }
+
+    int max_bin_shift = st->verified ? 2 : 4;
+    int bin_diff = best_bin - st->anchor_bin;
+    if (bin_diff > max_bin_shift) best_bin = st->anchor_bin + max_bin_shift;
+    if (bin_diff < -max_bin_shift) best_bin = st->anchor_bin - max_bin_shift;
+
+    double nf = (local_nf && local_nf[best_bin] > 1e-4) ? local_nf[best_bin] : 1e-4;
+    double snr = best_mag / nf;
+    *out_snr = snr;
+    st->qrm_collision = 0;
+
+    double max_hz_leash = st->verified ? 18.0 : 35.0;
+    if ((st->is_tone_active || st->p_tone > 0.65) && snr > 6.5 && best_mag > MIN_ABS_MAG * 0.20) {
+        double z_hz = interpolate_subbin_hz(mags, best_bin);
+        double anchor_hz = bin_to_hz(st->anchor_bin);
+        if (fabs(z_hz - anchor_hz) <= max_hz_leash) {
+            kalman_update_freq(st, z_hz, dt_s);
+            if (!st->verified) {
+                st->anchor_bin = best_bin;
+            } else {
+                double new_anchor_hz = 0.992 * anchor_hz + 0.008 * st->kf_freq_hz;
+                int new_anchor_bin = (int)round(new_anchor_hz / BIN_HZ) - MIN_BIN;
+                if (new_anchor_bin >= 0 && new_anchor_bin < NUM_BINS) {
+                    st->anchor_bin = new_anchor_bin;
+                }
+            }
+        }
+    } else {
+        st->kf_freq_hz += st->kf_drift_hz_s * dt_s;
+        st->kf_drift_hz_s *= 0.95;
+    }
+
+    int updated_bin = (int)round(st->kf_freq_hz / BIN_HZ) - MIN_BIN;
+    if (updated_bin < 0) updated_bin = 0;
+    if (updated_bin >= NUM_BINS) updated_bin = NUM_BINS - 1;
+    st->tracked_bin = updated_bin;
+}

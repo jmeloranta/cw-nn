@@ -1,0 +1,174 @@
+#ifndef SKIMMER_H
+#define SKIMMER_H
+
+#include <stdio.h>
+#include <stdatomic.h>
+#include "miniaudio.h"
+#include "nn_morse.h"
+
+#define SAMPLE_RATE          48000     // 48 kHz
+#define WIN_SIZE             960       // 960-sample Hann window (20 ms, ~100 Hz main lobe)
+#define CORR_WIN_SIZE        1920      // 1920-sample Hann window (40 ms, ~50 Hz narrowband matched filter)
+#define PRETRIG_RING_SIZE    24000      // 500 ms circular audio history for pre-trigger replay
+#define FFT_SIZE             4096      // Zero-padded to 4096 points (11.71875 Hz/bin)
+#define HOP_SIZE             240       // 240 samples = 5.0 ms step (200 Hz frame rate)
+#define BIN_HZ               ((double)SAMPLE_RATE / FFT_SIZE) // 11.71875 Hz
+
+#define MIN_BIN              15        // ~175.8 Hz (b=5 starts at 234.4 Hz, capturing 240+ Hz CW)
+#define MAX_BIN              427       // ~5003.9 Hz
+#define NUM_BINS             (MAX_BIN - MIN_BIN + 1) // 413 active bins
+
+#define INPUT_SCALE          1.0f      // Scale factor for live mic/radio input
+#define MIN_ABS_MAG          0.25      // Minimum raw FFT magnitude floor to reject dead-air silence
+#define MAX_STATIONS         48        // Internal tracker pool (prevents slot starvation)
+#define MAX_UI_ROWS          12        // Visible channel rows in the UI
+#define MAX_SPOTS            64        // Local ring buffer of deduplicated DX spots
+#define GUARD_BINS           9         // +/- 9 bins (+/- 105.5 Hz) Hann main-lobe exclusion zone
+#define TRACKER_TIMEOUT_MS   4500.0    // Hold track across QSB fades (4.5s) without lingering on dead channels
+#define CANDIDATE_TIMEOUT_MS 1150.0    // Allow slow/weak CQ + word gap (1.15s) before expiring candidate
+
+#define SPEC_COLS            64
+#define TEXT_VIEW_LEN        52
+#define ELEM_HIST_LEN        8
+
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+
+typedef struct {
+    char callsign[16];
+    char mode_tag[12];
+    char time_str[16];
+    double freq_hz;
+    int wpm;
+    int snr_db;
+    int in_db;                    // 1 if matched in MASTER.SCP
+} DxSpot;
+
+typedef struct {
+    int active;
+    int verified;                 // 1 once >= 3 valid elements confirmed
+    int valid_elements;
+    int track_id;                 // Persistent track ID for logging
+
+    int anchor_bin;               // Initial bin center (+/- 4 bin lock window)
+    int tracked_bin;              // Current MAP bin
+    double freq_belief[NUM_BINS]; // 1D Bayesian grid within channel window
+
+    // 2-State Kalman Filter (Frequency + Drift Velocity)
+    double kf_freq_hz;
+    double kf_drift_hz_s;
+    double kf_p00, kf_p01, kf_p10, kf_p11;
+
+    // Coherent Complex Correlator Phase & AFC History
+    double iq_phase;
+    double prev_iq_i;
+    double prev_iq_q;
+    int    has_prev_iq;
+    int    prev_long_win;
+    double last_corr_mag;
+    double last_neighbor_mag;
+
+    // Dual-Envelope QSB Slicer + QRM Collision Guard
+    double env_high;              // Key-down peak envelope (rides down QSB fades)
+    double env_low;               // Key-up local noise floor inside channel
+    int    env_hold_frames;       // Key-down hang timer to prevent collapse across char gaps
+    int    tone_hist[5];          // Adaptive 3/5-frame median debouncer against QSB dips & clicks
+    int    qrm_collision;         // 1 when adjacent verified QRM detected within +/- 200 Hz
+
+    // Recursive Bayesian Tone Detector
+    double p_tone;
+    double prev_p_tone;
+    int is_tone_active;
+
+    // Adaptive WPM & Farnsworth Timing
+    double est_dot_ms;
+    double est_dah_ms;
+    double locked_dot_ms;
+    double est_char_gap_ms;
+    double dot_hist[ELEM_HIST_LEN];
+    int dot_hist_count;
+    int dot_hist_idx;
+    double gap_hist[ELEM_HIST_LEN];
+    int gap_hist_count;
+    int gap_hist_idx;
+
+    double active_ms;
+    double silence_ms;
+    double time_since_last_tone;
+
+    char current_symbol[16];
+    int sym_idx;
+
+    char rolling_text[TEXT_VIEW_LEN + 1];
+    int text_len;
+
+    char log_buf[128];
+    int log_idx;
+    char last_callsign[16];
+
+    // Viterbi Sequence Segmenter & Bimodal Speed-Lock Buffer
+    double viterbi_durs[32];
+    double viterbi_gaps[32];
+    int    viterbi_len;
+    double viterbi_lead_gap_ms;
+    double pending_gap_ms;
+
+    double early_elem_durs[32];
+    double early_elem_gaps[32];
+    int    early_buf_len;
+    int    early_redecoded;
+    int    consec_et;
+
+    double last_frame_snr;
+    NNMorseState nn;
+} StationTracker;
+
+typedef struct {
+    ma_mutex state_mutex;
+    StationTracker stations[MAX_STATIONS];
+    int next_track_id;
+    double avg_noise_floor;
+    double local_noise_floor[NUM_BINS];
+    double display_spectrum[NUM_BINS];
+
+    double squelch_snr;
+    double dyn_squelch_offset;    // Dynamic offset added when auto_squelch is enabled
+    int auto_squelch;             // 1 = automatically raise squelch during high band QRN
+    double dial_khz;              // Optional USB VFO dial frequency in kHz (0.0 = audio Hz mode)
+    int quiet_mode;               // 1 = headless mode (no ANSI TUI output)
+    int debug_elements;           // 1 = print early element timings on speed lock
+    int strict_db;                // 1 = only emit DX spots present in MASTER.SCP
+    int use_nn_decoder;           // 1 = run hybrid pure-C neural CTC sequence decoder
+    char db_path[256];
+    char log_path[256];
+    char csv_path[256];
+
+    double running_rms;
+    double peak_dbfs;             // Smoothed peak audio input level in dBFS
+    int clip_hold_frames;         // Hold timer for CLIP indicator when |sample| >= 0.985
+    unsigned long nb_blanked_frames;
+    int consecutive_blanked;
+
+    float sample_ring[WIN_SIZE];
+    int ring_fill;
+    double hann_window[WIN_SIZE];
+
+    float corr_ring[PRETRIG_RING_SIZE];
+    int corr_head;                // Circular write index into corr_ring
+    double corr_hann_window[CORR_WIN_SIZE];
+
+    char source_name[128];
+    int is_wav_mode;
+    atomic_int playback_finished;
+    FILE *log_file;
+    FILE *spot_file;
+    DxSpot spots[MAX_SPOTS];
+    int spot_count;
+    char last_spot_banner[96];
+    double acq_accum[NUM_BINS];      // Temporal SNR integrator for weak DX stations
+} DecoderState;
+
+int compare_doubles(const void *a, const void *b);
+
+#endif // SKIMMER_H

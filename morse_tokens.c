@@ -1,0 +1,166 @@
+#include "morse_emit_internal.h"
+#include "calldb.h"
+#include <stdio.h>
+#include <string.h>
+#include <ctype.h>
+
+const char *encode_symbol(char c);
+
+int has_callsign_shape(const char *w) {
+    int len = (int)strlen(w);
+    if (len < 4 || len > 10) return 0;
+    if (strcmp(w, "TEST") == 0 || strcmp(w, "POTA") == 0 || strcmp(w, "SOTA") == 0 ||
+        strcmp(w, "IOTA") == 0 || strcmp(w, "QRZ?") == 0 || strcmp(w, "5NN") == 0 ||
+        strcmp(w, "599") == 0 || strcmp(w, "579") == 0 || strcmp(w, "559") == 0) return 0;
+    int letters = 0, digits = 0;
+    for (int i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)w[i];
+        if (isalpha(c)) letters++;
+        else if (isdigit(c)) digits++;
+        else if (c != '/') return 0;
+    }
+    return (letters >= 2 && digits >= 1 && isalnum((unsigned char)w[0]) && isalnum((unsigned char)w[len - 1]));
+}
+
+int is_valid_cw_abbrev(const char *w) {
+    static const char *abbrevs[] = {
+        "CQ", "DE", "TU", "73", "88", "5NN", "599", "579", "559", "TEST",
+        "QRZ", "QRZ?", "QTH", "QSL", "QRM", "QRN", "QSB", "QRP", "QRS", "QRQ",
+        "AGN", "NR", "BK", "KN", "SK", "AR", "AS", "CL", "VA", "PSE", "GA",
+        "GE", "GM", "GN", "GL", "GD", "HI", "HW", "NO", "OK", "RR", "R", "K",
+        "DX", "POTA", "SOTA", "IOTA", "WW", "WPX", "FD", "NA", "EU", "AS", "SA", "OC", "AF", "JA"
+    };
+    for (size_t i = 0; i < sizeof(abbrevs) / sizeof(abbrevs[0]); i++) {
+        if (strcmp(w, abbrevs[i]) == 0) return 1;
+    }
+    return 0;
+}
+
+static int is_hamming_one(const char *a, const char *b) {
+    size_t la = strlen(a), lb = strlen(b);
+    if (la != lb || la < 4) return 0;
+    int diffs = 0;
+    for (size_t i = 0; i < la; i++) if (a[i] != b[i]) diffs++;
+    return diffs <= 1;
+}
+
+static const char *strip_stray_call_prefix(const char *w) {
+    size_t len = strlen(w);
+    if (calldb_count() > 0 && len >= 5 &&
+        (w[0] == 'U' || w[0] == 'E' || w[0] == 'T' || w[0] == 'X') &&
+        !calldb_exists(w) && has_callsign_shape(w + 1) && calldb_exists(w + 1)) return w + 1;
+    return w;
+}
+
+void split_glued_contest_tokens(const StationTracker *st, const char *in_word, char *out_word, size_t out_cap) {
+    if ((in_word[0] == 'E' || in_word[0] == 'T') &&
+        (strncmp(in_word + 1, "TEST", 4) == 0 || strncmp(in_word + 1, "CQ", 2) == 0 || strcmp(in_word + 1, "TU") == 0)) {
+        in_word++;
+    }
+    size_t len = strlen(in_word);
+
+    if (strcmp(in_word, "CQTEST") == 0) {
+        snprintf(out_word, out_cap, "CQ TEST");
+        return;
+    }
+    if (len >= 8 && (len % 2) == 0) {
+        size_t half = len / 2;
+        char left[16] = {0}, right[16] = {0};
+        if (half < sizeof(left)) {
+            memcpy(left, in_word, half);
+            memcpy(right, in_word + half, half);
+            if (is_hamming_one(left, right) ||
+                (st && st->last_callsign[0] != '\0' && strlen(st->last_callsign) == half &&
+                 (is_hamming_one(left, st->last_callsign) || is_hamming_one(right, st->last_callsign)))) {
+                snprintf(out_word, out_cap, "%s %s", left, right);
+                return;
+            }
+        }
+    }
+    const char *prefixes[] = { "CQTEST", "TEST", "5NN", "599", "TU", "DE", "CQ" };
+    for (size_t i = 0; i < 7; i++) {
+        size_t plen = strlen(prefixes[i]);
+        if (strncmp(in_word, prefixes[i], plen) == 0 && len >= plen + 2) {
+            const char *rest = strip_stray_call_prefix(in_word + plen);
+            if (i == 0) snprintf(out_word, out_cap, "CQ TEST %s", rest);
+            else snprintf(out_word, out_cap, "%s %s", prefixes[i], rest);
+            return;
+        }
+    }
+    if (calldb_count() > 0 && len >= 5 && len <= 8 && !calldb_exists(in_word) && in_word[len - 1] == 'K') {
+        char base_call[16];
+        snprintf(base_call, sizeof(base_call), "%.*s", (int)(len - 1), in_word);
+        if (has_callsign_shape(base_call) && calldb_exists(base_call)) {
+            snprintf(out_word, out_cap, "%s K", base_call);
+            return;
+        }
+    }
+    if (strcmp(in_word, "CONTEST") != 0) {
+        const char *suffixes[] = { "TEST", "5NN", "599" };
+        for (size_t i = 0; i < 3; i++) {
+            size_t slen = strlen(suffixes[i]);
+            if (len >= slen + 2 && strcmp(in_word + len - slen, suffixes[i]) == 0) {
+                snprintf(out_word, out_cap, "%.*s %s", (int)(len - slen), in_word, suffixes[i]);
+                return;
+            }
+        }
+    }
+    snprintf(out_word, out_cap, "%s", strip_stray_call_prefix(in_word));
+}
+
+static int encode_word_elems(const char *w, char *out, size_t cap) {
+    size_t p = 0;
+    for (size_t i = 0; w[i] != '\0'; i++) {
+        const char *sym = encode_symbol(w[i]);
+        if (!sym) return 0;
+        size_t sl = strlen(sym);
+        if (p + sl >= cap) return 0;
+        memcpy(out + p, sym, sl);
+        p += sl;
+    }
+    out[p] = '\0';
+    return (int)p;
+}
+
+static int elem_dist_le1(const char *a, int l1, const char *b, int l2) {
+    if (l1 == l2) {
+        int d = 0;
+        for (int i = 0; i < l1; i++) if (a[i] != b[i]) d++;
+        return d <= 1;
+    }
+    if (l1 - l2 != 1 && l2 - l1 != 1) return 0;
+    const char *s = (l1 < l2) ? a : b, *l = (l1 < l2) ? b : a;
+    int ls = (l1 < l2) ? l1 : l2, ll = (l1 < l2) ? l2 : l1, i = 0, j = 0, ed = 0;
+    while (i < ls && j < ll) {
+        if (s[i] != l[j]) { if (++ed > 1) return 0; j++; }
+        else { i++; j++; }
+    }
+    return 1;
+}
+
+int snap_contest_keyword(const StationTracker *st, char *word, size_t cap) {
+    if (!st || !st->verified || is_valid_cw_abbrev(word) || has_callsign_shape(word)) return 0;
+    if (calldb_count() > 0 && calldb_exists(word)) return 0;
+    size_t wlen = strlen(word);
+    if (wlen < 2 || wlen > 8) return 0;
+
+    char m_in[64];
+    int l1 = encode_word_elems(word, m_in, sizeof(m_in));
+    if (l1 < 5) return 0;
+
+    static const char *targets[] = {
+        "TEST", "CQ", "DE", "POTA", "SOTA", "CONTEST",
+        "PSE", "UR", "TU", "73", "SK", "BK", "AR", "599", "579", "5NN"
+    };
+    for (size_t i = 0; i < sizeof(targets) / sizeof(targets[0]); i++) {
+        size_t tlen = strlen(targets[i]);
+        if (wlen + 1 < tlen || tlen + 1 < wlen) continue;
+        char m_tgt[64];
+        int l2 = encode_word_elems(targets[i], m_tgt, sizeof(m_tgt));
+        if (l2 >= 5 && elem_dist_le1(m_in, l1, m_tgt, l2)) {
+            snprintf(word, cap, "%s", targets[i]);
+            return 1;
+        }
+    }
+    return 0;
+}

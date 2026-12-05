@@ -1,0 +1,190 @@
+#include "ui_channels.h"
+#include "ui_markup.h"
+#include "morse.h"
+#include <stdio.h>
+#include <string.h>
+#include <math.h>
+
+typedef struct {
+    UiChannels *owner;
+    int row;
+} DropSlotCtx;
+
+typedef struct {
+    int was_active;
+    int last_freq_tenth;
+    int last_wpm;
+    int last_tx;
+    int last_cond;
+    char last_sym[16];
+    char last_text[TEXT_VIEW_LEN + 1];
+} RowCache;
+
+struct UiChannels {
+    DecoderState *state;
+    GtkWidget *freq[MAX_UI_ROWS];
+    GtkWidget *wpm[MAX_UI_ROWS];
+    GtkWidget *tx[MAX_UI_ROWS];
+    GtkWidget *cond[MAX_UI_ROWS];
+    GtkWidget *sym[MAX_UI_ROWS];
+    GtkWidget *text[MAX_UI_ROWS];
+    GtkWidget *drop[MAX_UI_ROWS];
+    int station_idx[MAX_UI_ROWS];
+    DropSlotCtx slot_ctx[MAX_UI_ROWS];
+    RowCache cache[MAX_UI_ROWS];
+};
+
+static void on_drop_track_clicked(GtkButton *btn, gpointer user_data) {
+    (void)btn;
+    DropSlotCtx *ctx = (DropSlotCtx *)user_data;
+    if (!ctx || !ctx->owner || !ctx->owner->state) return;
+
+    UiChannels *ch = ctx->owner;
+    ma_mutex_lock(&ch->state->state_mutex);
+    int idx = ch->station_idx[ctx->row];
+    if (idx >= 0 && idx < MAX_STATIONS && ch->state->stations[idx].active) {
+        flush_station_log(ch->state, &ch->state->stations[idx]);
+        ch->state->stations[idx].active = 0;
+    }
+    ma_mutex_unlock(&ch->state->state_mutex);
+}
+
+UiChannels *ui_channels_create(GtkWidget *parent, DecoderState *state) {
+    UiChannels *ch = g_new0(UiChannels, 1);
+    ch->state = state;
+
+    GtkWidget *rows_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    gtk_widget_set_margin_start(rows_box, 8);
+    gtk_widget_set_margin_end(rows_box, 8);
+    g_object_set_data_full(G_OBJECT(rows_box), "ch-data", ch, g_free);
+    gtk_box_append(GTK_BOX(parent), rows_box);
+
+    for (int i = 0; i < MAX_UI_ROWS; i++) {
+        ch->station_idx[i] = -1;
+        ch->cache[i].was_active = -1;
+        ch->slot_ctx[i].owner = ch;
+        ch->slot_ctx[i].row = i;
+
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+        gtk_widget_add_css_class(row, "channel-row");
+
+        ch->freq[i] = gtk_label_new("");
+        gtk_widget_set_size_request(ch->freq[i], 115, -1);
+        gtk_label_set_xalign(GTK_LABEL(ch->freq[i]), 0.0f);
+
+        ch->wpm[i] = gtk_label_new("");
+        gtk_widget_set_size_request(ch->wpm[i], 65, -1);
+
+        ch->tx[i] = gtk_label_new("");
+        gtk_widget_set_size_request(ch->tx[i], 48, -1);
+
+        ch->cond[i] = gtk_label_new("");
+        gtk_widget_set_size_request(ch->cond[i], 38, -1);
+
+        ch->sym[i] = gtk_label_new("");
+        gtk_widget_set_size_request(ch->sym[i], 65, -1);
+        gtk_label_set_xalign(GTK_LABEL(ch->sym[i]), 0.0f);
+
+        ch->text[i] = gtk_label_new("");
+        gtk_widget_set_hexpand(ch->text[i], TRUE);
+        gtk_label_set_xalign(GTK_LABEL(ch->text[i]), 0.0f);
+        gtk_label_set_ellipsize(GTK_LABEL(ch->text[i]), PANGO_ELLIPSIZE_START);
+
+        ch->drop[i] = gtk_button_new_with_label("×");
+        gtk_widget_set_sensitive(ch->drop[i], FALSE);
+        g_signal_connect(ch->drop[i], "clicked", G_CALLBACK(on_drop_track_clicked), &ch->slot_ctx[i]);
+
+        gtk_box_append(GTK_BOX(row), ch->freq[i]);
+        gtk_box_append(GTK_BOX(row), ch->wpm[i]);
+        gtk_box_append(GTK_BOX(row), ch->tx[i]);
+        gtk_box_append(GTK_BOX(row), ch->cond[i]);
+        gtk_box_append(GTK_BOX(row), ch->sym[i]);
+        gtk_box_append(GTK_BOX(row), ch->text[i]);
+        gtk_box_append(GTK_BOX(row), ch->drop[i]);
+        gtk_box_append(GTK_BOX(rows_box), row);
+    }
+
+    return ch;
+}
+
+void ui_channels_update(UiChannels *ch) {
+    if (!ch || !ch->state) return;
+    DecoderState *state = ch->state;
+
+    int sorted_idx[MAX_STATIONS];
+    int active_count = get_sorted_verified_stations(state, sorted_idx);
+
+    for (int i = 0; i < MAX_UI_ROWS; i++) {
+        RowCache *rc = &ch->cache[i];
+        if (i < active_count) {
+            int st_idx = sorted_idx[i];
+            ch->station_idx[i] = st_idx;
+            const StationTracker *st = &state->stations[st_idx];
+
+            int freq_tenth = (int)(st->kf_freq_hz * 10.0 + 0.5);
+            int wpm = (int)((st->est_dot_ms > 1.0 ? (1200.0 / st->est_dot_ms) : 20.0) + 0.5);
+            double contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
+
+            int cond = 0;
+            if (st->qrm_collision) cond = 1;
+            else if (fabs(st->kf_drift_hz_s) >= 1.2) cond = 2;
+            else if (contrast > 6.5 && st->last_frame_snr < contrast * 0.45) cond = 3;
+
+            if (rc->was_active != 1 || rc->last_freq_tenth != freq_tenth) {
+                char fbuf[32];
+                snprintf(fbuf, sizeof(fbuf), "[%d] %6.1f Hz", i + 1, st->kf_freq_hz);
+                gtk_label_set_text(GTK_LABEL(ch->freq[i]), fbuf);
+                rc->last_freq_tenth = freq_tenth;
+            }
+            if (rc->was_active != 1 || rc->last_wpm != wpm) {
+                char wbuf[24];
+                snprintf(wbuf, sizeof(wbuf), "%2d WPM", wpm);
+                gtk_label_set_text(GTK_LABEL(ch->wpm[i]), wbuf);
+                rc->last_wpm = wpm;
+            }
+            if (rc->was_active != 1 || rc->last_tx != st->is_tone_active) {
+                gtk_label_set_markup(GTK_LABEL(ch->tx[i]),
+                    st->is_tone_active
+                        ? "<span foreground=\"#3fb950\" weight=\"bold\">● TX</span>"
+                        : "<span foreground=\"#484f58\">○ --</span>");
+                rc->last_tx = st->is_tone_active;
+            }
+            if (rc->was_active != 1 || rc->last_cond != cond) {
+                const char *cm = "<span foreground=\"#7ee787\">CLR</span>";
+                if (cond == 1) cm = "<span foreground=\"#ff7b72\" weight=\"bold\">QRM</span>";
+                else if (cond == 2) cm = "<span foreground=\"#f2cc60\" weight=\"bold\">DRF</span>";
+                else if (cond == 3) cm = "<span foreground=\"#d2a8ff\" weight=\"bold\">QSB</span>";
+                gtk_label_set_markup(GTK_LABEL(ch->cond[i]), cm);
+                rc->last_cond = cond;
+            }
+            if (rc->was_active != 1 || strcmp(rc->last_sym, st->current_symbol) != 0) {
+                gtk_label_set_text(GTK_LABEL(ch->sym[i]), st->current_symbol);
+                snprintf(rc->last_sym, sizeof(rc->last_sym), "%s", st->current_symbol);
+            }
+            if (rc->was_active != 1 || strcmp(rc->last_text, st->rolling_text) != 0) {
+                char markup[2048];
+                format_highlighted_markup(st->rolling_text, markup, sizeof(markup));
+                gtk_label_set_markup(GTK_LABEL(ch->text[i]), markup);
+                snprintf(rc->last_text, sizeof(rc->last_text), "%s", st->rolling_text);
+            }
+            if (rc->was_active != 1) {
+                gtk_widget_set_sensitive(ch->drop[i], TRUE);
+                rc->was_active = 1;
+            }
+        } else if (rc->was_active != 0) {
+            ch->station_idx[i] = -1;
+            char fbuf[32];
+            snprintf(fbuf, sizeof(fbuf), "[%d]  ---.- Hz", i + 1);
+            gtk_label_set_text(GTK_LABEL(ch->freq[i]), fbuf);
+            gtk_label_set_text(GTK_LABEL(ch->wpm[i]), "-- WPM");
+            gtk_label_set_markup(GTK_LABEL(ch->tx[i]), "<span foreground=\"#484f58\">○ --</span>");
+            gtk_label_set_markup(GTK_LABEL(ch->cond[i]), "<span foreground=\"#484f58\">---</span>");
+            gtk_label_set_text(GTK_LABEL(ch->sym[i]), "");
+            gtk_label_set_text(GTK_LABEL(ch->text[i]), "");
+            gtk_widget_set_sensitive(ch->drop[i], FALSE);
+            rc->last_sym[0] = '\0';
+            rc->last_text[0] = '\0';
+            rc->was_active = 0;
+        }
+    }
+}

@@ -1,0 +1,170 @@
+#include "dsp_internal.h"
+#include "morse.h"
+#include <string.h>
+#include <math.h>
+
+void mask_guard_band(double *mags, int center_bin) {
+    for (int g = -GUARD_BINS; g <= GUARD_BINS; g++) {
+        int idx = center_bin + g;
+        if (idx >= 0 && idx < NUM_BINS) mags[idx] = 0.0;
+    }
+}
+
+static int detect_adjacent_station_qrm(const DecoderState *state, int idx) {
+    const StationTracker *st = &state->stations[idx];
+    for (int j = 0; j < MAX_STATIONS; j++) {
+        if (j != idx && state->stations[j].active && state->stations[j].verified &&
+            fabs(state->stations[j].kf_freq_hz - st->kf_freq_hz) < 200.0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void prune_duplicate_stations(DecoderState *state) {
+    for (int i = 0; i < MAX_STATIONS; i++) {
+        if (!state->stations[i].active) continue;
+        for (int j = i + 1; j < MAX_STATIONS; j++) {
+            if (!state->stations[j].active) continue;
+            if (fabs(state->stations[i].kf_freq_hz - state->stations[j].kf_freq_hz) < 150.0) {
+                if (state->stations[i].verified && !state->stations[j].verified) {
+                    state->stations[j].active = 0;
+                } else if (!state->stations[i].verified && state->stations[j].verified) {
+                    state->stations[i].active = 0;
+                } else if (state->stations[i].track_id < state->stations[j].track_id) {
+                    flush_station_log(state, &state->stations[j]);
+                    state->stations[j].active = 0;
+                } else {
+                    flush_station_log(state, &state->stations[i]);
+                    state->stations[i].active = 0;
+                }
+            }
+        }
+    }
+}
+
+static void step_station_group(DecoderState *state, double *residual_mags,
+                               int *bin_cooldown, int verified_pass,
+                               double effective_sql, double step_ms, double dt_s) {
+    int nn_active = (state->use_nn_decoder && nn_morse_weights_loaded());
+    for (int i = 0; i < MAX_STATIONS; i++) {
+        StationTracker *st = &state->stations[i];
+        if (!st->active || (st->verified != 0) != verified_pass) continue;
+
+        double fft_snr = 0.0;
+        update_station_frequency(st, residual_mags, state->local_noise_floor, dt_s, &fft_snr);
+        if (detect_adjacent_station_qrm(state, i)) st->qrm_collision = 1;
+
+        double corr_snr = eval_station_correlator_snr(state, st, dt_s);
+        int tone_detected = bayesian_tone_detect(st, corr_snr, effective_sql);
+        if (tone_detected || st->last_frame_snr == 0.0) st->last_frame_snr = corr_snr;
+
+        if (nn_active && st->env_high >= st->env_low * 2.6) {
+            if (!st->nn.enabled) nn_morse_init(&st->nn);
+            nn_morse_push_frame(&st->nn, st->last_corr_mag, st->env_low, st->env_high,
+                                st->last_corr_mag, st->last_neighbor_mag,
+                                step_ms, st->est_dot_ms);
+        }
+
+        int prev_early_len = st->early_buf_len;
+        process_station_morse(state, st, tone_detected, step_ms);
+
+        if (!verified_pass && !st->active && prev_early_len == 0) {
+            for (int d = -2; d <= 2; d++) {
+                int cb = st->anchor_bin + d;
+                if (cb >= 0 && cb < NUM_BINS) bin_cooldown[cb] = 400;
+            }
+        } else if (st->active) {
+            mask_guard_band(residual_mags, st->tracked_bin);
+        }
+    }
+}
+
+void process_fft_frame(DecoderState *state, double step_ms) {
+    static unsigned long frame_count = 0;
+    static int bin_cooldown[NUM_BINS];
+    frame_count++;
+
+    for (int b = 0; b < NUM_BINS; b++) {
+        if (bin_cooldown[b] > 0) bin_cooldown[b]--;
+    }
+
+    double real[FFT_SIZE], imag[FFT_SIZE];
+    memset(real, 0, sizeof(real));
+    memset(imag, 0, sizeof(imag));
+    for (int i = 0; i < WIN_SIZE; i++) {
+        real[i] = state->sample_ring[i] * state->hann_window[i];
+    }
+    fft_radix2(real, imag, FFT_SIZE);
+
+    double mags[NUM_BINS], band_max_mag = 0.0;
+    for (int b = 0; b < NUM_BINS; b++) {
+        int fft_idx = MIN_BIN + b;
+        mags[b] = sqrt(real[fft_idx] * real[fft_idx] + imag[fft_idx] * imag[fft_idx]);
+        if (mags[b] > band_max_mag) band_max_mag = mags[b];
+        state->display_spectrum[b] = (mags[b] > state->display_spectrum[b])
+            ? mags[b] : ((0.72 * state->display_spectrum[b]) + (0.28 * mags[b]));
+    }
+
+    double instant_local[NUM_BINS];
+    double instant_noise = estimate_band_noise(mags, NULL);
+    estimate_local_band_noise(mags, instant_local, instant_noise);
+
+    if (state->avg_noise_floor == 0.0) {
+        state->avg_noise_floor = instant_noise;
+        memcpy(state->local_noise_floor, instant_local, sizeof(state->local_noise_floor));
+    }
+
+    double effective_sql = state->squelch_snr + (state->auto_squelch ? state->dyn_squelch_offset : 0.0);
+    if (effective_sql > 15.0) effective_sql = 15.0;
+
+    int hot_bins = 0;
+    for (int b = 0; b < NUM_BINS; b++) {
+        if (mags[b] > state->local_noise_floor[b] * 3.5) hot_bins++;
+    }
+    int blank_thresh = (state->consecutive_blanked == 0) ? ((NUM_BINS * 13) / 20) : ((NUM_BINS * 3) / 4);
+    if (hot_bins > blank_thresh && state->avg_noise_floor > 0.1 && state->consecutive_blanked < 2) {
+        state->nb_blanked_frames++;
+        state->consecutive_blanked++;
+        for (int i = 0; i < MAX_STATIONS; i++) {
+            if (state->stations[i].active) {
+                state->stations[i].p_tone = 0.75 * state->stations[i].p_tone + 0.25 * 0.5;
+                process_station_morse(state, &state->stations[i], 0, step_ms);
+            }
+        }
+        return;
+    }
+    state->consecutive_blanked = 0;
+
+    double global_alpha = (instant_noise < state->avg_noise_floor) ? 0.15 : 0.015;
+    state->avg_noise_floor = ((1.0 - global_alpha) * state->avg_noise_floor) + (global_alpha * instant_noise);
+    for (int b = 0; b < NUM_BINS; b++) {
+        double alpha = (instant_local[b] < state->local_noise_floor[b]) ? 0.15 : 0.015;
+        state->local_noise_floor[b] = ((1.0 - alpha) * state->local_noise_floor[b]) + (alpha * instant_local[b]);
+    }
+
+    prune_duplicate_stations(state);
+
+    double residual_mags[NUM_BINS];
+    memcpy(residual_mags, mags, sizeof(residual_mags));
+
+    double dt_s = step_ms / 1000.0;
+    step_station_group(state, residual_mags, bin_cooldown, 1, effective_sql, step_ms, dt_s);
+    step_station_group(state, residual_mags, bin_cooldown, 0, effective_sql, step_ms, dt_s);
+
+    double res_p75 = 0.0, res_noise = estimate_band_noise(residual_mags, &res_p75);
+    double target_offset = ((res_p75 / res_noise) - 1.75) * 1.4;
+    if (target_offset < 0.0) target_offset = 0.0;
+    if (target_offset > 3.5) target_offset = 3.5;
+    state->dyn_squelch_offset = (0.998 * state->dyn_squelch_offset) + (0.002 * target_offset);
+
+    for (int b = 0; b < NUM_BINS; b++) {
+        double inst_snr = mags[b] / state->local_noise_floor[b];
+        if (inst_snr > 12.0) inst_snr = 12.0;
+        state->acq_accum[b] = (0.55 * state->acq_accum[b]) + (0.45 * inst_snr);
+    }
+
+    if (frame_count >= 20 && state->avg_noise_floor >= 0.03) {
+        acquire_new_stations(state, residual_mags, bin_cooldown, band_max_mag, effective_sql, step_ms);
+    }
+}
