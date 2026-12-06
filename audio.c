@@ -155,8 +155,16 @@ void audio_session_set_freq_khz(AudioSession *sess, double user_khz) {
     }
 }
 
-void audio_session_set_gain_db(AudioSession *sess, double gain_db) {
-    if (sess && sess->rtl_sess) rtlsdr_in_set_gain_db(sess->rtl_sess, gain_db);
+int audio_session_get_gain_count(AudioSession *sess) {
+    return (sess && sess->rtl_sess) ? rtlsdr_in_get_gain_count(sess->rtl_sess) : 1;
+}
+
+const char *audio_session_get_gain_label(AudioSession *sess, int index, char *buf, size_t sz, int *is_selected) {
+    return rtlsdr_in_get_gain_label(sess ? sess->rtl_sess : NULL, index, buf, sz, is_selected);
+}
+
+void audio_session_set_gain_index(AudioSession *sess, int index) {
+    if (sess && sess->rtl_sess) rtlsdr_in_set_gain_index(sess->rtl_sess, index);
 }
 
 void audio_session_stop(AudioSession *sess) {

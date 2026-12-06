@@ -29,7 +29,7 @@ static void print_usage(const char *prog) {
     printf("  -s, --squelch <snr>     Base detection SNR threshold (default: 3.8)\n");
     printf("      --no-auto           Disable dynamic auto-squelch on startup\n");
     printf("  -f, --freq <khz>        USB VFO / I/Q center frequency in kHz (e.g., 7020.0)\n");
-    printf("  -w, --width <khz>       Decoder passband width in kHz (2.0..20.0, default: 5.0)\n");
+    printf("  -w, --width <khz>       Decoder passband width in kHz (2.0..85.0, default: 5.0)\n");
     printf("  -d, --db <file>         Callsign database path (default: MASTER.SCP)\n");
     printf("      --strict-db         Only emit DX spots found in callsign database\n");
     printf("      --nn                Use hybrid neural + Viterbi sequence decoder\n");
@@ -58,7 +58,7 @@ static int parse_args(int argc, char **argv, DecoderState *state, const char **w
         } else if ((strcmp(a, "-f") == 0 || strcmp(a, "--freq") == 0) && has_val) {
             state->dial_khz = atof(argv[++i]);
         } else if ((strcmp(a, "-w") == 0 || strcmp(a, "--width") == 0) && has_val) {
-            double w_khz = fmin(20.0, fmax(2.0, atof(argv[++i])));
+            double w_khz = fmin(85.0, fmax(2.0, atof(argv[++i])));
             int bins = (int)llround((w_khz * 1000.0) / BIN_HZ) - MIN_BIN + 1;
             state->active_bins = (bins < 160) ? 160 : ((bins > NUM_BINS) ? NUM_BINS : bins);
         } else if ((strcmp(a, "-d") == 0 || strcmp(a, "--db") == 0) && has_val) {
@@ -128,6 +128,7 @@ int main(int argc, char **argv) {
     int arg_rc = parse_args(argc, argv, state, &wav_path);
     if (arg_rc != 0) { free(state); return arg_rc > 0 ? 0 : 1; }
 
+    if (state->rtlsdr_mode && state->dial_khz <= 0.0) state->dial_khz = 7020.0;
     if (state->iq_mode && state->dial_khz > 1.5) state->dial_khz += state->iq_offset_khz - 1.5;
     if (state->use_nn_decoder && !nn_morse_weights_loaded())
         fprintf(stderr, "[NN] Warning: nn_weights.h not compiled in; run make train.\n");

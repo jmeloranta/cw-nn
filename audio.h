@@ -1,6 +1,7 @@
 #ifndef AUDIO_H
 #define AUDIO_H
 
+#include <stddef.h>
 #include <signal.h>
 #include "skimmer.h"
 
@@ -14,7 +15,9 @@ int audio_session_get_device_count(AudioSession *sess);
 const char *audio_session_get_device_name(AudioSession *sess, int index, int *is_default);
 int audio_session_start(AudioSession *sess, int device_index);
 void audio_session_set_freq_khz(AudioSession *sess, double user_khz);
-void audio_session_set_gain_db(AudioSession *sess, double gain_db);
+int audio_session_get_gain_count(AudioSession *sess);
+const char *audio_session_get_gain_label(AudioSession *sess, int index, char *buf, size_t sz, int *is_selected);
+void audio_session_set_gain_index(AudioSession *sess, int index);
 void audio_session_stop(AudioSession *sess);
 void audio_session_destroy(AudioSession *sess);
 

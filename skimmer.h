@@ -6,21 +6,21 @@
 #include "miniaudio.h"
 #include "nn_morse.h"
 
-#define SAMPLE_RATE          48000     // 48 kHz
-#define WIN_SIZE             960       // 960-sample Hann window (20 ms, ~100 Hz main lobe)
-#define CORR_WIN_SIZE        1920      // 1920-sample Hann window (40 ms, ~50 Hz narrowband matched filter)
-#define PRETRIG_RING_SIZE    24000     // 500 ms circular audio history for pre-trigger replay
-#define FFT_SIZE             4096      // Zero-padded to 4096 points (11.71875 Hz/bin)
-#define HOP_SIZE             240       // 240 samples = 5.0 ms step (200 Hz frame rate)
+#define SAMPLE_RATE          192000    // 192 kHz IF pipeline
+#define WIN_SIZE             3840      // 3840-sample Hann window (20 ms, ~100 Hz main lobe)
+#define CORR_WIN_SIZE        7680      // 7680-sample Hann window (40 ms, ~50 Hz narrowband matched filter)
+#define PRETRIG_RING_SIZE    96000     // 500 ms circular audio history for pre-trigger replay
+#define FFT_SIZE             16384     // Zero-padded to 16384 points (11.71875 Hz/bin)
+#define HOP_SIZE             960       // 960 samples = 5.0 ms step (200 Hz frame rate)
 #define BIN_HZ               ((double)SAMPLE_RATE / FFT_SIZE) // 11.71875 Hz
 
 #define MIN_BIN              15        // ~175.8 Hz (b=5 starts at 234.4 Hz, capturing 240+ Hz CW)
-#define MAX_BIN              1720      // ~20.15 kHz ceiling (clean SDR anti-aliasing passband)
-#define NUM_BINS             (MAX_BIN - MIN_BIN + 1) // 1706 max bins
+#define MAX_BIN              7254      // ~85.0 kHz ceiling (clean SDR anti-aliasing passband)
+#define NUM_BINS             (MAX_BIN - MIN_BIN + 1) // 7240 max bins
 
 #define INPUT_SCALE          1.0f      // Scale factor for live mic/radio input
 #define MIN_ABS_MAG          0.25      // Minimum raw FFT magnitude floor to reject dead-air silence
-#define MAX_STATIONS         128        // Internal tracker pool (prevents slot starvation on wide sweeps)
+#define MAX_STATIONS         128       // Internal tracker pool (prevents slot starvation on wide sweeps)
 #define MAX_UI_ROWS          12        // Visible channel rows in the UI
 #define MAX_SPOTS            64        // Local ring buffer of deduplicated DX spots
 #define GUARD_BINS           9         // +/- 9 bins (+/- 105.5 Hz) Hann main-lobe exclusion zone
@@ -128,7 +128,7 @@ typedef struct {
     ma_mutex state_mutex;
     StationTracker stations[MAX_STATIONS];
     int next_track_id;
-    int active_bins;              // Active passband bins (default 413 = 5.0 kHz, up to NUM_BINS = 20.0 kHz)
+    int active_bins;              // Active passband bins (default 413 = 5.0 kHz, up to NUM_BINS = 85.0 kHz)
     double avg_noise_floor;
     double local_noise_floor[NUM_BINS];
     double display_spectrum[NUM_BINS];
@@ -142,7 +142,7 @@ typedef struct {
     int strict_db;                // 1 = only emit DX spots present in MASTER.SCP
     int use_nn_decoder;           // 1 = run hybrid pure-C neural CTC sequence decoder
     int iq_mode;                  // 1 = treat stereo WAV input as quadrature I/Q (+1500 Hz IF shift)
-    double iq_offset_khz;         // Optional baseband offset in kHz for --iq mode (-24.0..+24.0)
+    double iq_offset_khz;         // Optional baseband offset in kHz for --iq mode (-40.0..+40.0)
     int rtlsdr_mode;              // 1 = capture quadrature I/Q from RTL-SDR dongle
     int rtlsdr_dev_index;         // RTL-SDR device index (default: 0)
     int rtlsdr_gain_tenths;       // Tuner gain in 0.1 dB steps (-1 = auto gain)

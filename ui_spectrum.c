@@ -27,10 +27,21 @@ static void on_destroy_spectrum(gpointer data) {
 
 void ui_spectrum_tick(UiSpectrum *sp) {
     if (!sp || !sp->state || !sp->wf_surface) return;
-    int nb = sp->nbins;
 
     double noise_floor = 1e-4;
     ma_mutex_lock(&sp->state->state_mutex);
+    int target_nb = sp->state->active_bins;
+    if (target_nb < 160) target_nb = 160;
+    if (target_nb > NUM_BINS) target_nb = NUM_BINS;
+    if (target_nb != sp->nbins) {
+        cairo_surface_destroy(sp->wf_surface);
+        sp->wf_surface = waterfall_surface_create(target_nb, WF_ROWS);
+        memset(sp->raw_spec, 0, sizeof(sp->raw_spec));
+        memset(sp->smooth_spec, 0, sizeof(sp->smooth_spec));
+        sp->nbins = target_nb;
+        sp->initialized = 0;
+    }
+    int nb = sp->nbins;
     memcpy(sp->raw_spec, sp->state->display_spectrum, sizeof(double) * (size_t)nb);
     noise_floor = sp->state->avg_noise_floor;
     ma_mutex_unlock(&sp->state->state_mutex);
@@ -51,9 +62,7 @@ void ui_spectrum_tick(UiSpectrum *sp) {
     }
 
     double target_peak = noise_floor * 7.0;
-    for (int b = 0; b < nb; b++) {
-        if (sp->smooth_spec[b] > target_peak) target_peak = sp->smooth_spec[b];
-    }
+    for (int b = 0; b < nb; b++) if (sp->smooth_spec[b] > target_peak) target_peak = sp->smooth_spec[b];
     if (!isfinite(target_peak) || target_peak < 1e-4) target_peak = 1e-4;
     if (!sp->initialized || !isfinite(sp->smooth_peak) || sp->smooth_peak < 1e-4) {
         sp->smooth_peak = target_peak;
@@ -70,7 +79,7 @@ void ui_spectrum_tick(UiSpectrum *sp) {
 static void draw_grid_and_curve(UiSpectrum *sp, cairo_t *cr, int width, int spec_h,
                                 double min_hz, double span_hz, double dial_khz, double peak) {
     int nb = sp->nbins;
-    double step_hz = (span_hz > 14000.0) ? 2000.0 : ((span_hz > 7500.0) ? 1000.0 : 500.0);
+    double step_hz = (span_hz > 45000.0) ? 10000.0 : ((span_hz > 22000.0) ? 5000.0 : ((span_hz > 14000.0) ? 2000.0 : ((span_hz > 7500.0) ? 1000.0 : 500.0)));
     double base_hz = (dial_khz > 0.0) ? (dial_khz * 1000.0) : 0.0;
     double first_rf = ceil((base_hz + min_hz) / step_hz) * step_hz;
 

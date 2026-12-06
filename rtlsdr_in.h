@@ -1,6 +1,7 @@
 #ifndef RTLSDR_IN_H
 #define RTLSDR_IN_H
 
+#include <stddef.h>
 #include <stdint.h>
 #include <signal.h>
 #include "skimmer.h"
@@ -14,7 +15,9 @@ uint32_t rtlsdr_in_get_rate_hz(int rate_index);
 RtlSdrSession *rtlsdr_in_start(DecoderState *state, int rate_index);
 void rtlsdr_in_stop(RtlSdrSession *rtl);
 void rtlsdr_in_set_freq_khz(RtlSdrSession *rtl, double user_khz);
-void rtlsdr_in_set_gain_db(RtlSdrSession *rtl, double gain_db);
+int rtlsdr_in_get_gain_count(RtlSdrSession *rtl);
+const char *rtlsdr_in_get_gain_label(RtlSdrSession *rtl, int index, char *buf, size_t sz, int *is_selected);
+void rtlsdr_in_set_gain_index(RtlSdrSession *rtl, int index);
 
 int run_rtlsdr_quiet(DecoderState *state, volatile sig_atomic_t *keep_running);
 
