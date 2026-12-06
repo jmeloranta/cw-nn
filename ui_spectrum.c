@@ -68,24 +68,26 @@ void ui_spectrum_tick(UiSpectrum *sp) {
 }
 
 static void draw_grid_and_curve(UiSpectrum *sp, cairo_t *cr, int width, int spec_h,
-                                double min_hz, double span_hz, double peak) {
-    int nb = sp->nbins, max_hz = (int)(min_hz + span_hz);
-    int step_hz = (span_hz > 14000.0) ? 2000 : ((span_hz > 7500.0) ? 1000 : 500);
+                                double min_hz, double span_hz, double dial_khz, double peak) {
+    int nb = sp->nbins;
+    double step_hz = (span_hz > 14000.0) ? 2000.0 : ((span_hz > 7500.0) ? 1000.0 : 500.0);
+    double base_hz = (dial_khz > 0.0) ? (dial_khz * 1000.0) : 0.0;
+    double first_rf = ceil((base_hz + min_hz) / step_hz) * step_hz;
 
     cairo_set_line_width(cr, 1.0);
     cairo_select_font_face(cr, "Monospace", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
     cairo_set_font_size(cr, 10.5);
-    for (int hz = step_hz; hz <= max_hz; hz += step_hz) {
-        if (hz < min_hz) continue;
-        double x = ((hz - min_hz) / span_hz) * width;
+    for (double rf = first_rf; rf <= base_hz + min_hz + span_hz; rf += step_hz) {
+        double x = (((rf - base_hz) - min_hz) / span_hz) * width;
         cairo_set_source_rgba(cr, 0.25, 0.32, 0.40, 0.45);
         cairo_move_to(cr, x, 0);
         cairo_line_to(cr, x, spec_h);
         cairo_stroke(cr);
 
-        char lbl[16];
-        snprintf(lbl, sizeof(lbl), "%d", hz);
-        double lbl_x = (x - 14 + 36 > width) ? (width - 38) : (x - 14);
+        char lbl[24];
+        if (dial_khz > 0.0) snprintf(lbl, sizeof(lbl), (step_hz < 1000.0) ? "%.1f" : "%.0f", rf / 1000.0);
+        else snprintf(lbl, sizeof(lbl), "%d", (int)llround(rf));
+        double lbl_x = (x - 18 + 46 > width) ? (width - 48) : ((x < 18) ? 2 : (x - 18));
         cairo_set_source_rgb(cr, 0.65, 0.72, 0.80);
         cairo_move_to(cr, lbl_x, spec_h + 14);
         cairo_show_text(cr, lbl);
@@ -120,10 +122,11 @@ static void on_draw_spectrum(GtkDrawingArea *area, cairo_t *cr, int width, int h
     if (!sp || !sp->state || width <= 0 || height <= 0) return;
 
     int sorted_idx[MAX_STATIONS], track_tx[MAX_STATIONS], spot_count = 0;
-    double track_hz[MAX_STATIONS];
+    double track_hz[MAX_STATIONS], dial_khz = 0.0;
     DxSpot spots_copy[MAX_SPOTS];
 
     ma_mutex_lock(&sp->state->state_mutex);
+    dial_khz = sp->state->dial_khz;
     int active_count = get_sorted_verified_stations(sp->state, sorted_idx);
     for (int i = 0; i < active_count; i++) {
         track_hz[i] = sp->state->stations[sorted_idx[i]].kf_freq_hz;
@@ -143,7 +146,7 @@ static void on_draw_spectrum(GtkDrawingArea *area, cairo_t *cr, int width, int h
     cairo_fill(cr);
 
     double min_hz = bin_to_hz(0), span_hz = bin_to_hz(sp->nbins - 1) - min_hz;
-    draw_grid_and_curve(sp, cr, width, spec_h, min_hz, span_hz, peak);
+    draw_grid_and_curve(sp, cr, width, spec_h, min_hz, span_hz, dial_khz, peak);
     draw_spot_callsigns(cr, spots_copy, spot_count, width, spec_h, min_hz, span_hz);
 
     if (wf_h > 4 && sp->wf_surface) {

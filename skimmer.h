@@ -147,6 +147,7 @@ typedef struct {
     int rtlsdr_dev_index;         // RTL-SDR device index (default: 0)
     int rtlsdr_gain_tenths;       // Tuner gain in 0.1 dB steps (-1 = auto gain)
     int rtlsdr_direct;            // 0 = quadrature, 1 = I-ADC, 2 = Q-ADC (V3/V4 HF)
+    int rtlsdr_ppm;               // Crystal frequency correction in PPM
     double upconverter_khz;       // Optional HF upconverter LO offset in kHz (e.g., 125000.0)
     char db_path[256];
     char log_path[256];

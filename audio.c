@@ -117,20 +117,18 @@ int audio_session_start(AudioSession *sess, int device_index) {
         return sess->rtl_sess != NULL;
     }
     if (sess->wav_path != NULL) {
-        if (ma_thread_create(&sess->wav_thread, ma_thread_priority_normal, 0, wav_worker_thread, sess, NULL) != MA_SUCCESS) {
-            return 0;
-        }
+        if (ma_thread_create(&sess->wav_thread, ma_thread_priority_normal, 0, wav_worker_thread, sess, NULL) != MA_SUCCESS) return 0;
         sess->wav_thread_running = 1;
         return 1;
     }
     if (!sess->has_context || sess->capture_count == 0) return 0;
 
     ma_device_config dev_cfg = ma_device_config_init(ma_device_type_capture);
-    dev_cfg.capture.format   = ma_format_f32;
+    dev_cfg.capture.format = ma_format_f32;
     dev_cfg.capture.channels = 1;
-    dev_cfg.sampleRate       = SAMPLE_RATE;
-    dev_cfg.dataCallback     = capture_data_callback;
-    dev_cfg.pUserData        = sess->state;
+    dev_cfg.sampleRate = SAMPLE_RATE;
+    dev_cfg.dataCallback = capture_data_callback;
+    dev_cfg.pUserData = sess->state;
 
     if (device_index >= 0 && (ma_uint32)device_index < sess->capture_count) {
         dev_cfg.capture.pDeviceID = &sess->capture_infos[device_index].id;
@@ -141,37 +139,37 @@ int audio_session_start(AudioSession *sess, int device_index) {
     }
 
     if (ma_device_init(&sess->context, &dev_cfg, &sess->device) != MA_SUCCESS) return 0;
-    if (ma_device_start(&sess->device) != MA_SUCCESS) {
-        ma_device_uninit(&sess->device);
-        return 0;
-    }
+    if (ma_device_start(&sess->device) != MA_SUCCESS) { ma_device_uninit(&sess->device); return 0; }
     sess->device_open = 1;
     return 1;
+}
+
+void audio_session_set_freq_khz(AudioSession *sess, double user_khz) {
+    if (!sess || !sess->state) return;
+    if (sess->rtl_sess) {
+        rtlsdr_in_set_freq_khz(sess->rtl_sess, user_khz);
+    } else {
+        ma_mutex_lock(&sess->state->state_mutex);
+        sess->state->dial_khz = user_khz + sess->state->iq_offset_khz - 1.5;
+        ma_mutex_unlock(&sess->state->state_mutex);
+    }
+}
+
+void audio_session_set_gain_db(AudioSession *sess, double gain_db) {
+    if (sess && sess->rtl_sess) rtlsdr_in_set_gain_db(sess->rtl_sess, gain_db);
 }
 
 void audio_session_stop(AudioSession *sess) {
     if (!sess) return;
     atomic_store(&sess->stop_flag, 1);
-    if (sess->rtl_sess) {
-        rtlsdr_in_stop(sess->rtl_sess);
-        sess->rtl_sess = NULL;
-    }
-    if (sess->wav_thread_running) {
-        ma_thread_wait(&sess->wav_thread);
-        sess->wav_thread_running = 0;
-    }
-    if (sess->device_open) {
-        ma_device_uninit(&sess->device);
-        sess->device_open = 0;
-    }
+    if (sess->rtl_sess) { rtlsdr_in_stop(sess->rtl_sess); sess->rtl_sess = NULL; }
+    if (sess->wav_thread_running) { ma_thread_wait(&sess->wav_thread); sess->wav_thread_running = 0; }
+    if (sess->device_open) { ma_device_uninit(&sess->device); sess->device_open = 0; }
 }
 
 void audio_session_destroy(AudioSession *sess) {
     if (!sess) return;
     audio_session_stop(sess);
-    if (sess->has_context) {
-        ma_context_uninit(&sess->context);
-        sess->has_context = 0;
-    }
+    if (sess->has_context) { ma_context_uninit(&sess->context); sess->has_context = 0; }
     free(sess);
 }

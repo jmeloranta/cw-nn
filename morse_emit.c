@@ -71,7 +71,7 @@ static void rejoin_split_tokens(StationTracker *st, const char *corrected, int w
                          has_callsign_shape(prev) && has_callsign_shape(joined) && strlen(joined) <= 6);
         if (has_callsign_shape(joined) && (scp_hit || split_2x3)) {
             should_join = 1;
-            snprintf(st->last_callsign, sizeof(st->last_callsign), "%s", joined);
+            snprintf(st->last_callsign, sizeof(st->last_callsign), "%.*s", (int)sizeof(st->last_callsign) - 1, joined);
         }
     }
     if (should_join) {
@@ -91,7 +91,7 @@ static void rejoin_split_tokens(StationTracker *st, const char *corrected, int w
                 if (st->text_len >= 2 && st->rolling_text[st->text_len - 1] == ' ') {
                     st->rolling_text[st->text_len - 2] = prev[0]; st->rolling_text[st->text_len - 1] = '\0'; st->text_len--;
                 }
-                snprintf(st->last_callsign, sizeof(st->last_callsign), "%s", joined3);
+                snprintf(st->last_callsign, sizeof(st->last_callsign), "%.*s", (int)sizeof(st->last_callsign) - 1, joined3);
             }
         }
     }
