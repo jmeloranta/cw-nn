@@ -130,7 +130,9 @@ RtlSdrSession *rtlsdr_in_start(DecoderState *state, int rate_index) {
     rtl->fs_hz = rtlsdr_in_get_rate_hz(rate_index);
     if (state->rtlsdr_ppm != 0) rtlsdr_set_freq_correction(rtl->dev, state->rtlsdr_ppm);
     if (state->rtlsdr_direct > 0) rtlsdr_set_direct_sampling(rtl->dev, state->rtlsdr_direct);
+    rtlsdr_set_agc_mode(rtl->dev, 0);
     rtlsdr_set_sample_rate(rtl->dev, rtl->fs_hz);
+    rtlsdr_set_tuner_bandwidth(rtl->dev, (state->rtlsdr_bw_khz > 0) ? ((uint32_t)state->rtlsdr_bw_khz * 1000u) : 0u);
 
     double user_khz = (state->dial_khz > 0.0) ? (state->dial_khz - state->iq_offset_khz + 1.5) : 7020.0;
     rtlsdr_in_set_freq_khz(rtl, user_khz);
