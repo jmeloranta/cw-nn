@@ -2,6 +2,8 @@
 #include "skimmer.h"
 #include "audio.h"
 #include "rtlsdr_in.h"
+#include "rtltcp_in.h"
+#include "kiwisdr_in.h"
 #include "ui.h"
 #include "morse.h"
 #include "morse_internal.h"
@@ -36,7 +38,9 @@ static void print_usage(const char *prog) {
     printf("      --iq                Decode stereo I/Q WAV (+1500 Hz IF shift + AGC)\n");
     printf("      --iq-offset <khz>   Pan I/Q baseband offset in kHz (e.g., -5.0 or +5.0)\n");
     printf("      --rtlsdr [idx]      Capture live I/Q from RTL-SDR device (default idx: 0)\n");
-    printf("      --rtlsdr-gain <db>  Set RTL-SDR manual tuner gain in dB (default: auto)\n");
+    printf("      --rtltcp <host[:p]> Capture live I/Q from remote rtl_tcp server (port 1234)\n");
+    printf("      --kiwisdr <h[:p]> [pw] Capture live HF I/Q from KiwiSDR (default port 8073)\n");
+    printf("      --rtlsdr-gain <db>  Set RTL-SDR/Kiwi manual gain in dB (default: auto)\n");
     printf("      --rtlsdr-direct <m> Direct sampling mode: 0=off, 1=I-ADC, 2=Q-ADC (HF)\n");
     printf("      --tuner-bw <khz>    Analog tuner IF filter width in kHz (e.g., 300, 0=auto)\n");
     printf("      --ppm <err>         RTL-SDR crystal frequency error in PPM (default: 0)\n");
@@ -75,6 +79,13 @@ static int parse_args(int argc, char **argv, DecoderState *state, const char **w
         } else if (strcmp(a, "--rtlsdr") == 0) {
             state->rtlsdr_mode = 1; state->iq_mode = 1;
             if (has_val && isdigit((unsigned char)argv[i + 1][0])) state->rtlsdr_dev_index = atoi(argv[++i]);
+        } else if (strcmp(a, "--rtltcp") == 0 && has_val) {
+            state->rtltcp_mode = 1; state->rtlsdr_mode = 1; state->iq_mode = 1;
+            snprintf(state->rtltcp_host, sizeof(state->rtltcp_host), "%s", argv[++i]);
+        } else if (strcmp(a, "--kiwisdr") == 0 && has_val) {
+            state->kiwisdr_mode = 1; state->rtlsdr_mode = 1; state->iq_mode = 1;
+            snprintf(state->kiwisdr_host, sizeof(state->kiwisdr_host), "%s", argv[++i]);
+            if (i + 1 < argc && argv[i + 1][0] != '-') snprintf(state->kiwisdr_pwd, sizeof(state->kiwisdr_pwd), "%s", argv[++i]);
         } else if (strcmp(a, "--rtlsdr-gain") == 0 && has_val) {
             state->rtlsdr_gain_tenths = (int)llround(atof(argv[++i]) * 10.0);
         } else if (strcmp(a, "--rtlsdr-direct") == 0 && has_val) {
@@ -149,7 +160,9 @@ int main(int argc, char **argv) {
 
     int ok = 0;
     if (state->quiet_mode) {
-        if (state->rtlsdr_mode) ok = run_rtlsdr_quiet(state, &keep_running);
+        if (state->kiwisdr_mode) ok = run_kiwisdr_quiet(state, &keep_running);
+        else if (state->rtltcp_mode) ok = run_rtltcp_quiet(state, &keep_running);
+        else if (state->rtlsdr_mode) ok = run_rtlsdr_quiet(state, &keep_running);
         else if (wav_path != NULL) ok = run_wav_playback_quiet(state, wav_path, &keep_running);
         else ok = run_live_capture_quiet(state, &keep_running);
     } else {

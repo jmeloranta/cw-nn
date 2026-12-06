@@ -68,7 +68,7 @@ AudioSession *audio_session_create(DecoderState *state, const char *wav_path) {
     sess->wav_path = wav_path;
     atomic_init(&sess->stop_flag, 0);
 
-    if (state->rtlsdr_mode) {
+    if (state->rtlsdr_mode || state->rtltcp_mode || state->kiwisdr_mode) {
         state->is_wav_mode = 0;
         return sess;
     }
@@ -90,13 +90,15 @@ AudioSession *audio_session_create(DecoderState *state, const char *wav_path) {
 
 int audio_session_get_device_count(AudioSession *sess) {
     if (!sess) return 0;
-    if (sess->state && sess->state->rtlsdr_mode) return rtlsdr_in_get_rate_count();
+    if (sess->state && sess->state->kiwisdr_mode) return 1;
+    if (sess->state && (sess->state->rtlsdr_mode || sess->state->rtltcp_mode)) return rtlsdr_in_get_rate_count();
     return (int)sess->capture_count;
 }
 
 const char *audio_session_get_device_name(AudioSession *sess, int index, int *is_default) {
     if (!sess) return NULL;
-    if (sess->state && sess->state->rtlsdr_mode) return rtlsdr_in_get_rate_label(index, is_default);
+    if (sess->state && sess->state->kiwisdr_mode) { if (is_default) *is_default = 1; return "KiwiSDR 12 kSPS IQ"; }
+    if (sess->state && (sess->state->rtlsdr_mode || sess->state->rtltcp_mode)) return rtlsdr_in_get_rate_label(index, is_default);
     if (index < 0 || (ma_uint32)index >= sess->capture_count) return NULL;
     if (is_default) *is_default = sess->capture_infos[index].isDefault;
     return sess->capture_infos[index].name;
@@ -112,6 +114,14 @@ int audio_session_start(AudioSession *sess, int device_index) {
     audio_session_stop(sess);
     atomic_store(&sess->stop_flag, 0);
 
+    if (sess->state && sess->state->kiwisdr_mode) {
+        sess->kiwi_sess = kiwisdr_in_start(sess->state);
+        return sess->kiwi_sess != NULL;
+    }
+    if (sess->state && sess->state->rtltcp_mode) {
+        sess->tcp_sess = rtltcp_in_start(sess->state, device_index);
+        return sess->tcp_sess != NULL;
+    }
     if (sess->state && sess->state->rtlsdr_mode) {
         sess->rtl_sess = rtlsdr_in_start(sess->state, device_index);
         return sess->rtl_sess != NULL;
@@ -146,7 +156,11 @@ int audio_session_start(AudioSession *sess, int device_index) {
 
 void audio_session_set_freq_khz(AudioSession *sess, double user_khz) {
     if (!sess || !sess->state) return;
-    if (sess->rtl_sess) {
+    if (sess->kiwi_sess) {
+        kiwisdr_in_set_freq_khz(sess->kiwi_sess, user_khz);
+    } else if (sess->tcp_sess) {
+        rtltcp_in_set_freq_khz(sess->tcp_sess, user_khz);
+    } else if (sess->rtl_sess) {
         rtlsdr_in_set_freq_khz(sess->rtl_sess, user_khz);
     } else {
         ma_mutex_lock(&sess->state->state_mutex);
@@ -156,20 +170,28 @@ void audio_session_set_freq_khz(AudioSession *sess, double user_khz) {
 }
 
 int audio_session_get_gain_count(AudioSession *sess) {
+    if (sess && sess->kiwi_sess) return kiwisdr_in_get_gain_count(sess->kiwi_sess);
+    if (sess && sess->tcp_sess) return rtltcp_in_get_gain_count(sess->tcp_sess);
     return (sess && sess->rtl_sess) ? rtlsdr_in_get_gain_count(sess->rtl_sess) : 1;
 }
 
 const char *audio_session_get_gain_label(AudioSession *sess, int index, char *buf, size_t sz, int *is_selected) {
+    if (sess && sess->kiwi_sess) return kiwisdr_in_get_gain_label(sess->kiwi_sess, index, buf, sz, is_selected);
+    if (sess && sess->tcp_sess) return rtltcp_in_get_gain_label(sess->tcp_sess, index, buf, sz, is_selected);
     return rtlsdr_in_get_gain_label(sess ? sess->rtl_sess : NULL, index, buf, sz, is_selected);
 }
 
 void audio_session_set_gain_index(AudioSession *sess, int index) {
-    if (sess && sess->rtl_sess) rtlsdr_in_set_gain_index(sess->rtl_sess, index);
+    if (sess && sess->kiwi_sess) kiwisdr_in_set_gain_index(sess->kiwi_sess, index);
+    else if (sess && sess->tcp_sess) rtltcp_in_set_gain_index(sess->tcp_sess, index);
+    else if (sess && sess->rtl_sess) rtlsdr_in_set_gain_index(sess->rtl_sess, index);
 }
 
 void audio_session_stop(AudioSession *sess) {
     if (!sess) return;
     atomic_store(&sess->stop_flag, 1);
+    if (sess->kiwi_sess) { kiwisdr_in_stop(sess->kiwi_sess); sess->kiwi_sess = NULL; }
+    if (sess->tcp_sess) { rtltcp_in_stop(sess->tcp_sess); sess->tcp_sess = NULL; }
     if (sess->rtl_sess) { rtlsdr_in_stop(sess->rtl_sess); sess->rtl_sess = NULL; }
     if (sess->wav_thread_running) { ma_thread_wait(&sess->wav_thread); sess->wav_thread_running = 0; }
     if (sess->device_open) { ma_device_uninit(&sess->device); sess->device_open = 0; }

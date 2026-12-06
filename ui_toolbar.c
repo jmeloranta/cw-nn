@@ -4,8 +4,8 @@
 #include <math.h>
 #include <stdio.h>
 
-static const char *k_band_names[]  = { "80m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", NULL };
-static const double k_band_khz[]   = { 3520.0, 7020.0, 10115.0, 14020.0, 18080.0, 21020.0, 24900.0, 28020.0 };
+static const char *k_band_names[]  = { "160m", "80m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", NULL };
+static const double k_band_khz[]   = { 1825.0, 3520.0, 7020.0, 10115.0, 14020.0, 18080.0, 21020.0, 24900.0, 28020.0 };
 static const char *k_width_names[] = { "5k", "10k", "20k", "40k", "60k", "80k" };
 static const double k_width_khz[]  = { 5.0, 10.0, 20.0, 40.0, 60.0, 80.0 };
 
@@ -74,7 +74,7 @@ static void on_band_changed(GObject *obj, GParamSpec *pspec, gpointer user_data)
     (void)pspec;
     UiToolbar *tb = (UiToolbar *)user_data;
     guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(obj));
-    if (tb && !tb->updating && tb->freq_spin && sel < 8) gtk_spin_button_set_value(GTK_SPIN_BUTTON(tb->freq_spin), k_band_khz[sel]);
+    if (tb && !tb->updating && tb->freq_spin && sel < G_N_ELEMENTS(k_band_khz)) gtk_spin_button_set_value(GTK_SPIN_BUTTON(tb->freq_spin), k_band_khz[sel]);
 }
 
 static void on_freq_changed(GtkSpinButton *spin, gpointer user_data) {
@@ -93,7 +93,7 @@ static void on_width_changed(GObject *obj, GParamSpec *pspec, gpointer user_data
     (void)pspec;
     UiToolbar *tb = (UiToolbar *)user_data;
     guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(obj));
-    if (tb && !tb->updating && tb->state && sel < 6) apply_width_khz(tb->state, k_width_khz[sel]);
+    if (tb && !tb->updating && tb->state && sel < G_N_ELEMENTS(k_width_khz)) apply_width_khz(tb->state, k_width_khz[sel]);
 }
 
 static void on_squelch_changed(GtkRange *range, gpointer user_data) {
@@ -148,8 +148,8 @@ UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state, AudioSessio
     gtk_box_append(GTK_BOX(bar), tb->device_dropdown);
 
     if (state->rtlsdr_mode) {
-        double init_khz = (state->dial_khz > 0.0) ? (state->dial_khz - state->iq_offset_khz + 1.5) : 7020.0; guint init_band = 1;
-        for (guint b = 0; b < 8; b++) if (init_khz >= k_band_khz[b] - 200.0 && init_khz <= k_band_khz[b] + 500.0) init_band = b;
+        double init_khz = (state->dial_khz > 0.0) ? (state->dial_khz - state->iq_offset_khz + 1.5) : 7020.0; guint init_band = 2;
+        for (guint b = 0; b < G_N_ELEMENTS(k_band_khz); b++) if (init_khz >= k_band_khz[b] - 200.0 && init_khz <= k_band_khz[b] + 500.0) init_band = b;
         tb->band_dropdown = gtk_drop_down_new_from_strings(k_band_names);
         tb->updating = 1; gtk_drop_down_set_selected(GTK_DROP_DOWN(tb->band_dropdown), init_band); tb->updating = 0;
         g_signal_connect(tb->band_dropdown, "notify::selected", G_CALLBACK(on_band_changed), tb);

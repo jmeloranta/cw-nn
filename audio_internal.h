@@ -3,11 +3,15 @@
 
 #include "audio.h"
 #include "rtlsdr_in.h"
+#include "rtltcp_in.h"
+#include "kiwisdr_in.h"
 
 struct AudioSession {
     DecoderState *state;
     const char *wav_path;
     RtlSdrSession *rtl_sess;
+    RtlTcpSession *tcp_sess;
+    KiwiSdrSession *kiwi_sess;
     ma_context context;
     int has_context;
     ma_device_info *capture_infos;

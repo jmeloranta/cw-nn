@@ -12,7 +12,7 @@ typedef struct {
 
 typedef struct {
     int was_active;
-    int last_freq_tenth;
+    long long last_freq_key;
     int last_wpm;
     int last_tx;
     int last_cond;
@@ -69,7 +69,7 @@ UiChannels *ui_channels_create(GtkWidget *parent, DecoderState *state) {
         gtk_widget_add_css_class(row, "channel-row");
 
         ch->freq[i] = gtk_label_new("");
-        gtk_widget_set_size_request(ch->freq[i], 115, -1);
+        gtk_widget_set_size_request(ch->freq[i], 138, -1);
         gtk_label_set_xalign(GTK_LABEL(ch->freq[i]), 0.0f);
 
         ch->wpm[i] = gtk_label_new("");
@@ -110,6 +110,7 @@ UiChannels *ui_channels_create(GtkWidget *parent, DecoderState *state) {
 void ui_channels_update(UiChannels *ch) {
     if (!ch || !ch->state) return;
     DecoderState *state = ch->state;
+    int has_rf = (state->dial_khz > 0.0);
 
     int sorted_idx[MAX_STATIONS];
     int active_count = get_sorted_verified_stations(state, sorted_idx);
@@ -121,7 +122,8 @@ void ui_channels_update(UiChannels *ch) {
             ch->station_idx[i] = st_idx;
             const StationTracker *st = &state->stations[st_idx];
 
-            int freq_tenth = (int)(st->kf_freq_hz * 10.0 + 0.5);
+            double rf_khz = state->dial_khz + (st->kf_freq_hz / 1000.0);
+            long long freq_key = has_rf ? llround(rf_khz * 100.0) : llround(st->kf_freq_hz * 10.0);
             int wpm = (int)((st->est_dot_ms > 1.0 ? (1200.0 / st->est_dot_ms) : 20.0) + 0.5);
             double contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
 
@@ -130,11 +132,12 @@ void ui_channels_update(UiChannels *ch) {
             else if (fabs(st->kf_drift_hz_s) >= 1.2) cond = 2;
             else if (contrast > 6.5 && st->last_frame_snr < contrast * 0.45) cond = 3;
 
-            if (rc->was_active != 1 || rc->last_freq_tenth != freq_tenth) {
-                char fbuf[32];
-                snprintf(fbuf, sizeof(fbuf), "[%d] %6.1f Hz", i + 1, st->kf_freq_hz);
+            if (rc->was_active != 1 || rc->last_freq_key != freq_key) {
+                char fbuf[40];
+                if (has_rf) snprintf(fbuf, sizeof(fbuf), "[%d] %8.2f kHz", i + 1, rf_khz);
+                else snprintf(fbuf, sizeof(fbuf), "[%d] %6.1f Hz", i + 1, st->kf_freq_hz);
                 gtk_label_set_text(GTK_LABEL(ch->freq[i]), fbuf);
-                rc->last_freq_tenth = freq_tenth;
+                rc->last_freq_key = freq_key;
             }
             if (rc->was_active != 1 || rc->last_wpm != wpm) {
                 char wbuf[24];
@@ -173,8 +176,9 @@ void ui_channels_update(UiChannels *ch) {
             }
         } else if (rc->was_active != 0) {
             ch->station_idx[i] = -1;
-            char fbuf[32];
-            snprintf(fbuf, sizeof(fbuf), "[%d]  ---.- Hz", i + 1);
+            char fbuf[40];
+            if (has_rf) snprintf(fbuf, sizeof(fbuf), "[%d]  ----.-- kHz", i + 1);
+            else snprintf(fbuf, sizeof(fbuf), "[%d]  ---.- Hz", i + 1);
             gtk_label_set_text(GTK_LABEL(ch->freq[i]), fbuf);
             gtk_label_set_text(GTK_LABEL(ch->wpm[i]), "-- WPM");
             gtk_label_set_markup(GTK_LABEL(ch->tx[i]), "<span foreground=\"#484f58\">○ --</span>");

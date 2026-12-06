@@ -144,6 +144,11 @@ typedef struct {
     int iq_mode;                  // 1 = treat stereo WAV input as quadrature I/Q (+1500 Hz IF shift)
     double iq_offset_khz;         // Optional baseband offset in kHz for --iq mode (-40.0..+40.0)
     int rtlsdr_mode;              // 1 = capture quadrature I/Q from RTL-SDR dongle
+    int rtltcp_mode;              // 1 = capture quadrature I/Q from remote rtl_tcp server
+    char rtltcp_host[128];        // Remote rtl_tcp host[:port] (default port 1234)
+    int kiwisdr_mode;             // 1 = capture quadrature I/Q from public KiwiSDR server
+    char kiwisdr_host[128];       // Remote KiwiSDR host[:port] (default port 8073)
+    char kiwisdr_pwd[64];         // Optional KiwiSDR channel password
     int rtlsdr_dev_index;         // RTL-SDR device index (default: 0)
     int rtlsdr_gain_tenths;       // Tuner gain in 0.1 dB steps (-1 = auto gain)
     int rtlsdr_direct;            // 0 = quadrature, 1 = I-ADC, 2 = Q-ADC (V3/V4 HF)
