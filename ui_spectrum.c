@@ -2,7 +2,6 @@
 #include "ui_markup.h"
 #include "dsp.h"
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <math.h>
 
@@ -16,17 +15,6 @@ struct UiSpectrum {
     double smooth_peak;
     int initialized;
 };
-
-typedef struct {
-    char call[16];
-    double x;
-    int in_db;
-} SpotLabel;
-
-static int cmp_spot_label_x(const void *a, const void *b) {
-    double xa = ((const SpotLabel *)a)->x, xb = ((const SpotLabel *)b)->x;
-    return (xa > xb) - (xa < xb);
-}
 
 static void on_destroy_spectrum(gpointer data) {
     UiSpectrum *sp = (UiSpectrum *)data;
@@ -124,55 +112,6 @@ static void draw_grid_and_curve(UiSpectrum *sp, cairo_t *cr, int width, int spec
     cairo_set_source_rgb(cr, 0.35, 0.88, 1.0);
     cairo_set_line_width(cr, 1.8);
     cairo_stroke(cr);
-}
-
-static void draw_spot_callsigns(cairo_t *cr, const DxSpot *spots, int spot_count,
-                                int width, int spec_h, double min_hz, double span_hz) {
-    SpotLabel lbls[MAX_SPOTS];
-    int n_lbl = 0;
-    for (int i = 0; i < spot_count; i++) {
-        int dup = 0;
-        for (int j = i + 1; j < spot_count; j++) {
-            if (strcmp(spots[i].callsign, spots[j].callsign) == 0) { dup = 1; break; }
-        }
-        if (dup || spots[i].freq_hz < min_hz || spots[i].freq_hz > min_hz + span_hz) continue;
-        snprintf(lbls[n_lbl].call, sizeof(lbls[n_lbl].call), "%s", spots[i].callsign);
-        lbls[n_lbl].x = ((spots[i].freq_hz - min_hz) / span_hz) * width;
-        lbls[n_lbl].in_db = spots[i].in_db;
-        n_lbl++;
-    }
-    qsort(lbls, (size_t)n_lbl, sizeof(SpotLabel), cmp_spot_label_x);
-
-    double lane_end[5] = { -100.0, -100.0, -100.0, -100.0, -100.0 };
-    cairo_select_font_face(cr, "Monospace", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-    cairo_set_font_size(cr, 9.5);
-    for (int i = 0; i < n_lbl; i++) {
-        double w = (double)strlen(lbls[i].call) * 5.9 + 5.0;
-        double lx = lbls[i].x - w * 0.5;
-        if (lx < 2.0) lx = 2.0;
-        if (lx + w > width - 2.0) lx = width - w - 2.0;
-
-        int lane = 0;
-        for (int r = 0; r < 5; r++) {
-            if (lx >= lane_end[r] + 4.0) { lane = r; break; }
-            if (lane_end[r] < lane_end[lane]) lane = r;
-        }
-        double ly = 10.0 + lane * 10.5;
-        lane_end[lane] = lx + w;
-
-        cairo_set_source_rgba(cr, lbls[i].in_db ? 0.27 : 1.0, lbls[i].in_db ? 0.94 : 0.82, lbls[i].in_db ? 0.65 : 0.40, 0.70);
-        cairo_set_line_width(cr, 1.0);
-        cairo_move_to(cr, lbls[i].x, ly + 2.0);
-        cairo_line_to(cr, lbls[i].x, spec_h);
-        cairo_stroke(cr);
-
-        cairo_set_source_rgba(cr, 0.05, 0.08, 0.12, 0.86);
-        cairo_rectangle(cr, lx - 1.0, ly - 8.0, w, 10.0);
-        cairo_fill(cr);
-        cairo_set_source_rgb(cr, lbls[i].in_db ? 0.35 : 1.0, lbls[i].in_db ? 0.98 : 0.85, lbls[i].in_db ? 0.70 : 0.45);
-        cairo_move_to(cr, lx + 1.5, ly);
-        cairo_show_text(cr, lbls[i].call);
-    }
 }
 
 static void on_draw_spectrum(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer user_data) {
