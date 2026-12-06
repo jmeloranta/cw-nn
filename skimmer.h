@@ -20,7 +20,7 @@
 
 #define INPUT_SCALE          1.0f      // Scale factor for live mic/radio input
 #define MIN_ABS_MAG          0.25      // Minimum raw FFT magnitude floor to reject dead-air silence
-#define MAX_STATIONS         64        // Internal tracker pool (prevents slot starvation on wide sweeps)
+#define MAX_STATIONS         128        // Internal tracker pool (prevents slot starvation on wide sweeps)
 #define MAX_UI_ROWS          12        // Visible channel rows in the UI
 #define MAX_SPOTS            64        // Local ring buffer of deduplicated DX spots
 #define GUARD_BINS           9         // +/- 9 bins (+/- 105.5 Hz) Hann main-lobe exclusion zone
