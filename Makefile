@@ -1,9 +1,11 @@
 CC = gcc
 NN_FLAGS := $(if $(wildcard nn_weights.h),-DUSE_NN_WEIGHTS,)
-CFLAGS = -O3 -march=native -fno-math-errno -Wno-stringop-overflow -Wall -Wextra -std=c11 -MMD -MP $(GTK_CFLAGS) $(NN_FLAGS)
+RTL_CFLAGS := $(shell pkg-config --cflags librtlsdr 2>/dev/null) $(if $(shell pkg-config --exists librtlsdr && echo yes),-DHAVE_RTLSDR,)
+RTL_LIBS := $(shell pkg-config --libs librtlsdr 2>/dev/null)
+CFLAGS = -O3 -march=native -fno-math-errno -Wno-stringop-overflow -Wall -Wextra -std=c11 -MMD -MP $(GTK_CFLAGS) $(NN_FLAGS) $(RTL_CFLAGS)
 GTK_CFLAGS = $(shell pkg-config --cflags gtk4)
 GTK_LIBS = $(shell pkg-config --libs gtk4)
-LDFLAGS = -lm -lpthread -ldl
+LDFLAGS = -lm -lpthread -ldl $(RTL_LIBS)
 
 ALL_C   := $(wildcard *.c)
 APP_C   := $(filter-out gen_test%.c gen_nn_data.c, $(ALL_C))

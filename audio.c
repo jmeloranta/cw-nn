@@ -68,6 +68,10 @@ AudioSession *audio_session_create(DecoderState *state, const char *wav_path) {
     sess->wav_path = wav_path;
     atomic_init(&sess->stop_flag, 0);
 
+    if (state->rtlsdr_mode) {
+        state->is_wav_mode = 0;
+        return sess;
+    }
     if (wav_path != NULL) {
         state->is_wav_mode = 1;
         snprintf(state->source_name, sizeof(state->source_name), "WAV: %s", wav_path);
@@ -85,11 +89,15 @@ AudioSession *audio_session_create(DecoderState *state, const char *wav_path) {
 }
 
 int audio_session_get_device_count(AudioSession *sess) {
-    return sess ? (int)sess->capture_count : 0;
+    if (!sess) return 0;
+    if (sess->state && sess->state->rtlsdr_mode) return rtlsdr_in_get_rate_count();
+    return (int)sess->capture_count;
 }
 
 const char *audio_session_get_device_name(AudioSession *sess, int index, int *is_default) {
-    if (!sess || index < 0 || (ma_uint32)index >= sess->capture_count) return NULL;
+    if (!sess) return NULL;
+    if (sess->state && sess->state->rtlsdr_mode) return rtlsdr_in_get_rate_label(index, is_default);
+    if (index < 0 || (ma_uint32)index >= sess->capture_count) return NULL;
     if (is_default) *is_default = sess->capture_infos[index].isDefault;
     return sess->capture_infos[index].name;
 }
@@ -104,6 +112,10 @@ int audio_session_start(AudioSession *sess, int device_index) {
     audio_session_stop(sess);
     atomic_store(&sess->stop_flag, 0);
 
+    if (sess->state && sess->state->rtlsdr_mode) {
+        sess->rtl_sess = rtlsdr_in_start(sess->state, device_index);
+        return sess->rtl_sess != NULL;
+    }
     if (sess->wav_path != NULL) {
         if (ma_thread_create(&sess->wav_thread, ma_thread_priority_normal, 0, wav_worker_thread, sess, NULL) != MA_SUCCESS) {
             return 0;
@@ -111,7 +123,6 @@ int audio_session_start(AudioSession *sess, int device_index) {
         sess->wav_thread_running = 1;
         return 1;
     }
-
     if (!sess->has_context || sess->capture_count == 0) return 0;
 
     ma_device_config dev_cfg = ma_device_config_init(ma_device_type_capture);
@@ -141,6 +152,10 @@ int audio_session_start(AudioSession *sess, int device_index) {
 void audio_session_stop(AudioSession *sess) {
     if (!sess) return;
     atomic_store(&sess->stop_flag, 1);
+    if (sess->rtl_sess) {
+        rtlsdr_in_stop(sess->rtl_sess);
+        sess->rtl_sess = NULL;
+    }
     if (sess->wav_thread_running) {
         ma_thread_wait(&sess->wav_thread);
         sess->wav_thread_running = 0;

@@ -143,6 +143,11 @@ typedef struct {
     int use_nn_decoder;           // 1 = run hybrid pure-C neural CTC sequence decoder
     int iq_mode;                  // 1 = treat stereo WAV input as quadrature I/Q (+1500 Hz IF shift)
     double iq_offset_khz;         // Optional baseband offset in kHz for --iq mode (-24.0..+24.0)
+    int rtlsdr_mode;              // 1 = capture quadrature I/Q from RTL-SDR dongle
+    int rtlsdr_dev_index;         // RTL-SDR device index (default: 0)
+    int rtlsdr_gain_tenths;       // Tuner gain in 0.1 dB steps (-1 = auto gain)
+    int rtlsdr_direct;            // 0 = quadrature, 1 = I-ADC, 2 = Q-ADC (V3/V4 HF)
+    double upconverter_khz;       // Optional HF upconverter LO offset in kHz (e.g., 125000.0)
     char db_path[256];
     char log_path[256];
     char csv_path[256];
