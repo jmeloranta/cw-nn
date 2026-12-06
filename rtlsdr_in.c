@@ -1,6 +1,7 @@
 #define _DEFAULT_SOURCE
 #include "rtlsdr_in.h"
 #include "audio_internal.h"
+#include "morse.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -53,11 +54,17 @@ void rtlsdr_in_set_freq_khz(RtlSdrSession *rtl, double user_khz) {
     if (!rtl || !rtl->dev || !rtl->state) return;
     if (user_khz < 10.0) user_khz = 10.0;
     ma_mutex_lock(&rtl->state->state_mutex);
+    for (int i = 0; i < MAX_STATIONS; i++) {
+        if (rtl->state->stations[i].active) {
+            flush_station_log(rtl->state, &rtl->state->stations[i]);
+            rtl->state->stations[i].active = 0;
+        }
+    }
+    memset(rtl->state->acq_accum, 0, sizeof(rtl->state->acq_accum));
     rtl->state->dial_khz = user_khz + rtl->state->iq_offset_khz - 1.5;
     double up_khz = rtl->state->upconverter_khz;
     ma_mutex_unlock(&rtl->state->state_mutex);
-    uint32_t center_hz = (uint32_t)llround((user_khz + up_khz) * 1000.0);
-    rtlsdr_set_center_freq(rtl->dev, center_hz);
+    rtlsdr_set_center_freq(rtl->dev, (uint32_t)llround((user_khz + up_khz) * 1000.0));
 }
 
 void rtlsdr_in_set_gain_db(RtlSdrSession *rtl, double gain_db) {
