@@ -108,9 +108,10 @@ static void handle_element_end(DecoderState *state, StationTracker *st, double r
             just_redecoded = 1;
         }
     } else {
+        double speed_dur = dur + 0.65 * stretch;
         double dah_ref = (st->est_dah_ms > st->est_dot_ms * 2.0) ? st->est_dah_ms : (st->est_dot_ms * 3.0);
-        if (dur >= st->est_dot_ms * 0.78 && dur <= st->est_dot_ms * 1.25) update_median_speed(st, dur);
-        else if (dur >= dah_ref * 0.82 && dur <= dah_ref * 1.22) update_median_speed(st, dur * (st->est_dot_ms / dah_ref));
+        if (dur >= st->est_dot_ms * 0.78 && dur <= st->est_dot_ms * 1.25) update_median_speed(st, speed_dur);
+        else if (dur >= dah_ref * 0.82 && dur <= dah_ref * 1.22) update_median_speed(st, speed_dur * (st->est_dot_ms / dah_ref));
         update_farnsworth_char_gap(st, gap);
     }
 

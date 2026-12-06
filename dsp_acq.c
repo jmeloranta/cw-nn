@@ -45,9 +45,9 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
 
     double onset_thresh = band_noise_floor * (effective_sql * 0.88);
     int cold_run = 0, first_hot = max_rewind;
-    for (int r = max_rewind; r >= 1; r--) {
-        if (mags[r] > onset_thresh && mags[r - 1] > onset_thresh) {
-            first_hot = r - 1;
+    for (int r = max_rewind; r >= 2; r--) {
+        if (mags[r] > onset_thresh && mags[r - 1] > onset_thresh && mags[r - 2] > onset_thresh) {
+            first_hot = r - 2;
             cold_run = 0;
         } else if (++cold_run >= 34 && first_hot < max_rewind) {
             break;
@@ -59,7 +59,10 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
         st->prev_p_tone = 0.85;
     }
 
-    for (int r = start_r; r <= max_rewind; r++) {
+    int nn_active = (state->use_nn_decoder && nn_morse_weights_loaded());
+    if (nn_active) nn_morse_init(&st->nn);
+
+    for (int r = start_r; r < max_rewind; r++) {
         double mag = mags[r];
         if (mag > st->env_high) {
             st->env_high = mag;
@@ -73,11 +76,15 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
 
         int tone_detected = bayesian_tone_detect(st, snr, effective_sql);
         double dt = (r == start_r) ? (step_ms + (WIN_SIZE * 500.0) / SAMPLE_RATE) : step_ms;
+        if (nn_active && st->env_high >= st->env_low * 2.6) {
+            nn_morse_push_frame(&st->nn, mag, st->env_low, st->env_high,
+                                mag, band_noise_floor, dt, st->est_dot_ms);
+        }
         process_station_morse(state, st, tone_detected, dt);
         if (!st->active) break;
     }
 
-    st->iq_phase = fmod(dphi * (max_rewind * HOP_SIZE), 2.0 * M_PI);
+    st->iq_phase = fmod(dphi * ((max_rewind - 1) * HOP_SIZE), 2.0 * M_PI);
     if (st->iq_phase < 0.0) st->iq_phase += 2.0 * M_PI;
 }
 

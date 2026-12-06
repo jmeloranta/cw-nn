@@ -154,8 +154,14 @@ int main(int argc, char **argv) {
 
     ma_mutex_lock(&state->state_mutex);
     for (int i = 0; i < MAX_STATIONS; i++) {
-        if (state->stations[i].active) {
-            flush_station_log(state, &state->stations[i]);
+        StationTracker *st = &state->stations[i];
+        if (st->active) {
+            for (int f = 0; f < 160 && st->active; f++) {
+                st->prev_p_tone = st->p_tone;
+                st->p_tone = 0.01;
+                process_station_morse(state, st, 0, 5.0);
+            }
+            if (st->active) flush_station_log(state, st);
         }
     }
     ma_mutex_unlock(&state->state_mutex);
