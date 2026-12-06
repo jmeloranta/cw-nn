@@ -26,13 +26,15 @@ gen_test%: gen_test%.c
 gen_nn_data: gen_nn_data.c nn_morse.c $(NN_OBJS)
 	$(CC) -O3 -fopenmp -march=native -std=c11 -Wall -Wextra -o $@ gen_nn_data.c nn_morse.c $(NN_OBJS) $(LDFLAGS)
 
-nn_train_data.bin: gen_nn_data
+nn_train_data.bin: | gen_nn_data
 	./gen_nn_data 48000 nn_train_data.bin
 
 nn_weights.h: train_nn_morse.py nn_train_data.bin
 	python3 -u train_nn_morse.py
 
-train: nn_weights.h
+train:
+	rm -f nn_train_data.bin nn_weights.h
+	$(MAKE) nn_weights.h
 	$(MAKE) $(TARGET)
 
 nn_morse.o: nn_morse.c nn_morse.h $(wildcard nn_weights.h)
