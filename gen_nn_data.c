@@ -12,14 +12,12 @@ int compare_doubles(const void *a, const void *b) {
     double da = *(const double *)a, db = *(const double *)b;
     return (da > db) - (da < db);
 }
-
 static const char ALPHABET[NN_NUM_CLASSES] = {
     'A','B','C','D','E','F','G','H','I','J','K','L','M',
     'N','O','P','Q','R','S','T','U','V','W','X','Y','Z',
     '0','1','2','3','4','5','6','7','8','9',
     '/','?'
 };
-
 static inline double rand_u(uint32_t *rng) {
     uint32_t x = *rng;
     x ^= x << 13; x ^= x >> 17; x ^= x << 5;
