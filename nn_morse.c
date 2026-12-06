@@ -102,21 +102,23 @@ static void nn_eval_logprobs(const NNMorseState *nn, float out_logp[NN_NUM_CLASS
 }
 
 void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low, double env_high,
-                         double mag_c, double mag_neighbor_max,
-                         double step_ms, double est_dot_ms) {
+                         const double bins5[5], double step_ms, double est_dot_ms) {
     if (!nn || !nn->enabled) return;
 
     float nl = (env_low > 1e-6) ? (float)env_low : 1e-4f;
     float nh = (env_high > nl * 2.2f) ? (float)env_high : (nl * 2.2f);
-    float f0 = clampf(((float)mag - nl) / (nh - nl), 0.0f, 1.35f);
-    float f1 = tanhf(logf((nh / nl) + 1e-4f) * 0.50f);
-    float f2 = clampf(((float)mag_c - (float)mag_neighbor_max) / ((float)mag_c + 1e-4f), -1.0f, 1.0f);
+    float span = nh - nl;
+    float f[7];
+    f[0] = clampf(((float)mag - nl) / span, 0.0f, 1.35f);
+    f[1] = tanhf(logf((nh / nl) + 1e-4f) * 0.50f);
+    for (int b = 0; b < 5; b++) {
+        float bm = bins5 ? (float)bins5[b] : nl;
+        f[2 + b] = clampf((bm - nl) / span, 0.0f, 1.35f);
+    }
 
     double dot = (est_dot_ms > 20.0) ? est_dot_ms : 60.0;
     float d_ticks = (float)((step_ms / dot) * 4.0);
-    nn->win_sum[0] += f0 * d_ticks;
-    nn->win_sum[1] += f1 * d_ticks;
-    nn->win_sum[2] += f2 * d_ticks;
+    for (int j = 0; j < 7; j++) nn->win_sum[j] += f[j] * d_ticks;
     nn->win_weight += d_ticks;
     nn->phase_accum += d_ticks;
 
@@ -124,16 +126,19 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low, double en
         nn->phase_accum -= 1.0f;
         float inv_w = (nn->win_weight > 1e-5f) ? (1.0f / nn->win_weight) : 1.0f;
         float af0 = nn->win_sum[0] * inv_w;
-        float feat[NN_FEAT_DIM] = { af0, nn->win_sum[1] * inv_w, nn->win_sum[2] * inv_w, af0 - nn->prev_f0 };
+        float feat[NN_FEAT_DIM] = {
+            af0, af0 - nn->prev_f0, nn->win_sum[1] * inv_w,
+            nn->win_sum[2] * inv_w, nn->win_sum[3] * inv_w,
+            nn->win_sum[4] * inv_w, nn->win_sum[5] * inv_w,
+            nn->win_sum[6] * inv_w
+        };
         nn->prev_f0 = af0;
 
         memcpy(nn->ring[nn->ring_head], feat, sizeof(float) * NN_FEAT_DIM);
         nn->ring_head = (nn->ring_head + 1) % NN_WIN_TICKS;
     }
     if (nn->win_weight > 0.0f) {
-        nn->win_sum[0] = f0 * nn->phase_accum;
-        nn->win_sum[1] = f1 * nn->phase_accum;
-        nn->win_sum[2] = f2 * nn->phase_accum;
+        for (int j = 0; j < 7; j++) nn->win_sum[j] = f[j] * nn->phase_accum;
         nn->win_weight = nn->phase_accum;
     }
 }

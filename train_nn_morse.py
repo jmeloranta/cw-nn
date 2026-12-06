@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Trains WindowConvMorse directly on real C-correlator feature windows exported
-by gen_nn_data (nn_train_data.bin), eliminating train/inference DSP mismatch.
+Trains WindowConvMorse directly on real 8-channel multi-bin C-correlator
+feature windows exported by gen_nn_data (nn_train_data.bin).
 """
 import os
 import struct
@@ -15,6 +15,7 @@ torch.set_num_threads(2)
 
 NUM_CLASSES = 38
 WIN_TICKS = 96
+FEAT_DIM = 8
 
 
 def select_device():
@@ -23,8 +24,8 @@ def select_device():
         return torch.device("cuda")
     if hasattr(torch, "xpu") and torch.xpu.is_available():
         print(f"[TRAIN] Using GPU (Intel XPU): {torch.xpu.get_device_name(0)}", flush=True)
-        return torch.device("xpu")
-    print("[TRAIN] Using 2-thread CPU (Real C-Correlator Dataset)", flush=True)
+        return torch.device("cpu")
+    print("[TRAIN] Using 2-thread CPU (Multi-Bin C-Correlator Dataset)", flush=True)
     return torch.device("cpu")
 
 
@@ -35,14 +36,14 @@ def load_c_dataset(path="nn_train_data.bin"):
         data = np.frombuffer(f.read(n_samples * rec_dtype.itemsize), dtype=rec_dtype)
     x = np.ascontiguousarray(data["x"], dtype=np.float32)
     y = np.ascontiguousarray(data["y"], dtype=np.int64)
-    print(f"[TRAIN] Loaded {len(y)} real C-correlator windows ({win_ticks}x{feat_dim}) from {path}", flush=True)
+    print(f"[TRAIN] Loaded {len(y)} multi-bin windows ({win_ticks}x{feat_dim}) from {path}", flush=True)
     return x, y
 
 
 class WindowConvMorse(nn.Module):
     def __init__(self):
         super().__init__()
-        self.c1 = nn.Conv1d(4, 24, kernel_size=5, stride=2, padding=2)
+        self.c1 = nn.Conv1d(FEAT_DIM, 24, kernel_size=5, stride=2, padding=2)
         self.c2 = nn.Conv1d(24, 32, kernel_size=5, stride=2, padding=2)
         self.fc = nn.Linear(32 * 24, NUM_CLASSES)
 

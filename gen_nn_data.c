@@ -32,6 +32,19 @@ static inline double rand_gauss(uint32_t *rng) {
     return sqrt(-2.0 * log(u1)) * cos(2.0 * M_PI * u2);
 }
 
+static void eval_5bins_dft(const float *ring, const double *win, int b0, double bins5[5]) {
+    for (int k = 0; k < 5; k++) {
+        double dphi = (2.0 * M_PI * (MIN_BIN + b0 + k)) / FFT_SIZE;
+        double coeff = 2.0 * cos(dphi), s1 = 0.0, s2 = 0.0;
+        for (int n = 0; n < WIN_SIZE; n++) {
+            double s0 = (double)ring[n] * win[n] + coeff * s1 - s2;
+            s2 = s1; s1 = s0;
+        }
+        double re = s1 - s2 * cos(dphi), im = s2 * sin(dphi);
+        bins5[k] = sqrt(re * re + im * im);
+    }
+}
+
 static void feed_audio_segment(DecoderState *st_dec, StationTracker *st, uint32_t *rng,
                                double freq_hz, double drift_hz_s, double qrm_hz,
                                double sig_amp, double noise_sigma,
@@ -50,7 +63,7 @@ static void feed_audio_segment(DecoderState *st_dec, StationTracker *st, uint32_
         double qsb = 1.0 - qsb_depth * 0.5 * (1.0 - cos(2.0 * M_PI * qsb_rate * t));
         double flt = 1.0 - flutter_depth * 0.5 * (1.0 - cos(2.0 * M_PI * flutter_hz * t));
         double env = key_down ? (sig_amp * qsb * flt) : 0.0;
-        double qrm = qrm_down ? (sig_amp * 0.85 * sin(*qrm_phase)) : 0.0;
+        double qrm = qrm_down ? (sig_amp * 0.90 * sin(*qrm_phase)) : 0.0;
         float sample = (float)(env * sin(*phase) + qrm + noise_sigma * rand_gauss(rng));
 
         st_dec->corr_ring[st_dec->corr_head] = sample;
@@ -58,10 +71,15 @@ static void feed_audio_segment(DecoderState *st_dec, StationTracker *st, uint32_
         st_dec->sample_ring[st_dec->ring_fill++] = sample;
 
         if (st_dec->ring_fill == WIN_SIZE) {
+            int b0 = st->tracked_bin - 2;
+            if (b0 < 0) b0 = 0;
+            if (b0 > NUM_BINS - 5) b0 = NUM_BINS - 5;
+            double bins5[5];
+            eval_5bins_dft(st_dec->sample_ring, st_dec->hann_window, b0, bins5);
+
             eval_station_correlator_snr(st_dec, st, dt_s);
             nn_morse_push_frame(&st->nn, st->last_corr_mag, st->env_low, st->env_high,
-                                st->last_corr_mag, st->last_neighbor_mag,
-                                step_ms, st->est_dot_ms);
+                                bins5, step_ms, st->est_dot_ms);
             memmove(st_dec->sample_ring, st_dec->sample_ring + HOP_SIZE, (WIN_SIZE - HOP_SIZE) * sizeof(float));
             st_dec->ring_fill = WIN_SIZE - HOP_SIZE;
         }
@@ -126,8 +144,8 @@ int main(int argc, char **argv) {
             double qsb_depth = rand_range(&rng, 0.0, 0.82);
             double flt_hz = (rand_u(&rng) < 0.25) ? rand_range(&rng, 2.5, 7.0) : 0.0;
             double flt_depth = (flt_hz > 0.0) ? rand_range(&rng, 0.25, 0.65) : 0.0;
-            double qrm_hz = freq_hz + ((rand_u(&rng) < 0.5) ? -1.0 : 1.0) * rand_range(&rng, 120.0, 185.0);
-            int has_qrm = (rand_u(&rng) < 0.32);
+            double qrm_hz = freq_hz + ((rand_u(&rng) < 0.5) ? -1.0 : 1.0) * rand_range(&rng, 28.0, 185.0);
+            int has_qrm = (rand_u(&rng) < 0.38);
 
             int bin = (int)llround((freq_hz / BIN_HZ) - MIN_BIN);
             if (bin < 5) bin = 5;
@@ -164,7 +182,6 @@ int main(int argc, char **argv) {
                             freq_hz, drift, qrm_hz, sig_amp, qsb_rate, qsb_depth, flt_hz, flt_depth,
                             has_qrm, &phase, &qrm_phase, &t_sec);
 
-            /* Match live inference: export immediately on element falling edge (+1 hop) */
             feed_audio_segment(dec, &st, &rng, freq_hz, drift, qrm_hz, sig_amp, 0.04, qsb_rate, qsb_depth,
                                flt_hz, flt_depth, &phase, &qrm_phase, &t_sec, 0, 0, HOP_SIZE);
 
@@ -179,6 +196,6 @@ int main(int argc, char **argv) {
     fwrite(recs, sizeof(TrainRec), (size_t)total_samples, fp);
     fclose(fp);
     free(recs);
-    printf("[GEN-NN] Wrote %d multi-char context C-correlator windows to %s\n", total_samples, out_path);
+    printf("[GEN-NN] Wrote %d multi-bin (8-feat) C-correlator windows to %s\n", total_samples, out_path);
     return 0;
 }

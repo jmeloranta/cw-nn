@@ -9,6 +9,7 @@ struct UiSpectrum {
     DecoderState *state;
     GtkWidget *area;
     cairo_surface_t *wf_surface;
+    int nbins;
     double raw_spec[NUM_BINS];
     double smooth_spec[NUM_BINS];
     double smooth_peak;
@@ -26,22 +27,23 @@ static void on_destroy_spectrum(gpointer data) {
 
 void ui_spectrum_tick(UiSpectrum *sp) {
     if (!sp || !sp->state || !sp->wf_surface) return;
+    int nb = sp->nbins;
 
     double noise_floor = 1e-4;
     ma_mutex_lock(&sp->state->state_mutex);
-    memcpy(sp->raw_spec, sp->state->display_spectrum, sizeof(sp->raw_spec));
+    memcpy(sp->raw_spec, sp->state->display_spectrum, sizeof(double) * (size_t)nb);
     noise_floor = sp->state->avg_noise_floor;
     ma_mutex_unlock(&sp->state->state_mutex);
 
     if (!isfinite(noise_floor) || noise_floor < 1e-5) noise_floor = 1e-5;
-    for (int b = 0; b < NUM_BINS; b++) {
+    for (int b = 0; b < nb; b++) {
         if (!isfinite(sp->raw_spec[b]) || sp->raw_spec[b] < 0.0) sp->raw_spec[b] = 0.0;
     }
 
-    for (int b = 0; b < NUM_BINS; b++) {
+    for (int b = 0; b < nb; b++) {
         double left  = (b > 0) ? sp->raw_spec[b - 1] : sp->raw_spec[b];
         double mid   = sp->raw_spec[b];
-        double right = (b < NUM_BINS - 1) ? sp->raw_spec[b + 1] : sp->raw_spec[b];
+        double right = (b < nb - 1) ? sp->raw_spec[b + 1] : sp->raw_spec[b];
         double spatial = 0.20 * left + 0.60 * mid + 0.20 * right;
 
         if (!sp->initialized || !isfinite(sp->smooth_spec[b])) {
@@ -53,7 +55,7 @@ void ui_spectrum_tick(UiSpectrum *sp) {
     }
 
     double target_peak = noise_floor * 7.0;
-    for (int b = 0; b < NUM_BINS; b++) {
+    for (int b = 0; b < nb; b++) {
         if (sp->smooth_spec[b] > target_peak) target_peak = sp->smooth_spec[b];
     }
     if (!isfinite(target_peak) || target_peak < 1e-4) target_peak = 1e-4;
@@ -66,16 +68,21 @@ void ui_spectrum_tick(UiSpectrum *sp) {
         sp->smooth_peak = (1.0 - p_alpha) * sp->smooth_peak + p_alpha * target_peak;
     }
 
-    waterfall_push_row(sp->wf_surface, sp->raw_spec, sp->smooth_spec, NUM_BINS, sp->smooth_peak);
+    waterfall_push_row(sp->wf_surface, sp->raw_spec, sp->smooth_spec, nb, sp->smooth_peak);
     gtk_widget_queue_draw(sp->area);
 }
 
 static void draw_grid_and_curve(UiSpectrum *sp, cairo_t *cr, int width, int spec_h,
                                 double min_hz, double span_hz, double peak) {
+    int nb = sp->nbins;
+    int max_hz = (int)(min_hz + span_hz);
+    int step_hz = (span_hz > 14000.0) ? 2000 : ((span_hz > 7500.0) ? 1000 : 500);
+
     cairo_set_line_width(cr, 1.0);
     cairo_select_font_face(cr, "Monospace", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
     cairo_set_font_size(cr, 10.5);
-    for (int hz = 500; hz <= 5000; hz += 500) {
+    for (int hz = step_hz; hz <= max_hz; hz += step_hz) {
+        if (hz < min_hz) continue;
         double x = ((hz - min_hz) / span_hz) * width;
         cairo_set_source_rgba(cr, 0.25, 0.32, 0.40, 0.45);
         cairo_move_to(cr, x, 0);
@@ -84,7 +91,7 @@ static void draw_grid_and_curve(UiSpectrum *sp, cairo_t *cr, int width, int spec
 
         char lbl[16];
         snprintf(lbl, sizeof(lbl), "%d", hz);
-        double lbl_x = (x - 14 + 32 > width) ? (width - 34) : (x - 14);
+        double lbl_x = (x - 14 + 36 > width) ? (width - 38) : (x - 14);
         cairo_set_source_rgb(cr, 0.65, 0.72, 0.80);
         cairo_move_to(cr, lbl_x, spec_h + 14);
         cairo_show_text(cr, lbl);
@@ -97,8 +104,8 @@ static void draw_grid_and_curve(UiSpectrum *sp, cairo_t *cr, int width, int spec
 
     cairo_new_path(cr);
     cairo_move_to(cr, 0, spec_h);
-    for (int b = 0; b < NUM_BINS; b++) {
-        double x = ((double)b / (NUM_BINS - 1)) * width;
+    for (int b = 0; b < nb; b++) {
+        double x = ((double)b / (nb - 1)) * width;
         double norm = sp->smooth_spec[b] / peak;
         if (!isfinite(norm) || norm < 0.0) norm = 0.0;
         if (norm > 1.0) norm = 1.0;
@@ -139,7 +146,7 @@ static void on_draw_spectrum(GtkDrawingArea *area, cairo_t *cr, int width, int h
     cairo_rectangle(cr, 0, 0, width, height);
     cairo_fill(cr);
 
-    double min_hz = bin_to_hz(0), span_hz = bin_to_hz(NUM_BINS - 1) - min_hz;
+    double min_hz = bin_to_hz(0), span_hz = bin_to_hz(sp->nbins - 1) - min_hz;
     draw_grid_and_curve(sp, cr, width, spec_h, min_hz, span_hz, peak);
 
     if (wf_h > 4 && sp->wf_surface) {
@@ -147,7 +154,7 @@ static void on_draw_spectrum(GtkDrawingArea *area, cairo_t *cr, int width, int h
         cairo_rectangle(cr, 0, wf_y, width, wf_h);
         cairo_clip(cr);
         cairo_translate(cr, 0, wf_y);
-        cairo_scale(cr, (double)width / NUM_BINS, (double)wf_h / WF_ROWS);
+        cairo_scale(cr, (double)width / sp->nbins, (double)wf_h / WF_ROWS);
         cairo_set_source_surface(cr, sp->wf_surface, 0, 0);
         cairo_pattern_set_extend(cairo_get_source(cr), CAIRO_EXTEND_PAD);
         cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
@@ -177,8 +184,9 @@ static void on_draw_spectrum(GtkDrawingArea *area, cairo_t *cr, int width, int h
 UiSpectrum *ui_spectrum_create(GtkWidget *parent, DecoderState *state) {
     UiSpectrum *sp = g_new0(UiSpectrum, 1);
     sp->state = state;
+    sp->nbins = (state && state->active_bins >= 160 && state->active_bins <= NUM_BINS) ? state->active_bins : 413;
     sp->smooth_peak = 1e-4;
-    sp->wf_surface = waterfall_surface_create(NUM_BINS, WF_ROWS);
+    sp->wf_surface = waterfall_surface_create(sp->nbins, WF_ROWS);
 
     sp->area = gtk_drawing_area_new();
     gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(sp->area), 230);

@@ -77,8 +77,8 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
         int tone_detected = bayesian_tone_detect(st, snr, effective_sql);
         double dt = (r == start_r) ? (step_ms + (WIN_SIZE * 500.0) / SAMPLE_RATE) : step_ms;
         if (nn_active && st->env_high >= st->env_low * 2.6) {
-            nn_morse_push_frame(&st->nn, mag, st->env_low, st->env_high,
-                                mag, band_noise_floor, dt, st->est_dot_ms);
+            double b5[5] = { band_noise_floor, 0.5 * mag, mag, 0.5 * mag, band_noise_floor };
+            nn_morse_push_frame(&st->nn, mag, st->env_low, st->env_high, b5, dt, st->est_dot_ms);
         }
         process_station_morse(state, st, tone_detected, dt);
         if (!st->active) break;
@@ -89,11 +89,11 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
 }
 
 static int find_best_peak_bin(const DecoderState *state, const double *residual_mags,
-                              const int *bin_cooldown, double rel_floor,
+                              const int *bin_cooldown, int nbins, double rel_floor,
                               double sql_scale, double *out_score) {
     int peak_bin = -1;
     double best_score = 0.0;
-    for (int b = 5; b < NUM_BINS - 5; b++) {
+    for (int b = 5; b < nbins - 5; b++) {
         if (bin_cooldown[b] > 0) continue;
         double inst_snr = residual_mags[b] / state->local_noise_floor[b];
         int strong_onset = (inst_snr >= (3.65 * sql_scale) && state->acq_accum[b] >= (2.15 * sql_scale));
@@ -150,10 +150,11 @@ void acquire_new_stations(DecoderState *state, double *residual_mags,
                           double effective_sql, double step_ms) {
     double rel_floor = band_max_mag * 0.015;
     double sql_scale = effective_sql / 3.8;
+    int nbins = (state->active_bins >= 160 && state->active_bins <= NUM_BINS) ? state->active_bins : 413;
 
     for (int attempt = 0; attempt < MAX_STATIONS; attempt++) {
         double best_score = 0.0;
-        int peak_bin = find_best_peak_bin(state, residual_mags, bin_cooldown, rel_floor, sql_scale, &best_score);
+        int peak_bin = find_best_peak_bin(state, residual_mags, bin_cooldown, nbins, rel_floor, sql_scale, &best_score);
         if (peak_bin < 0 || residual_mags[peak_bin] <= (MIN_ABS_MAG * 0.20)) break;
 
         int slot = alloc_station_slot(state, bin_to_hz(peak_bin), best_score);

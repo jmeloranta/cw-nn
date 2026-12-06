@@ -2,18 +2,54 @@
 #include "audio_internal.h"
 #include <stdio.h>
 #include <unistd.h>
+#include <math.h>
+
+static void mix_iq_to_if(const float *iq_in, float *mono_out, ma_uint32 frames,
+                         double offset_khz, double *phase, double *agc_peak) {
+    const double shift_hz = 1500.0 - (offset_khz * 1000.0);
+    const double dphi = (2.0 * M_PI * shift_hz) / SAMPLE_RATE;
+    double step_r = cos(dphi), step_i = sin(dphi);
+    double wr = cos(*phase), wi = sin(*phase);
+
+    for (ma_uint32 i = 0; i < frames; i++) {
+        double si = (double)iq_in[2 * i];
+        double sq = (double)iq_in[2 * i + 1];
+        double y = si * wr - sq * wi;
+
+        double ay = fabs(y);
+        if (ay > *agc_peak) *agc_peak = 0.25 * (*agc_peak) + 0.75 * ay;
+        else *agc_peak *= 0.99992;
+        if (*agc_peak < 1e-6) *agc_peak = 1e-6;
+
+        double gain = 0.35 / (*agc_peak);
+        if (gain > 2500.0) gain = 2500.0;
+        mono_out[i] = (float)(y * gain);
+
+        double nwr = wr * step_r - wi * step_i;
+        wi = wr * step_i + wi * step_r;
+        wr = nwr;
+    }
+    *phase = fmod(*phase + dphi * frames, 2.0 * M_PI);
+}
 
 static void feed_wav_decoder(DecoderState *state, ma_decoder *decoder,
                              int throttle, int (*should_continue)(void *), void *ctx) {
-    float chunk[1024];
+    float raw_buf[2048];
+    float mono_buf[1024];
     double step_ms = ((double)HOP_SIZE / SAMPLE_RATE) * 1000.0;
+    double iq_phase = 0.0, agc_peak = 1e-4;
     int frame_counter = 0;
 
     while (should_continue(ctx)) {
         ma_uint64 frames_read = 0;
-        ma_result res = ma_decoder_read_pcm_frames(decoder, chunk, 1024, &frames_read);
+        ma_result res = ma_decoder_read_pcm_frames(decoder, raw_buf, 1024, &frames_read);
         if (frames_read > 0) {
-            audio_process_chunk(state, chunk, (ma_uint32)frames_read, step_ms);
+            if (state->iq_mode) {
+                mix_iq_to_if(raw_buf, mono_buf, (ma_uint32)frames_read, state->iq_offset_khz, &iq_phase, &agc_peak);
+                audio_process_chunk(state, mono_buf, (ma_uint32)frames_read, step_ms);
+            } else {
+                audio_process_chunk(state, raw_buf, (ma_uint32)frames_read, step_ms);
+            }
             if (throttle && (++frame_counter % 3 == 0)) usleep(12000);
         }
         if (res != MA_SUCCESS || frames_read == 0) break;
@@ -35,7 +71,8 @@ static int flag_active(void *ctx) {
 }
 
 void wav_worker_run(AudioSession *sess) {
-    ma_decoder_config dec_cfg = ma_decoder_config_init(ma_format_f32, 1, SAMPLE_RATE);
+    ma_uint32 ch = sess->state->iq_mode ? 2 : 1;
+    ma_decoder_config dec_cfg = ma_decoder_config_init(ma_format_f32, ch, SAMPLE_RATE);
     ma_decoder decoder;
     if (ma_decoder_init_file(sess->wav_path, &dec_cfg, &decoder) != MA_SUCCESS) {
         fprintf(stderr, "Failed to open WAV file: %s\n", sess->wav_path);
@@ -48,9 +85,11 @@ void wav_worker_run(AudioSession *sess) {
 
 int run_wav_playback_quiet(DecoderState *state, const char *wav_path, volatile sig_atomic_t *keep_running) {
     state->is_wav_mode = 1;
-    snprintf(state->source_name, sizeof(state->source_name), "WAV: %s", wav_path);
+    snprintf(state->source_name, sizeof(state->source_name), "%s: %s",
+             state->iq_mode ? "IQ WAV" : "WAV", wav_path);
 
-    ma_decoder_config dec_cfg = ma_decoder_config_init(ma_format_f32, 1, SAMPLE_RATE);
+    ma_uint32 ch = state->iq_mode ? 2 : 1;
+    ma_decoder_config dec_cfg = ma_decoder_config_init(ma_format_f32, ch, SAMPLE_RATE);
     ma_decoder decoder;
     if (ma_decoder_init_file(wav_path, &dec_cfg, &decoder) != MA_SUCCESS) {
         fprintf(stderr, "Failed to open WAV file: %s\n", wav_path);
