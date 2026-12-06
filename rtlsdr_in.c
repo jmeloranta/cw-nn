@@ -61,6 +61,7 @@ void rtlsdr_in_set_freq_khz(RtlSdrSession *rtl, double user_khz) {
         }
     }
     memset(rtl->state->acq_accum, 0, sizeof(rtl->state->acq_accum));
+    rtl->state->spot_count = 0;
     rtl->state->dial_khz = user_khz + rtl->state->iq_offset_khz - 1.5;
     double up_khz = rtl->state->upconverter_khz;
     ma_mutex_unlock(&rtl->state->state_mutex);
