@@ -73,32 +73,33 @@ def export_c_header(model, path="nn_weights.h"):
     print(f"[TRAIN] Exported trained weights to {path}", flush=True)
 
 
-def train(epochs=14, batch_size=128):
+def train(epochs=18, batch_size=128):
     if not os.path.exists("nn_train_data.bin"):
         raise FileNotFoundError("nn_train_data.bin not found; run ./gen_nn_data first.")
 
     device = select_device()
     x_np, y_np = load_c_dataset("nn_train_data.bin")
-    n_total = len(y_np)
+    perm_all = np.random.RandomState(42).permutation(len(y_np))
+    n_val = max(1000, len(y_np) // 10)
+    x_val, y_val = x_np[perm_all[:n_val]], y_np[perm_all[:n_val]]
+    x_tr, y_tr = x_np[perm_all[n_val:]], y_np[perm_all[n_val:]]
+    n_train = len(y_tr)
 
     model = WindowConvMorse().to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=3.5e-3, weight_decay=1e-4)
-    total_steps = epochs * (n_total // batch_size)
+    total_steps = epochs * (n_train // batch_size)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, total_steps), eta_min=1e-4)
     ce = nn.CrossEntropyLoss()
     t0 = time.time()
 
     for ep in range(1, epochs + 1):
-        perm = np.random.permutation(n_total)
-        x_shuf = x_np[perm]
-        y_shuf = y_np[perm]
-        ep_loss = 0.0
-        n_batches = 0
+        perm = np.random.permutation(n_train)
+        x_shuf, y_shuf = x_tr[perm], y_tr[perm]
+        ep_loss, n_batches = 0.0, 0
 
-        for start in range(0, n_total - batch_size + 1, batch_size):
+        for start in range(0, n_train - batch_size + 1, batch_size):
             xb = torch.from_numpy(x_shuf[start:start + batch_size]).to(device)
             yb = torch.from_numpy(y_shuf[start:start + batch_size]).to(device)
-            # Light runtime feature jitter augmentation for extra generalization
             xb = xb + torch.randn_like(xb) * 0.015
 
             loss = ce(model(xb), yb)
@@ -110,7 +111,12 @@ def train(epochs=14, batch_size=128):
             ep_loss += loss.item()
             n_batches += 1
 
-        print(f"Epoch {ep:2d}/{epochs} | CE loss = {ep_loss / max(1, n_batches):.4f} | elapsed = {time.time() - t0:.1f}s", flush=True)
+        with torch.no_grad():
+            vx = torch.from_numpy(x_val).to(device)
+            vy = torch.from_numpy(y_val).to(device)
+            val_acc = (model(vx).argmax(dim=1) == vy).float().mean().item() * 100.0
+
+        print(f"Epoch {ep:2d}/{epochs} | CE loss = {ep_loss / max(1, n_batches):.4f} | val_acc = {val_acc:.2f}% | elapsed = {time.time() - t0:.1f}s", flush=True)
 
     export_c_header(model)
 

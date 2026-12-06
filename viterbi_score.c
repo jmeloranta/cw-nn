@@ -70,7 +70,7 @@ double score_viterbi_char(const double *durs, const double *gaps, int start, int
 
     double cost = elem_cost + cw_char_prior_cost(ch) + nn_morse_viterbi_char_cost(start + len - 1, ch);
 
-    if (ch == '+' || ch == '@') cost += 3.65;
+    if (ch == '+' || ch == '@') cost += (ch == '+' && start == 0) ? 6.85 : 3.65;
     else if (ch == '=' || ch == ',') cost += 2.35;
     if (after_punct && isalnum((unsigned char)ch)) cost += 1.85;
 

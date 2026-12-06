@@ -92,7 +92,7 @@ typedef struct {
 } TrainRec;
 
 int main(int argc, char **argv) {
-    int total_samples = (argc > 1) ? atoi(argv[1]) : 16000;
+    int total_samples = (argc > 1) ? atoi(argv[1]) : 48000;
     const char *out_path = (argc > 2) ? argv[2] : "nn_train_data.bin";
 
     TrainRec *recs = malloc((size_t)total_samples * sizeof(TrainRec));
@@ -118,16 +118,16 @@ int main(int argc, char **argv) {
             double dot_ms = 1200.0 / wpm;
             double key_wt = rand_range(&rng, 0.82, 1.22);
             double jitter = rand_range(&rng, 0.0, 0.14);
-            double freq_hz = rand_range(&rng, 450.0, 2200.0);
-            double drift = (rand_u(&rng) < 0.30) ? rand_range(&rng, -3.5, 3.5) : 0.0;
-            double snr_db = rand_range(&rng, 10.0, 30.0);
+            double freq_hz = rand_range(&rng, 240.0, 4600.0);
+            double drift = (rand_u(&rng) < 0.35) ? rand_range(&rng, -4.0, 4.0) : 0.0;
+            double snr_db = rand_range(&rng, 9.0, 32.0);
             double sig_amp = 0.04 * pow(10.0, snr_db / 20.0) * 0.25;
-            double qsb_rate = rand_range(&rng, 0.3, 2.5);
+            double qsb_rate = rand_range(&rng, 0.25, 2.5);
             double qsb_depth = rand_range(&rng, 0.0, 0.82);
-            double flt_hz = (rand_u(&rng) < 0.22) ? rand_range(&rng, 2.5, 7.0) : 0.0;
+            double flt_hz = (rand_u(&rng) < 0.25) ? rand_range(&rng, 2.5, 7.0) : 0.0;
             double flt_depth = (flt_hz > 0.0) ? rand_range(&rng, 0.25, 0.65) : 0.0;
             double qrm_hz = freq_hz + ((rand_u(&rng) < 0.5) ? -1.0 : 1.0) * rand_range(&rng, 120.0, 185.0);
-            int has_qrm = (rand_u(&rng) < 0.30);
+            int has_qrm = (rand_u(&rng) < 0.32);
 
             int bin = (int)llround((freq_hz / BIN_HZ) - MIN_BIN);
             if (bin < 5) bin = 5;
@@ -138,7 +138,7 @@ int main(int argc, char **argv) {
 
             StationTracker st;
             init_tracker(&st, 1, bin, dummy_mags);
-            st.kf_freq_hz = freq_hz;
+            st.kf_freq_hz = freq_hz + ((rand_u(&rng) < 0.45) ? rand_range(&rng, -14.0, 14.0) : 0.0);
             st.early_redecoded = 1;
             st.est_dot_ms = dot_ms * rand_range(&rng, 0.88, 1.12);
             st.nn.enabled = 1;
@@ -147,14 +147,15 @@ int main(int argc, char **argv) {
             feed_audio_segment(dec, &st, &rng, freq_hz, drift, qrm_hz, sig_amp, 0.04, qsb_rate, qsb_depth,
                                flt_hz, flt_depth, &phase, &qrm_phase, &t_sec, 0, 0, (int)((dot_ms * 3.0 / 1000.0) * SAMPLE_RATE));
 
-            /* Prepend 0..2 random preceding characters + real inter-character gap */
-            int n_prev = (int)(rand_u(&rng) * 3.0);
+            int n_prev = (int)(rand_u(&rng) * 4.0);
             for (int p = 0; p < n_prev; p++) {
                 int p_cls = (int)(rand_u(&rng) * NN_NUM_CLASSES) % NN_NUM_CLASSES;
                 emit_morse_char(dec, &st, &rng, encode_symbol(ALPHABET[p_cls]), dot_ms, key_wt, jitter,
                                 freq_hz, drift, qrm_hz, sig_amp, qsb_rate, qsb_depth, flt_hz, flt_depth,
                                 has_qrm, &phase, &qrm_phase, &t_sec);
-                double cgap = dot_ms * rand_range(&rng, 2.7, 4.2);
+                double cgap = (p == n_prev - 1 && rand_u(&rng) < 0.35)
+                            ? (dot_ms * rand_range(&rng, 5.5, 8.0))
+                            : (dot_ms * rand_range(&rng, 2.6, 4.3));
                 feed_audio_segment(dec, &st, &rng, freq_hz, drift, qrm_hz, sig_amp, 0.04, qsb_rate, qsb_depth,
                                    flt_hz, flt_depth, &phase, &qrm_phase, &t_sec, 0, 0, (int)((cgap / 1000.0) * SAMPLE_RATE));
             }
@@ -163,8 +164,9 @@ int main(int argc, char **argv) {
                             freq_hz, drift, qrm_hz, sig_amp, qsb_rate, qsb_depth, flt_hz, flt_depth,
                             has_qrm, &phase, &qrm_phase, &t_sec);
 
+            /* Match live inference: export immediately on element falling edge (+1 hop) */
             feed_audio_segment(dec, &st, &rng, freq_hz, drift, qrm_hz, sig_amp, 0.04, qsb_rate, qsb_depth,
-                               flt_hz, flt_depth, &phase, &qrm_phase, &t_sec, 0, 0, (int)((dot_ms * 1.5 / 1000.0) * SAMPLE_RATE));
+                               flt_hz, flt_depth, &phase, &qrm_phase, &t_sec, 0, 0, HOP_SIZE);
 
             recs[n].y = cls;
             nn_morse_export_window(&st.nn, recs[n].x);

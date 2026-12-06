@@ -152,7 +152,8 @@ void process_station_morse(DecoderState *state, StationTracker *st, int tone_det
         st->active_ms = 0.0;
         st->silence_ms = step_ms - on_ms;
 
-        double min_valid_dur = st->early_redecoded ? (st->est_dot_ms * 0.62) : 20.0;
+        double min_valid_dur = st->early_redecoded ? (st->est_dot_ms * 0.62)
+                             : ((st->early_buf_len == 0) ? 25.0 : 20.0);
         if (min_valid_dur < 20.0) min_valid_dur = 20.0;
         if (raw_dur >= min_valid_dur) handle_element_end(state, st, raw_dur, gap);
     } else {

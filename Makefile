@@ -27,7 +27,7 @@ gen_nn_data: gen_nn_data.c nn_morse.c $(NN_OBJS)
 	$(CC) -O3 -fopenmp -march=native -std=c11 -Wall -Wextra -o $@ gen_nn_data.c nn_morse.c $(NN_OBJS) $(LDFLAGS)
 
 nn_train_data.bin: gen_nn_data
-	./gen_nn_data 16000 nn_train_data.bin
+	./gen_nn_data 48000 nn_train_data.bin
 
 nn_weights.h: train_nn_morse.py nn_train_data.bin
 	python3 -u train_nn_morse.py
