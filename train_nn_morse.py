@@ -11,7 +11,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-torch.set_num_threads(2)
+torch.set_num_threads(4)
 
 NUM_CLASSES = 38
 WIN_TICKS = 96

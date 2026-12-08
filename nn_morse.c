@@ -159,8 +159,8 @@ double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
     int cls = char_to_nn_idx(ch);
     if (cls < 0) return 0.0;
     double logp = (double)g_bound_nn->elem_logp[end_elem_idx][cls];
-    double delta = (-logp - 1.2) * 0.35;
+    double delta = (-logp - 1.2) * 0.30;
     if (delta < -0.95) delta = -0.95;
-    if (delta > 1.15) delta = 1.15;
+    if (delta > 0.65) delta = 0.65;
     return delta;
 }

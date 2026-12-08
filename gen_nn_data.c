@@ -35,21 +35,22 @@ static inline double rand_gauss_fast(uint32_t *rng) {
 }
 
 static void eval_5bins_dft(const float *ring, const double *win, int b0, double bins5[5]) {
+    const int stride = 4;
     for (int k = 0; k < 5; k++) {
         int idx = b0 + k;
         double coeff = g_gz_coeff[idx], s1 = 0.0, s2 = 0.0;
-        for (int n = 0; n < WIN_SIZE; n++) {
+        for (int n = 0; n < WIN_SIZE; n += stride) {
             double s0 = (double)ring[n] * win[n] + coeff * s1 - s2;
             s2 = s1; s1 = s0;
         }
         double re = s1 - s2 * g_gz_cos[idx], im = s2 * g_gz_sin[idx];
-        bins5[k] = sqrt(re * re + im * im);
+        bins5[k] = sqrt(re * re + im * im) * stride;
     }
 }
 
 static void feed_audio_segment(DecoderState *st_dec, StationTracker *st, uint32_t *rng,
                                double freq_hz, double drift_hz_s, double qrm_hz,
-                               double sig_amp, double noise_sigma,
+                               double sig_amp, double noise_sigma, double qrn_prob,
                                double qsb_rate, double qsb_depth,
                                double flutter_hz, double flutter_depth,
                                double *phase, double *qrm_phase, double *t_sec,
@@ -63,11 +64,23 @@ static void feed_audio_segment(DecoderState *st_dec, StationTracker *st, uint32_
     double ph = *phase, t = *t_sec, dph0 = 2.0 * M_PI * freq_hz * inv_fs, ddph = 2.0 * M_PI * drift_hz_s * inv_fs;
     double sp_r = cos(ph), sp_i = sin(ph), ss_r = cos(dph0 + ddph * t), ss_i = sin(dph0 + ddph * t);
     double ds_r = cos(ddph * inv_fs), ds_i = sin(ddph * inv_fs);
+    int ramp = (int)(0.004 * SAMPLE_RATE), qrn_rem = 0;
+    double qrn_amp = 0.0;
 
     for (int i = 0; i < num_samples; i++) {
-        double env = key_down ? (sig_amp * (1.0 - qsb_depth * 0.5 * (1.0 - qsb_r)) * (1.0 - flutter_depth * 0.5 * (1.0 - flt_r))) : 0.0;
-        double qrm = qrm_down ? (sig_amp * 0.90 * qp_i) : 0.0;
-        float sample = (float)(env * sp_i + qrm + noise_sigma * rand_gauss_fast(rng));
+        double edge = 1.0;
+        if (key_down) {
+            if (i < ramp) edge = 0.5 * (1.0 - cos(M_PI * (double)i / (double)ramp));
+            else if (i >= num_samples - ramp) edge = 0.5 * (1.0 - cos(M_PI * (double)(num_samples - 1 - i) / (double)ramp));
+        }
+        if (qrn_rem == 0 && qrn_prob > 0.0 && rand_u(rng) < qrn_prob) {
+            qrn_rem = (int)rand_range(rng, 400.0, 4800.0);
+            qrn_amp = noise_sigma * rand_range(rng, 3.5, 9.0);
+        }
+        double qrn = (qrn_rem > 0) ? (qrn_rem--, qrn_amp * rand_gauss_fast(rng)) : 0.0;
+        double env = key_down ? (sig_amp * edge * (1.0 - qsb_depth * 0.5 * (1.0 - qsb_r)) * (1.0 - flutter_depth * 0.5 * (1.0 - flt_r))) : 0.0;
+        double qrm = qrm_down ? (sig_amp * 0.95 * qp_i) : 0.0;
+        float sample = (float)(env * sp_i + qrm + qrn + noise_sigma * rand_gauss_fast(rng));
 
         double nr = sp_r * ss_r - sp_i * ss_i; sp_i = sp_r * ss_i + sp_i * ss_r; sp_r = nr;
         if (drift_hz_s != 0.0) { nr = ss_r * ds_r - ss_i * ds_i; ss_i = ss_r * ds_i + ss_i * ds_r; ss_r = nr; }
@@ -97,16 +110,16 @@ static void feed_audio_segment(DecoderState *st_dec, StationTracker *st, uint32_
 
 static void emit_morse_char(DecoderState *dec, StationTracker *st, uint32_t *rng,
                             const char *pat, double dot_ms, double key_wt, double jitter,
-                            double freq_hz, double drift, double qrm_hz, double sig_amp,
+                            double freq_hz, double drift, double qrm_hz, double sig_amp, double qrn_prob,
                             double qsb_rate, double qsb_depth, double flt_hz, double flt_depth,
                             int has_qrm, double *phase, double *qrm_phase, double *t_sec) {
     for (int k = 0; pat[k] != '\0'; k++) {
         double dur_ms = (pat[k] == '-' ? dot_ms * 3.0 : dot_ms) * key_wt * rand_range(rng, 1.0 - jitter, 1.0 + jitter);
-        feed_audio_segment(dec, st, rng, freq_hz, drift, qrm_hz, sig_amp, 0.04, qsb_rate, qsb_depth,
+        feed_audio_segment(dec, st, rng, freq_hz, drift, qrm_hz, sig_amp, 0.04, qrn_prob, qsb_rate, qsb_depth,
                            flt_hz, flt_depth, phase, qrm_phase, t_sec, 1, has_qrm && (k & 1), (int)((dur_ms / 1000.0) * SAMPLE_RATE));
         if (pat[k + 1] != '\0') {
             double gap_ms = dot_ms * (2.0 - key_wt) * rand_range(rng, 1.0 - jitter, 1.0 + jitter);
-            feed_audio_segment(dec, st, rng, freq_hz, drift, qrm_hz, sig_amp, 0.04, qsb_rate, qsb_depth,
+            feed_audio_segment(dec, st, rng, freq_hz, drift, qrm_hz, sig_amp, 0.04, qrn_prob, qsb_rate, qsb_depth,
                                flt_hz, flt_depth, phase, qrm_phase, t_sec, 0, has_qrm && !(k & 1), (int)((gap_ms / 1000.0) * SAMPLE_RATE));
         }
     }
@@ -124,7 +137,7 @@ int main(int argc, char **argv) {
     double dummy_mags[NUM_BINS];
     for (int b = 0; b < NUM_BINS; b++) {
         dummy_mags[b] = 2.5;
-        double dphi = (2.0 * M_PI * (MIN_BIN + b)) / FFT_SIZE;
+        double dphi = (2.0 * M_PI * (MIN_BIN + b) * 4.0) / FFT_SIZE;
         g_gz_cos[b] = cos(dphi); g_gz_sin[b] = sin(dphi); g_gz_coeff[b] = 2.0 * g_gz_cos[b];
     }
 
@@ -140,15 +153,16 @@ int main(int argc, char **argv) {
         for (int n = 0; n < total_samples; n++) {
             uint32_t rng = 0x9E3779B9u ^ (uint32_t)(n * 2654435761u);
             int cls = n % NN_NUM_CLASSES;
-            double wpm = rand_range(&rng, 13.0, 44.0), dot_ms = 1200.0 / wpm;
-            double key_wt = rand_range(&rng, 0.82, 1.22), jitter = rand_range(&rng, 0.0, 0.14);
-            double freq_hz = rand_range(&rng, 240.0, 4600.0), drift = (rand_u(&rng) < 0.35) ? rand_range(&rng, -4.0, 4.0) : 0.0;
-            double snr_db = rand_range(&rng, 9.0, 32.0), sig_amp = 0.04 * pow(10.0, snr_db / 20.0) * 0.25;
-            double qsb_rate = rand_range(&rng, 0.25, 2.5), qsb_depth = rand_range(&rng, 0.0, 0.82);
-            double flt_hz = (rand_u(&rng) < 0.25) ? rand_range(&rng, 2.5, 7.0) : 0.0;
-            double flt_depth = (flt_hz > 0.0) ? rand_range(&rng, 0.25, 0.65) : 0.0;
-            double qrm_hz = freq_hz + ((rand_u(&rng) < 0.5) ? -1.0 : 1.0) * rand_range(&rng, 28.0, 185.0);
-            int has_qrm = (rand_u(&rng) < 0.38);
+            double wpm = rand_range(&rng, 12.0, 45.0), dot_ms = 1200.0 / wpm;
+            double key_wt = rand_range(&rng, 0.74, 1.32), jitter = rand_range(&rng, 0.0, 0.18);
+            double freq_hz = rand_range(&rng, 240.0, 4600.0), drift = (rand_u(&rng) < 0.40) ? rand_range(&rng, -4.5, 4.5) : 0.0;
+            double snr_db = rand_range(&rng, 5.0, 34.0), sig_amp = 0.04 * pow(10.0, snr_db / 20.0) * 0.25;
+            double qrn_prob = (rand_u(&rng) < 0.35) ? rand_range(&rng, 2e-6, 1.2e-5) : 0.0;
+            double qsb_rate = rand_range(&rng, 0.25, 5.5), qsb_depth = rand_range(&rng, 0.0, 0.90);
+            double flt_hz = (rand_u(&rng) < 0.30) ? rand_range(&rng, 2.5, 8.0) : 0.0;
+            double flt_depth = (flt_hz > 0.0) ? rand_range(&rng, 0.25, 0.70) : 0.0;
+            double qrm_hz = freq_hz + ((rand_u(&rng) < 0.5) ? -1.0 : 1.0) * rand_range(&rng, 24.0, 185.0);
+            int has_qrm = (rand_u(&rng) < 0.42);
 
             int bin = (int)llround((freq_hz / BIN_HZ) - MIN_BIN);
             if (bin < 5) bin = 5;
@@ -158,29 +172,28 @@ int main(int argc, char **argv) {
 
             StationTracker st;
             init_tracker(&st, 1, bin, dummy_mags);
-            st.kf_freq_hz = freq_hz + ((rand_u(&rng) < 0.45) ? rand_range(&rng, -14.0, 14.0) : 0.0);
+            st.kf_freq_hz = freq_hz + ((rand_u(&rng) < 0.50) ? rand_range(&rng, -18.0, 18.0) : 0.0);
             st.early_redecoded = 1;
-            st.est_dot_ms = dot_ms * rand_range(&rng, 0.88, 1.12);
+            st.est_dot_ms = dot_ms * rand_range(&rng, 0.85, 1.15);
             st.nn.enabled = 1;
 
             double phase = rand_range(&rng, 0.0, 2.0 * M_PI), qrm_phase = rand_range(&rng, 0.0, 2.0 * M_PI), t_sec = 0.0;
-            feed_audio_segment(dec, &st, &rng, freq_hz, drift, qrm_hz, sig_amp, 0.04, qsb_rate, qsb_depth,
-                               flt_hz, flt_depth, &phase, &qrm_phase, &t_sec, 0, 0, (int)((dot_ms * 3.0 / 1000.0) * SAMPLE_RATE));
-
-            int n_prev = (int)(rand_u(&rng) * 4.0);
-            for (int p = 0; p < n_prev; p++) {
-                int p_cls = (int)(rand_u(&rng) * NN_NUM_CLASSES) % NN_NUM_CLASSES;
-                emit_morse_char(dec, &st, &rng, encode_symbol(ALPHABET[p_cls]), dot_ms, key_wt, jitter,
-                                freq_hz, drift, qrm_hz, sig_amp, qsb_rate, qsb_depth, flt_hz, flt_depth,
-                                has_qrm, &phase, &qrm_phase, &t_sec);
-                double cgap = (p == n_prev - 1 && rand_u(&rng) < 0.35) ? (dot_ms * rand_range(&rng, 5.5, 8.0)) : (dot_ms * rand_range(&rng, 2.6, 4.3));
-		feed_audio_segment(dec, &st, &rng, freq_hz, drift, qrm_hz, sig_amp, 0.04, qsb_rate, qsb_depth,
-				   flt_hz, flt_depth, &phase, &qrm_phase, &t_sec, 0, 0, (int)((cgap / 1000.0) * SAMPLE_RATE));
+	    feed_audio_segment(dec, &st, &rng, freq_hz, drift, qrm_hz, sig_amp, 0.04, qrn_prob, qsb_rate, qsb_depth,
+			       flt_hz, flt_depth, &phase, &qrm_phase, &t_sec, 0, 0, (int)((dot_ms * 3.0 / 1000.0) * SAMPLE_RATE));
+	    int n_prev = (int)(rand_u(&rng) * 4.0);
+	    for (int p = 0; p < n_prev; p++) {
+	      int p_cls = (int)(rand_u(&rng) * NN_NUM_CLASSES) % NN_NUM_CLASSES;
+	      emit_morse_char(dec, &st, &rng, encode_symbol(ALPHABET[p_cls]), dot_ms, key_wt, jitter,
+			      freq_hz, drift, qrm_hz, sig_amp, qrn_prob, qsb_rate, qsb_depth, flt_hz, flt_depth,
+			      has_qrm, &phase, &qrm_phase, &t_sec);
+	      double cgap = (p == n_prev - 1 && rand_u(&rng) < 0.35) ? (dot_ms * rand_range(&rng, 5.5, 9.5)) : (dot_ms * rand_range(&rng, 2.4, 4.5));
+	      feed_audio_segment(dec, &st, &rng, freq_hz, drift, qrm_hz, sig_amp, 0.04, qrn_prob, qsb_rate, qsb_depth,
+				 flt_hz, flt_depth, &phase, &qrm_phase, &t_sec, 0, 0, (int)((cgap / 1000.0) * SAMPLE_RATE));
 	    }
 	    emit_morse_char(dec, &st, &rng, encode_symbol(ALPHABET[cls]), dot_ms, key_wt, jitter,
-			    freq_hz, drift, qrm_hz, sig_amp, qsb_rate, qsb_depth, flt_hz, flt_depth,
+			    freq_hz, drift, qrm_hz, sig_amp, qrn_prob, qsb_rate, qsb_depth, flt_hz, flt_depth,
 			    has_qrm, &phase, &qrm_phase, &t_sec);
-	    feed_audio_segment(dec, &st, &rng, freq_hz, drift, qrm_hz, sig_amp, 0.04, qsb_rate, qsb_depth,
+	    feed_audio_segment(dec, &st, &rng, freq_hz, drift, qrm_hz, sig_amp, 0.04, qrn_prob, qsb_rate, qsb_depth,
 			       flt_hz, flt_depth, &phase, &qrm_phase, &t_sec, 0, 0, HOP_SIZE);
 	    recs[n].y = cls;
 	    nn_morse_export_window(&st.nn, recs[n].x);

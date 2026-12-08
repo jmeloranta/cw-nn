@@ -13,10 +13,24 @@ static int is_near_duplicate_call(const char *a, const char *b) {
     return diffs == 1;
 }
 
-static void record_spot(DecoderState *state, const StationTracker *st, const char *call, const char *mode_tag) {
-    int in_db = calldb_exists(call);
+static int call_in_db_or_base(const char *call) {
+    if (calldb_exists(call)) return 1;
+    const char *slash = strchr(call, '/');
+    if (slash && (slash - call) >= 3) {
+        char base[16];
+        size_t len = (size_t)(slash - call);
+        if (len >= sizeof(base)) len = sizeof(base) - 1;
+        memcpy(base, call, len);
+        base[len] = '\0';
+        if (calldb_exists(base)) return 1;
+    }
+    return 0;
+}
+
+static void record_spot(DecoderState *state, const StationTracker *st, const char *call, const char *mode_tag, int strong_ctx) {
+    int in_db = call_in_db_or_base(call);
     if (state->strict_db && calldb_count() > 0 && !in_db) return;
-    if (!in_db && calldb_count() > 0) {
+    if (!in_db && calldb_count() > 0 && !strong_ctx) {
         if (strlen(call) < 4) return;
         int seen = 0;
         const char *p = st->rolling_text;
@@ -93,11 +107,15 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st) {
         int is_cq = (strcmp(tokens[i], "CQ") == 0 || strcmp(tokens[i], "TEST") == 0 || strcmp(tokens[i], "QRZ?") == 0);
         if (!is_cq) continue;
 
-        int cand_idx = i + 1, skipped = 0;
+        int cand_idx = i + 1, skipped = 0, has_de = 0;
+        const char *tag = (strcmp(tokens[i], "TEST") == 0) ? "TEST" : "CQ";
         while (cand_idx < n_tok && skipped < 4) {
-            if (strcmp(tokens[cand_idx], "DE") == 0) { cand_idx++; break; }
+            if (strcmp(tokens[cand_idx], "DE") == 0) { has_de = 1; cand_idx++; break; }
             if (strcmp(tokens[cand_idx], "CQ") == 0 || strcmp(tokens[cand_idx], "TEST") == 0 ||
                 spot_is_cq_modifier(tokens[cand_idx])) {
+                if (strcmp(tokens[cand_idx], "SOTA") == 0 || strcmp(tokens[cand_idx], "POTA") == 0 ||
+                    strcmp(tokens[cand_idx], "WWFF") == 0 || strcmp(tokens[cand_idx], "IOTA") == 0 ||
+                    strcmp(tokens[cand_idx], "BOTA") == 0) tag = tokens[cand_idx];
                 cand_idx++; skipped++;
             } else break;
         }
@@ -107,21 +125,21 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st) {
         if (!spot_is_valid_callsign(cand)) continue;
         if (cand_idx + 1 < n_tok && (strcmp(tokens[cand_idx + 1], "5NN") == 0 || strcmp(tokens[cand_idx + 1], "599") == 0)) continue;
 
-        int confirmed = 0;
+        int confirmed = 0, has_end = 0;
         if (cand_idx + 1 < n_tok && strcmp(tokens[cand_idx + 1], cand) == 0) confirmed = 1;
         if (cand_idx + 1 < n_tok && (strcmp(tokens[cand_idx + 1], "TEST") == 0 || strcmp(tokens[cand_idx + 1], "CQ") == 0 ||
             strcmp(tokens[cand_idx + 1], "K") == 0 || strcmp(tokens[cand_idx + 1], "Z") == 0 ||
-            strcmp(tokens[cand_idx + 1], "PSE") == 0 || strcmp(tokens[cand_idx + 1], "AR") == 0)) confirmed = 1;
+            strcmp(tokens[cand_idx + 1], "PSE") == 0 || strcmp(tokens[cand_idx + 1], "AR") == 0)) { confirmed = 1; has_end = 1; }
         if (cand_idx > 0 && strcmp(tokens[cand_idx - 1], cand) == 0) confirmed = 1;
         if (cand_idx + 2 < n_tok && strcmp(tokens[cand_idx + 1], "CQ") == 0 && strcmp(tokens[cand_idx + 2], "TEST") == 0) confirmed = 1;
 
-        if (!confirmed && calldb_exists(cand)) {
+        if (!confirmed && call_in_db_or_base(cand)) {
             int hits = 0;
             for (int k = 0; k < n_tok; k++) if (strcmp(tokens[k], cand) == 0) hits++;
             if (hits >= 2 || cand_idx == n_tok - 1 || (i > 0 && (strcmp(tokens[i - 1], "TU") == 0 || strcmp(tokens[i - 1], "R") == 0))) {
                 confirmed = 1;
             }
         }
-        if (confirmed) record_spot(state, st, cand, (strcmp(tokens[i], "TEST") == 0) ? "TEST" : "CQ");
+        if (confirmed) record_spot(state, st, cand, tag, has_de && has_end);
     }
 }

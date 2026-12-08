@@ -9,7 +9,7 @@
 #define SAMPLE_RATE          192000    // 192 kHz IF pipeline
 #define WIN_SIZE             3840      // 3840-sample Hann window (20 ms, ~100 Hz main lobe)
 #define CORR_WIN_SIZE        7680      // 7680-sample Hann window (40 ms, ~50 Hz narrowband matched filter)
-#define PRETRIG_RING_SIZE    96000     // 500 ms circular audio history for pre-trigger replay
+#define PRETRIG_RING_SIZE    262144    // 1.36 s circular audio history for pre-trigger replay
 #define FFT_SIZE             16384     // Zero-padded to 16384 points (11.71875 Hz/bin)
 #define HOP_SIZE             960       // 960 samples = 5.0 ms step (200 Hz frame rate)
 #define BIN_HZ               ((double)SAMPLE_RATE / FFT_SIZE) // 11.71875 Hz

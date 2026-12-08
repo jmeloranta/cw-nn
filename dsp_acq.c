@@ -4,25 +4,37 @@
 #include <math.h>
 
 static double eval_ring_hop_mag(const DecoderState *state, int start_idx, double dphi, double phase) {
-    double w_step_r = cos(dphi), w_step_i = -sin(dphi);
+    const int stride = 4;
+    double step_phi = dphi * stride;
+    double w_step_r = cos(step_phi), w_step_i = -sin(step_phi);
     double w_r = cos(phase), w_i = -sin(phase);
     double sum_i = 0.0, sum_q = 0.0;
     int idx = start_idx;
-    for (int n = 0; n < WIN_SIZE; n++) {
+    for (int n = 0; n < WIN_SIZE; n += stride) {
         double x = (double)state->corr_ring[idx] * state->hann_window[n];
         sum_i += x * w_r;
         sum_q += x * w_i;
         double next_w_r = w_r * w_step_r - w_i * w_step_i;
         w_i = w_r * w_step_i + w_i * w_step_r;
         w_r = next_w_r;
-        if (++idx >= PRETRIG_RING_SIZE) idx = 0;
+        idx += stride;
+        if (idx >= PRETRIG_RING_SIZE) idx -= PRETRIG_RING_SIZE;
     }
-    return sqrt(sum_i * sum_i + sum_q * sum_q);
+    return sqrt(sum_i * sum_i + sum_q * sum_q) * stride;
 }
 
 static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
                                       double peak_mag, double step_ms, double effective_sql) {
-    const int max_rewind = 95; /* 95 hops = 475 ms pre-trigger recovery */
+    const int max_rewind = 220; /* 220 hops = 1100 ms pre-trigger recovery */
+    int trig_idx = (state->corr_head + PRETRIG_RING_SIZE - WIN_SIZE) % PRETRIG_RING_SIZE;
+    double best_f = st->kf_freq_hz, best_m = 0.0;
+    for (int df = -8; df <= 8; df += 4) {
+        double f = st->kf_freq_hz + (double)df;
+        double m = eval_ring_hop_mag(state, trig_idx, (2.0 * M_PI * f) / SAMPLE_RATE, 0.0);
+        if (m > best_m) { best_m = m; best_f = f; }
+    }
+    st->kf_freq_hz = best_f;
+
     double dphi = (2.0 * M_PI * st->kf_freq_hz) / SAMPLE_RATE;
     double band_noise_floor = state->local_noise_floor[st->tracked_bin];
     if (band_noise_floor < 1e-4) band_noise_floor = state->avg_noise_floor;
@@ -37,17 +49,18 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
     for (int h = 0; h < 5; h++) st->tone_hist[h] = 0;
 
     int oldest_start = (state->corr_head + PRETRIG_RING_SIZE - WIN_SIZE - (max_rewind * HOP_SIZE)) % PRETRIG_RING_SIZE;
-    double mags[96];
+    double mags[221];
     for (int r = 0; r <= max_rewind; r++) {
         int s_idx = (oldest_start + r * HOP_SIZE) % PRETRIG_RING_SIZE;
         mags[r] = eval_ring_hop_mag(state, s_idx, dphi, dphi * (r * HOP_SIZE));
     }
 
-    double onset_thresh = band_noise_floor * (effective_sql * 0.88);
+    double onset_thresh = band_noise_floor * (effective_sql * 0.90);
     int cold_run = 0, first_hot = max_rewind;
-    for (int r = max_rewind; r >= 2; r--) {
-        if (mags[r] > onset_thresh && mags[r - 1] > onset_thresh && mags[r - 2] > onset_thresh) {
-            first_hot = r - 2;
+    for (int r = max_rewind; r >= 3; r--) {
+        if (mags[r] > onset_thresh && mags[r - 1] > onset_thresh &&
+            mags[r - 2] > onset_thresh && mags[r - 3] > onset_thresh) {
+            first_hot = r - 3;
             cold_run = 0;
         } else if (++cold_run >= 34 && first_hot < max_rewind) {
             break;
@@ -96,8 +109,8 @@ static int find_best_peak_bin(const DecoderState *state, const double *residual_
     for (int b = 5; b < nbins - 5; b++) {
         if (bin_cooldown[b] > 0) continue;
         double inst_snr = residual_mags[b] / state->local_noise_floor[b];
-        int strong_onset = (inst_snr >= (3.65 * sql_scale) && state->acq_accum[b] >= (2.15 * sql_scale));
-        int weak_sustained = (inst_snr >= (3.10 * sql_scale) && state->acq_accum[b] >= (2.75 * sql_scale));
+        int strong_onset = (inst_snr >= (3.25 * sql_scale) && state->acq_accum[b] >= (1.85 * sql_scale));
+        int weak_sustained = (inst_snr >= (2.95 * sql_scale) && state->acq_accum[b] >= (2.55 * sql_scale));
         if (!strong_onset && !weak_sustained) continue;
 
         int is_peak = 1;

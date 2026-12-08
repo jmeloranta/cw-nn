@@ -1,16 +1,18 @@
 #include "correlator_internal.h"
 #include <math.h>
 
-#define PROBE_DF_HZ 12.0
+#define PROBE_DF_HZ 9.0
 
 static void correlate_samples(const float *buf, const double *win, int len, int start_idx, int ring_cap,
                               double start_phase, double dphi, double *out_i, double *out_q) {
-    double w_step_r = cos(dphi), w_step_i = -sin(dphi);
+    const int stride = 4;
+    double step_phi = dphi * stride;
+    double w_step_r = cos(step_phi), w_step_i = -sin(step_phi);
     double w_r = cos(start_phase), w_i = -sin(start_phase);
     double sum_i = 0.0, sum_q = 0.0;
 
-    int idx = start_idx;
-    for (int n = 0; n < len; n++) {
+    int idx = start_idx, step_cnt = 0;
+    for (int n = 0; n < len; n += stride) {
         double x = (double)buf[idx] * win[n];
         sum_i += x * w_r;
         sum_q += x * w_i;
@@ -19,15 +21,16 @@ static void correlate_samples(const float *buf, const double *win, int len, int 
         w_i = w_r * w_step_i + w_i * w_step_r;
         w_r = next_w_r;
 
-        if ((n & 255) == 255) {
+        if ((++step_cnt & 63) == 0) {
             double inv_norm = 1.5 - 0.5 * (w_r * w_r + w_i * w_i);
             w_r *= inv_norm;
             w_i *= inv_norm;
         }
-        if (++idx >= ring_cap) idx = 0;
+        idx += stride;
+        if (idx >= ring_cap) idx -= ring_cap;
     }
-    *out_i = sum_i;
-    *out_q = sum_q;
+    *out_i = sum_i * stride;
+    *out_q = sum_q * stride;
 }
 
 static double eval_probe_mag(const DecoderState *state, int use_long_win, double freq_hz, double iq_phase,
@@ -56,10 +59,11 @@ double correlator_eval_3probe(const DecoderState *state, const StationTracker *s
                               int use_long_win, int close_qrm, double *out_i,
                               double *out_q, double *out_mag_l, double *out_mag_c,
                               double *out_mag_r) {
+    (void)close_qrm;
     double mag_c = eval_probe_mag(state, use_long_win, st->kf_freq_hz, st->iq_phase, out_i, out_q);
     double mag = mag_c, mag_l = 0.0, mag_r = 0.0;
 
-    if (st->verified && !close_qrm) {
+    if (st->verified) {
         mag_l = eval_probe_mag(state, use_long_win, st->kf_freq_hz - PROBE_DF_HZ, st->iq_phase, NULL, NULL);
         mag_r = eval_probe_mag(state, use_long_win, st->kf_freq_hz + PROBE_DF_HZ, st->iq_phase, NULL, NULL);
 
@@ -85,7 +89,8 @@ double correlator_eval_3probe(const DecoderState *state, const StationTracker *s
 void correlator_pull_afc(StationTracker *st, int close_qrm, double mag_l,
                          double mag_c, double mag_r, double sum_i, double sum_q,
                          double dt_s) {
-    if (!close_qrm && (mag_l > 0.0 || mag_r > 0.0)) {
+    (void)close_qrm; (void)sum_i; (void)sum_q;
+    if (mag_l > 0.0 || mag_r > 0.0) {
         double peak_m = mag_c, offset_hz = 0.0;
         if (mag_l > peak_m) { peak_m = mag_l; offset_hz = -PROBE_DF_HZ; }
         if (mag_r > peak_m) { peak_m = mag_r; offset_hz = PROBE_DF_HZ; }
@@ -100,13 +105,5 @@ void correlator_pull_afc(StationTracker *st, int close_qrm, double mag_l,
         }
         double target_hz = st->kf_freq_hz + offset_hz * 0.35;
         if (fabs(target_hz - bin_to_hz(st->anchor_bin)) <= 18.0) kalman_update_freq(st, target_hz, dt_s);
-    } else if (st->has_prev_iq) {
-        double dot_iq   = (sum_i * st->prev_iq_i) + (sum_q * st->prev_iq_q);
-        double cross_iq = (sum_q * st->prev_iq_i) - (sum_i * st->prev_iq_q);
-        double freq_err_hz = atan2(cross_iq, dot_iq) / (2.0 * M_PI * dt_s);
-        if (fabs(freq_err_hz) < 6.0) {
-            double target_hz = st->kf_freq_hz + freq_err_hz;
-            if (fabs(target_hz - bin_to_hz(st->anchor_bin)) <= 18.0) kalman_update_freq(st, target_hz, dt_s);
-        }
     }
 }

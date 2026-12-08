@@ -19,7 +19,7 @@ void mix_iq_to_if(const float *iq_in, float *mono_out, ma_uint32 frames,
         double ay = fabs(y);
         if (ay > *agc_peak) *agc_peak = 0.9999 * (*agc_peak) + 0.0001 * ay;
         else *agc_peak *= 0.9999998;
-        if (*agc_peak < 1e-3) *agc_peak = 1e-3;
+        if (*agc_peak < 1e-4) *agc_peak = 1e-4;
 
         double gain = 0.35 / (*agc_peak);
         if (gain > 2500.0) gain = 2500.0;
