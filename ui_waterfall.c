@@ -115,3 +115,32 @@ void draw_spot_callsigns(cairo_t *cr, const DxSpot *spots, int spot_count,
         cairo_show_text(cr, lbls[i].call);
     }
 }
+
+void draw_monitor_cursor(cairo_t *cr, double mon_hz, double dial_khz,
+                         int width, int height, int spec_h, double min_hz, double span_hz) {
+    if (mon_hz < min_hz || mon_hz > min_hz + span_hz) return;
+    double x = ((mon_hz - min_hz) / span_hz) * width;
+    double bw_px = (340.0 / span_hz) * width;
+    cairo_set_source_rgba(cr, 1.0, 0.55, 0.15, 0.14);
+    cairo_rectangle(cr, x - bw_px * 0.5, 0, bw_px, height);
+    cairo_fill(cr);
+
+    cairo_set_source_rgba(cr, 1.0, 0.62, 0.18, 0.90);
+    cairo_set_line_width(cr, 1.5);
+    double dash[2] = { 4.0, 3.0 };
+    cairo_set_dash(cr, dash, 2, 0.0);
+    cairo_move_to(cr, x, 0);
+    cairo_line_to(cr, x, height);
+    cairo_stroke(cr);
+    cairo_set_dash(cr, NULL, 0, 0.0);
+
+    char lbl[32];
+    if (dial_khz > 0.0) snprintf(lbl, sizeof(lbl), "MON %.2f", dial_khz + mon_hz / 1000.0);
+    else snprintf(lbl, sizeof(lbl), "MON %dHz", (int)llround(mon_hz));
+    double lx = (x + 68.0 > width) ? (x - 66.0) : (x + 4.0);
+    cairo_set_source_rgb(cr, 1.0, 0.72, 0.25);
+    cairo_select_font_face(cr, "Monospace", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+    cairo_set_font_size(cr, 9.5);
+    cairo_move_to(cr, lx, spec_h - 6.0);
+    cairo_show_text(cr, lbl);
+}

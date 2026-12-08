@@ -45,6 +45,8 @@ static void print_usage(const char *prog) {
     printf("      --tuner-bw <khz>    Analog tuner IF filter width in kHz (e.g., 300, 0=auto)\n");
     printf("      --ppm <err>         RTL-SDR crystal frequency error in PPM (default: 0)\n");
     printf("      --upconverter <khz> HF upconverter LO frequency in kHz (e.g., 125000.0)\n");
+    printf("      --monitor           Play demodulated IF passband to speaker/headphones\n");
+    printf("      --no-monitor        Disable speaker monitor audio\n");
     printf("  -l, --log <file>        Decoded text log file (default: cw_skimmer_log.txt)\n");
     printf("  -c, --csv <file>        DX spot CSV log file (default: cw_spots.csv)\n");
     printf("  -q, --quiet             Headless mode (no GUI, print spots/decodes to stdout)\n");
@@ -83,7 +85,7 @@ static int parse_args(int argc, char **argv, DecoderState *state, const char **w
             state->rtltcp_mode = 1; state->rtlsdr_mode = 1; state->iq_mode = 1;
             snprintf(state->rtltcp_host, sizeof(state->rtltcp_host), "%s", argv[++i]);
         } else if (strcmp(a, "--kiwisdr") == 0 && has_val) {
-            state->kiwisdr_mode = 1; state->rtlsdr_mode = 1; state->iq_mode = 1;
+            state->kiwisdr_mode = 1; state->rtlsdr_mode = 1; state->iq_mode = 1; state->monitor_audio = 1;
             snprintf(state->kiwisdr_host, sizeof(state->kiwisdr_host), "%s", argv[++i]);
             if (i + 1 < argc && argv[i + 1][0] != '-') snprintf(state->kiwisdr_pwd, sizeof(state->kiwisdr_pwd), "%s", argv[++i]);
         } else if (strcmp(a, "--rtlsdr-gain") == 0 && has_val) {
@@ -96,6 +98,10 @@ static int parse_args(int argc, char **argv, DecoderState *state, const char **w
             state->rtlsdr_ppm = atoi(argv[++i]);
         } else if (strcmp(a, "--upconverter") == 0 && has_val) {
             state->upconverter_khz = atof(argv[++i]);
+        } else if (strcmp(a, "--monitor") == 0) {
+            state->monitor_audio = 1;
+        } else if (strcmp(a, "--no-monitor") == 0) {
+            state->monitor_audio = 0;
         } else if ((strcmp(a, "-l") == 0 || strcmp(a, "--log") == 0) && has_val) {
             snprintf(state->log_path, sizeof(state->log_path), "%s", argv[++i]);
         } else if ((strcmp(a, "-c") == 0 || strcmp(a, "--csv") == 0) && has_val) {
@@ -124,7 +130,7 @@ int main(int argc, char **argv) {
     DecoderState *state = calloc(1, sizeof(DecoderState));
     if (!state) return 1;
 
-    state->next_track_id = 1; state->active_bins = 413; state->squelch_snr = 3.8;
+    state->next_track_id = 1; state->active_bins = 413; state->squelch_snr = 3.8; state->monitor_hz = 1500.0;
     state->auto_squelch = 1; state->peak_dbfs = -60.0; state->rtlsdr_gain_tenths = -1;
     snprintf(state->db_path, sizeof(state->db_path), "MASTER.SCP");
     snprintf(state->log_path, sizeof(state->log_path), "cw_skimmer_log.txt");
@@ -174,12 +180,11 @@ int main(int argc, char **argv) {
     for (int i = 0; i < MAX_STATIONS; i++) {
         StationTracker *st = &state->stations[i];
         if (st->active) {
-            for (int f = 0; f < 160 && st->active; f++) { st->prev_p_tone = st->p_tone; st->p_tone = 0.01; process_station_morse(state, st, 0, 5.0); }
-            if (st->active) flush_station_log(state, st);
-        }
+	  for (int f = 0; f < 160 && st->active; f++) { st->prev_p_tone = st->p_tone; st->p_tone = 0.01; process_station_morse(state, st, 0, 5.0); }
+	  if (st->active) flush_station_log(state, st);
+	}
     }
     ma_mutex_unlock(&state->state_mutex);
-
     if (state->log_file) fclose(state->log_file);
     if (state->spot_file) fclose(state->spot_file);
     ma_mutex_uninit(&state->state_mutex);

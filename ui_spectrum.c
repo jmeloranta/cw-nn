@@ -131,11 +131,11 @@ static void on_draw_spectrum(GtkDrawingArea *area, cairo_t *cr, int width, int h
     if (!sp || !sp->state || width <= 0 || height <= 0) return;
 
     int sorted_idx[MAX_STATIONS], track_tx[MAX_STATIONS], spot_count = 0;
-    double track_hz[MAX_STATIONS], dial_khz = 0.0;
+    double track_hz[MAX_STATIONS], dial_khz = 0.0, mon_hz = 1500.0;
     DxSpot spots_copy[MAX_SPOTS];
 
     ma_mutex_lock(&sp->state->state_mutex);
-    dial_khz = sp->state->dial_khz;
+    dial_khz = sp->state->dial_khz; mon_hz = sp->state->monitor_hz;
     int active_count = get_sorted_verified_stations(sp->state, sorted_idx);
     for (int i = 0; i < active_count; i++) {
         track_hz[i] = sp->state->stations[sorted_idx[i]].kf_freq_hz;
@@ -171,6 +171,7 @@ static void on_draw_spectrum(GtkDrawingArea *area, cairo_t *cr, int width, int h
         cairo_restore(cr);
     }
 
+    draw_monitor_cursor(cr, mon_hz, dial_khz, width, height, spec_h, min_hz, span_hz);
     cairo_set_font_size(cr, 10.5);
     for (int i = 0; i < active_count; i++) {
         if (!isfinite(track_hz[i])) continue;
@@ -189,6 +190,18 @@ static void on_draw_spectrum(GtkDrawingArea *area, cairo_t *cr, int width, int h
     }
 }
 
+static void on_click_spectrum(GtkGestureClick *g, int n_press, double x, double y, gpointer user_data) {
+    (void)g; (void)n_press; (void)y;
+    UiSpectrum *sp = (UiSpectrum *)user_data;
+    int w = gtk_widget_get_width(sp->area);
+    if (!sp || !sp->state || w <= 0) return;
+    double min_hz = bin_to_hz(0), span_hz = bin_to_hz(sp->nbins - 1) - min_hz;
+    double hz = min_hz + (x / (double)w) * span_hz;
+    if (hz < 200.0) hz = 200.0;
+    sp->state->monitor_hz = hz;
+    gtk_widget_queue_draw(sp->area);
+}
+
 UiSpectrum *ui_spectrum_create(GtkWidget *parent, DecoderState *state) {
     UiSpectrum *sp = g_new0(UiSpectrum, 1);
     sp->state = state;
@@ -201,6 +214,9 @@ UiSpectrum *ui_spectrum_create(GtkWidget *parent, DecoderState *state) {
     gtk_widget_set_size_request(sp->area, -1, 235);
     gtk_widget_set_vexpand(sp->area, TRUE);
     gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(sp->area), on_draw_spectrum, sp, on_destroy_spectrum);
+    GtkGesture *click = gtk_gesture_click_new();
+    g_signal_connect(click, "pressed", G_CALLBACK(on_click_spectrum), sp);
+    gtk_widget_add_controller(sp->area, GTK_EVENT_CONTROLLER(click));
     gtk_box_append(GTK_BOX(parent), sp->area);
     return sp;
 }

@@ -1,6 +1,7 @@
 #define _DEFAULT_SOURCE
 #define MINIAUDIO_IMPLEMENTATION
 #include "audio_internal.h"
+#include "mon_out.h"
 #include "dsp.h"
 
 #include <stdio.h>
@@ -9,6 +10,7 @@
 #include <math.h>
 
 void audio_process_chunk(DecoderState *state, const float *samples, ma_uint32 frame_count, double step_ms) {
+    mon_out_push(state, samples, frame_count);
     for (ma_uint32 i = 0; i < frame_count; i++) {
         float s = samples[i];
         state->corr_ring[state->corr_head] = s;
@@ -113,6 +115,7 @@ int audio_session_start(AudioSession *sess, int device_index) {
     if (!sess) return 0;
     audio_session_stop(sess);
     atomic_store(&sess->stop_flag, 0);
+    mon_out_start(sess->state);
 
     if (sess->state && sess->state->kiwisdr_mode) {
         sess->kiwi_sess = kiwisdr_in_start(sess->state);
@@ -190,6 +193,7 @@ void audio_session_set_gain_index(AudioSession *sess, int index) {
 void audio_session_stop(AudioSession *sess) {
     if (!sess) return;
     atomic_store(&sess->stop_flag, 1);
+    mon_out_stop();
     if (sess->kiwi_sess) { kiwisdr_in_stop(sess->kiwi_sess); sess->kiwi_sess = NULL; }
     if (sess->tcp_sess) { rtltcp_in_stop(sess->tcp_sess); sess->tcp_sess = NULL; }
     if (sess->rtl_sess) { rtlsdr_in_stop(sess->rtl_sess); sess->rtl_sess = NULL; }

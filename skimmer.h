@@ -138,6 +138,8 @@ typedef struct {
     int auto_squelch;             // 1 = automatically raise squelch during high band QRN
     double dial_khz;              // Optional USB VFO dial frequency in kHz (0.0 = audio Hz mode)
     int quiet_mode;               // 1 = headless mode (no ANSI TUI output)
+    int monitor_audio;            // 1 = play demodulated IF passband to default speakers
+    double monitor_hz;            // IF monitor frequency in Hz (click waterfall to tune)    
     int debug_elements;           // 1 = print early element timings on speed lock
     int strict_db;                // 1 = only emit DX spots present in MASTER.SCP
     int use_nn_decoder;           // 1 = run hybrid pure-C neural CTC sequence decoder
