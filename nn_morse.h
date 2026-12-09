@@ -8,7 +8,7 @@
 #define NN_C1_CH        24
 #define NN_C2_CH        32
 #define NN_SE_CH        8
-#define NN_POOL_DIM     (NN_C2_CH * 4)
+#define NN_POOL_DIM     (NN_C2_CH * 8)
 
 typedef struct {
     int enabled;

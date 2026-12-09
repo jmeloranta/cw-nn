@@ -49,15 +49,22 @@ static void prune_duplicate_stations(DecoderState *state, int *bin_cooldown) {
 static void step_station_group(DecoderState *state, const double *raw_mags, double *residual_mags,
                                int *bin_cooldown, uint8_t *fail_count, int verified_pass,
                                double effective_sql, double step_ms, double dt_s) {
+    int active_idx[MAX_STATIONS], active_cnt = 0;
+    for (int i = 0; i < MAX_STATIONS; i++) {
+        if (state->stations[i].active && (state->stations[i].verified != 0) == verified_pass)
+            active_idx[active_cnt++] = i;
+    }
+    if (active_cnt == 0) return;
+
     int nn_active = (state->use_nn_decoder && nn_morse_weights_loaded());
     int tone_det[MAX_STATIONS] = { 0 };
     double snap_mags[NUM_BINS];
     memcpy(snap_mags, residual_mags, sizeof(snap_mags));
 
-    #pragma omp parallel for schedule(dynamic, 1)
-    for (int i = 0; i < MAX_STATIONS; i++) {
+    #pragma omp parallel for schedule(static) if(active_cnt >= 4)
+    for (int k = 0; k < active_cnt; k++) {
+        int i = active_idx[k];
         StationTracker *st = &state->stations[i];
-        if (!st->active || (st->verified != 0) != verified_pass) continue;
         double fft_snr = 0.0;
         update_station_frequency(st, snap_mags, state->local_noise_floor, dt_s, &fft_snr);
         if (detect_adjacent_station_qrm(state, i)) st->qrm_collision = 1;
@@ -73,9 +80,9 @@ static void step_station_group(DecoderState *state, const double *raw_mags, doub
         if (tone_det[i] || st->last_frame_snr == 0.0) st->last_frame_snr = corr_snr;
     }
 
-    for (int i = 0; i < MAX_STATIONS; i++) {
+    for (int k = 0; k < active_cnt; k++) {
+        int i = active_idx[k];
         StationTracker *st = &state->stations[i];
-        if (!st->active || (st->verified != 0) != verified_pass) continue;
         process_station_morse(state, st, tone_det[i], step_ms);
         if (!verified_pass && !st->active) {
             int ab = (st->anchor_bin >= 0 && st->anchor_bin < NUM_BINS) ? st->anchor_bin : 0;
