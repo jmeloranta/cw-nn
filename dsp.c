@@ -20,16 +20,27 @@ static int detect_adjacent_station_qrm(const DecoderState *state, int idx) {
     return 0;
 }
 
-static void prune_duplicate_stations(DecoderState *state) {
+static void cooldown_pruned_track(DecoderState *state, StationTracker *st, int *bin_cooldown) {
+    for (int d = -4; d <= 4; d++) {
+        int cb = st->anchor_bin + d;
+        if (cb >= 0 && cb < NUM_BINS) {
+            if (bin_cooldown[cb] < 600) bin_cooldown[cb] = 600;
+            state->acq_accum[cb] = 0.0;
+        }
+    }
+    st->active = 0;
+}
+
+static void prune_duplicate_stations(DecoderState *state, int *bin_cooldown) {
     for (int i = 0; i < MAX_STATIONS; i++) {
         if (!state->stations[i].active) continue;
         for (int j = i + 1; j < MAX_STATIONS; j++) {
             if (!state->stations[j].active) continue;
             if (fabs(state->stations[i].kf_freq_hz - state->stations[j].kf_freq_hz) < 150.0) {
-                if (state->stations[i].verified && !state->stations[j].verified) state->stations[j].active = 0;
-                else if (!state->stations[i].verified && state->stations[j].verified) state->stations[i].active = 0;
-                else if (state->stations[i].track_id < state->stations[j].track_id) { flush_station_log(state, &state->stations[j]); state->stations[j].active = 0; }
-                else { flush_station_log(state, &state->stations[i]); state->stations[i].active = 0; }
+                if (state->stations[i].verified && !state->stations[j].verified) cooldown_pruned_track(state, &state->stations[j], bin_cooldown);
+                else if (!state->stations[i].verified && state->stations[j].verified) cooldown_pruned_track(state, &state->stations[i], bin_cooldown);
+                else if (state->stations[i].track_id < state->stations[j].track_id) { flush_station_log(state, &state->stations[j]); cooldown_pruned_track(state, &state->stations[j], bin_cooldown); }
+                else { flush_station_log(state, &state->stations[i]); cooldown_pruned_track(state, &state->stations[i], bin_cooldown); }
             }
         }
     }
@@ -69,13 +80,14 @@ static void step_station_group(DecoderState *state, const double *raw_mags, doub
         if (!verified_pass && !st->active) {
             int ab = (st->anchor_bin >= 0 && st->anchor_bin < NUM_BINS) ? st->anchor_bin : 0;
             uint8_t fc = fail_count[ab];
-            int cd = (st->active_ms > 1200.0) ? 3000 : ((st->early_buf_len == 0) ? 450 : 250);
-            if (fc >= 1) cd += (fc >= 3) ? 1400 : (fc * 450);
-            if (cd > 3000) cd = 3000;
+            int cd = (st->active_ms > 1200.0) ? 4000 : ((st->early_buf_len == 0) ? 600 : 300);
+            if (fc >= 1) cd += (fc >= 3) ? 4500 : (fc * 1400);
+            if (cd > 6000) cd = 6000;
             for (int d = -4; d <= 4; d++) {
                 int cb = st->anchor_bin + d;
                 if (cb >= 0 && cb < NUM_BINS) {
                     if (bin_cooldown[cb] < cd) bin_cooldown[cb] = cd;
+                    state->acq_accum[cb] = 0.0;
                     if (d >= -2 && d <= 2 && fail_count[cb] < 12) fail_count[cb]++;
                 }
             }
@@ -97,8 +109,9 @@ void process_fft_frame(DecoderState *state, double step_ms) {
     static uint8_t fail_count[NUM_BINS];
     int nbins = (state->active_bins >= 160 && state->active_bins <= NUM_BINS) ? state->active_bins : 413;
     frame_count++;
+    if (state->qrn_hold_frames > 0) state->qrn_hold_frames--;
 
-    int decay_fc = ((frame_count % 250) == 0);
+    int decay_fc = ((frame_count % 2400) == 0);
     for (int b = 0; b < nbins; b++) {
         if (bin_cooldown[b] > 0) bin_cooldown[b]--;
         if (decay_fc && fail_count[b] > 0) fail_count[b]--;
@@ -138,6 +151,7 @@ void process_fft_frame(DecoderState *state, double step_ms) {
     if (hot_bins > blank_thresh && state->avg_noise_floor > 0.1 && state->consecutive_blanked < 2) {
         state->nb_blanked_frames++;
         state->consecutive_blanked++;
+        state->qrn_hold_frames = 120;
         for (int i = 0; i < MAX_STATIONS; i++) {
             if (state->stations[i].active) {
                 state->stations[i].p_tone = 0.75 * state->stations[i].p_tone + 0.25 * 0.5;
@@ -157,7 +171,7 @@ void process_fft_frame(DecoderState *state, double step_ms) {
         if (state->local_noise_floor[b] > max_local_nf) state->local_noise_floor[b] = max_local_nf;
     }
 
-    prune_duplicate_stations(state);
+    prune_duplicate_stations(state, bin_cooldown);
 
     double residual_mags[NUM_BINS];
     memcpy(residual_mags, mags, sizeof(residual_mags));
@@ -171,6 +185,7 @@ void process_fft_frame(DecoderState *state, double step_ms) {
     if (target_offset < 0.0) target_offset = 0.0;
     if (target_offset > 1.8) target_offset = 1.8;
     state->dyn_squelch_offset = (0.998 * state->dyn_squelch_offset) + (0.002 * target_offset);
+    if (state->dyn_squelch_offset > 0.75 && state->qrn_hold_frames < 40) state->qrn_hold_frames = 40;
 
     for (int b = 0; b < nbins; b++) {
         double inst_snr = mags[b] / state->local_noise_floor[b];

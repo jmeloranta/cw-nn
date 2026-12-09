@@ -1,0 +1,223 @@
+#define _DEFAULT_SOURCE
+#include "nn_morse.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+#include <math.h>
+#include <time.h>
+
+#define D_W1 (NN_C1_CH * 5 * NN_FEAT_DIM)
+#define D_B1 NN_C1_CH
+#define D_W2 (NN_C2_CH * 5 * NN_C1_CH)
+#define D_B2 NN_C2_CH
+#define D_WO (NN_NUM_CLASSES * NN_C2_CH * 24)
+#define D_BO NN_NUM_CLASSES
+#define D_WK (NN_KEY_CLASSES * NN_C1_CH)
+#define D_BK NN_KEY_CLASSES
+#define N_PARAMS (D_W1 + D_B1 + D_W2 + D_B2 + D_WO + D_BO + D_WK + D_BK)
+
+typedef struct { int32_t y, key_state; float x[NN_WIN_TICKS][NN_FEAT_DIM], x_key[NN_WIN_TICKS][NN_FEAT_DIM]; } TrainRec;
+typedef struct { float w1[NN_C1_CH][5][NN_FEAT_DIM], b1[NN_C1_CH], w2[NN_C2_CH][5][NN_C1_CH], b2[NN_C2_CH];
+                 float wo[NN_NUM_CLASSES][NN_C2_CH * 24], bo[NN_NUM_CLASSES], wk[NN_KEY_CLASSES][NN_C1_CH], bk[NN_KEY_CLASSES]; } Net;
+
+static inline uint32_t rng_next(uint32_t *s) { uint32_t x = *s; x ^= x << 13; x ^= x >> 17; x ^= x << 5; return (*s = x); }
+static inline float rand_u(uint32_t *s) { return (float)(rng_next(s) & 0xFFFFFFu) * (1.0f / 16777216.0f); }
+static inline float rand_n(uint32_t *s) { return (rand_u(s) + rand_u(s) + rand_u(s) - 1.5f) * 2.0f; }
+
+static void init_net(Net *m, uint32_t *rng) {
+    memset(m, 0, sizeof(*m));
+    float s1 = sqrtf(2.0f / (5 * NN_FEAT_DIM)), s2 = sqrtf(2.0f / (5 * NN_C1_CH));
+    float so = sqrtf(1.0f / (NN_C2_CH * 24)), sk = sqrtf(1.0f / NN_C1_CH);
+    for (int i = 0; i < D_W1; i++) ((float *)m->w1)[i] = rand_n(rng) * s1;
+    for (int i = 0; i < D_W2; i++) ((float *)m->w2)[i] = rand_n(rng) * s2;
+    for (int i = 0; i < D_WO; i++) ((float *)m->wo)[i] = rand_n(rng) * so;
+    for (int i = 0; i < D_WK; i++) ((float *)m->wk)[i] = rand_n(rng) * sk;
+}
+
+static void fwd_c1(const Net *m, const float x[NN_WIN_TICKS][NN_FEAT_DIM], float c1[48][NN_C1_CH]) {
+    for (int t = 0; t < 48; t++) {
+        int ctr = t * 2;
+        for (int o = 0; o < NN_C1_CH; o++) {
+            float a = m->b1[o];
+            for (int k = 0; k < 5; k++) { int ti = ctr + k - 2; if ((unsigned)ti < NN_WIN_TICKS) for (int c = 0; c < NN_FEAT_DIM; c++) a += m->w1[o][k][c] * x[ti][c]; }
+            c1[t][o] = a > 0.0f ? a : 0.0f;
+        }
+    }
+}
+
+static void fwd_char(const Net *m, const float x[NN_WIN_TICKS][NN_FEAT_DIM], float c1[48][NN_C1_CH], float flat[NN_C2_CH * 24], float logp[NN_NUM_CLASSES]) {
+    fwd_c1(m, x, c1);
+    for (int t = 0; t < 24; t++) {
+        int ctr = t * 2;
+        for (int o = 0; o < NN_C2_CH; o++) {
+            float a = m->b2[o];
+            for (int k = 0; k < 5; k++) { int ti = ctr + k - 2; if ((unsigned)ti < 48) for (int c = 0; c < NN_C1_CH; c++) a += m->w2[o][k][c] * c1[ti][c]; }
+            flat[o * 24 + t] = a > 0.0f ? a : 0.0f;
+        }
+    }
+    float mx = -1e9f, se = 0.0f;
+    for (int c = 0; c < NN_NUM_CLASSES; c++) {
+        float a = m->bo[c];
+        for (int j = 0; j < NN_C2_CH * 24; j++) a += m->wo[c][j] * flat[j];
+        logp[c] = a; if (a > mx) mx = a;
+    }
+    for (int c = 0; c < NN_NUM_CLASSES; c++) se += expf(logp[c] - mx);
+    float lz = mx + logf(se + 1e-12f);
+    for (int c = 0; c < NN_NUM_CLASSES; c++) logp[c] -= lz;
+}
+
+static void fwd_key(const Net *m, const float xk[NN_WIN_TICKS][NN_FEAT_DIM], float c1[48][NN_C1_CH], float logp[NN_KEY_CLASSES]) {
+    fwd_c1(m, xk, c1);
+    float mx = -1e9f, se = 0.0f;
+    for (int c = 0; c < NN_KEY_CLASSES; c++) {
+        float a = m->bk[c];
+        for (int o = 0; o < NN_C1_CH; o++) a += m->wk[c][o] * c1[47][o];
+        logp[c] = a; if (a > mx) mx = a;
+    }
+    for (int c = 0; c < NN_KEY_CLASSES; c++) se += expf(logp[c] - mx);
+    float lz = mx + logf(se + 1e-12f);
+    for (int c = 0; c < NN_KEY_CLASSES; c++) logp[c] -= lz;
+}
+
+static float step_sample(const Net *m, Net *g, const TrainRec *r, uint32_t *rng, float inv_bs) {
+    float xj[NN_WIN_TICKS][NN_FEAT_DIM], xkj[NN_WIN_TICKS][NN_FEAT_DIM];
+    for (int t = 0; t < NN_WIN_TICKS; t++) for (int c = 0; c < NN_FEAT_DIM; c++) {
+        xj[t][c] = r->x[t][c] + rand_n(rng) * 0.015f; xkj[t][c] = r->x_key[t][c] + rand_n(rng) * 0.015f;
+    }
+    float c1[48][NN_C1_CH], flat[NN_C2_CH * 24], lp[NN_NUM_CLASSES], dflat[NN_C2_CH * 24] = {0}, dc1[48][NN_C1_CH] = {{0}};
+    fwd_char(m, xj, c1, flat, lp);
+    float loss = 0.0f;
+    for (int c = 0; c < NN_NUM_CLASSES; c++) {
+        float tgt = (c == r->y) ? (1.0f - 0.05f + 0.05f / NN_NUM_CLASSES) : (0.05f / NN_NUM_CLASSES);
+        loss -= tgt * lp[c];
+        float dl = (expf(lp[c]) - tgt) * inv_bs;
+        g->bo[c] += dl;
+        for (int j = 0; j < NN_C2_CH * 24; j++) { g->wo[c][j] += dl * flat[j]; dflat[j] += dl * m->wo[c][j]; }
+    }
+    for (int t = 0; t < 24; t++) {
+        int ctr = t * 2;
+        for (int o = 0; o < NN_C2_CH; o++) {
+            if (flat[o * 24 + t] <= 0.0f) continue;
+            float dh = dflat[o * 24 + t]; g->b2[o] += dh;
+            for (int k = 0; k < 5; k++) { int ti = ctr + k - 2; if ((unsigned)ti < 48) for (int c = 0; c < NN_C1_CH; c++) { g->w2[o][k][c] += dh * c1[ti][c]; dc1[ti][c] += dh * m->w2[o][k][c]; } }
+        }
+    }
+    for (int t = 0; t < 48; t++) {
+        int ctr = t * 2;
+        for (int o = 0; o < NN_C1_CH; o++) {
+            if (c1[t][o] <= 0.0f) continue;
+            float dh = dc1[t][o]; g->b1[o] += dh;
+            for (int k = 0; k < 5; k++) { int ti = ctr + k - 2; if ((unsigned)ti < NN_WIN_TICKS) for (int c = 0; c < NN_FEAT_DIM; c++) g->w1[o][k][c] += dh * xj[ti][c]; }
+        }
+    }
+    float kc1[48][NN_C1_CH], klp[NN_KEY_CLASSES], dkc1[NN_C1_CH] = {0};
+    fwd_key(m, xkj, kc1, klp);
+    for (int c = 0; c < NN_KEY_CLASSES; c++) {
+        float tgt = (c == r->key_state) ? (1.0f - 0.03f + 0.03f / NN_KEY_CLASSES) : (0.03f / NN_KEY_CLASSES);
+        loss -= 0.45f * tgt * klp[c];
+        float dl = 0.45f * (expf(klp[c]) - tgt) * inv_bs;
+        g->bk[c] += dl;
+        for (int o = 0; o < NN_C1_CH; o++) { g->wk[c][o] += dl * kc1[47][o]; dkc1[o] += dl * m->wk[c][o]; }
+    }
+    for (int o = 0; o < NN_C1_CH; o++) {
+        if (kc1[47][o] <= 0.0f) continue;
+        float dh = dkc1[o]; g->b1[o] += dh;
+        for (int k = 0; k < 5; k++) { int ti = 94 + k - 2; if ((unsigned)ti < NN_WIN_TICKS) for (int c = 0; c < NN_FEAT_DIM; c++) g->w1[o][k][c] += dh * xkj[ti][c]; }
+    }
+    return loss;
+}
+
+static void export_header(const Net *m, const char *path) {
+    FILE *fp = fopen(path, "w");
+    if (!fp) return;
+    fprintf(fp, "#ifndef NN_WEIGHTS_H\n#define NN_WEIGHTS_H\n\nstatic const int NN_HAS_WEIGHTS = 1;\n");
+    fprintf(fp, "static const float W_C1[%d][5][%d] = {\n", NN_C1_CH, NN_FEAT_DIM);
+    for (int o = 0; o < NN_C1_CH; o++) { fprintf(fp, "  {"); for (int k = 0; k < 5; k++) { fprintf(fp, "{"); for (int c = 0; c < NN_FEAT_DIM; c++) fprintf(fp, "%.6ff%s", m->w1[o][k][c], c + 1 < NN_FEAT_DIM ? "," : ""); fprintf(fp, "}%s", k < 4 ? "," : ""); } fprintf(fp, "}%s\n", o + 1 < NN_C1_CH ? "," : ""); }
+    fprintf(fp, "};\nstatic const float B_C1[%d] = {", NN_C1_CH);
+    for (int i = 0; i < NN_C1_CH; i++) fprintf(fp, "%.6ff%s", m->b1[i], i + 1 < NN_C1_CH ? "," : "");
+    fprintf(fp, "};\nstatic const float W_C2[%d][5][%d] = {\n", NN_C2_CH, NN_C1_CH);
+    for (int o = 0; o < NN_C2_CH; o++) { fprintf(fp, "  {"); for (int k = 0; k < 5; k++) { fprintf(fp, "{"); for (int c = 0; c < NN_C1_CH; c++) fprintf(fp, "%.6ff%s", m->w2[o][k][c], c + 1 < NN_C1_CH ? "," : ""); fprintf(fp, "}%s", k < 4 ? "," : ""); } fprintf(fp, "}%s\n", o + 1 < NN_C2_CH ? "," : ""); }
+    fprintf(fp, "};\nstatic const float B_C2[%d] = {", NN_C2_CH);
+    for (int i = 0; i < NN_C2_CH; i++) fprintf(fp, "%.6ff%s", m->b2[i], i + 1 < NN_C2_CH ? "," : "");
+    fprintf(fp, "};\nstatic const float W_OUT[%d][%d] = {\n", NN_NUM_CLASSES, NN_C2_CH * 24);
+    for (int c = 0; c < NN_NUM_CLASSES; c++) { fprintf(fp, "  {"); for (int j = 0; j < NN_C2_CH * 24; j++) fprintf(fp, "%.6ff%s", m->wo[c][j], j + 1 < NN_C2_CH * 24 ? "," : ""); fprintf(fp, "}%s\n", c + 1 < NN_NUM_CLASSES ? "," : ""); }
+    fprintf(fp, "};\nstatic const float B_OUT[%d] = {", NN_NUM_CLASSES);
+    for (int i = 0; i < NN_NUM_CLASSES; i++) fprintf(fp, "%.6ff%s", m->bo[i], i + 1 < NN_NUM_CLASSES ? "," : "");
+    fprintf(fp, "};\nstatic const float W_KEY[%d][%d] = {\n", NN_KEY_CLASSES, NN_C1_CH);
+    for (int c = 0; c < NN_KEY_CLASSES; c++) { fprintf(fp, "  {"); for (int o = 0; o < NN_C1_CH; o++) fprintf(fp, "%.6ff%s", m->wk[c][o], o + 1 < NN_C1_CH ? "," : ""); fprintf(fp, "}%s\n", c + 1 < NN_KEY_CLASSES ? "," : ""); }
+    fprintf(fp, "};\nstatic const float B_KEY[%d] = {", NN_KEY_CLASSES);
+    for (int i = 0; i < NN_KEY_CLASSES; i++) fprintf(fp, "%.6ff%s", m->bk[i], i + 1 < NN_KEY_CLASSES ? "," : "");
+    fprintf(fp, "};\n\n#endif\n");
+    fclose(fp);
+    printf("[TRAIN] Exported trained weights (char + key heads) to %s\n", path);
+}
+
+int main(int argc, char **argv) {
+    const char *data_path = (argc > 1) ? argv[1] : "nn_train_data.bin";
+    int epochs = (argc > 2) ? atoi(argv[2]) : 22, bs = 128;
+    FILE *fp = fopen(data_path, "rb");
+    uint32_t hdr[3];
+    if (!fp || fread(hdr, sizeof(uint32_t), 3, fp) != 3) return 1;
+    int n_tot = (int)hdr[0];
+    TrainRec *recs = malloc((size_t)n_tot * sizeof(TrainRec));
+    int *perm = malloc((size_t)n_tot * sizeof(int));
+    if (!recs || !perm || fread(recs, sizeof(TrainRec), (size_t)n_tot, fp) != (size_t)n_tot) return 1;
+    fclose(fp);
+    printf("[TRAIN] Loaded %d dual windows (%ux%u) from %s (OpenMP C11)\n", n_tot, hdr[1], hdr[2], data_path);
+
+    uint32_t rng = 0x12345678u;
+    for (int i = 0; i < n_tot; i++) perm[i] = i;
+    for (int i = n_tot - 1; i > 0; i--) { int j = (int)(rng_next(&rng) % (uint32_t)(i + 1)); int t = perm[i]; perm[i] = perm[j]; perm[j] = t; }
+    int n_val = n_tot / 10, n_tr = n_tot - n_val, steps = epochs * (n_tr / bs), step = 0;
+
+    Net net, grad;
+    init_net(&net, &rng);
+    float *w = (float *)&net, *g = (float *)&grad, *m1 = calloc(N_PARAMS, sizeof(float)), *m2 = calloc(N_PARAMS, sizeof(float));
+struct timespec t0; clock_gettime(CLOCK_MONOTONIC, &t0);
+for (int ep = 1; ep <= epochs; ep++) {
+for (int i = n_tr - 1; i > 0; i--) { int j = (int)(rng_next(&rng) % (uint32_t)(i + 1)); int t = perm[n_val + i]; perm[n_val + i] = perm[n_val + j]; perm[n_val + j] = t; }
+double ep_loss = 0.0; int n_b = 0;
+for (int s = 0; s + bs <= n_tr; s += bs) {
+memset(&grad, 0, sizeof(grad));
+double b_loss = 0.0;
+#pragma omp parallel reduction(+:b_loss)
+{
+Net lg; memset(&lg, 0, sizeof(lg));
+uint32_t lrng = 0x9E3779B9u ^ (uint32_t)(step * 747796405u + s);
+#pragma omp for schedule(static)
+for (int i = 0; i < bs; i++) b_loss += step_sample(&net, &lg, &recs[perm[n_val + s + i]], &lrng, 1.0f / bs);
+#pragma omp critical
+for (int p = 0; p < N_PARAMS; p++) g[p] += ((float *)&lg)[p];
+}
+step++; ep_loss += b_loss; n_b++;
+float lr = 1e-4f + 0.5f * (3.5e-3f - 1e-4f) * (1.0f + cosf((float)M_PI * (float)step / (float)(steps > 1 ? steps : 1)));
+float bc1 = 1.0f - powf(0.9f, (float)step), bc2 = 1.0f - powf(0.999f, (float)step);
+for (int p = 0; p < N_PARAMS; p++) {
+w[p] *= (1.0f - lr * 1e-4f);
+m1[p] = 0.9f * m1[p] + 0.1f * g[p];
+m2[p] = 0.999f * m2[p] + 0.001f * g[p] * g[p];
+w[p] -= lr * (m1[p] / bc1) / (sqrtf(m2[p] / bc2) + 1e-8f);
+}
+}
+int c_ok = 0, k_ok = 0;
+#pragma omp parallel for reduction(+:c_ok, k_ok)
+for (int i = 0; i < n_val; i++) {
+float c1[48][NN_C1_CH], flat[NN_C2_CH * 24], lp[NN_NUM_CLASSES], klp[NN_KEY_CLASSES];
+const TrainRec *r = &recs[perm[i]];
+fwd_char(&net, r->x, c1, flat, lp); fwd_key(&net, r->x_key, c1, klp);
+int bc = 0, bk = 0;
+for (int c = 1; c < NN_NUM_CLASSES; c++) if (lp[c] > lp[bc]) bc = c;
+for (int c = 1; c < NN_KEY_CLASSES; c++) if (klp[c] > klp[bk]) bk = c;
+if (bc == r->y) c_ok++;
+if (bk == r->key_state) k_ok++;
+}
+struct timespec now; clock_gettime(CLOCK_MONOTONIC, &now);
+printf("Epoch %2d/%d | loss = %.4f | char_acc = %.2f%% | key_acc = %.2f%% | elapsed = %.1fs\n",
+ep, epochs, ep_loss / n_b, 100.0 * c_ok / n_val, 100.0 * k_ok / n_val,
+(now.tv_sec - t0.tv_sec) + (now.tv_nsec - t0.tv_nsec) * 1e-9);
+}
+export_header(&net, "nn_weights.h");
+free(m1); free(m2); free(perm); free(recs);
+return 0;
+}

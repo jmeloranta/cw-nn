@@ -61,23 +61,25 @@ double viterbi_segment_elements(const double *durs, const double *gaps, int n,
             if (g.dp[i][s] >= 1e8) continue;
 
             int in_call_core = (s == 1 || s == 2);
+            int full_call = (s == 3 && g.suffix_len[i][s] >= 2);
             char prev_word[36] = {0};
             int prev_known = 0, prev_is_rst = 0;
-            if (i > 0 && boundary_gap_ms >= dot_ms * 3.60) {
+            if (i > 0 && boundary_gap_ms >= dot_ms * 2.95) {
                 extract_active_word(g.parent, g.parent_cs, g.chosen_ch, g.insert_space, i, s, prev_word, sizeof(prev_word));
                 prev_known = is_known_token(prev_word);
                 prev_is_rst = is_rst_token(prev_word);
             }
             double min_non_call_gap = (char_gap_ms * 1.22 > dot_ms * 3.85) ? (char_gap_ms * 1.22) : (dot_ms * 3.85);
-            double req_gap_ms = (s == 3) ? (word_ref_ms * 0.88)
-                              : (in_call_core ? (word_ref_ms * 0.94) : min_non_call_gap);
+            double req_gap_ms = (full_call && prev_known) ? (dot_ms * 2.95)
+                              : ((s == 3) ? (word_ref_ms * 0.86)
+                              : (in_call_core ? (word_ref_ms * 0.94) : min_non_call_gap));
             int max_mode = (i > 0 && boundary_gap_ms >= req_gap_ms) ? 1 : 0;
 
             double prev_word_bonus = 0.0;
             if (max_mode == 1) {
-                if (prev_known) {
-                    prev_word_bonus = (s == 3 && g.suffix_len[i][s] < 3) ? -0.65 : -2.05;
-                } else if (s == 3 && g.suffix_len[i][s] >= 1) {
+                if (prev_known && (s != 3 || g.suffix_len[i][s] >= 2)) {
+                    prev_word_bonus = (s == 3 && g.suffix_len[i][s] < 3) ? -0.95 : -2.05;
+                } else if (full_call) {
                     prev_word_bonus = -0.55;
                 } else if (strlen(prev_word) == 1 && prev_word[0] != 'R' && prev_word[0] != 'K') {
                     prev_word_bonus = 1.25;
@@ -102,8 +104,9 @@ double viterbi_segment_elements(const double *durs, const double *gaps, int n,
                             gap_cost += 0.5 * d * d;
                         }
                     } else {
-                        double sp_pen = (boundary_gap_ms < word_ref_ms)
-                                        ? (((word_ref_ms - boundary_gap_ms) / dot_ms) * 1.15) : 0.10;
+                        double ref = (full_call && prev_known) ? (char_gap_ms * 1.05) : word_ref_ms;
+                        double sp_pen = (boundary_gap_ms < ref)
+                                        ? (((ref - boundary_gap_ms) / dot_ms) * 0.85) : 0.10;
                         gap_cost += sp_pen + prev_word_bonus;
                     }
                 }

@@ -90,22 +90,29 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word, c
             }
         }
     }
-    const char *prefixes[] = { "CQTEST", "TEST", "5NN", "599", "TU", "73", "88", "DE", "CQ", "ES" };
+    const char *prefixes[] = { "CQTEST", "TEST", "5NN", "599", "SNN", "TU", "73", "88", "DE", "CQ", "ES" };
     for (size_t i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]); i++) {
         size_t plen = strlen(prefixes[i]);
-        if (strncmp(in_word, prefixes[i], plen) == 0 && len >= plen + 2) {
+        if (strncmp(in_word, prefixes[i], plen) == 0 && len >= plen + 1) {
             const char *rest = strip_stray_call_prefix(in_word + plen);
             if (i == 0) snprintf(out_word, out_cap, "CQ TEST %s", rest);
-            else snprintf(out_word, out_cap, "%s %s", prefixes[i], rest);
+            else snprintf(out_word, out_cap, "%s %s", (i == 4) ? "5NN" : prefixes[i], rest);
             return;
         }
     }
-    const char *mid_rst[] = { "5NN", "599" };
-    for (size_t i = 0; i < 2; i++) {
+    if (strncmp(in_word, "NN", 2) == 0 && len >= 4 && len <= 5 && isdigit((unsigned char)in_word[2])) {
+        snprintf(out_word, out_cap, "5NN %s", in_word + 2); return;
+    }
+    const char *mid_rst[] = { "5NN", "599", "VNN", "HNN" };
+    for (size_t i = 0; i < 4; i++) {
         const char *hit = strstr(in_word + 1, mid_rst[i]);
         if (hit && len >= 6 && (size_t)(hit - in_word) >= 3 && strlen(hit + 3) >= 1) {
-            snprintf(out_word, out_cap, "%.*s %s %s", (int)(hit - in_word), in_word, mid_rst[i], hit + 3);
-            return;
+            char left_call[16];
+            snprintf(left_call, sizeof(left_call), "%.*s", (int)(hit - in_word), in_word);
+            if (has_callsign_shape(left_call)) {
+                snprintf(out_word, out_cap, "%s %s %s", left_call, (i >= 2) ? "5NN" : mid_rst[i], hit + 3);
+                return;
+            }
         }
     }
     if (calldb_count() > 0 && len >= 5 && len <= 9 && !calldb_exists(in_word)) {
@@ -122,11 +129,12 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word, c
         }
     }
     if (strcmp(in_word, "CONTEST") != 0) {
-        const char *suffixes[] = { "TEST", "5NN", "599" };
-        for (size_t i = 0; i < 3; i++) {
+        const char *suffixes[] = { "TEST", "5NN", "599", "VNN", "HNN" };
+        for (size_t i = 0; i < 5; i++) {
             size_t slen = strlen(suffixes[i]);
-            if (len >= slen + 1 && strcmp(in_word + len - slen, suffixes[i]) == 0) {
-                snprintf(out_word, out_cap, "%.*s %s", (int)(len - slen), in_word, suffixes[i]); return;
+            if (len >= slen + 3 && strcmp(in_word + len - slen, suffixes[i]) == 0) {
+                snprintf(out_word, out_cap, "%.*s %s", (int)(len - slen), in_word, (i >= 3) ? "5NN" : suffixes[i]);
+                return;
             }
         }
     }

@@ -13,14 +13,14 @@ static void update_envelope_slicer(StationTracker *st, double mag, double band_n
     if (st->env_low < band_noise_floor * 0.92) st->env_low = band_noise_floor * 0.92;
     if (st->env_low > band_noise_floor * 2.35) st->env_low = band_noise_floor * 2.35;
 
-    int hold_target = (int)(st->est_dot_ms * 12.0 / (dt_s * 1000.0));
-    if (hold_target < 60) hold_target = 60;
+    int hold_target = (int)(st->est_dot_ms * 10.0 / (dt_s * 1000.0));
+    if (hold_target < 48) hold_target = 48;
 
     double word_sil_gate = (st->est_char_gap_ms * 1.25 > st->est_dot_ms * 4.5)
                          ? (st->est_char_gap_ms * 1.25) : (st->est_dot_ms * 4.5);
     if (!st->is_tone_active && st->verified && st->silence_ms >= word_sil_gate &&
-        mag > band_noise_floor * 3.8 && mag < st->env_high * 0.55) {
-        st->env_high = 0.35 * st->env_high + 0.65 * mag;
+        mag > band_noise_floor * 3.2 && mag < st->env_high * 0.65) {
+        st->env_high = 0.40 * st->env_high + 0.60 * mag;
         st->env_hold_frames = hold_target;
     } else if (st->env_high <= 1e-6) {
         st->env_high = mag;
@@ -28,15 +28,16 @@ static void update_envelope_slicer(StationTracker *st, double mag, double band_n
     } else if (mag > st->env_high) {
         st->env_high = 0.45 * st->env_high + 0.55 * mag;
         st->env_hold_frames = hold_target;
-    } else if (st->is_tone_active && mag > st->env_low * 2.4) {
-        st->env_high = 0.92 * st->env_high + 0.08 * mag;
+    } else if (st->is_tone_active && mag > st->env_low * 2.1) {
+        st->env_high = 0.90 * st->env_high + 0.10 * mag;
         st->env_hold_frames = hold_target;
     } else if (st->env_hold_frames > 0) {
         st->env_hold_frames--;
+        st->env_high *= 0.9975;
     } else {
-        st->env_high *= 0.992;
+        st->env_high *= 0.990;
     }
-    if (st->env_high < st->env_low * 2.6) st->env_high = st->env_low * 2.6;
+    if (st->env_high < st->env_low * 2.45) st->env_high = st->env_low * 2.45;
 }
 
 double eval_station_correlator_snr(const DecoderState *state, StationTracker *st, double dt_s) {
@@ -50,21 +51,22 @@ double eval_station_correlator_snr(const DecoderState *state, StationTracker *st
 
     int close_qrm = st->qrm_collision;
     if (!close_qrm && st->verified && st->early_redecoded) {
-        for (int d = -2; d <= 2; d++) {
+        for (int d = -10; d <= 10; d++) {
             int nb = b_idx + d;
-            if (d != 0 && nb >= 0 && nb < NUM_BINS &&
-                state->display_spectrum[nb] > band_noise_floor * 4.2 &&
-                state->display_spectrum[nb] > st->env_high * 0.55) {
+            if ((d < -2 || d > 2) && nb >= 0 && nb < NUM_BINS &&
+                state->display_spectrum[nb] > band_noise_floor * 4.5 &&
+                state->display_spectrum[nb] > st->env_high * 0.50) {
                 close_qrm = 1;
                 break;
             }
         }
     }
+    if (close_qrm) st->qrm_collision = 1;
 
     double est_contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
-    int is_weak_sig = (est_contrast < 4.5 && st->est_dot_ms >= 58.0);
+    int is_weak_sig = (est_contrast < 4.8 && st->est_dot_ms >= 42.0);
     int use_long_win = (st->verified && st->early_redecoded &&
-                        (st->est_dot_ms >= 75.0 || is_weak_sig || (close_qrm && st->est_dot_ms >= 58.0)));
+                        (st->est_dot_ms >= 75.0 || is_weak_sig || (close_qrm && st->est_dot_ms >= 36.0)));
     if (use_long_win != st->prev_long_win) { st->has_prev_iq = 0; st->prev_long_win = use_long_win; }
 
     double sum_i = 0.0, sum_q = 0.0, mag_l = 0.0, mag_c = 0.0, mag_r = 0.0;
@@ -86,7 +88,7 @@ double eval_station_correlator_snr(const DecoderState *state, StationTracker *st
     double min_mag_gate = band_noise_floor * 0.35;
     double local_snr = (det_mag > min_mag_gate) ? (det_mag / st->env_low) : 0.0;
 
-    if (st->verified && (mag / st->env_low) > 6.5) {
+    if (st->verified && (mag / st->env_low) > 3.6) {
         correlator_pull_afc(st, close_qrm, mag_l, mag_c, mag_r, sum_i, sum_q, dt_s);
         st->prev_iq_i = sum_i;
         st->prev_iq_q = sum_q;
@@ -109,7 +111,9 @@ double eval_station_correlator_snr(const DecoderState *state, StationTracker *st
 
 int bayesian_tone_detect(StationTracker *st, double snr, double squelch_snr) {
     st->prev_p_tone = st->p_tone;
-    if (!st->is_tone_active && snr < squelch_snr * 0.40 && st->p_tone < 0.01) {
+    int nn_active = (st->nn.enabled && st->nn.has_key_prob);
+    if (!st->is_tone_active && snr < squelch_snr * 0.35 && st->p_tone < 0.01 &&
+        (!nn_active || st->nn.p_key_down < 0.45)) {
         st->p_tone *= 0.25;
         for (int h = 0; h < 4; h++) st->tone_hist[h] = st->tone_hist[h + 1];
         st->tone_hist[4] = 0;
@@ -117,17 +121,18 @@ int bayesian_tone_detect(StationTracker *st, double snr, double squelch_snr) {
     }
 
     double contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
-    double eff_squelch = st->qrm_collision ? (squelch_snr * 1.30)
-                       : ((contrast < 4.5) ? (squelch_snr * 0.78) : squelch_snr);
-    if (!st->qrm_collision && st->verified && st->early_redecoded && st->est_dot_ms >= 75.0) {
+    double eff_squelch = st->qrm_collision ? (squelch_snr * 1.18)
+                       : ((contrast < 4.8) ? (squelch_snr * 0.74) : squelch_snr);
+    if (!st->qrm_collision && st->verified && st->early_redecoded && st->est_dot_ms >= 68.0) {
         eff_squelch *= 0.88;
     }
 
     double prior_on = (st->p_tone * 0.72) + ((1.0 - st->p_tone) * 0.28);
-    if (st->nn.enabled && st->nn.has_key_prob) {
-        prior_on = (0.78 * prior_on) + (0.22 * (double)st->nn.p_key_down);
+    if (nn_active) {
+        double nn_w = (contrast < 4.8) ? 0.36 : 0.22;
+        prior_on = ((1.0 - nn_w) * prior_on) + (nn_w * (double)st->nn.p_key_down);
     }
-    double thresh = st->is_tone_active ? (eff_squelch * (st->qrm_collision ? 0.90 : 0.86)) : eff_squelch;
+    double thresh = st->is_tone_active ? (eff_squelch * (st->qrm_collision ? 0.88 : 0.84)) : eff_squelch;
 
     double likelihood_on  = 1.0 / (1.0 + exp(-(snr - thresh) * 2.2));
     double likelihood_off = 1.0 / (1.0 + exp((snr - (thresh - 0.35)) * 2.2));
@@ -135,7 +140,7 @@ int bayesian_tone_detect(StationTracker *st, double snr, double squelch_snr) {
     double num = likelihood_on * prior_on;
     st->p_tone = num / (num + (likelihood_off * (1.0 - prior_on)));
 
-    int raw_decision = st->is_tone_active ? (st->p_tone > 0.42) : (st->p_tone > 0.58);
+    int raw_decision = st->is_tone_active ? (st->p_tone > 0.40) : (st->p_tone > 0.56);
     for (int h = 0; h < 4; h++) st->tone_hist[h] = st->tone_hist[h + 1];
     st->tone_hist[4] = raw_decision;
     return (st->tone_hist[2] + st->tone_hist[3] + st->tone_hist[4]) >= 2;

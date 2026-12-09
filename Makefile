@@ -27,7 +27,7 @@ APP_H = audio.h audio_internal.h calldb.h correlator_internal.h \
 OBJS    := $(APP_C:.c=.o)
 NN_OBJS := correlator.o correlator_probe.o fft.o morse_table.o tracker.o
 DEPS    := $(OBJS:.o=.d)
-OWN_SRC := $(APP_C) $(APP_H) gen_nn_data.c gen_test1.c gen_test2.c gen_test3.c gen_test4.c gen_test5.c gen_test6.c
+OWN_SRC := $(APP_C) $(APP_H) gen_nn_data.c train_nn_morse.c gen_test1.c gen_test2.c gen_test3.c gen_test4.c gen_test5.c gen_test6.c
 
 TARGET = skimmer
 TESTS = gen_test1 gen_test2 gen_test3 gen_test4 gen_test5 gen_test6
@@ -43,11 +43,14 @@ gen_test%: gen_test%.c
 gen_nn_data: gen_nn_data.c nn_morse.c $(NN_OBJS)
 	$(CC) -O3 -fopenmp -march=native -std=c11 -Wall -Wextra -o $@ gen_nn_data.c nn_morse.c $(NN_OBJS) $(LDFLAGS)
 
+train_nn_morse: train_nn_morse.c nn_morse.h
+	$(CC) -O3 -fopenmp -march=native -fno-math-errno -std=c11 -Wall -Wextra -o $@ train_nn_morse.c $(LDFLAGS)
+
 nn_train_data.bin: | gen_nn_data
 	./gen_nn_data 48000 nn_train_data.bin
 
-nn_weights.h: train_nn_morse.py nn_train_data.bin
-	python3 -u train_nn_morse.py
+nn_weights.h: train_nn_morse nn_train_data.bin
+	./train_nn_morse nn_train_data.bin 22
 
 train:
 	rm -f nn_train_data.bin nn_weights.h
@@ -79,7 +82,7 @@ nn-tests: $(TARGET) $(TESTS)
 	./gen_test6 && ./$(TARGET) -q --nn test_track6.wav
 
 clean:
-	rm -f $(OBJS) $(DEPS) $(TARGET) $(TESTS) gen_nn_data *.wav *.bin *~ *.d
+	rm -f $(OBJS) $(DEPS) $(TARGET) $(TESTS) gen_nn_data train_nn_morse *.wav *.bin *~ *.d
 
 check-lines:
 	@awk 'ENDFILE { if (FNR > 200) { printf "%s: %d lines (MAX 200)\n", FILENAME, FNR; err=1 } } END { exit err }' $(OWN_SRC)

@@ -35,6 +35,7 @@ static void print_usage(const char *prog) {
     printf("  -d, --db <file>         Callsign database path (default: MASTER.SCP)\n");
     printf("      --strict-db         Only emit DX spots found in callsign database\n");
     printf("      --nn                Use hybrid neural + Viterbi sequence decoder\n");
+    printf("      --no-nn             Disable neural decoder (use pure Viterbi)\n");
     printf("      --iq                Decode stereo I/Q WAV (+1500 Hz IF shift + AGC)\n");
     printf("      --iq-offset <khz>   Pan I/Q baseband offset in kHz (e.g., -5.0 or +5.0)\n");
     printf("      --rtlsdr [idx]      Capture live I/Q from RTL-SDR device (default idx: 0)\n");
@@ -74,6 +75,8 @@ static int parse_args(int argc, char **argv, DecoderState *state, const char **w
             state->strict_db = 1;
         } else if (strcmp(a, "--nn") == 0) {
             state->use_nn_decoder = 1;
+        } else if (strcmp(a, "--no-nn") == 0) {
+            state->use_nn_decoder = 0;
         } else if (strcmp(a, "--iq") == 0) {
             state->iq_mode = 1; state->monitor_audio = 1;
         } else if (strcmp(a, "--iq-offset") == 0 && has_val) {
@@ -174,11 +177,10 @@ int main(int argc, char **argv) {
         else ok = run_live_capture_quiet(state, &keep_running);
     } else {
         AudioSession *sess = audio_session_create(state, wav_path);
-        if (sess) { ok = run_gtk_ui(state, sess); audio_session_destroy(sess); }
-    }
-
-    ma_mutex_lock(&state->state_mutex);
-    for (int i = 0; i < MAX_STATIONS; i++) {
+if (sess) { ok = run_gtk_ui(state, sess); audio_session_destroy(sess); }
+}
+ma_mutex_lock(&state->state_mutex);
+for (int i = 0; i < MAX_STATIONS; i++) {
 StationTracker *st = &state->stations[i];
 if (st->active) {
 for (int f = 0; f < 160 && st->active; f++) { st->prev_p_tone = st->p_tone; st->p_tone = 0.01; process_station_morse(state, st, 0, 5.0); }

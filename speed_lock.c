@@ -87,7 +87,7 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
             char decoded_word[64];
             double local_dah = st->est_dah_ms;
             double local_dot = (wlen >= 6)
-                ? find_bimodal_timing(word_durs, wlen, st->est_dot_ms * 0.68, st->est_dot_ms * 1.38, st->est_dot_ms, &local_dah)
+                ? find_bimodal_timing(word_durs, wlen, st->est_dot_ms * 0.72, st->est_dot_ms * 1.32, st->est_dot_ms, &local_dah)
                 : st->est_dot_ms;
             double local_cgap = (st->est_char_gap_ms > local_dot * 3.4) ? st->est_char_gap_ms : (local_dot * 3.0);
             if (local_dot == st->est_dot_ms) local_dah = st->est_dah_ms;
@@ -97,8 +97,8 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
                                          local_cgap, lead_gap, decoded_word, sizeof(decoded_word),
                                          &win_dot, &win_dah);
             if (wlen >= 4) {
-                st->est_dot_ms = 0.65 * st->est_dot_ms + 0.35 * win_dot;
-                st->est_dah_ms = 0.65 * st->est_dah_ms + 0.35 * win_dah;
+                st->est_dot_ms = 0.72 * st->est_dot_ms + 0.28 * win_dot;
+                st->est_dah_ms = 0.72 * st->est_dah_ms + 0.28 * win_dah;
             }
             if (wlen >= 2 && !(decoded_word[0] == '?' && decoded_word[1] == '\0')) {
                 emit_word_and_space(state, st, decoded_word, 1);
@@ -153,13 +153,15 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st, int add_word_
         }
         if (bad_gaps * 3 > (st->viterbi_len - 1)) { st->viterbi_len = 0; return; }
     }
+    int is_turnover = (st->verified && st->viterbi_lead_gap_ms >= 900.0 && st->viterbi_len >= 5);
     double word_dot = st->est_dot_ms;
     double word_dah = (st->est_dah_ms > st->est_dot_ms * 2.0) ? st->est_dah_ms : (st->est_dot_ms * 3.0);
     double word_cgap = st->est_char_gap_ms;
-    if (st->viterbi_len >= 6) {
+    if (st->viterbi_len >= 6 || is_turnover) {
         double cand_dah = word_dah;
-        double cand = find_bimodal_timing(st->viterbi_durs, st->viterbi_len,
-                                          st->est_dot_ms * 0.68, st->est_dot_ms * 1.38, st->est_dot_ms, &cand_dah);
+        double min_d = is_turnover ? 24.0 : (st->est_dot_ms * 0.78);
+        double max_d = is_turnover ? 120.0 : (st->est_dot_ms * 1.22);
+        double cand = find_bimodal_timing(st->viterbi_durs, st->viterbi_len, min_d, max_d, st->est_dot_ms, &cand_dah);
         if (cand != st->est_dot_ms) {
             word_dot = cand;
             word_dah = cand_dah;
@@ -178,9 +180,16 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st, int add_word_
     nn_morse_bind_viterbi(NULL);
 
     if (st->viterbi_len >= 4) {
-        double alpha = (st->viterbi_len >= 5 && fabs(win_dot - st->est_dot_ms) > st->est_dot_ms * 0.16) ? 0.55 : 0.25;
-        st->est_dot_ms = (1.0 - alpha) * st->est_dot_ms + alpha * win_dot;
-        st->est_dah_ms = (1.0 - alpha) * st->est_dah_ms + alpha * win_dah;
+        double ref_dot = (st->locked_dot_ms > 1.0) ? st->locked_dot_ms : st->est_dot_ms;
+        if (is_turnover && win_dot >= 24.0 && win_dot <= 120.0) {
+            st->est_dot_ms = 0.45 * st->est_dot_ms + 0.55 * win_dot;
+            st->est_dah_ms = 0.45 * st->est_dah_ms + 0.55 * win_dah;
+            st->locked_dot_ms = st->est_dot_ms;
+            st->est_char_gap_ms = st->est_dot_ms * 3.0;
+        } else if (win_dot >= ref_dot * 0.80 && win_dot <= ref_dot * 1.20) {
+            st->est_dot_ms = 0.78 * st->est_dot_ms + 0.22 * win_dot;
+            st->est_dah_ms = 0.78 * st->est_dah_ms + 0.22 * win_dah;
+        }
     }
     log_viterbi_debug(state, st, win_dot, win_dah, word_cgap);
     if (st->viterbi_len == 1 && (decoded_word[0] == 'E' || decoded_word[0] == 'T' || decoded_word[0] == '?')) {

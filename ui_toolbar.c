@@ -109,9 +109,15 @@ static void on_auto_toggled(GtkToggleButton *btn, gpointer user_data) {
 static void on_nn_toggled(GtkToggleButton *btn, gpointer user_data) {
     UiToolbar *tb = (UiToolbar *)user_data;
     if (!tb || tb->updating || !tb->state) return;
+    int on = gtk_toggle_button_get_active(btn) ? 1 : 0;
+    gtk_button_set_label(GTK_BUTTON(btn), on ? "vit+nn" : "vit");
     ma_mutex_lock(&tb->state->state_mutex);
-    tb->state->use_nn_decoder = gtk_toggle_button_get_active(btn) ? 1 : 0;
-    for (int i = 0; i < MAX_STATIONS; i++) if (tb->state->stations[i].active) nn_morse_reset(&tb->state->stations[i].nn);
+    tb->state->use_nn_decoder = on;
+    for (int i = 0; i < MAX_STATIONS; i++) {
+        if (!tb->state->stations[i].active) continue;
+        if (on) nn_morse_init(&tb->state->stations[i].nn);
+        else tb->state->stations[i].nn.enabled = 0;
+    }
     ma_mutex_unlock(&tb->state->state_mutex);
 }
 
@@ -172,31 +178,30 @@ UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state, AudioSessio
     tb->level_bar = gtk_level_bar_new_for_interval(0.0, 1.0); gtk_widget_set_size_request(tb->level_bar, 80, 14); gtk_widget_set_valign(tb->level_bar, GTK_ALIGN_CENTER); gtk_box_append(GTK_BOX(bar), tb->level_bar);
     tb->level_label = gtk_label_new("-60 dBFS"); gtk_widget_set_size_request(tb->level_label, 78, -1); gtk_box_append(GTK_BOX(bar), tb->level_label);
     tb->sql_scale = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 2.0, 15.0, 0.2); gtk_widget_set_size_request(tb->sql_scale, 95, -1);
-    tb->updating = 1; gtk_range_set_value(GTK_RANGE(tb->sql_scale), state->squelch_snr); tb->updating = 0;
-    g_signal_connect(tb->sql_scale, "value-changed", G_CALLBACK(on_squelch_changed), tb); gtk_box_append(GTK_BOX(bar), tb->sql_scale);
-    tb->sql_value_label = gtk_label_new("3.8 (AUTO)"); gtk_widget_set_size_request(tb->sql_value_label, 82, -1); gtk_box_append(GTK_BOX(bar), tb->sql_value_label);
-    tb->auto_toggle = gtk_toggle_button_new_with_label("Auto SQL"); tb->updating = 1; gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(tb->auto_toggle), state->auto_squelch != 0); tb->updating = 0;
-    g_signal_connect(tb->auto_toggle, "toggled", G_CALLBACK(on_auto_toggled), tb); gtk_box_append(GTK_BOX(bar), tb->auto_toggle);
-    int has_nn = nn_morse_weights_loaded();
-    tb->nn_toggle = gtk_toggle_button_new_with_label("NN+Vit"); tb->updating = 1; gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(tb->nn_toggle), has_nn && state->use_nn_decoder != 0); tb->updating = 0;
-    gtk_widget_set_sensitive(tb->nn_toggle, has_nn != 0); g_signal_connect(tb->nn_toggle, "toggled", G_CALLBACK(on_nn_toggled), tb); gtk_box_append(GTK_BOX(bar), tb->nn_toggle);
-    GtkWidget *clear_btn = gtk_button_new_with_label("Clear"); g_signal_connect(clear_btn, "clicked", G_CALLBACK(on_clear_clicked), tb); gtk_box_append(GTK_BOX(bar), clear_btn);
-    GtkWidget *export_btn = gtk_button_new_with_label("Export Info"); g_signal_connect(export_btn, "clicked", G_CALLBACK(on_export_clicked), tb); gtk_box_append(GTK_BOX(bar), export_btn);
-    return tb;
+tb->updating = 1; gtk_range_set_value(GTK_RANGE(tb->sql_scale), state->squelch_snr); tb->updating = 0;
+g_signal_connect(tb->sql_scale, "value-changed", G_CALLBACK(on_squelch_changed), tb); gtk_box_append(GTK_BOX(bar), tb->sql_scale);
+tb->sql_value_label = gtk_label_new("3.8 (AUTO)"); gtk_widget_set_size_request(tb->sql_value_label, 82, -1); gtk_box_append(GTK_BOX(bar), tb->sql_value_label);
+tb->auto_toggle = gtk_toggle_button_new_with_label("Auto SQL"); tb->updating = 1; gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(tb->auto_toggle), state->auto_squelch != 0); tb->updating = 0;
+g_signal_connect(tb->auto_toggle, "toggled", G_CALLBACK(on_auto_toggled), tb); gtk_box_append(GTK_BOX(bar), tb->auto_toggle);
+int has_nn = nn_morse_weights_loaded(), nn_on = (has_nn && state->use_nn_decoder != 0);
+tb->nn_toggle = gtk_toggle_button_new_with_label(nn_on ? "vit+nn" : "vit"); tb->updating = 1; gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(tb->nn_toggle), nn_on); tb->updating = 0;
+gtk_widget_set_sensitive(tb->nn_toggle, has_nn != 0); g_signal_connect(tb->nn_toggle, "toggled", G_CALLBACK(on_nn_toggled), tb); gtk_box_append(GTK_BOX(bar), tb->nn_toggle);
+GtkWidget *clear_btn = gtk_button_new_with_label("Clear"); g_signal_connect(clear_btn, "clicked", G_CALLBACK(on_clear_clicked), tb); gtk_box_append(GTK_BOX(bar), clear_btn);
+GtkWidget *export_btn = gtk_button_new_with_label("Export Info"); g_signal_connect(export_btn, "clicked", G_CALLBACK(on_export_clicked), tb); gtk_box_append(GTK_BOX(bar), export_btn);
+return tb;
 }
-
 void ui_toolbar_update(UiToolbar *tb) {
-  if (!tb || !tb->state) return;
-  if (tb->state->rtlsdr_mode && !tb->gains_synced && audio_session_get_gain_count(tb->session) > 1) sync_gain_options(tb);
-  DecoderState *state = tb->state;
-  double disp_sql = state->squelch_snr + (state->auto_squelch ? state->dyn_squelch_offset : 0.0);
-  if (disp_sql > 15.0) disp_sql = 15.0;
-  char sql_buf[32]; snprintf(sql_buf, sizeof(sql_buf), "%.1f (%s)", disp_sql, state->auto_squelch ? "AUTO" : "MAN"); gtk_label_set_text(GTK_LABEL(tb->sql_value_label), sql_buf);
-  double lvl_db = state->peak_dbfs; if (lvl_db < -60.0) lvl_db = -60.0; if (lvl_db > 0.0) lvl_db = 0.0;
-  gtk_level_bar_set_value(GTK_LEVEL_BAR(tb->level_bar), (lvl_db + 60.0) / 60.0);
-  char db_buf[64];
-  if (state->clip_hold_frames > 0 || lvl_db >= -1.0) snprintf(db_buf, sizeof(db_buf), "CLIP (%.0f dB)", lvl_db);
-  else if (lvl_db < -48.0) snprintf(db_buf, sizeof(db_buf), "LOW (%.0f dB)", lvl_db);
-  else snprintf(db_buf, sizeof(db_buf), "%.0f dBFS", lvl_db);
-  gtk_label_set_markup(GTK_LABEL(tb->level_label), db_buf);
+if (!tb || !tb->state) return;
+if (tb->state->rtlsdr_mode && !tb->gains_synced && audio_session_get_gain_count(tb->session) > 1) sync_gain_options(tb);
+DecoderState *state = tb->state;
+double disp_sql = state->squelch_snr + (state->auto_squelch ? state->dyn_squelch_offset : 0.0);
+if (disp_sql > 15.0) disp_sql = 15.0;
+char sql_buf[32]; snprintf(sql_buf, sizeof(sql_buf), "%.1f (%s)", disp_sql, state->auto_squelch ? "AUTO" : "MAN"); gtk_label_set_text(GTK_LABEL(tb->sql_value_label), sql_buf);
+double lvl_db = state->peak_dbfs; if (lvl_db < -60.0) lvl_db = -60.0; if (lvl_db > 0.0) lvl_db = 0.0;
+gtk_level_bar_set_value(GTK_LEVEL_BAR(tb->level_bar), (lvl_db + 60.0) / 60.0);
+char db_buf[64];
+if (state->clip_hold_frames > 0 || lvl_db >= -1.0) snprintf(db_buf, sizeof(db_buf), "CLIP (%.0f dB)", lvl_db);
+else if (lvl_db < -48.0) snprintf(db_buf, sizeof(db_buf), "LOW (%.0f dB)", lvl_db);
+else snprintf(db_buf, sizeof(db_buf), "%.0f dBFS", lvl_db);
+gtk_label_set_markup(GTK_LABEL(tb->level_label), db_buf);
 }

@@ -7,10 +7,15 @@
 
 static int is_near_duplicate_call(const char *a, const char *b) {
     size_t la = strlen(a), lb = strlen(b);
-    if (la != lb || la < 4) return 0;
-    int diffs = 0;
-    for (size_t i = 0; i < la; i++) if (a[i] != b[i]) diffs++;
-    return diffs == 1;
+    if (la < 4 || lb < 4) return 0;
+    if (la == lb) {
+        int diffs = 0;
+        for (size_t i = 0; i < la; i++) if (a[i] != b[i]) diffs++;
+        return diffs == 1;
+    }
+    if (la == lb + 1) return (strcmp(a + 1, b) == 0 || strncmp(a, b, lb) == 0 || (lb >= 4 && strcmp(a + 2, b + 1) == 0));
+    if (lb == la + 1) return (strcmp(b + 1, a) == 0 || strncmp(b, a, la) == 0 || (la >= 4 && strcmp(b + 2, a + 1) == 0));
+    return 0;
 }
 
 static int call_in_db_or_base(const char *call) {
@@ -47,6 +52,7 @@ static void record_spot(DecoderState *state, const StationTracker *st, const cha
     if (snr_db > 60) snr_db = 60;
 
     int limit = (state->spot_count < MAX_SPOTS) ? state->spot_count : MAX_SPOTS;
+    int upgrade_slot = -1;
     for (int i = 0; i < limit; i++) {
         double df = fabs(state->spots[i].freq_hz - freq_hz);
         if (strcmp(state->spots[i].callsign, call) == 0 && df < 150.0) {
@@ -54,18 +60,22 @@ static void record_spot(DecoderState *state, const StationTracker *st, const cha
             state->spots[i].wpm = wpm;
             return;
         }
-        if (df < 45.0 && (is_near_duplicate_call(state->spots[i].callsign, call) || (!in_db && state->spots[i].in_db))) {
+        if (df < 45.0 && is_near_duplicate_call(state->spots[i].callsign, call)) {
+            size_t old_l = strlen(state->spots[i].callsign), new_l = strlen(call);
+            if (in_db && new_l > old_l && strncmp(call, state->spots[i].callsign, old_l) == 0) {
+                upgrade_slot = i;
+                break;
+            }
             return;
         }
+        if (df < 45.0 && !in_db && state->spots[i].in_db) return;
     }
 
     time_t now = time(NULL);
     char ts[16];
     strftime(ts, sizeof(ts), "%H:%M:%S", localtime(&now));
 
-    int slot = state->spot_count % MAX_SPOTS;
-    state->spot_count++;
-
+    int slot = (upgrade_slot >= 0) ? upgrade_slot : (state->spot_count++ % MAX_SPOTS);
     DxSpot *sp = &state->spots[slot];
     snprintf(sp->callsign, sizeof(sp->callsign), "%s", call);
     snprintf(sp->mode_tag, sizeof(sp->mode_tag), "%s", mode_tag);

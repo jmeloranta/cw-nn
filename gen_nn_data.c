@@ -80,8 +80,8 @@ static void feed_audio_segment(DecoderState *st_dec, StationTracker *st, uint32_
             sc->qrm_rem = (int)(rand_range(rng, 0.030, 0.165) * SAMPLE_RATE);
         }
         if (qrn_rem == 0 && sc->qrn_prob > 0.0 && rand_u(rng) < sc->qrn_prob) {
-            qrn_rem = (int)rand_range(rng, 400.0, 4800.0);
-            qrn_amp = sc->noise_sigma * rand_range(rng, 3.5, 9.0);
+            qrn_rem = (int)rand_range(rng, 300.0, 4800.0);
+            qrn_amp = sc->noise_sigma * rand_range(rng, 3.0, 10.5);
         }
         double qrn = (qrn_rem > 0) ? (qrn_rem--, qrn_amp * rand_gauss_fast(rng)) : 0.0;
         double env = key_down ? (sc->sig_amp * edge * (1.0 - sc->qsb_depth * 0.5 * (1.0 - qsb_r)) * (1.0 - sc->flutter_depth * 0.5 * (1.0 - flt_r))) : 0.0;
@@ -165,15 +165,16 @@ int main(int argc, char **argv) {
             int cls = n % NN_NUM_CLASSES, mode = n % 3;
             double wpm = rand_range(&rng, 12.0, 45.0), dot_ms = 1200.0 / wpm;
             double key_wt = rand_range(&rng, 0.68, 1.42), jitter = rand_range(&rng, 0.0, 0.20);
-            double freq_hz = rand_range(&rng, 240.0, 4600.0), snr_db = rand_range(&rng, 5.0, 34.0);
-            double flt_hz = (rand_u(&rng) < 0.30) ? rand_range(&rng, 2.5, 8.0) : 0.0;
+            double freq_hz = rand_range(&rng, 240.0, 4600.0);
+            double snr_db = (rand_u(&rng) < 0.55) ? rand_range(&rng, 1.5, 12.0) : rand_range(&rng, 12.0, 32.0);
+            double flt_hz = (rand_u(&rng) < 0.35) ? rand_range(&rng, 2.5, 8.5) : 0.0;
             SimChan sc = {
-                .freq_hz = freq_hz, .drift_hz_s = (rand_u(&rng) < 0.40) ? rand_range(&rng, -4.5, 4.5) : 0.0,
+                .freq_hz = freq_hz, .drift_hz_s = (rand_u(&rng) < 0.45) ? rand_range(&rng, -4.5, 4.5) : 0.0,
                 .qrm_hz = freq_hz + ((rand_u(&rng) < 0.5) ? -1.0 : 1.0) * rand_range(&rng, 24.0, 185.0),
                 .qrm_ratio = rand_range(&rng, 0.45, 1.35), .sig_amp = 0.04 * pow(10.0, snr_db / 20.0) * 0.25,
-                .noise_sigma = 0.04, .qrn_prob = (rand_u(&rng) < 0.35) ? rand_range(&rng, 2e-6, 1.2e-5) : 0.0,
-                .qsb_rate = rand_range(&rng, 0.25, 5.5), .qsb_depth = rand_range(&rng, 0.0, 0.90),
-                .flutter_hz = flt_hz, .flutter_depth = (flt_hz > 0.0) ? rand_range(&rng, 0.25, 0.70) : 0.0,
+                .noise_sigma = 0.04, .qrn_prob = (rand_u(&rng) < 0.45) ? rand_range(&rng, 3e-6, 1.8e-5) : 0.0,
+                .qsb_rate = rand_range(&rng, 0.25, 5.5), .qsb_depth = rand_range(&rng, 0.15, 0.94),
+                .flutter_hz = flt_hz, .flutter_depth = (flt_hz > 0.0) ? rand_range(&rng, 0.25, 0.75) : 0.0,
                 .phase = rand_range(&rng, 0.0, 2.0 * M_PI), .qrm_phase = rand_range(&rng, 0.0, 2.0 * M_PI),
                 .has_qrm = (rand_u(&rng) < 0.48), .qrm_state = (rand_u(&rng) < 0.5),
                 .qrm_rem = (int)(rand_range(&rng, 0.015, 0.140) * SAMPLE_RATE)
@@ -183,7 +184,7 @@ int main(int argc, char **argv) {
             if (bin < 5) bin = 5;
             if (bin >= NUM_BINS - 5) bin = NUM_BINS - 6;
             dec->ring_fill = WIN_SIZE / 2;
-memset(dec->sample_ring, 0, sizeof(dec->sample_ring));
+            memset(dec->sample_ring, 0, sizeof(dec->sample_ring));
 StationTracker st;
 init_tracker(&st, 1, bin, dummy_mags);
 st.kf_freq_hz = freq_hz + ((rand_u(&rng) < 0.50) ? rand_range(&rng, -18.0, 18.0) : 0.0);

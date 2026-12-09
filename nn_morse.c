@@ -61,7 +61,7 @@ void nn_morse_export_window(const NNMorseState *nn, float out_seq[NN_WIN_TICKS][
 
 static void nn_eval_key_state(NNMorseState *nn) {
     float h[NN_C1_CH];
-    const int center = NN_WIN_TICKS - 2; /* t = 47 in stride-2 conv1 */
+    const int center = NN_WIN_TICKS - 2;
     for (int o = 0; o < NN_C1_CH; o++) {
         float acc = B_C1[o];
         for (int k = 0; k < 5; k++) {
@@ -139,11 +139,13 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low, double en
     if (!nn || !nn->enabled) return;
 
     float nl = (env_low > 1e-6) ? (float)env_low : 1e-4f;
-    float nh = (env_high > nl * 2.2f) ? (float)env_high : (nl * 2.2f);
+    float cur_m = (float)mag;
+    float nh = (env_high > (double)cur_m) ? (float)env_high : cur_m;
+    if (nh < nl * 2.1f) nh = nl * 2.1f;
     float span = nh - nl;
     const float inv_log_norm = 1.0f / 1.6094379f;
     float f[7];
-    f[0] = clampf(((float)mag - nl) / span, 0.0f, 1.35f);
+    f[0] = clampf((cur_m - nl) / span, 0.0f, 1.35f);
     f[1] = tanhf(logf((nh / nl) + 1e-4f) * 0.50f);
     for (int b = 0; b < 5; b++) {
         float bm = bins5 ? (float)bins5[b] : nl;
@@ -193,6 +195,6 @@ double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
     int cls = char_to_nn_idx(ch);
     if (cls < 0) return 0.0;
     double logp = (double)g_bound_nn->elem_logp[end_elem_idx][cls];
-    double delta = (-logp - 1.2) * 0.30;
-    return (delta < -0.95) ? -0.95 : ((delta > 0.65) ? 0.65 : delta);
+    double delta = (-logp - 1.35) * 0.24;
+    return (delta < -0.65) ? -0.65 : ((delta > 0.55) ? 0.55 : delta);
 }

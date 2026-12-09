@@ -167,6 +167,7 @@ typedef struct {
     int clip_hold_frames;         // Hold timer for CLIP indicator when |sample| >= 0.985
     unsigned long nb_blanked_frames;
     int consecutive_blanked;
+    int qrn_hold_frames;          // Hold timer for QRN status indicator after static bursts
 
     float sample_ring[WIN_SIZE];
     int ring_fill;

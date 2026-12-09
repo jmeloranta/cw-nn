@@ -25,7 +25,7 @@ static double eval_ring_hop_mag(const DecoderState *state, int start_idx, double
 
 static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
                                       double peak_mag, double step_ms, double effective_sql) {
-    const int max_rewind = 140; /* 140 hops = 700 ms pre-trigger recovery */
+    const int max_rewind = 140;
     int trig_idx = (state->corr_head + PRETRIG_RING_SIZE - WIN_SIZE) % PRETRIG_RING_SIZE;
     double best_f = st->kf_freq_hz, best_m = 0.0;
     for (int df = -8; df <= 8; df += 4) {
@@ -187,7 +187,12 @@ void acquire_new_stations(DecoderState *state, double *residual_mags,
             init_tracker(st, state->next_track_id++, peak_bin, residual_mags);
             st->last_frame_snr = best_score;
             replay_pretrigger_history(state, st, peak_mag, step_ms, effective_sql);
-            if (state->debug_elements && st->active && (st->early_buf_len > 0 || st->is_tone_active)) {
+            if (!st->active) {
+                for (int d = -3; d <= 3; d++) {
+                    int cb = peak_bin + d;
+                    if (cb >= 0 && cb < NUM_BINS && bin_cooldown[cb] < 350) bin_cooldown[cb] = 350;
+                }
+            } else if (state->debug_elements && (st->early_buf_len > 0 || st->is_tone_active)) {
                 fprintf(stderr, "[ACQ TRK %02d] bin=%d (%.1f Hz) inst_snr=%.2f acq=%.2f local_nf=%.2f\n",
                         st->track_id, peak_bin, st->kf_freq_hz, best_score, acq_val, nf_val);
                 if (state->log_file) {

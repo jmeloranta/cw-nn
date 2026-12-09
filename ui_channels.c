@@ -126,9 +126,15 @@ void ui_channels_update(UiChannels *ch) {
             long long freq_key = has_rf ? llround(rf_khz * 100.0) : llround(st->kf_freq_hz * 10.0);
             int wpm = (int)((st->est_dot_ms > 1.0 ? (1200.0 / st->est_dot_ms) : 20.0) + 0.5);
             double contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
+            int b = (st->tracked_bin >= 0 && st->tracked_bin < NUM_BINS) ? st->tracked_bin : 0;
+            int has_qrn = (state->qrn_hold_frames > 0) ||
+                          (state->avg_noise_floor > 0.05 &&
+                           (st->env_low > state->avg_noise_floor * 1.45 ||
+                            state->local_noise_floor[b] > state->avg_noise_floor * 1.55));
 
             int cond = 0;
             if (st->qrm_collision) cond = 1;
+            else if (has_qrn) cond = 4;
             else if (fabs(st->kf_drift_hz_s) >= 1.2) cond = 2;
             else if (contrast > 6.5 && st->last_frame_snr < contrast * 0.45) cond = 3;
 
@@ -155,6 +161,7 @@ void ui_channels_update(UiChannels *ch) {
             if (rc->was_active != 1 || rc->last_cond != cond) {
                 const char *cm = "<span foreground=\"#7ee787\">CLR</span>";
                 if (cond == 1) cm = "<span foreground=\"#ff7b72\" weight=\"bold\">QRM</span>";
+                else if (cond == 4) cm = "<span foreground=\"#ffa657\" weight=\"bold\">QRN</span>";
                 else if (cond == 2) cm = "<span foreground=\"#f2cc60\" weight=\"bold\">DRF</span>";
                 else if (cond == 3) cm = "<span foreground=\"#d2a8ff\" weight=\"bold\">QSB</span>";
                 gtk_label_set_markup(GTK_LABEL(ch->cond[i]), cm);

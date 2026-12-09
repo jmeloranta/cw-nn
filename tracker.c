@@ -102,7 +102,7 @@ void update_station_frequency(StationTracker *st, const double *mags, const doub
     st->qrm_collision = 0;
 
     double max_hz_leash = st->verified ? 18.0 : 35.0;
-    if ((st->is_tone_active || st->p_tone > 0.65) && snr > 6.5 && best_mag > MIN_ABS_MAG * 0.20) {
+    if ((st->is_tone_active || st->p_tone > 0.65) && snr > 3.6 && best_mag > MIN_ABS_MAG * 0.14) {
         double z_hz = interpolate_subbin_hz(mags, best_bin);
         double anchor_hz = bin_to_hz(st->anchor_bin);
         if (fabs(z_hz - anchor_hz) <= max_hz_leash) {

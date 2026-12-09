@@ -1,5 +1,6 @@
 #define _DEFAULT_SOURCE
 #include "audio_internal.h"
+#include "mon_out.h"
 #include <stdio.h>
 #include <unistd.h>
 #include <math.h>
@@ -55,12 +56,16 @@ static void feed_wav_decoder(DecoderState *state, ma_decoder *decoder,
             }
             total_frames += frames_read;
             if (throttle) {
-                struct timespec now;
-                clock_gettime(CLOCK_MONOTONIC, &now);
-                double elapsed_us = (now.tv_sec - t0.tv_sec) * 1e6 + (now.tv_nsec - t0.tv_nsec) * 1e-3;
-                double target_us = ((double)total_frames / SAMPLE_RATE) * 1e6;
-                if (target_us > elapsed_us + 1000.0)
-                    usleep((useconds_t)(target_us - elapsed_us));
+                if (state->monitor_audio) {
+                    while (should_continue(ctx) && mon_out_buffered() > 36000) usleep(4000);
+                } else {
+                    struct timespec now;
+                    clock_gettime(CLOCK_MONOTONIC, &now);
+                    double elapsed_us = (now.tv_sec - t0.tv_sec) * 1e6 + (now.tv_nsec - t0.tv_nsec) * 1e-3;
+                    double target_us = ((double)total_frames / SAMPLE_RATE) * 1e6;
+                    if (target_us > elapsed_us + 1000.0)
+                        usleep((useconds_t)(target_us - elapsed_us));
+                }
             }
         }
         if (res != MA_SUCCESS || frames_read == 0) break;

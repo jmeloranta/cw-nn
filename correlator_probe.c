@@ -71,23 +71,26 @@ static double eval_probe_mag(const DecoderState *state, int use_long_win, double
 
 static void apply_sic_nulling(const DecoderState *state, const StationTracker *st,
                               int use_long_win, double *io_i, double *io_q) {
-    double win_sec = use_long_win ? ((double)CORR_WIN_SIZE / SAMPLE_RATE) : ((double)WIN_SIZE / SAMPLE_RATE);
+    int win_len = use_long_win ? CORR_WIN_SIZE : WIN_SIZE;
+    double win_sec = (double)win_len / SAMPLE_RATE;
+    double start_shift = use_long_win ? (double)(CORR_WIN_SIZE - WIN_SIZE) : 0.0;
+
     for (int j = 0; j < MAX_STATIONS; j++) {
         const StationTracker *qrm = &state->stations[j];
         if (qrm == st || !qrm->active || !qrm->verified) continue;
         double df = qrm->kf_freq_hz - st->kf_freq_hz;
         double adf = fabs(df);
-        if (adf < 35.0 || adf > 220.0) continue;
-        if (qrm->env_high < st->env_high * 0.55) continue;
+        if (adf < 25.0 || adf > 220.0) continue;
+        if (qrm->env_high < st->env_high * 0.45) continue;
 
         double u = df * win_sec;
         double rho = (fabs(u) < 1e-4) ? 1.0 : (sin(M_PI * u) / (M_PI * u * (1.0 - u * u)));
-        if (fabs(rho) < 0.015) continue;
+        if (fabs(rho) < 0.01) continue;
 
         double qi = 0.0, qq = 0.0;
         eval_probe_mag(state, use_long_win, qrm->kf_freq_hz, qrm->iq_phase, &qi, &qq);
-        double dphi_diff = (2.0 * M_PI * df * (WIN_SIZE * 0.5)) / SAMPLE_RATE;
-        double rot = (qrm->iq_phase - st->iq_phase) + dphi_diff;
+        double dphi_start = (2.0 * M_PI * df * start_shift) / SAMPLE_RATE;
+        double rot = (qrm->iq_phase - st->iq_phase) - dphi_start - (M_PI * u);
         double cr = cos(rot) * rho, ci = -sin(rot) * rho;
         *io_i -= (qi * cr - qq * ci);
         *io_q -= (qi * ci + qq * cr);
@@ -103,9 +106,10 @@ double correlator_eval_3probe(const DecoderState *state, StationTracker *st,
     if (close_qrm) {
         apply_sic_nulling(state, st, use_long_win, &ci, &cq);
         mag_c = hypot(ci, cq);
-        if (out_i) *out_i = ci;
-        if (out_q) *out_q = cq;
     }
+    if (out_i) *out_i = ci;
+    if (out_q) *out_q = cq;
+
     double mag = mag_c, mag_l = 0.0, mag_r = 0.0;
     st->sub_edge_frac = 0.5;
 
@@ -156,3 +160,4 @@ void correlator_pull_afc(StationTracker *st, int close_qrm, double mag_l,
         if (fabs(target_hz - bin_to_hz(st->anchor_bin)) <= 18.0) kalman_update_freq(st, target_hz, dt_s);
     }
 }
+
