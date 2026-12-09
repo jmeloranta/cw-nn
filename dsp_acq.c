@@ -135,13 +135,17 @@ static int find_best_peak_bin(const DecoderState *state, const double *residual_
     return peak_bin;
 }
 
-static int alloc_station_slot(DecoderState *state, double cand_hz, double best_score) {
+static int alloc_station_slot(DecoderState *state, int *bin_cooldown, double cand_hz, double best_score) {
     for (int j = 0; j < MAX_STATIONS; j++) {
         if (!state->stations[j].active) continue;
         double min_sep = state->stations[j].verified ? 185.0 : 145.0;
         if (fabs(cand_hz - state->stations[j].kf_freq_hz) < min_sep) {
             if (!state->stations[j].verified && state->stations[j].early_buf_len == 0 &&
                 !state->stations[j].is_tone_active && best_score > state->stations[j].last_frame_snr * 1.5) {
+                for (int d = -3; d <= 3; d++) {
+                    int cb = state->stations[j].anchor_bin + d;
+                    if (cb >= 0 && cb < NUM_BINS && bin_cooldown[cb] < 250) bin_cooldown[cb] = 250;
+                }
                 state->stations[j].active = 0;
             } else {
                 return -1;
@@ -175,7 +179,7 @@ void acquire_new_stations(DecoderState *state, double *residual_mags,
         int peak_bin = find_best_peak_bin(state, residual_mags, bin_cooldown, nbins, rel_floor, sql_scale, &best_score);
         if (peak_bin < 0 || residual_mags[peak_bin] <= (MIN_ABS_MAG * 0.20)) break;
 
-        int slot = alloc_station_slot(state, bin_to_hz(peak_bin), best_score);
+        int slot = alloc_station_slot(state, bin_cooldown, bin_to_hz(peak_bin), best_score);
         if (slot >= 0) {
             StationTracker *st = &state->stations[slot];
             double peak_mag = residual_mags[peak_bin];

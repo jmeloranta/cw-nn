@@ -115,21 +115,30 @@ static void feed_audio_segment(DecoderState *st_dec, StationTracker *st, uint32_
 }
 
 static void emit_morse_char(DecoderState *dec, StationTracker *st, uint32_t *rng,
-                            const char *pat, double dot_ms, double key_wt, double jitter, SimChan *sc) {
+                            const char *pat, double dot_ms, double key_wt, double jitter, SimChan *sc,
+                            float snap_key[NN_WIN_TICKS][NN_FEAT_DIM], int *snap_state, int want_mode) {
     for (int k = 0; pat[k] != '\0'; k++) {
         double dur_ms = (pat[k] == '-' ? dot_ms * 3.0 : dot_ms) * key_wt * rand_range(rng, 1.0 - jitter, 1.0 + jitter);
         feed_audio_segment(dec, st, rng, sc, 1, (int)((dur_ms / 1000.0) * SAMPLE_RATE));
+        if (snap_key && want_mode == 0 && pat[k + 1] == '\0') {
+            nn_morse_export_window(&st->nn, snap_key);
+            *snap_state = 0;
+        }
         if (pat[k + 1] != '\0') {
             double gap_ms = dot_ms * (2.0 - key_wt) * rand_range(rng, 1.0 - jitter, 1.0 + jitter);
             feed_audio_segment(dec, st, rng, sc, 0, (int)((gap_ms / 1000.0) * SAMPLE_RATE));
+            if (snap_key && want_mode == 1) {
+                nn_morse_export_window(&st->nn, snap_key);
+                *snap_state = 1;
+            }
         }
     }
 }
 
-typedef struct { int32_t y; float x[NN_WIN_TICKS][NN_FEAT_DIM]; } TrainRec;
+typedef struct { int32_t y; int32_t key_state; float x[NN_WIN_TICKS][NN_FEAT_DIM]; float x_key[NN_WIN_TICKS][NN_FEAT_DIM]; } TrainRec;
 
 int main(int argc, char **argv) {
-    int total_samples = (argc > 1) ? atoi(argv[1]) : 96000;
+    int total_samples = (argc > 1) ? atoi(argv[1]) : 48000;
     const char *out_path = (argc > 2) ? argv[2] : "nn_train_data.bin";
     TrainRec *recs = malloc((size_t)total_samples * sizeof(TrainRec));
     FILE *fp = fopen(out_path, "wb");
@@ -153,7 +162,7 @@ int main(int argc, char **argv) {
         #pragma omp for schedule(static, 64)
         for (int n = 0; n < total_samples; n++) {
             uint32_t rng = 0x9E3779B9u ^ (uint32_t)(n * 2654435761u);
-            int cls = n % NN_NUM_CLASSES;
+            int cls = n % NN_NUM_CLASSES, mode = n % 3;
             double wpm = rand_range(&rng, 12.0, 45.0), dot_ms = 1200.0 / wpm;
             double key_wt = rand_range(&rng, 0.68, 1.42), jitter = rand_range(&rng, 0.0, 0.20);
             double freq_hz = rand_range(&rng, 240.0, 4600.0), snr_db = rand_range(&rng, 5.0, 34.0);
@@ -174,27 +183,32 @@ int main(int argc, char **argv) {
             if (bin < 5) bin = 5;
             if (bin >= NUM_BINS - 5) bin = NUM_BINS - 6;
             dec->ring_fill = WIN_SIZE / 2;
-            memset(dec->sample_ring, 0, sizeof(dec->sample_ring));
-
-            StationTracker st;
-            init_tracker(&st, 1, bin, dummy_mags);
-            st.kf_freq_hz = freq_hz + ((rand_u(&rng) < 0.50) ? rand_range(&rng, -18.0, 18.0) : 0.0);
-            st.early_redecoded = 1;
-            st.est_dot_ms = dot_ms * rand_range(&rng, 0.85, 1.15);
-            st.nn.enabled = 1;
-
-            feed_audio_segment(dec, &st, &rng, &sc, 0, (int)((dot_ms * 3.0 / 1000.0) * SAMPLE_RATE));
+memset(dec->sample_ring, 0, sizeof(dec->sample_ring));
+StationTracker st;
+init_tracker(&st, 1, bin, dummy_mags);
+st.kf_freq_hz = freq_hz + ((rand_u(&rng) < 0.50) ? rand_range(&rng, -18.0, 18.0) : 0.0);
+st.early_redecoded = 1;
+st.est_dot_ms = dot_ms * rand_range(&rng, 0.85, 1.15);
+st.nn.enabled = 1;
+feed_audio_segment(dec, &st, &rng, &sc, 0, (int)((dot_ms * 3.0 / 1000.0) * SAMPLE_RATE));
 int n_prev = 1 + (int)(rand_u(&rng) * 4.0);
 for (int p = 0; p < n_prev; p++) {
 int p_cls = (int)(rand_u(&rng) * NN_NUM_CLASSES) % NN_NUM_CLASSES;
-emit_morse_char(dec, &st, &rng, encode_symbol(ALPHABET[p_cls]), dot_ms, key_wt, jitter, &sc);
+emit_morse_char(dec, &st, &rng, encode_symbol(ALPHABET[p_cls]), dot_ms, key_wt, jitter, &sc, NULL, NULL, -1);
 double cgap = (p == n_prev - 1 && rand_u(&rng) < 0.35) ? (dot_ms * rand_range(&rng, 5.5, 9.5)) : (dot_ms * rand_range(&rng, 2.4, 4.5));
 feed_audio_segment(dec, &st, &rng, &sc, 0, (int)((cgap / 1000.0) * SAMPLE_RATE));
 }
-emit_morse_char(dec, &st, &rng, encode_symbol(ALPHABET[cls]), dot_ms, key_wt, jitter, &sc);
+int snap_st = -1;
+emit_morse_char(dec, &st, &rng, encode_symbol(ALPHABET[cls]), dot_ms, key_wt, jitter, &sc, recs[n].x_key, &snap_st, mode);
 feed_audio_segment(dec, &st, &rng, &sc, 0, HOP_SIZE);
 recs[n].y = cls;
 nn_morse_export_window(&st.nn, recs[n].x);
+if (snap_st < 0) {
+feed_audio_segment(dec, &st, &rng, &sc, 0, (int)((dot_ms * rand_range(&rng, 2.2, 4.0) / 1000.0) * SAMPLE_RATE));
+nn_morse_export_window(&st.nn, recs[n].x_key);
+snap_st = 2;
+}
+recs[n].key_state = snap_st;
 }
 free(dec);
 }
@@ -203,6 +217,6 @@ fwrite(hdr, sizeof(uint32_t), 3, fp);
 fwrite(recs, sizeof(TrainRec), (size_t)total_samples, fp);
 fclose(fp);
 free(recs);
-printf("[GEN-NN] Wrote %d multi-bin (8-feat) C-correlator windows to %s\n", total_samples, out_path);
+printf("[GEN-NN] Wrote %d clean (x_char + x_key) windows to %s\n", total_samples, out_path);
 return 0;
 }

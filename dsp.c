@@ -51,8 +51,6 @@ static void step_station_group(DecoderState *state, const double *raw_mags, doub
         update_station_frequency(st, snap_mags, state->local_noise_floor, dt_s, &fft_snr);
         if (detect_adjacent_station_qrm(state, i)) st->qrm_collision = 1;
         double corr_snr = eval_station_correlator_snr(state, st, dt_s);
-        tone_det[i] = bayesian_tone_detect(st, corr_snr, effective_sql);
-        if (tone_det[i] || st->last_frame_snr == 0.0) st->last_frame_snr = corr_snr;
         if (nn_active && (st->verified || st->early_buf_len >= 2) && st->env_high > st->env_low * 2.75) {
             if (!st->nn.enabled) nn_morse_init(&st->nn);
             int b0 = st->tracked_bin - 2;
@@ -60,6 +58,8 @@ static void step_station_group(DecoderState *state, const double *raw_mags, doub
             if (b0 > NUM_BINS - 5) b0 = NUM_BINS - 5;
             nn_morse_push_frame(&st->nn, st->last_corr_mag, st->env_low, st->env_high, &raw_mags[b0], step_ms, st->est_dot_ms);
         }
+        tone_det[i] = bayesian_tone_detect(st, corr_snr, effective_sql);
+        if (tone_det[i] || st->last_frame_snr == 0.0) st->last_frame_snr = corr_snr;
     }
 
     for (int i = 0; i < MAX_STATIONS; i++) {
