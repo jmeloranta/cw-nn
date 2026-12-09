@@ -108,12 +108,14 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low, double en
     float nl = (env_low > 1e-6) ? (float)env_low : 1e-4f;
     float nh = (env_high > nl * 2.2f) ? (float)env_high : (nl * 2.2f);
     float span = nh - nl;
+    const float inv_log_norm = 1.0f / 1.6094379f; /* 1 / log(1 + 4.0) */
     float f[7];
     f[0] = clampf(((float)mag - nl) / span, 0.0f, 1.35f);
     f[1] = tanhf(logf((nh / nl) + 1e-4f) * 0.50f);
     for (int b = 0; b < 5; b++) {
         float bm = bins5 ? (float)bins5[b] : nl;
-        f[2 + b] = clampf((bm - nl) / span, 0.0f, 1.35f);
+        float rel = (bm > nl) ? ((bm - nl) / span) : 0.0f;
+        f[2 + b] = clampf(log1pf(rel) * inv_log_norm, 0.0f, 1.35f);
     }
 
     double dot = (est_dot_ms > 20.0) ? est_dot_ms : 60.0;

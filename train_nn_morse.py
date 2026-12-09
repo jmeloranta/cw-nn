@@ -25,7 +25,7 @@ def select_device():
     if hasattr(torch, "xpu") and torch.xpu.is_available():
         print(f"[TRAIN] Using GPU (Intel XPU): {torch.xpu.get_device_name(0)}", flush=True)
         return torch.device("cpu")
-    print("[TRAIN] Using 2-thread CPU (Multi-Bin C-Correlator Dataset)", flush=True)
+    print("[TRAIN] Using 4-thread CPU (Multi-Bin C-Correlator Dataset)", flush=True)
     return torch.device("cpu")
 
 
@@ -74,14 +74,14 @@ def export_c_header(model, path="nn_weights.h"):
     print(f"[TRAIN] Exported trained weights to {path}", flush=True)
 
 
-def train(epochs=18, batch_size=128):
+def train(epochs=22, batch_size=128):
     if not os.path.exists("nn_train_data.bin"):
         raise FileNotFoundError("nn_train_data.bin not found; run ./gen_nn_data first.")
 
     device = select_device()
     x_np, y_np = load_c_dataset("nn_train_data.bin")
     perm_all = np.random.RandomState(42).permutation(len(y_np))
-    n_val = max(1000, len(y_np) // 10)
+    n_val = max(1500, len(y_np) // 10)
     x_val, y_val = x_np[perm_all[:n_val]], y_np[perm_all[:n_val]]
     x_tr, y_tr = x_np[perm_all[n_val:]], y_np[perm_all[n_val:]]
     n_train = len(y_tr)
@@ -90,7 +90,7 @@ def train(epochs=18, batch_size=128):
     opt = torch.optim.AdamW(model.parameters(), lr=3.5e-3, weight_decay=1e-4)
     total_steps = epochs * (n_train // batch_size)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, total_steps), eta_min=1e-4)
-    ce = nn.CrossEntropyLoss()
+    ce = nn.CrossEntropyLoss(label_smoothing=0.05)
     t0 = time.time()
 
     for ep in range(1, epochs + 1):

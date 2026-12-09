@@ -74,10 +74,19 @@ double eval_station_correlator_snr(const DecoderState *state, StationTracker *st
 
     update_envelope_slicer(st, mag, band_noise_floor, dt_s);
 
-    double min_mag_gate = band_noise_floor * 0.35;
-    double local_snr = (mag > min_mag_gate) ? (mag / st->env_low) : 0.0;
+    double det_mag = mag;
+    if (st->is_tone_active && st->verified && st->has_prev_iq && mag > 1e-6) {
+        double prev_mag = hypot(st->prev_iq_i, st->prev_iq_q);
+        if (prev_mag > 1e-6) {
+            double coh = (sum_i * st->prev_iq_i + sum_q * st->prev_iq_q) / (mag * prev_mag);
+            det_mag *= (0.85 + 0.15 * coh);
+        }
+    }
 
-    if (st->verified && local_snr > 7.5) {
+    double min_mag_gate = band_noise_floor * 0.35;
+    double local_snr = (det_mag > min_mag_gate) ? (det_mag / st->env_low) : 0.0;
+
+    if (st->verified && (mag / st->env_low) > 6.5) {
         correlator_pull_afc(st, close_qrm, mag_l, mag_c, mag_r, sum_i, sum_q, dt_s);
         st->prev_iq_i = sum_i;
         st->prev_iq_q = sum_q;
@@ -86,8 +95,14 @@ double eval_station_correlator_snr(const DecoderState *state, StationTracker *st
         st->has_prev_iq = 0;
     }
 
-    if ((st->env_high / st->env_low) > 5.0 && mag > min_mag_gate) {
-        return (mag / (0.36 * st->env_high + 0.64 * st->env_low)) * 3.8;
+    double contrast = st->env_high / st->env_low;
+    if (contrast > 4.6 && det_mag > min_mag_gate) {
+        double alpha_hi = 0.36 + ((contrast - 4.6) / 14.0) * 0.06;
+        if (alpha_hi > 0.42) alpha_hi = 0.42;
+        double slicer = alpha_hi * st->env_high + (1.0 - alpha_hi) * st->env_low;
+        double sliced_snr = (det_mag / slicer) * 3.8;
+        double blend = (contrast >= 5.2) ? 1.0 : ((contrast - 4.6) / 0.6);
+        return (1.0 - blend) * local_snr + blend * sliced_snr;
     }
     return local_snr;
 }

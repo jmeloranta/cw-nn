@@ -48,20 +48,22 @@ static void eval_5bins_dft(const float *ring, const double *win, int b0, double 
     }
 }
 
+typedef struct {
+    double freq_hz, drift_hz_s, qrm_hz, qrm_ratio, sig_amp, noise_sigma, qrn_prob;
+    double qsb_rate, qsb_depth, flutter_hz, flutter_depth;
+    double phase, qrm_phase, t_sec;
+    int has_qrm, qrm_state, qrm_rem;
+} SimChan;
+
 static void feed_audio_segment(DecoderState *st_dec, StationTracker *st, uint32_t *rng,
-                               double freq_hz, double drift_hz_s, double qrm_hz,
-                               double sig_amp, double noise_sigma, double qrn_prob,
-                               double qsb_rate, double qsb_depth,
-                               double flutter_hz, double flutter_depth,
-                               double *phase, double *qrm_phase, double *t_sec,
-                               int key_down, int qrm_down, int num_samples) {
+                               SimChan *sc, int key_down, int num_samples) {
     const double step_ms = (HOP_SIZE * 1000.0) / SAMPLE_RATE, dt_s = step_ms / 1000.0, inv_fs = 1.0 / SAMPLE_RATE;
-    double qp_r = cos(*qrm_phase), qp_i = sin(*qrm_phase), qd = 2.0 * M_PI * qrm_hz * inv_fs, qs_r = cos(qd), qs_i = sin(qd);
-    double qsb_p = 2.0 * M_PI * qsb_rate * (*t_sec), qsb_r = cos(qsb_p), qsb_i = sin(qsb_p);
-    double qsb_d = 2.0 * M_PI * qsb_rate * inv_fs, qsb_sr = cos(qsb_d), qsb_si = sin(qsb_d);
-    double flt_p = 2.0 * M_PI * flutter_hz * (*t_sec), flt_r = cos(flt_p), flt_i = sin(flt_p);
-    double flt_d = 2.0 * M_PI * flutter_hz * inv_fs, flt_sr = cos(flt_d), flt_si = sin(flt_d);
-    double ph = *phase, t = *t_sec, dph0 = 2.0 * M_PI * freq_hz * inv_fs, ddph = 2.0 * M_PI * drift_hz_s * inv_fs;
+    double qp_r = cos(sc->qrm_phase), qp_i = sin(sc->qrm_phase), qd = 2.0 * M_PI * sc->qrm_hz * inv_fs, qs_r = cos(qd), qs_i = sin(qd);
+    double qsb_p = 2.0 * M_PI * sc->qsb_rate * sc->t_sec, qsb_r = cos(qsb_p), qsb_i = sin(qsb_p);
+    double qsb_d = 2.0 * M_PI * sc->qsb_rate * inv_fs, qsb_sr = cos(qsb_d), qsb_si = sin(qsb_d);
+    double flt_p = 2.0 * M_PI * sc->flutter_hz * sc->t_sec, flt_r = cos(flt_p), flt_i = sin(flt_p);
+    double flt_d = 2.0 * M_PI * sc->flutter_hz * inv_fs, flt_sr = cos(flt_d), flt_si = sin(flt_d);
+    double ph = sc->phase, t = sc->t_sec, dph0 = 2.0 * M_PI * sc->freq_hz * inv_fs, ddph = 2.0 * M_PI * sc->drift_hz_s * inv_fs;
     double sp_r = cos(ph), sp_i = sin(ph), ss_r = cos(dph0 + ddph * t), ss_i = sin(dph0 + ddph * t);
     double ds_r = cos(ddph * inv_fs), ds_i = sin(ddph * inv_fs);
     int ramp = (int)(0.004 * SAMPLE_RATE), qrn_rem = 0;
@@ -73,17 +75,21 @@ static void feed_audio_segment(DecoderState *st_dec, StationTracker *st, uint32_
             if (i < ramp) edge = 0.5 * (1.0 - cos(M_PI * (double)i / (double)ramp));
             else if (i >= num_samples - ramp) edge = 0.5 * (1.0 - cos(M_PI * (double)(num_samples - 1 - i) / (double)ramp));
         }
-        if (qrn_rem == 0 && qrn_prob > 0.0 && rand_u(rng) < qrn_prob) {
+        if (sc->has_qrm && sc->qrm_rem-- <= 0) {
+            sc->qrm_state = !sc->qrm_state;
+            sc->qrm_rem = (int)(rand_range(rng, 0.030, 0.165) * SAMPLE_RATE);
+        }
+        if (qrn_rem == 0 && sc->qrn_prob > 0.0 && rand_u(rng) < sc->qrn_prob) {
             qrn_rem = (int)rand_range(rng, 400.0, 4800.0);
-            qrn_amp = noise_sigma * rand_range(rng, 3.5, 9.0);
+            qrn_amp = sc->noise_sigma * rand_range(rng, 3.5, 9.0);
         }
         double qrn = (qrn_rem > 0) ? (qrn_rem--, qrn_amp * rand_gauss_fast(rng)) : 0.0;
-        double env = key_down ? (sig_amp * edge * (1.0 - qsb_depth * 0.5 * (1.0 - qsb_r)) * (1.0 - flutter_depth * 0.5 * (1.0 - flt_r))) : 0.0;
-        double qrm = qrm_down ? (sig_amp * 0.95 * qp_i) : 0.0;
-        float sample = (float)(env * sp_i + qrm + qrn + noise_sigma * rand_gauss_fast(rng));
+        double env = key_down ? (sc->sig_amp * edge * (1.0 - sc->qsb_depth * 0.5 * (1.0 - qsb_r)) * (1.0 - sc->flutter_depth * 0.5 * (1.0 - flt_r))) : 0.0;
+        double qrm = (sc->has_qrm && sc->qrm_state) ? (sc->sig_amp * sc->qrm_ratio * qp_i) : 0.0;
+        float sample = (float)(env * sp_i + qrm + qrn + sc->noise_sigma * rand_gauss_fast(rng));
 
         double nr = sp_r * ss_r - sp_i * ss_i; sp_i = sp_r * ss_i + sp_i * ss_r; sp_r = nr;
-        if (drift_hz_s != 0.0) { nr = ss_r * ds_r - ss_i * ds_i; ss_i = ss_r * ds_i + ss_i * ds_r; ss_r = nr; }
+        if (sc->drift_hz_s != 0.0) { nr = ss_r * ds_r - ss_i * ds_i; ss_i = ss_r * ds_i + ss_i * ds_r; ss_r = nr; }
         nr = qp_r * qs_r - qp_i * qs_i; qp_i = qp_r * qs_i + qp_i * qs_r; qp_r = nr;
         nr = qsb_r * qsb_sr - qsb_i * qsb_si; qsb_i = qsb_r * qsb_si + qsb_i * qsb_sr; qsb_r = nr;
         nr = flt_r * flt_sr - flt_i * flt_si; flt_i = flt_r * flt_si + flt_i * flt_sr; flt_r = nr;
@@ -105,22 +111,17 @@ static void feed_audio_segment(DecoderState *st_dec, StationTracker *st, uint32_
         }
         t += inv_fs;
     }
-    *phase = atan2(sp_i, sp_r); *qrm_phase = atan2(qp_i, qp_r); *t_sec = t;
+    sc->phase = atan2(sp_i, sp_r); sc->qrm_phase = atan2(qp_i, qp_r); sc->t_sec = t;
 }
 
 static void emit_morse_char(DecoderState *dec, StationTracker *st, uint32_t *rng,
-                            const char *pat, double dot_ms, double key_wt, double jitter,
-                            double freq_hz, double drift, double qrm_hz, double sig_amp, double qrn_prob,
-                            double qsb_rate, double qsb_depth, double flt_hz, double flt_depth,
-                            int has_qrm, double *phase, double *qrm_phase, double *t_sec) {
+                            const char *pat, double dot_ms, double key_wt, double jitter, SimChan *sc) {
     for (int k = 0; pat[k] != '\0'; k++) {
         double dur_ms = (pat[k] == '-' ? dot_ms * 3.0 : dot_ms) * key_wt * rand_range(rng, 1.0 - jitter, 1.0 + jitter);
-        feed_audio_segment(dec, st, rng, freq_hz, drift, qrm_hz, sig_amp, 0.04, qrn_prob, qsb_rate, qsb_depth,
-                           flt_hz, flt_depth, phase, qrm_phase, t_sec, 1, has_qrm && (k & 1), (int)((dur_ms / 1000.0) * SAMPLE_RATE));
+        feed_audio_segment(dec, st, rng, sc, 1, (int)((dur_ms / 1000.0) * SAMPLE_RATE));
         if (pat[k + 1] != '\0') {
             double gap_ms = dot_ms * (2.0 - key_wt) * rand_range(rng, 1.0 - jitter, 1.0 + jitter);
-            feed_audio_segment(dec, st, rng, freq_hz, drift, qrm_hz, sig_amp, 0.04, qrn_prob, qsb_rate, qsb_depth,
-                               flt_hz, flt_depth, phase, qrm_phase, t_sec, 0, has_qrm && !(k & 1), (int)((gap_ms / 1000.0) * SAMPLE_RATE));
+            feed_audio_segment(dec, st, rng, sc, 0, (int)((gap_ms / 1000.0) * SAMPLE_RATE));
         }
     }
 }
@@ -128,7 +129,7 @@ static void emit_morse_char(DecoderState *dec, StationTracker *st, uint32_t *rng
 typedef struct { int32_t y; float x[NN_WIN_TICKS][NN_FEAT_DIM]; } TrainRec;
 
 int main(int argc, char **argv) {
-    int total_samples = (argc > 1) ? atoi(argv[1]) : 48000;
+    int total_samples = (argc > 1) ? atoi(argv[1]) : 96000;
     const char *out_path = (argc > 2) ? argv[2] : "nn_train_data.bin";
     TrainRec *recs = malloc((size_t)total_samples * sizeof(TrainRec));
     FILE *fp = fopen(out_path, "wb");
@@ -154,15 +155,20 @@ int main(int argc, char **argv) {
             uint32_t rng = 0x9E3779B9u ^ (uint32_t)(n * 2654435761u);
             int cls = n % NN_NUM_CLASSES;
             double wpm = rand_range(&rng, 12.0, 45.0), dot_ms = 1200.0 / wpm;
-            double key_wt = rand_range(&rng, 0.74, 1.32), jitter = rand_range(&rng, 0.0, 0.18);
-            double freq_hz = rand_range(&rng, 240.0, 4600.0), drift = (rand_u(&rng) < 0.40) ? rand_range(&rng, -4.5, 4.5) : 0.0;
-            double snr_db = rand_range(&rng, 5.0, 34.0), sig_amp = 0.04 * pow(10.0, snr_db / 20.0) * 0.25;
-            double qrn_prob = (rand_u(&rng) < 0.35) ? rand_range(&rng, 2e-6, 1.2e-5) : 0.0;
-            double qsb_rate = rand_range(&rng, 0.25, 5.5), qsb_depth = rand_range(&rng, 0.0, 0.90);
+            double key_wt = rand_range(&rng, 0.68, 1.42), jitter = rand_range(&rng, 0.0, 0.20);
+            double freq_hz = rand_range(&rng, 240.0, 4600.0), snr_db = rand_range(&rng, 5.0, 34.0);
             double flt_hz = (rand_u(&rng) < 0.30) ? rand_range(&rng, 2.5, 8.0) : 0.0;
-            double flt_depth = (flt_hz > 0.0) ? rand_range(&rng, 0.25, 0.70) : 0.0;
-            double qrm_hz = freq_hz + ((rand_u(&rng) < 0.5) ? -1.0 : 1.0) * rand_range(&rng, 24.0, 185.0);
-            int has_qrm = (rand_u(&rng) < 0.42);
+            SimChan sc = {
+                .freq_hz = freq_hz, .drift_hz_s = (rand_u(&rng) < 0.40) ? rand_range(&rng, -4.5, 4.5) : 0.0,
+                .qrm_hz = freq_hz + ((rand_u(&rng) < 0.5) ? -1.0 : 1.0) * rand_range(&rng, 24.0, 185.0),
+                .qrm_ratio = rand_range(&rng, 0.45, 1.35), .sig_amp = 0.04 * pow(10.0, snr_db / 20.0) * 0.25,
+                .noise_sigma = 0.04, .qrn_prob = (rand_u(&rng) < 0.35) ? rand_range(&rng, 2e-6, 1.2e-5) : 0.0,
+                .qsb_rate = rand_range(&rng, 0.25, 5.5), .qsb_depth = rand_range(&rng, 0.0, 0.90),
+                .flutter_hz = flt_hz, .flutter_depth = (flt_hz > 0.0) ? rand_range(&rng, 0.25, 0.70) : 0.0,
+                .phase = rand_range(&rng, 0.0, 2.0 * M_PI), .qrm_phase = rand_range(&rng, 0.0, 2.0 * M_PI),
+                .has_qrm = (rand_u(&rng) < 0.48), .qrm_state = (rand_u(&rng) < 0.5),
+                .qrm_rem = (int)(rand_range(&rng, 0.015, 0.140) * SAMPLE_RATE)
+            };
 
             int bin = (int)llround((freq_hz / BIN_HZ) - MIN_BIN);
             if (bin < 5) bin = 5;
@@ -177,34 +183,26 @@ int main(int argc, char **argv) {
             st.est_dot_ms = dot_ms * rand_range(&rng, 0.85, 1.15);
             st.nn.enabled = 1;
 
-            double phase = rand_range(&rng, 0.0, 2.0 * M_PI), qrm_phase = rand_range(&rng, 0.0, 2.0 * M_PI), t_sec = 0.0;
-	    feed_audio_segment(dec, &st, &rng, freq_hz, drift, qrm_hz, sig_amp, 0.04, qrn_prob, qsb_rate, qsb_depth,
-			       flt_hz, flt_depth, &phase, &qrm_phase, &t_sec, 0, 0, (int)((dot_ms * 3.0 / 1000.0) * SAMPLE_RATE));
-	    int n_prev = (int)(rand_u(&rng) * 4.0);
-	    for (int p = 0; p < n_prev; p++) {
-	      int p_cls = (int)(rand_u(&rng) * NN_NUM_CLASSES) % NN_NUM_CLASSES;
-	      emit_morse_char(dec, &st, &rng, encode_symbol(ALPHABET[p_cls]), dot_ms, key_wt, jitter,
-			      freq_hz, drift, qrm_hz, sig_amp, qrn_prob, qsb_rate, qsb_depth, flt_hz, flt_depth,
-			      has_qrm, &phase, &qrm_phase, &t_sec);
-	      double cgap = (p == n_prev - 1 && rand_u(&rng) < 0.35) ? (dot_ms * rand_range(&rng, 5.5, 9.5)) : (dot_ms * rand_range(&rng, 2.4, 4.5));
-	      feed_audio_segment(dec, &st, &rng, freq_hz, drift, qrm_hz, sig_amp, 0.04, qrn_prob, qsb_rate, qsb_depth,
-				 flt_hz, flt_depth, &phase, &qrm_phase, &t_sec, 0, 0, (int)((cgap / 1000.0) * SAMPLE_RATE));
-	    }
-	    emit_morse_char(dec, &st, &rng, encode_symbol(ALPHABET[cls]), dot_ms, key_wt, jitter,
-			    freq_hz, drift, qrm_hz, sig_amp, qrn_prob, qsb_rate, qsb_depth, flt_hz, flt_depth,
-			    has_qrm, &phase, &qrm_phase, &t_sec);
-	    feed_audio_segment(dec, &st, &rng, freq_hz, drift, qrm_hz, sig_amp, 0.04, qrn_prob, qsb_rate, qsb_depth,
-			       flt_hz, flt_depth, &phase, &qrm_phase, &t_sec, 0, 0, HOP_SIZE);
-	    recs[n].y = cls;
-	    nn_morse_export_window(&st.nn, recs[n].x);
-	}
-	free(dec);
-    }
-    uint32_t hdr[3] = { (uint32_t)total_samples, NN_WIN_TICKS, NN_FEAT_DIM };
-    fwrite(hdr, sizeof(uint32_t), 3, fp);
-    fwrite(recs, sizeof(TrainRec), (size_t)total_samples, fp);
-    fclose(fp);
-    free(recs);
-    printf("[GEN-NN] Wrote %d multi-bin (8-feat) C-correlator windows to %s\n", total_samples, out_path);
-    return 0;
+            feed_audio_segment(dec, &st, &rng, &sc, 0, (int)((dot_ms * 3.0 / 1000.0) * SAMPLE_RATE));
+int n_prev = 1 + (int)(rand_u(&rng) * 4.0);
+for (int p = 0; p < n_prev; p++) {
+int p_cls = (int)(rand_u(&rng) * NN_NUM_CLASSES) % NN_NUM_CLASSES;
+emit_morse_char(dec, &st, &rng, encode_symbol(ALPHABET[p_cls]), dot_ms, key_wt, jitter, &sc);
+double cgap = (p == n_prev - 1 && rand_u(&rng) < 0.35) ? (dot_ms * rand_range(&rng, 5.5, 9.5)) : (dot_ms * rand_range(&rng, 2.4, 4.5));
+feed_audio_segment(dec, &st, &rng, &sc, 0, (int)((cgap / 1000.0) * SAMPLE_RATE));
+}
+emit_morse_char(dec, &st, &rng, encode_symbol(ALPHABET[cls]), dot_ms, key_wt, jitter, &sc);
+feed_audio_segment(dec, &st, &rng, &sc, 0, HOP_SIZE);
+recs[n].y = cls;
+nn_morse_export_window(&st.nn, recs[n].x);
+}
+free(dec);
+}
+uint32_t hdr[3] = { (uint32_t)total_samples, NN_WIN_TICKS, NN_FEAT_DIM };
+fwrite(hdr, sizeof(uint32_t), 3, fp);
+fwrite(recs, sizeof(TrainRec), (size_t)total_samples, fp);
+fclose(fp);
+free(recs);
+printf("[GEN-NN] Wrote %d multi-bin (8-feat) C-correlator windows to %s\n", total_samples, out_path);
+return 0;
 }
