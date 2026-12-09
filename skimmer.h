@@ -68,6 +68,7 @@ typedef struct {
     int    prev_long_win;
     double last_corr_mag;
     double last_neighbor_mag;
+    double sub_edge_frac;
 
     // Dual-Envelope QSB Slicer + QRM Collision Guard
     double env_high;              // Key-down peak envelope (rides down QSB fades)

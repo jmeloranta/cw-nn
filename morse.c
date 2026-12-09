@@ -5,11 +5,14 @@
 #define HANN_STRETCH_SHORT_MS 7.0
 #define HANN_STRETCH_LONG_MS  10.0
 
-static double interpolate_edge_fraction(double p0, double p1, int rising) {
-    double denom = rising ? (p1 - p0) : (p0 - p1);
-    double frac = (denom > 1e-4) ? (rising ? ((p1 - 0.50) / denom) : ((p0 - 0.50) / denom)) : 0.5;
-    if (frac < 0.15) return 0.15;
-    if (frac > 0.85) return 0.85;
+static double interpolate_edge_fraction(const StationTracker *st, int rising) {
+    double denom = rising ? (st->p_tone - st->prev_p_tone) : (st->prev_p_tone - st->p_tone);
+    double frac = (denom > 1e-4) ? (rising ? ((st->p_tone - 0.50) / denom) : ((st->prev_p_tone - 0.50) / denom)) : 0.5;
+    if (frac < 0.15) frac = 0.15;
+    if (frac > 0.85) frac = 0.85;
+    if (st->verified && st->sub_edge_frac > 0.0 && st->sub_edge_frac != 0.5) {
+        frac = 0.65 * st->sub_edge_frac + 0.35 * frac;
+    }
     return frac;
 }
 
@@ -45,7 +48,7 @@ static double get_word_gap_threshold(const StationTracker *st) {
 }
 
 static void handle_tone_onset(DecoderState *state, StationTracker *st, double step_ms) {
-    double on_ms = step_ms * interpolate_edge_fraction(st->prev_p_tone, st->p_tone, 1);
+    double on_ms = step_ms * interpolate_edge_fraction(st, 1);
     double micro_gap = st->silence_ms + (step_ms - on_ms);
     if (st->active_ms > 0.0 && micro_gap < st->est_dot_ms * 0.38 && micro_gap <= 18.0) {
         st->is_tone_active = 1;
@@ -154,7 +157,7 @@ void process_station_morse(DecoderState *state, StationTracker *st, int tone_det
     }
 
     if (st->is_tone_active) {
-        double on_ms = step_ms * interpolate_edge_fraction(st->prev_p_tone, st->p_tone, 0);
+        double on_ms = step_ms * interpolate_edge_fraction(st, 0);
         st->is_tone_active = 0;
         double raw_dur = st->active_ms + on_ms;
         double gap = st->pending_gap_ms;

@@ -3,7 +3,7 @@
 
 #include "dsp.h"
 
-double correlator_eval_3probe(const DecoderState *state, const StationTracker *st,
+double correlator_eval_3probe(const DecoderState *state, StationTracker *st,
                               int use_long_win, int close_qrm, double *out_i,
                               double *out_q, double *out_mag_l, double *out_mag_c,
                               double *out_mag_r);
