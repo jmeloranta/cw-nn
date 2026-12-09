@@ -1,4 +1,5 @@
 #include "viterbi_grid.h"
+#include "nn_morse.h"
 #include <string.h>
 
 static int is_rst_token(const char *w) {
@@ -57,6 +58,7 @@ double viterbi_segment_elements(const double *durs, const double *gaps, int n,
 
     for (int i = 0; i < n; i++) {
         double boundary_gap_ms = (i == 0) ? lead_gap_ms : gaps[i];
+        double nn_wgap_bonus = (i > 0) ? nn_morse_viterbi_word_bonus(i) : 0.0;
         for (int s = 0; s < 4; s++) {
             if (g.dp[i][s] >= 1e8) continue;
 
@@ -64,7 +66,7 @@ double viterbi_segment_elements(const double *durs, const double *gaps, int n,
             int full_call = (s == 3 && g.suffix_len[i][s] >= 2);
             char prev_word[36] = {0};
             int prev_known = 0, prev_is_rst = 0;
-            if (i > 0 && boundary_gap_ms >= dot_ms * 2.95) {
+            if (i > 0 && boundary_gap_ms >= dot_ms * 2.65) {
                 extract_active_word(g.parent, g.parent_cs, g.chosen_ch, g.insert_space, i, s, prev_word, sizeof(prev_word));
                 prev_known = is_known_token(prev_word);
                 prev_is_rst = is_rst_token(prev_word);
@@ -73,6 +75,7 @@ double viterbi_segment_elements(const double *durs, const double *gaps, int n,
             double req_gap_ms = (full_call && prev_known) ? (dot_ms * 2.95)
                               : ((s == 3) ? (word_ref_ms * 0.86)
                               : (in_call_core ? (word_ref_ms * 0.94) : min_non_call_gap));
+            if (nn_wgap_bonus < -0.25 && req_gap_ms > dot_ms * 2.75) req_gap_ms = dot_ms * 2.75;
             int max_mode = (i > 0 && boundary_gap_ms >= req_gap_ms) ? 1 : 0;
 
             double prev_word_bonus = 0.0;
@@ -107,7 +110,7 @@ double viterbi_segment_elements(const double *durs, const double *gaps, int n,
                         double ref = (full_call && prev_known) ? (char_gap_ms * 1.05) : word_ref_ms;
                         double sp_pen = (boundary_gap_ms < ref)
                                         ? (((ref - boundary_gap_ms) / dot_ms) * 0.85) : 0.10;
-                        gap_cost += sp_pen + prev_word_bonus;
+                        gap_cost += sp_pen + prev_word_bonus + nn_wgap_bonus;
                     }
                 }
 

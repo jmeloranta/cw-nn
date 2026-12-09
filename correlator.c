@@ -76,14 +76,15 @@ double eval_station_correlator_snr(const DecoderState *state, StationTracker *st
 
     update_envelope_slicer(st, mag, band_noise_floor, dt_s);
 
-    double det_mag = mag;
-    if (st->is_tone_active && st->verified && st->has_prev_iq && mag > 1e-6) {
+    double det_mag = mag, coh = 0.0;
+    if (st->has_prev_iq && mag > 1e-6) {
         double prev_mag = hypot(st->prev_iq_i, st->prev_iq_q);
         if (prev_mag > 1e-6) {
-            double coh = (sum_i * st->prev_iq_i + sum_q * st->prev_iq_q) / (mag * prev_mag);
-            det_mag *= (0.85 + 0.15 * coh);
+            coh = (sum_i * st->prev_iq_i + sum_q * st->prev_iq_q) / (mag * prev_mag);
+            if (st->is_tone_active && st->verified) det_mag *= (0.85 + 0.15 * coh);
         }
     }
+    nn_morse_set_phase_coh(&st->nn, coh);
 
     double min_mag_gate = band_noise_floor * 0.35;
     double local_snr = (det_mag > min_mag_gate) ? (det_mag / st->env_low) : 0.0;

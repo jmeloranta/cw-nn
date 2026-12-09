@@ -22,9 +22,7 @@ static const char ALPHABET[NN_NUM_CLASSES] = {
 static double g_gz_coeff[NUM_BINS], g_gz_cos[NUM_BINS], g_gz_sin[NUM_BINS];
 
 static inline uint32_t xorshift32(uint32_t *rng) {
-    uint32_t x = *rng;
-    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
-    return (*rng = x);
+    uint32_t x = *rng; x ^= x << 13; x ^= x >> 17; x ^= x << 5; return (*rng = x);
 }
 static inline double rand_u(uint32_t *rng) { return (double)(xorshift32(rng) & 0xFFFFFFu) * (1.0 / 16777216.0); }
 static inline double rand_range(uint32_t *rng, double lo, double hi) { return lo + rand_u(rng) * (hi - lo); }
@@ -120,17 +118,11 @@ static void emit_morse_char(DecoderState *dec, StationTracker *st, uint32_t *rng
     for (int k = 0; pat[k] != '\0'; k++) {
         double dur_ms = (pat[k] == '-' ? dot_ms * 3.0 : dot_ms) * key_wt * rand_range(rng, 1.0 - jitter, 1.0 + jitter);
         feed_audio_segment(dec, st, rng, sc, 1, (int)((dur_ms / 1000.0) * SAMPLE_RATE));
-        if (snap_key && want_mode == 0 && pat[k + 1] == '\0') {
-            nn_morse_export_window(&st->nn, snap_key);
-            *snap_state = 0;
-        }
+        if (snap_key && want_mode == 0 && pat[k + 1] == '\0') { nn_morse_export_window(&st->nn, snap_key); *snap_state = 0; }
         if (pat[k + 1] != '\0') {
             double gap_ms = dot_ms * (2.0 - key_wt) * rand_range(rng, 1.0 - jitter, 1.0 + jitter);
             feed_audio_segment(dec, st, rng, sc, 0, (int)((gap_ms / 1000.0) * SAMPLE_RATE));
-            if (snap_key && want_mode == 1) {
-                nn_morse_export_window(&st->nn, snap_key);
-                *snap_state = 1;
-            }
+            if (snap_key && want_mode == 1) { nn_morse_export_window(&st->nn, snap_key); *snap_state = 1; }
         }
     }
 }
@@ -162,7 +154,7 @@ int main(int argc, char **argv) {
         #pragma omp for schedule(static, 64)
         for (int n = 0; n < total_samples; n++) {
             uint32_t rng = 0x9E3779B9u ^ (uint32_t)(n * 2654435761u);
-            int cls = n % NN_NUM_CLASSES, mode = n % 3, is_contest = (rand_u(&rng) < 0.35);
+            int cls = n % NN_NUM_CLASSES, mode = n % NN_KEY_CLASSES, is_contest = (rand_u(&rng) < 0.35);
             double wpm = is_contest ? rand_range(&rng, 28.0, 44.0) : rand_range(&rng, 12.0, 42.0);
             double dot_ms = 1200.0 / wpm;
             double key_wt = is_contest ? rand_range(&rng, 0.85, 1.38) : rand_range(&rng, 0.68, 1.42);
@@ -179,47 +171,42 @@ int main(int argc, char **argv) {
                 .flutter_hz = flt_hz, .flutter_depth = (flt_hz > 0.0) ? rand_range(&rng, 0.25, 0.75) : 0.0,
                 .phase = rand_range(&rng, 0.0, 2.0 * M_PI), .qrm_phase = rand_range(&rng, 0.0, 2.0 * M_PI),
                 .has_qrm = (is_contest || rand_u(&rng) < 0.48), .qrm_state = (rand_u(&rng) < 0.5),
-                .qrm_rem = (int)(rand_range(&rng, 0.015, 0.140) * SAMPLE_RATE)
+.qrm_rem = (int)(rand_range(&rng, 0.015, 0.140) * SAMPLE_RATE)
 };
 int bin = (int)llround((freq_hz / BIN_HZ) - MIN_BIN);
 if (bin < 5) bin = 5;
 if (bin >= NUM_BINS - 5) bin = NUM_BINS - 6;
-dec->ring_fill = WIN_SIZE / 2;
-memset(dec->sample_ring, 0, sizeof(dec->sample_ring));
+dec->ring_fill = WIN_SIZE / 2; memset(dec->sample_ring, 0, sizeof(dec->sample_ring));
 StationTracker st;
 init_tracker(&st, 1, bin, dummy_mags);
 st.kf_freq_hz = freq_hz + ((rand_u(&rng) < 0.50) ? rand_range(&rng, -16.0, 16.0) : 0.0);
-st.early_redecoded = 1;
-st.est_dot_ms = dot_ms * rand_range(&rng, 0.86, 1.14);
-st.nn.enabled = 1;
+st.early_redecoded = 1; st.est_dot_ms = dot_ms * rand_range(&rng, 0.86, 1.14); st.nn.enabled = 1;
 feed_audio_segment(dec, &st, &rng, &sc, 0, (int)((dot_ms * 3.0 / 1000.0) * SAMPLE_RATE));
 int n_prev = 1 + (int)(rand_u(&rng) * 4.0);
 for (int p = 0; p < n_prev; p++) {
 int p_cls = (int)(rand_u(&rng) * NN_NUM_CLASSES) % NN_NUM_CLASSES;
 emit_morse_char(dec, &st, &rng, encode_symbol(ALPHABET[p_cls]), dot_ms, key_wt, jitter, &sc, NULL, NULL, -1);
 double cg_lo = is_contest ? 2.2 : 2.5, cg_hi = is_contest ? 3.2 : 4.5;
-double cgap = (p == n_prev - 1 && rand_u(&rng) < 0.35) ? (dot_ms * rand_range(&rng, 5.0, 9.0)) : (dot_ms * rand_range(&rng, cg_lo, cg_hi));
+double cgap = (p == n_prev - 1 && rand_u(&rng) < 0.35) ? (dot_ms * rand_range(&rng, 4.8, 8.5)) : (dot_ms * rand_range(&rng, cg_lo, cg_hi));
 feed_audio_segment(dec, &st, &rng, &sc, 0, (int)((cgap / 1000.0) * SAMPLE_RATE));
 }
 int snap_st = -1;
 emit_morse_char(dec, &st, &rng, encode_symbol(ALPHABET[cls]), dot_ms, key_wt, jitter, &sc, recs[n].x_key, &snap_st, mode);
 feed_audio_segment(dec, &st, &rng, &sc, 0, HOP_SIZE);
-recs[n].y = cls;
-nn_morse_export_window(&st.nn, recs[n].x);
+recs[n].y = cls; nn_morse_export_window(&st.nn, recs[n].x);
 if (snap_st < 0) {
-feed_audio_segment(dec, &st, &rng, &sc, 0, (int)((dot_ms * rand_range(&rng, 2.2, 4.0) / 1000.0) * SAMPLE_RATE));
+double gap_mult = (mode == 3) ? rand_range(&rng, 4.6, 8.0) : rand_range(&rng, 2.2, 3.6);
+feed_audio_segment(dec, &st, &rng, &sc, 0, (int)((dot_ms * gap_mult / 1000.0) * SAMPLE_RATE));
 nn_morse_export_window(&st.nn, recs[n].x_key);
-snap_st = 2;
+snap_st = (mode == 3) ? 3 : 2;
 }
 recs[n].key_state = snap_st;
 }
 free(dec);
 }
 uint32_t hdr[3] = { (uint32_t)total_samples, NN_WIN_TICKS, NN_FEAT_DIM };
-fwrite(hdr, sizeof(uint32_t), 3, fp);
-fwrite(recs, sizeof(TrainRec), (size_t)total_samples, fp);
-fclose(fp);
-free(recs);
+fwrite(hdr, sizeof(uint32_t), 3, fp); fwrite(recs, sizeof(TrainRec), (size_t)total_samples, fp);
+fclose(fp); free(recs);
 printf("[GEN-NN] Wrote %d clean (x_char + x_key) windows to %s\n", total_samples, out_path);
 return 0;
 }

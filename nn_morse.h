@@ -1,38 +1,43 @@
 #ifndef NN_MORSE_H
 #define NN_MORSE_H
 
-#include <stddef.h>
-
-#define NN_WIN_TICKS   96
-#define NN_FEAT_DIM     8
-#define NN_C1_CH       24
-#define NN_C2_CH       32
-#define NN_NUM_CLASSES 38 /* 0..25=A-Z, 26..35=0-9, 36='/', 37='?' */
-#define NN_KEY_CLASSES  3 /* 0=KEY_DOWN, 1=INTRA_GAP, 2=CHAR_GAP */
+#define NN_WIN_TICKS    96   // 24 dits of context at 4 ticks per dit
+#define NN_FEAT_DIM     10   // [env, d_env, snr_norm, coh, span, b-2, b-1, b0, b+1, b+2]
+#define NN_NUM_CLASSES  38   // A-Z (0..25), 0-9 (26..35), '/' (36), '?' (37)
+#define NN_KEY_CLASSES  4    // 0 = KEY_DOWN, 1 = INTRA_GAP, 2 = CHAR_GAP, 3 = WORD_GAP
+#define NN_C1_CH        24
+#define NN_C2_CH        32
+#define NN_SE_CH        8
+#define NN_POOL_DIM     (NN_C2_CH * 4)
 
 typedef struct {
     int enabled;
     float phase_accum;
-    float win_sum[7];
+    float win_sum[9];
     float win_weight;
     float ring[NN_WIN_TICKS][NN_FEAT_DIM];
     int ring_head;
     float prev_f0;
+    float cur_coh;
     float p_key_down;
     float p_char_gap;
+    float p_word_gap;
     int has_key_prob;
     float elem_logp[32][NN_NUM_CLASSES];
+    float elem_wgap_prob[32];
     int elem_valid[32];
 } NNMorseState;
 
+int    nn_morse_weights_loaded(void);
 void   nn_morse_init(NNMorseState *nn);
 void   nn_morse_reset(NNMorseState *nn);
-int    nn_morse_weights_loaded(void);
+void   nn_morse_set_phase_coh(NNMorseState *nn, double coh);
 void   nn_morse_push_frame(NNMorseState *nn, double mag, double env_low, double env_high,
                            const double bins5[5], double step_ms, double est_dot_ms);
-void   nn_morse_export_window(const NNMorseState *nn, float out_seq[NN_WIN_TICKS][NN_FEAT_DIM]);
 void   nn_morse_on_element_end(NNMorseState *nn, int viterbi_slot);
+void   nn_morse_export_window(const NNMorseState *nn, float out_seq[NN_WIN_TICKS][NN_FEAT_DIM]);
 void   nn_morse_bind_viterbi(const NNMorseState *nn);
 double nn_morse_viterbi_char_cost(int end_elem_idx, char ch);
+double nn_morse_viterbi_word_bonus(int elem_idx);
 
-#endif
+#endif // NN_MORSE_H
