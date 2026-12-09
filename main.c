@@ -75,7 +75,7 @@ static int parse_args(int argc, char **argv, DecoderState *state, const char **w
         } else if (strcmp(a, "--nn") == 0) {
             state->use_nn_decoder = 1;
         } else if (strcmp(a, "--iq") == 0) {
-            state->iq_mode = 1;
+            state->iq_mode = 1; state->monitor_audio = 1;
         } else if (strcmp(a, "--iq-offset") == 0 && has_val) {
             state->iq_offset_khz = atof(argv[++i]);
         } else if (strcmp(a, "--rtlsdr") == 0) {
@@ -178,7 +178,7 @@ int main(int argc, char **argv) {
     }
 
     ma_mutex_lock(&state->state_mutex);
-for (int i = 0; i < MAX_STATIONS; i++) {
+    for (int i = 0; i < MAX_STATIONS; i++) {
 StationTracker *st = &state->stations[i];
 if (st->active) {
 for (int f = 0; f < 160 && st->active; f++) { st->prev_p_tone = st->p_tone; st->p_tone = 0.01; process_station_morse(state, st, 0, 5.0); }

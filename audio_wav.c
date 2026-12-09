@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <math.h>
+#include <time.h>
 
 void mix_iq_to_if(const float *iq_in, float *mono_out, ma_uint32 frames,
                   double offset_khz, double *phase, double *agc_peak) {
@@ -38,7 +39,9 @@ static void feed_wav_decoder(DecoderState *state, ma_decoder *decoder,
     float mono_buf[1024];
     double step_ms = ((double)HOP_SIZE / SAMPLE_RATE) * 1000.0;
     double iq_phase = 0.0, agc_peak = 1e-4;
-    int frame_counter = 0;
+    struct timespec t0;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    ma_uint64 total_frames = 0;
 
     while (should_continue(ctx)) {
         ma_uint64 frames_read = 0;
@@ -50,7 +53,15 @@ static void feed_wav_decoder(DecoderState *state, ma_decoder *decoder,
             } else {
                 audio_process_chunk(state, raw_buf, (ma_uint32)frames_read, step_ms);
             }
-            if (throttle && (++frame_counter % 3 == 0)) usleep(12000);
+            total_frames += frames_read;
+            if (throttle) {
+                struct timespec now;
+                clock_gettime(CLOCK_MONOTONIC, &now);
+                double elapsed_us = (now.tv_sec - t0.tv_sec) * 1e6 + (now.tv_nsec - t0.tv_nsec) * 1e-3;
+                double target_us = ((double)total_frames / SAMPLE_RATE) * 1e6;
+                if (target_us > elapsed_us + 1000.0)
+                    usleep((useconds_t)(target_us - elapsed_us));
+            }
         }
         if (res != MA_SUCCESS || frames_read == 0) break;
     }
