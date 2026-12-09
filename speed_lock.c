@@ -52,7 +52,7 @@ static void estimate_early_char_gap(StationTracker *st) {
     if (ccount >= 1) {
         qsort(cgaps, ccount, sizeof(double), compare_doubles);
         double med = cgaps[ccount / 2];
-        double cap = st->est_dot_ms * ((st->est_dot_ms >= 42.0) ? 5.4 : 4.8);
+        double cap = st->est_dot_ms * ((st->est_dot_ms >= 42.0) ? 3.8 : 3.5);
         if (med > cap) med = cap;
         if (med > st->est_char_gap_ms) st->est_char_gap_ms = med;
     }
@@ -146,6 +146,13 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st, int add_word_
         return;
     }
 
+    if (st->viterbi_len >= 5) {
+        int bad_gaps = 0;
+        for (int k = 1; k < st->viterbi_len; k++) {
+            if (st->viterbi_gaps[k] < st->est_dot_ms * 0.50) bad_gaps++;
+        }
+        if (bad_gaps * 3 > (st->viterbi_len - 1)) { st->viterbi_len = 0; return; }
+    }
     double word_dot = st->est_dot_ms;
     double word_dah = (st->est_dah_ms > st->est_dot_ms * 2.0) ? st->est_dah_ms : (st->est_dot_ms * 3.0);
     double word_cgap = st->est_char_gap_ms;

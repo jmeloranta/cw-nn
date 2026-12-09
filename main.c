@@ -163,6 +163,7 @@ int main(int argc, char **argv) {
         if (state->quiet_mode) printf("\n--- Session started: %s ---\n", ts);
         fprintf(state->log_file, "\n--- Session started: %s ---\n", ts); fflush(state->log_file);
     }
+    state->spot_file = fopen(state->csv_path, "a");
 
     int ok = 0;
     if (state->quiet_mode) {
@@ -177,18 +178,18 @@ int main(int argc, char **argv) {
     }
 
     ma_mutex_lock(&state->state_mutex);
-    for (int i = 0; i < MAX_STATIONS; i++) {
-        StationTracker *st = &state->stations[i];
-        if (st->active) {
-	  for (int f = 0; f < 160 && st->active; f++) { st->prev_p_tone = st->p_tone; st->p_tone = 0.01; process_station_morse(state, st, 0, 5.0); }
-	  if (st->active) flush_station_log(state, st);
-	}
-    }
-    ma_mutex_unlock(&state->state_mutex);
-    if (state->log_file) fclose(state->log_file);
-    if (state->spot_file) fclose(state->spot_file);
-    ma_mutex_uninit(&state->state_mutex);
-    calldb_free();
-    free(state);
-    return ok ? 0 : 1;
+for (int i = 0; i < MAX_STATIONS; i++) {
+StationTracker *st = &state->stations[i];
+if (st->active) {
+for (int f = 0; f < 160 && st->active; f++) { st->prev_p_tone = st->p_tone; st->p_tone = 0.01; process_station_morse(state, st, 0, 5.0); }
+if (st->active) flush_station_log(state, st);
+}
+}
+ma_mutex_unlock(&state->state_mutex);
+if (state->log_file) fclose(state->log_file);
+if (state->spot_file) fclose(state->spot_file);
+ma_mutex_uninit(&state->state_mutex);
+calldb_free();
+free(state);
+return ok ? 0 : 1;
 }

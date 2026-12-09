@@ -62,12 +62,10 @@ char bayesian_classify_element(StationTracker *st, double dur_ms) {
 void update_median_speed(StationTracker *st, double dot_sample_ms) {
     if (!st || dot_sample_ms < 20.0 || dot_sample_ms > 150.0) return;
 
-    if (st->locked_dot_ms > 1.0) {
-        double min_allowed = st->locked_dot_ms * 0.76;
-        double max_allowed = st->locked_dot_ms * 1.26;
-        if (dot_sample_ms < min_allowed || dot_sample_ms > max_allowed) {
-            return;
-        }
+    if (st->est_dot_ms > 1.0) {
+        double min_allowed = st->est_dot_ms * 0.68;
+        double max_allowed = st->est_dot_ms * 1.38;
+        if (dot_sample_ms < min_allowed || dot_sample_ms > max_allowed) return;
     }
 
     double prev_dot = st->est_dot_ms;
@@ -83,7 +81,7 @@ void update_median_speed(StationTracker *st, double dot_sample_ms) {
     qsort(sorted, st->dot_hist_count, sizeof(double), compare_doubles);
 
     double med = sorted[st->dot_hist_count / 2];
-    st->est_dot_ms = 0.82 * st->est_dot_ms + 0.18 * med;
+    st->est_dot_ms = 0.80 * st->est_dot_ms + 0.20 * med;
     st->est_dah_ms = st->est_dot_ms * weight_ratio;
     if (st->est_char_gap_ms < st->est_dot_ms * 3.0) {
         st->est_char_gap_ms = st->est_dot_ms * 3.0;

@@ -28,21 +28,37 @@ static int word_to_morse(const char *w, char *out_morse, size_t cap) {
     return (int)pos;
 }
 
-static int morse_within_one_elem(const char *a, int l1, const char *b, int l2) {
+static int morse_edit_dist_le(const char *a, int l1, const char *b, int l2, int max_ed) {
     if (l1 <= 0 || l2 <= 0) return 0;
-    if (l1 == l2) {
-        int diffs = 0;
-        for (int k = 0; k < l1; k++) if (a[k] != b[k]) diffs++;
-        return diffs <= 1;
+    int diff_len = l1 - l2;
+    if (diff_len < 0) diff_len = -diff_len;
+    if (diff_len > max_ed) return 0;
+    int dp[65];
+    if (l2 > 64) l2 = 64;
+    for (int j = 0; j <= l2; j++) dp[j] = j;
+    for (int i = 1; i <= l1 && i <= 64; i++) {
+        int prev = dp[0];
+        dp[0] = i;
+        for (int j = 1; j <= l2; j++) {
+            int tmp = dp[j];
+            int cost = (a[i - 1] == b[j - 1]) ? 0 : 1;
+            int del = dp[j] + 1, ins = dp[j - 1] + 1, sub = prev + cost;
+            int best = (del < ins) ? del : ins;
+            dp[j] = (sub < best) ? sub : best;
+            prev = tmp;
+        }
     }
-    if (l1 - l2 != 1 && l2 - l1 != 1) return 0;
-    const char *shorter = (l1 < l2) ? a : b, *longer = (l1 < l2) ? b : a;
-    int ls = (l1 < l2) ? l1 : l2, ll = (l1 < l2) ? l2 : l1, i = 0, j = 0, edits = 0;
-    while (i < ls && j < ll) {
-        if (shorter[i] != longer[j]) { if (++edits > 1) return 0; j++; }
-        else { i++; j++; }
-    }
-    return 1;
+    return dp[l2] <= max_ed;
+}
+
+static int shares_call_anchor(const char *a, const char *b) {
+    size_t la = strlen(a), lb = strlen(b);
+    if (la < 4 || lb < 4) return 0;
+    char da = '\0', db = '\0';
+    for (size_t i = 0; i < la; i++) if (isdigit((unsigned char)a[i])) { da = a[i]; break; }
+    for (size_t i = 0; i < lb; i++) if (isdigit((unsigned char)b[i])) { db = b[i]; break; }
+    if (!da || da != db) return 0;
+    return (a[0] == b[0] || a[la - 1] == b[lb - 1]);
 }
 
 static int has_running_prefix_in_context(const StationTracker *st) {
@@ -81,9 +97,7 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word, char *out
             char m1[64], m2[64];
             int l1 = word_to_morse(out_word, m1, sizeof(m1));
             int l2 = word_to_morse(db_hit, m2, sizeof(m2));
-            if (morse_within_one_elem(m1, l1, m2, l2)) {
-                snprintf(out_word, out_cap, "%s", db_hit);
-            }
+            if (morse_edit_dist_le(m1, l1, m2, l2, 1)) snprintf(out_word, out_cap, "%s", db_hit);
         }
     }
 
@@ -91,7 +105,7 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word, char *out
         char m_in[64], m_last[64];
         int l1 = word_to_morse(out_word, m_in, sizeof(m_in));
         int l2 = word_to_morse(st->last_callsign, m_last, sizeof(m_last));
-        if (morse_within_one_elem(m_in, l1, m_last, l2)) {
+        if (morse_edit_dist_le(m_in, l1, m_last, l2, 1)) {
             if (l1 > l2 && has_callsign_shape(out_word)) {
                 upgrade_prior_call_in_buffer(st->log_buf, &st->log_idx, (int)sizeof(st->log_buf), st->last_callsign, out_word);
                 upgrade_prior_call_in_buffer(st->rolling_text, &st->text_len, TEXT_VIEW_LEN, st->last_callsign, out_word);
@@ -101,12 +115,16 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word, char *out
             snprintf(out_word, out_cap, "%s", st->last_callsign);
             return;
         }
+        int not_in_db = (calldb_count() <= 0 || !calldb_exists(out_word));
+        if (not_in_db && shares_call_anchor(out_word, st->last_callsign) &&
+            morse_edit_dist_le(m_in, l1, m_last, l2, 2)) {
+            snprintf(out_word, out_cap, "%s", st->last_callsign);
+            return;
+        }
         if (l1 <= l2 && is_hamming_one_call(out_word, st->last_callsign)) {
             snprintf(out_word, out_cap, "%s", st->last_callsign);
             return;
         }
     }
-    if (has_callsign_shape(out_word)) {
-        update_last_callsign(st, out_word);
-    }
+    if (has_callsign_shape(out_word)) update_last_callsign(st, out_word);
 }

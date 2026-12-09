@@ -104,14 +104,25 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st) {
     while (p && n_tok < 64) { tokens[n_tok++] = p; p = strtok(NULL, " "); }
 
     for (int i = 0; i < n_tok - 1; i++) {
+        if (i > 0 && strcmp(tokens[i], "DE") == 0 &&
+            spot_is_valid_callsign(tokens[i - 1]) && spot_is_valid_callsign(tokens[i + 1]) &&
+            call_in_db_or_base(tokens[i + 1])) {
+            record_spot(state, st, tokens[i + 1], "QSO", 1);
+            continue;
+        }
         int is_cq = (strcmp(tokens[i], "CQ") == 0 || strcmp(tokens[i], "TEST") == 0 || strcmp(tokens[i], "QRZ?") == 0);
         if (!is_cq) continue;
 
         int cand_idx = i + 1, skipped = 0, has_de = 0;
         const char *tag = (strcmp(tokens[i], "TEST") == 0) ? "TEST" : "CQ";
         while (cand_idx < n_tok && skipped < 4) {
-            if (strcmp(tokens[cand_idx], "DE") == 0) { has_de = 1; cand_idx++; break; }
+            size_t tlen = strlen(tokens[cand_idx]);
+            if (strcmp(tokens[cand_idx], "DE") == 0 ||
+                (!spot_is_valid_callsign(tokens[cand_idx]) && tlen >= 3 && strcmp(tokens[cand_idx] + tlen - 2, "DE") == 0)) {
+                has_de = 1; cand_idx++; break;
+            }
             if (strcmp(tokens[cand_idx], "CQ") == 0 || strcmp(tokens[cand_idx], "TEST") == 0 ||
+                (!spot_is_valid_callsign(tokens[cand_idx]) && strncmp(tokens[cand_idx], "CQ", 2) == 0) ||
                 spot_is_cq_modifier(tokens[cand_idx])) {
                 if (strcmp(tokens[cand_idx], "SOTA") == 0 || strcmp(tokens[cand_idx], "POTA") == 0 ||
                     strcmp(tokens[cand_idx], "WWFF") == 0 || strcmp(tokens[cand_idx], "IOTA") == 0 ||

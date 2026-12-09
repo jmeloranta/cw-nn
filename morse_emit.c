@@ -7,6 +7,20 @@
 
 void spotter_process_station_text(DecoderState *state, StationTracker *st);
 
+static int in_calldb_or_base(const char *call) {
+    if (calldb_exists(call)) return 1;
+    const char *slash = strchr(call, '/');
+    if (slash && (slash - call) >= 3) {
+        char base[16];
+        size_t len = (size_t)(slash - call);
+        if (len >= sizeof(base)) len = sizeof(base) - 1;
+        memcpy(base, call, len);
+        base[len] = '\0';
+        if (calldb_exists(base)) return 1;
+    }
+    return 0;
+}
+
 void append_char_display(StationTracker *st, char c) {
     if (!st || (st->text_len == 0 && c == ' ')) return;
     if (st->text_len > 0 && c == ' ' && st->rolling_text[st->text_len - 1] == ' ') return;
@@ -110,17 +124,20 @@ static void emit_single_token(DecoderState *state, StationTracker *st, const cha
     }
     int is_noise = (wlen >= 1 && strcmp(corrected, "TEST") != 0 && (noise_chars * 100 >= wlen * 65));
     int is_call = has_callsign_shape(corrected), is_abbrev = is_valid_cw_abbrev(corrected);
+    int short_non_abbrev = (wlen <= 2 && !is_abbrev);
 
-    if (is_noise || has_qmark || (wlen <= 2 && !is_abbrev)) {
+    if (is_noise || has_qmark) {
         if (!st->verified) st->valid_elements = 0;
-        if (st->verified && ++st->consec_et >= 6) { flush_station_log(state, st); st->active = 0; return; }
-    } else st->consec_et = 0;
+        if (st->verified && ++st->consec_et >= 10) { flush_station_log(state, st); st->active = 0; return; }
+    } else if (!short_non_abbrev) {
+        st->consec_et = 0;
+    }
 
     int realistic_speed = (st->est_dot_ms >= 26.0 && st->est_dot_ms <= 115.0);
     for (size_t i = 0; corrected[i] != '\0'; i++) {
-        if (!is_noise && !has_qmark) st->valid_elements++;
+        if (!is_noise && !has_qmark && !short_non_abbrev) st->valid_elements++;
         if (!st->verified && realistic_speed && !is_noise && !has_qmark) {
-            if ((is_call && (calldb_exists(corrected) || st->valid_elements >= 5)) ||
+            if ((is_call && (in_calldb_or_base(corrected) || st->valid_elements >= 4)) ||
                 (is_abbrev && (wlen >= 3 || st->valid_elements >= 4 || (st->early_redecoded && strcmp(corrected, "CQ") == 0)))) st->verified = 1;
         }
         append_char_display(st, corrected[i]);

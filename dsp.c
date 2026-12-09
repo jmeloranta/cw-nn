@@ -2,6 +2,7 @@
 #include "morse.h"
 #include <string.h>
 #include <math.h>
+#include <stdint.h>
 
 void mask_guard_band(double *mags, int center_bin) {
     for (int g = -GUARD_BINS; g <= GUARD_BINS; g++) {
@@ -35,7 +36,7 @@ static void prune_duplicate_stations(DecoderState *state) {
 }
 
 static void step_station_group(DecoderState *state, const double *raw_mags, double *residual_mags,
-                               int *bin_cooldown, int verified_pass,
+                               int *bin_cooldown, uint8_t *fail_count, int verified_pass,
                                double effective_sql, double step_ms, double dt_s) {
     int nn_active = (state->use_nn_decoder && nn_morse_weights_loaded());
     int tone_det[MAX_STATIONS] = { 0 };
@@ -64,14 +65,27 @@ static void step_station_group(DecoderState *state, const double *raw_mags, doub
     for (int i = 0; i < MAX_STATIONS; i++) {
         StationTracker *st = &state->stations[i];
         if (!st->active || (st->verified != 0) != verified_pass) continue;
-        int prev_early_len = st->early_buf_len;
         process_station_morse(state, st, tone_det[i], step_ms);
-        if (!verified_pass && !st->active && prev_early_len == 0) {
-            for (int d = -2; d <= 2; d++) {
+        if (!verified_pass && !st->active) {
+            int ab = (st->anchor_bin >= 0 && st->anchor_bin < NUM_BINS) ? st->anchor_bin : 0;
+            uint8_t fc = fail_count[ab];
+            int cd = (st->active_ms > 1200.0) ? 3000 : ((st->early_buf_len == 0) ? 450 : 250);
+            if (fc >= 1) cd += (fc >= 3) ? 1400 : (fc * 450);
+            if (cd > 3000) cd = 3000;
+            for (int d = -4; d <= 4; d++) {
                 int cb = st->anchor_bin + d;
-                if (cb >= 0 && cb < NUM_BINS) bin_cooldown[cb] = 400;
+                if (cb >= 0 && cb < NUM_BINS) {
+                    if (bin_cooldown[cb] < cd) bin_cooldown[cb] = cd;
+                    if (d >= -2 && d <= 2 && fail_count[cb] < 12) fail_count[cb]++;
+                }
             }
         } else if (st->active) {
+            if (st->verified) {
+                for (int d = -4; d <= 4; d++) {
+                    int cb = st->tracked_bin + d;
+                    if (cb >= 0 && cb < NUM_BINS) fail_count[cb] = 0;
+                }
+            }
             mask_guard_band(residual_mags, st->tracked_bin);
         }
     }
@@ -80,10 +94,15 @@ static void step_station_group(DecoderState *state, const double *raw_mags, doub
 void process_fft_frame(DecoderState *state, double step_ms) {
     static unsigned long frame_count = 0;
     static int bin_cooldown[NUM_BINS];
+    static uint8_t fail_count[NUM_BINS];
     int nbins = (state->active_bins >= 160 && state->active_bins <= NUM_BINS) ? state->active_bins : 413;
     frame_count++;
 
-    for (int b = 0; b < nbins; b++) if (bin_cooldown[b] > 0) bin_cooldown[b]--;
+    int decay_fc = ((frame_count % 250) == 0);
+    for (int b = 0; b < nbins; b++) {
+        if (bin_cooldown[b] > 0) bin_cooldown[b]--;
+        if (decay_fc && fail_count[b] > 0) fail_count[b]--;
+    }
 
     double real[FFT_SIZE], imag[FFT_SIZE];
     memset(real, 0, sizeof(real));
@@ -131,9 +150,11 @@ void process_fft_frame(DecoderState *state, double step_ms) {
 
     double global_alpha = (instant_noise < state->avg_noise_floor) ? 0.15 : 0.015;
     state->avg_noise_floor = ((1.0 - global_alpha) * state->avg_noise_floor) + (global_alpha * instant_noise);
+    double max_local_nf = state->avg_noise_floor * 2.2;
     for (int b = 0; b < nbins; b++) {
         double alpha = (instant_local[b] < state->local_noise_floor[b]) ? 0.15 : 0.015;
         state->local_noise_floor[b] = ((1.0 - alpha) * state->local_noise_floor[b]) + (alpha * instant_local[b]);
+        if (state->local_noise_floor[b] > max_local_nf) state->local_noise_floor[b] = max_local_nf;
     }
 
     prune_duplicate_stations(state);
@@ -142,13 +163,13 @@ void process_fft_frame(DecoderState *state, double step_ms) {
     memcpy(residual_mags, mags, sizeof(residual_mags));
 
     double dt_s = step_ms / 1000.0;
-    step_station_group(state, mags, residual_mags, bin_cooldown, 1, effective_sql, step_ms, dt_s);
-    step_station_group(state, mags, residual_mags, bin_cooldown, 0, effective_sql, step_ms, dt_s);
+    step_station_group(state, mags, residual_mags, bin_cooldown, fail_count, 1, effective_sql, step_ms, dt_s);
+    step_station_group(state, mags, residual_mags, bin_cooldown, fail_count, 0, effective_sql, step_ms, dt_s);
 
     double res_p75 = 0.0, res_noise = estimate_band_noise(residual_mags, &res_p75);
-    double target_offset = ((res_p75 / res_noise) - 1.75) * 1.4;
+    double target_offset = ((res_p75 / res_noise) - 1.75) * 1.1;
     if (target_offset < 0.0) target_offset = 0.0;
-    if (target_offset > 3.5) target_offset = 3.5;
+    if (target_offset > 1.8) target_offset = 1.8;
     state->dyn_squelch_offset = (0.998 * state->dyn_squelch_offset) + (0.002 * target_offset);
 
     for (int b = 0; b < nbins; b++) {

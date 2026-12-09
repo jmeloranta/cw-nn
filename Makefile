@@ -7,12 +7,27 @@ GTK_CFLAGS = $(shell pkg-config --cflags gtk4)
 GTK_LIBS = $(shell pkg-config --libs gtk4)
 LDFLAGS = -fopenmp -lm -lpthread -ldl $(RTL_LIBS)
 
-ALL_C   := $(wildcard *.c)
-APP_C   := $(filter-out gen_test%.c gen_nn_data.c, $(ALL_C))
+APP_C = audio.c audio_wav.c calldb.c correlator.c correlator_probe.c \
+        dsp.c dsp_acq.c fft.c kiwisdr_in.c main.c mon_out.c \
+        morse.c morse_callcorr.c morse_emit.c morse_table.c morse_tokens.c \
+        nn_morse.c rtlsdr_in.c rtltcp_in.c speed_hyp.c speed_lock.c \
+        spot_validate.c spots.c tracker.c \
+        ui.c ui_channels.c ui_export.c ui_markup.c ui_spectrum.c ui_toolbar.c ui_waterfall.c \
+        viterbi.c viterbi_helper.c viterbi_repair.c viterbi_score.c
+
+APP_H = audio.h audio_internal.h calldb.h correlator_internal.h \
+        dsp.h dsp_internal.h kiwisdr_in.h mon_out.h \
+        morse.h morse_emit_internal.h morse_internal.h nn_morse.h \
+        rtlsdr_in.h rtltcp_in.h skimmer.h speed_lock_internal.h \
+        spotter.h spotter_internal.h \
+        ui.h ui_channels.h ui_export.h ui_markup.h \
+        ui_spectrum.h ui_spectrum_internal.h ui_toolbar.h \
+        viterbi_grid.h viterbi_internal.h
+
 OBJS    := $(APP_C:.c=.o)
 NN_OBJS := correlator.o correlator_probe.o fft.o morse_table.o tracker.o
 DEPS    := $(OBJS:.o=.d)
-OWN_SRC := $(filter-out miniaudio.h nn_weights.h, $(ALL_C) $(wildcard *.h))
+OWN_SRC := $(APP_C) $(APP_H) gen_nn_data.c gen_test1.c gen_test2.c gen_test3.c gen_test4.c gen_test5.c gen_test6.c
 
 TARGET = skimmer
 TESTS = gen_test1 gen_test2 gen_test3 gen_test4 gen_test5 gen_test6

@@ -52,7 +52,8 @@ double viterbi_segment_elements(const double *durs, const double *gaps, int n,
 
     ViterbiGrid g;
     init_grid(&g, n);
-    double word_ref_ms = (char_gap_ms * 1.48 > dot_ms * 4.25) ? (char_gap_ms * 1.48) : (dot_ms * 4.25);
+    double word_ref_ms = (char_gap_ms * 1.25 > dot_ms * 4.05) ? (char_gap_ms * 1.25) : (dot_ms * 4.05);
+    if (word_ref_ms < 165.0) word_ref_ms = 165.0;
 
     for (int i = 0; i < n; i++) {
         double boundary_gap_ms = (i == 0) ? lead_gap_ms : gaps[i];
@@ -62,12 +63,12 @@ double viterbi_segment_elements(const double *durs, const double *gaps, int n,
             int in_call_core = (s == 1 || s == 2);
             char prev_word[36] = {0};
             int prev_known = 0, prev_is_rst = 0;
-            if (i > 0 && boundary_gap_ms >= dot_ms * 3.40) {
+            if (i > 0 && boundary_gap_ms >= dot_ms * 3.60) {
                 extract_active_word(g.parent, g.parent_cs, g.chosen_ch, g.insert_space, i, s, prev_word, sizeof(prev_word));
                 prev_known = is_known_token(prev_word);
                 prev_is_rst = is_rst_token(prev_word);
             }
-            double min_non_call_gap = (char_gap_ms * 1.25 > dot_ms * 3.55) ? (char_gap_ms * 1.25) : (dot_ms * 3.55);
+            double min_non_call_gap = (char_gap_ms * 1.22 > dot_ms * 3.85) ? (char_gap_ms * 1.22) : (dot_ms * 3.85);
             double req_gap_ms = (s == 3) ? (word_ref_ms * 0.88)
                               : (in_call_core ? (word_ref_ms * 0.94) : min_non_call_gap);
             int max_mode = (i > 0 && boundary_gap_ms >= req_gap_ms) ? 1 : 0;

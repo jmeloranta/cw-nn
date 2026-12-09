@@ -25,7 +25,7 @@ static double eval_ring_hop_mag(const DecoderState *state, int start_idx, double
 
 static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
                                       double peak_mag, double step_ms, double effective_sql) {
-    const int max_rewind = 220; /* 220 hops = 1100 ms pre-trigger recovery */
+    const int max_rewind = 140; /* 140 hops = 700 ms pre-trigger recovery */
     int trig_idx = (state->corr_head + PRETRIG_RING_SIZE - WIN_SIZE) % PRETRIG_RING_SIZE;
     double best_f = st->kf_freq_hz, best_m = 0.0;
     for (int df = -8; df <= 8; df += 4) {
@@ -49,7 +49,7 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
     for (int h = 0; h < 5; h++) st->tone_hist[h] = 0;
 
     int oldest_start = (state->corr_head + PRETRIG_RING_SIZE - WIN_SIZE - (max_rewind * HOP_SIZE)) % PRETRIG_RING_SIZE;
-    double mags[221];
+    double mags[141];
     for (int r = 0; r <= max_rewind; r++) {
         int s_idx = (oldest_start + r * HOP_SIZE) % PRETRIG_RING_SIZE;
         mags[r] = eval_ring_hop_mag(state, s_idx, dphi, dphi * (r * HOP_SIZE));
@@ -109,8 +109,8 @@ static int find_best_peak_bin(const DecoderState *state, const double *residual_
     for (int b = 5; b < nbins - 5; b++) {
         if (bin_cooldown[b] > 0) continue;
         double inst_snr = residual_mags[b] / state->local_noise_floor[b];
-        int strong_onset = (inst_snr >= (3.25 * sql_scale) && state->acq_accum[b] >= (1.85 * sql_scale));
-        int weak_sustained = (inst_snr >= (2.95 * sql_scale) && state->acq_accum[b] >= (2.55 * sql_scale));
+        int strong_onset = (inst_snr >= (5.10 * sql_scale) && state->acq_accum[b] >= (3.80 * sql_scale));
+        int weak_sustained = (inst_snr >= (4.50 * sql_scale) && state->acq_accum[b] >= (4.20 * sql_scale));
         if (!strong_onset && !weak_sustained) continue;
 
         int is_peak = 1;
@@ -119,7 +119,12 @@ static int find_best_peak_bin(const DecoderState *state, const double *residual_
         }
         if (!is_peak) continue;
 
-        if (residual_mags[b] > rel_floor && inst_snr > best_score &&
+        int far_ok = 1;
+        if (b >= 12 && residual_mags[b] < residual_mags[b - 12] * 5.5) far_ok = 0;
+        if (b + 12 < nbins && residual_mags[b] < residual_mags[b + 12] * 5.5) far_ok = 0;
+        if (b >= 14 && residual_mags[b] < residual_mags[b - 14] * 4.5) far_ok = 0;
+        if (b + 14 < nbins && residual_mags[b] < residual_mags[b + 14] * 4.5) far_ok = 0;
+        if (far_ok && residual_mags[b] > rel_floor && inst_snr > best_score &&
             residual_mags[b] > residual_mags[b - 5] * 1.25 &&
             residual_mags[b] > residual_mags[b + 5] * 1.25) {
             best_score = inst_snr;
@@ -172,21 +177,21 @@ void acquire_new_stations(DecoderState *state, double *residual_mags,
 
         int slot = alloc_station_slot(state, bin_to_hz(peak_bin), best_score);
         if (slot >= 0) {
+            StationTracker *st = &state->stations[slot];
             double peak_mag = residual_mags[peak_bin];
-            init_tracker(&state->stations[slot], state->next_track_id++, peak_bin, residual_mags);
-            if (state->debug_elements) {
+            double acq_val = state->acq_accum[peak_bin], nf_val = state->local_noise_floor[peak_bin];
+            init_tracker(st, state->next_track_id++, peak_bin, residual_mags);
+            st->last_frame_snr = best_score;
+            replay_pretrigger_history(state, st, peak_mag, step_ms, effective_sql);
+            if (state->debug_elements && st->active && (st->early_buf_len > 0 || st->is_tone_active)) {
                 fprintf(stderr, "[ACQ TRK %02d] bin=%d (%.1f Hz) inst_snr=%.2f acq=%.2f local_nf=%.2f\n",
-                        state->stations[slot].track_id, peak_bin, state->stations[slot].kf_freq_hz,
-                        best_score, state->acq_accum[peak_bin], state->local_noise_floor[peak_bin]);
+                        st->track_id, peak_bin, st->kf_freq_hz, best_score, acq_val, nf_val);
                 if (state->log_file) {
                     fprintf(state->log_file, "[ACQ TRK %02d] bin=%d (%.1f Hz) inst_snr=%.2f acq=%.2f local_nf=%.2f\n",
-                            state->stations[slot].track_id, peak_bin, state->stations[slot].kf_freq_hz,
-                            best_score, state->acq_accum[peak_bin], state->local_noise_floor[peak_bin]);
+                            st->track_id, peak_bin, st->kf_freq_hz, best_score, acq_val, nf_val);
                     fflush(state->log_file);
                 }
             }
-            state->stations[slot].last_frame_snr = best_score;
-            replay_pretrigger_history(state, &state->stations[slot], peak_mag, step_ms, effective_sql);
         }
         mask_guard_band(residual_mags, peak_bin);
     }
