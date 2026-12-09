@@ -34,7 +34,7 @@ static double compute_end_bonus(const ViterbiGrid *g, int i, int s, int sp_mode,
     }
     if (strchr(trail_word, '/') != NULL && strlen(trail_word) >= 5) return -3.25;
     if (is_known_token(trail_word)) {
-        return (strlen(trail_word) >= 5) ? -0.45 : -0.25;
+        return (strlen(trail_word) >= 5) ? -0.90 : -0.65;
     }
     return 0.0;
 }
@@ -78,9 +78,9 @@ double viterbi_segment_elements(const double *durs, const double *gaps, int n,
             double prev_word_bonus = 0.0;
             if (max_mode == 1) {
                 if (prev_known && (s != 3 || g.suffix_len[i][s] >= 2)) {
-                    prev_word_bonus = (s == 3 && g.suffix_len[i][s] < 3) ? -0.95 : -2.05;
+                    prev_word_bonus = (s == 3 && g.suffix_len[i][s] < 3) ? -1.05 : -2.15;
                 } else if (full_call) {
-                    prev_word_bonus = -0.55;
+                    prev_word_bonus = -0.65;
                 } else if (strlen(prev_word) == 1 && prev_word[0] != 'R' && prev_word[0] != 'K') {
                     prev_word_bonus = 1.25;
                 }

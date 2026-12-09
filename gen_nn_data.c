@@ -77,7 +77,7 @@ static void feed_audio_segment(DecoderState *st_dec, StationTracker *st, uint32_
         }
         if (sc->has_qrm && sc->qrm_rem-- <= 0) {
             sc->qrm_state = !sc->qrm_state;
-            sc->qrm_rem = (int)(rand_range(rng, 0.030, 0.165) * SAMPLE_RATE);
+            sc->qrm_rem = (int)(rand_range(rng, 0.025, 0.145) * SAMPLE_RATE);
         }
         if (qrn_rem == 0 && sc->qrn_prob > 0.0 && rand_u(rng) < sc->qrn_prob) {
             qrn_rem = (int)rand_range(rng, 300.0, 4800.0);
@@ -162,41 +162,43 @@ int main(int argc, char **argv) {
         #pragma omp for schedule(static, 64)
         for (int n = 0; n < total_samples; n++) {
             uint32_t rng = 0x9E3779B9u ^ (uint32_t)(n * 2654435761u);
-            int cls = n % NN_NUM_CLASSES, mode = n % 3;
-            double wpm = rand_range(&rng, 12.0, 45.0), dot_ms = 1200.0 / wpm;
-            double key_wt = rand_range(&rng, 0.68, 1.42), jitter = rand_range(&rng, 0.0, 0.20);
-            double freq_hz = rand_range(&rng, 240.0, 4600.0);
-            double snr_db = (rand_u(&rng) < 0.55) ? rand_range(&rng, 1.5, 12.0) : rand_range(&rng, 12.0, 32.0);
+            int cls = n % NN_NUM_CLASSES, mode = n % 3, is_contest = (rand_u(&rng) < 0.35);
+            double wpm = is_contest ? rand_range(&rng, 28.0, 44.0) : rand_range(&rng, 12.0, 42.0);
+            double dot_ms = 1200.0 / wpm;
+            double key_wt = is_contest ? rand_range(&rng, 0.85, 1.38) : rand_range(&rng, 0.68, 1.42);
+            double jitter = rand_range(&rng, 0.0, 0.19), freq_hz = rand_range(&rng, 240.0, 4600.0);
+            double snr_db = (rand_u(&rng) < 0.50) ? rand_range(&rng, 1.5, 12.0) : rand_range(&rng, 12.0, 32.0);
             double flt_hz = (rand_u(&rng) < 0.35) ? rand_range(&rng, 2.5, 8.5) : 0.0;
+            double qrm_df = is_contest ? rand_range(&rng, 28.0, 115.0) : rand_range(&rng, 45.0, 185.0);
             SimChan sc = {
                 .freq_hz = freq_hz, .drift_hz_s = (rand_u(&rng) < 0.45) ? rand_range(&rng, -4.5, 4.5) : 0.0,
-                .qrm_hz = freq_hz + ((rand_u(&rng) < 0.5) ? -1.0 : 1.0) * rand_range(&rng, 24.0, 185.0),
-                .qrm_ratio = rand_range(&rng, 0.45, 1.35), .sig_amp = 0.04 * pow(10.0, snr_db / 20.0) * 0.25,
+                .qrm_hz = freq_hz + ((rand_u(&rng) < 0.5) ? -1.0 : 1.0) * qrm_df,
+                .qrm_ratio = rand_range(&rng, 0.45, 1.40), .sig_amp = 0.04 * pow(10.0, snr_db / 20.0) * 0.25,
                 .noise_sigma = 0.04, .qrn_prob = (rand_u(&rng) < 0.45) ? rand_range(&rng, 3e-6, 1.8e-5) : 0.0,
                 .qsb_rate = rand_range(&rng, 0.25, 5.5), .qsb_depth = rand_range(&rng, 0.15, 0.94),
                 .flutter_hz = flt_hz, .flutter_depth = (flt_hz > 0.0) ? rand_range(&rng, 0.25, 0.75) : 0.0,
                 .phase = rand_range(&rng, 0.0, 2.0 * M_PI), .qrm_phase = rand_range(&rng, 0.0, 2.0 * M_PI),
-                .has_qrm = (rand_u(&rng) < 0.48), .qrm_state = (rand_u(&rng) < 0.5),
+                .has_qrm = (is_contest || rand_u(&rng) < 0.48), .qrm_state = (rand_u(&rng) < 0.5),
                 .qrm_rem = (int)(rand_range(&rng, 0.015, 0.140) * SAMPLE_RATE)
-            };
-
-            int bin = (int)llround((freq_hz / BIN_HZ) - MIN_BIN);
-            if (bin < 5) bin = 5;
-            if (bin >= NUM_BINS - 5) bin = NUM_BINS - 6;
-            dec->ring_fill = WIN_SIZE / 2;
-            memset(dec->sample_ring, 0, sizeof(dec->sample_ring));
+};
+int bin = (int)llround((freq_hz / BIN_HZ) - MIN_BIN);
+if (bin < 5) bin = 5;
+if (bin >= NUM_BINS - 5) bin = NUM_BINS - 6;
+dec->ring_fill = WIN_SIZE / 2;
+memset(dec->sample_ring, 0, sizeof(dec->sample_ring));
 StationTracker st;
 init_tracker(&st, 1, bin, dummy_mags);
-st.kf_freq_hz = freq_hz + ((rand_u(&rng) < 0.50) ? rand_range(&rng, -18.0, 18.0) : 0.0);
+st.kf_freq_hz = freq_hz + ((rand_u(&rng) < 0.50) ? rand_range(&rng, -16.0, 16.0) : 0.0);
 st.early_redecoded = 1;
-st.est_dot_ms = dot_ms * rand_range(&rng, 0.85, 1.15);
+st.est_dot_ms = dot_ms * rand_range(&rng, 0.86, 1.14);
 st.nn.enabled = 1;
 feed_audio_segment(dec, &st, &rng, &sc, 0, (int)((dot_ms * 3.0 / 1000.0) * SAMPLE_RATE));
 int n_prev = 1 + (int)(rand_u(&rng) * 4.0);
 for (int p = 0; p < n_prev; p++) {
 int p_cls = (int)(rand_u(&rng) * NN_NUM_CLASSES) % NN_NUM_CLASSES;
 emit_morse_char(dec, &st, &rng, encode_symbol(ALPHABET[p_cls]), dot_ms, key_wt, jitter, &sc, NULL, NULL, -1);
-double cgap = (p == n_prev - 1 && rand_u(&rng) < 0.35) ? (dot_ms * rand_range(&rng, 5.5, 9.5)) : (dot_ms * rand_range(&rng, 2.4, 4.5));
+double cg_lo = is_contest ? 2.2 : 2.5, cg_hi = is_contest ? 3.2 : 4.5;
+double cgap = (p == n_prev - 1 && rand_u(&rng) < 0.35) ? (dot_ms * rand_range(&rng, 5.0, 9.0)) : (dot_ms * rand_range(&rng, cg_lo, cg_hi));
 feed_audio_segment(dec, &st, &rng, &sc, 0, (int)((cgap / 1000.0) * SAMPLE_RATE));
 }
 int snap_st = -1;

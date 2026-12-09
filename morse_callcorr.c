@@ -147,8 +147,9 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word, char *out
     }
 
     char best[16];
+    int in_ctx = rolling_ends_with_call_context(st);
     if (calldb_suggest_1char(cand, best, sizeof(best)) ||
-        (rolling_ends_with_call_context(st) && try_morse_2char_db_rescue(cand, best, sizeof(best)))) {
+        (in_ctx && (calldb_suggest_morse(cand, best, sizeof(best)) || try_morse_2char_db_rescue(cand, best, sizeof(best))))) {
         snprintf(out_word, out_cap, "%s", best);
         update_last_callsign(st, out_word);
     }

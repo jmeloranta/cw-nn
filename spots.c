@@ -62,7 +62,8 @@ static void record_spot(DecoderState *state, const StationTracker *st, const cha
         }
         if (df < 45.0 && is_near_duplicate_call(state->spots[i].callsign, call)) {
             size_t old_l = strlen(state->spots[i].callsign), new_l = strlen(call);
-            if (in_db && new_l > old_l && strncmp(call, state->spots[i].callsign, old_l) == 0) {
+            if (in_db && new_l > old_l &&
+                (strncmp(call, state->spots[i].callsign, old_l) == 0 || strcmp(call + 1, state->spots[i].callsign) == 0)) {
                 upgrade_slot = i;
                 break;
             }
@@ -114,6 +115,15 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st) {
     while (p && n_tok < 64) { tokens[n_tok++] = p; p = strtok(NULL, " "); }
 
     for (int i = 0; i < n_tok - 1; i++) {
+        if (spot_is_valid_callsign(tokens[i]) && call_in_db_or_base(tokens[i]) &&
+            (strcmp(tokens[i + 1], "TEST") == 0 || strcmp(tokens[i + 1], "QRZ?") == 0)) {
+            int hits = 0;
+            for (int k = 0; k < n_tok; k++) if (strcmp(tokens[k], tokens[i]) == 0) hits++;
+            if (strlen(tokens[i]) >= 5 || hits >= 2) {
+                record_spot(state, st, tokens[i], "TEST", 1);
+                continue;
+            }
+        }
         if (i > 0 && strcmp(tokens[i], "DE") == 0 &&
             spot_is_valid_callsign(tokens[i - 1]) && spot_is_valid_callsign(tokens[i + 1]) &&
             call_in_db_or_base(tokens[i + 1])) {

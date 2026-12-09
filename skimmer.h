@@ -23,7 +23,7 @@
 #define MAX_STATIONS         128       // Internal tracker pool (prevents slot starvation on wide sweeps)
 #define MAX_UI_ROWS          12        // Visible channel rows in the UI
 #define MAX_SPOTS            64        // Local ring buffer of deduplicated DX spots
-#define GUARD_BINS           9         // +/- 9 bins (+/- 105.5 Hz) Hann main-lobe exclusion zone
+#define GUARD_BINS           11        // +/- 11 bins (+/- 128.9 Hz) Hann main-lobe + first-sidelobe exclusion
 #define TRACKER_TIMEOUT_MS   4500.0    // Hold track across QSB fades (4.5s) without lingering on dead channels
 #define CANDIDATE_TIMEOUT_MS 1150.0    // Allow slow/weak CQ + word gap (1.15s) before expiring candidate
 

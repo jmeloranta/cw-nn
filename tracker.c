@@ -91,7 +91,8 @@ void update_station_frequency(StationTracker *st, const double *mags, const doub
         }
     }
 
-    int max_bin_shift = st->verified ? 2 : 4;
+    int run_locked = (st->verified && st->last_callsign[0] != '\0');
+    int max_bin_shift = run_locked ? 1 : (st->verified ? 2 : 4);
     int bin_diff = best_bin - st->anchor_bin;
     if (bin_diff > max_bin_shift) best_bin = st->anchor_bin + max_bin_shift;
     if (bin_diff < -max_bin_shift) best_bin = st->anchor_bin - max_bin_shift;
@@ -101,7 +102,7 @@ void update_station_frequency(StationTracker *st, const double *mags, const doub
     *out_snr = snr;
     st->qrm_collision = 0;
 
-    double max_hz_leash = st->verified ? 18.0 : 35.0;
+    double max_hz_leash = run_locked ? 11.5 : (st->verified ? 18.0 : 35.0);
     if ((st->is_tone_active || st->p_tone > 0.65) && snr > 3.6 && best_mag > MIN_ABS_MAG * 0.14) {
         double z_hz = interpolate_subbin_hz(mags, best_bin);
         double anchor_hz = bin_to_hz(st->anchor_bin);
@@ -109,7 +110,7 @@ void update_station_frequency(StationTracker *st, const double *mags, const doub
             kalman_update_freq(st, z_hz, dt_s);
             if (!st->verified) {
                 st->anchor_bin = best_bin;
-            } else {
+            } else if (!run_locked) {
                 double new_anchor_hz = 0.992 * anchor_hz + 0.008 * st->kf_freq_hz;
                 int new_anchor_bin = (int)round(new_anchor_hz / BIN_HZ) - MIN_BIN;
                 if (new_anchor_bin >= 0 && new_anchor_bin < NUM_BINS) {

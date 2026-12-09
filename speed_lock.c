@@ -1,21 +1,16 @@
 #include "speed_lock_internal.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <math.h>
 
 static void estimate_bimodal_dot_speed(StationTracker *st, const double *durs, int count) {
-    if (count >= 6) {
-        durs++;
-        count--;
-    }
+    if (count >= 6) { durs++; count--; }
     if (count < 4) return;
-
     double dah_est = 0.0;
     double best = find_bimodal_timing(durs, count, 24.0, 130.0, -1.0, &dah_est);
     if (best > 0.0) {
-        st->est_dot_ms = best;
-        st->est_dah_ms = dah_est;
-        st->est_char_gap_ms = best * 3.0;
+        st->est_dot_ms = best; st->est_dah_ms = dah_est; st->est_char_gap_ms = best * 3.0;
     } else {
         double sorted[32];
         int n = 0;
@@ -23,11 +18,7 @@ static void estimate_bimodal_dot_speed(StationTracker *st, const double *durs, i
         if (n >= 4) {
             qsort(sorted, n, sizeof(double), compare_doubles);
             double q25 = sorted[n / 4];
-            if (q25 >= 24.0 && q25 <= 125.0) {
-                st->est_dot_ms = q25;
-                st->est_dah_ms = q25 * 3.0;
-                st->est_char_gap_ms = q25 * 3.0;
-            }
+            if (q25 >= 24.0 && q25 <= 125.0) { st->est_dot_ms = q25; st->est_dah_ms = q25 * 3.0; st->est_char_gap_ms = q25 * 3.0; }
         }
     }
 }
@@ -37,7 +28,6 @@ static void estimate_early_char_gap(StationTracker *st) {
     int ccount = 0;
     double min_cg = st->est_dot_ms * 2.2;
     double max_cg = st->est_dot_ms * ((st->est_dot_ms >= 42.0) ? 6.2 : 5.4);
-
     for (int i = 1; i < st->early_buf_len; i++) {
         double g = st->early_elem_gaps[i];
         if (g >= min_cg && g <= max_cg) {
@@ -60,17 +50,13 @@ static void estimate_early_char_gap(StationTracker *st) {
 
 void redecode_early_characters(DecoderState *state, StationTracker *st) {
     if (!st || st->early_redecoded || st->early_buf_len < 6) return;
-
     estimate_bimodal_dot_speed(st, st->early_elem_durs, st->early_buf_len);
     estimate_early_char_gap(st);
     st->locked_dot_ms = st->est_dot_ms;
 
     if (!st->verified) {
-        st->text_len = 0;
-        st->rolling_text[0] = '\0';
-        st->log_idx = 0;
-        st->log_buf[0] = '\0';
-        st->valid_elements = 0;
+        st->text_len = 0; st->rolling_text[0] = '\0';
+        st->log_idx = 0; st->log_buf[0] = '\0'; st->valid_elements = 0;
     }
 
     double word_durs[32], word_gaps[32];
@@ -100,25 +86,16 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
                 st->est_dot_ms = 0.72 * st->est_dot_ms + 0.28 * win_dot;
                 st->est_dah_ms = 0.72 * st->est_dah_ms + 0.28 * win_dah;
             }
-            if (wlen >= 2 && !(decoded_word[0] == '?' && decoded_word[1] == '\0')) {
-                emit_word_and_space(state, st, decoded_word, 1);
-            }
-            wlen = 0;
-            lead_gap = st->early_elem_gaps[i];
+            if (wlen >= 2 && strchr(decoded_word, '?') == NULL) emit_word_and_space(state, st, decoded_word, 1);
+            wlen = 0; lead_gap = st->early_elem_gaps[i];
         }
-        if (wlen < 32) {
-            word_durs[wlen] = st->early_elem_durs[i];
-            word_gaps[wlen] = st->early_elem_gaps[i];
-            wlen++;
-        }
+        if (wlen < 32) { word_durs[wlen] = st->early_elem_durs[i]; word_gaps[wlen] = st->early_elem_gaps[i]; wlen++; }
     }
     nn_morse_bind_viterbi(NULL);
 
     st->viterbi_len = 0;
     for (int i = 0; i < wlen && i < 32; i++) {
-        st->viterbi_durs[i] = word_durs[i];
-        st->viterbi_gaps[i] = word_gaps[i];
-        st->viterbi_len++;
+        st->viterbi_durs[i] = word_durs[i]; st->viterbi_gaps[i] = word_gaps[i]; st->viterbi_len++;
     }
     st->viterbi_lead_gap_ms = lead_gap;
     st->early_redecoded = 1;
@@ -131,13 +108,15 @@ static void log_viterbi_debug(const DecoderState *state, const StationTracker *s
             st->track_id, win_dot, win_dah, word_cgap, st->viterbi_lead_gap_ms, st->viterbi_len);
     for (int k = 0; k < st->viterbi_len; k++) fprintf(stderr, "%.0f(g%.0f) ", st->viterbi_durs[k], st->viterbi_gaps[k]);
     fprintf(stderr, "\n");
-    if (state->log_file) {
-        fprintf(state->log_file, "[DBG TRK %02d dot=%.1f dah=%.1f cgap=%.1f lead=%.1f n=%d]: ",
-                st->track_id, win_dot, win_dah, word_cgap, st->viterbi_lead_gap_ms, st->viterbi_len);
-        for (int k = 0; k < st->viterbi_len; k++) fprintf(state->log_file, "%.0f(g%.0f) ", st->viterbi_durs[k], st->viterbi_gaps[k]);
-        fprintf(state->log_file, "\n");
-        fflush(state->log_file);
+}
+
+static int is_sidelobe_dit_chatter(const char *w) {
+    size_t len = strlen(w), dits = 0;
+    if (len < 5) return 0;
+    for (size_t i = 0; i < len; i++) {
+        if (w[i] == 'E' || w[i] == 'I' || w[i] == 'S' || w[i] == 'H' || w[i] == '5' || w[i] == ' ') dits++;
     }
+    return (dits * 10 >= len * 8);
 }
 
 void flush_viterbi_window(DecoderState *state, StationTracker *st, int add_word_space) {
@@ -148,9 +127,7 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st, int add_word_
 
     if (st->viterbi_len >= 5) {
         int bad_gaps = 0;
-        for (int k = 1; k < st->viterbi_len; k++) {
-            if (st->viterbi_gaps[k] < st->est_dot_ms * 0.50) bad_gaps++;
-        }
+        for (int k = 1; k < st->viterbi_len; k++) if (st->viterbi_gaps[k] < st->est_dot_ms * 0.50) bad_gaps++;
         if (bad_gaps * 3 > (st->viterbi_len - 1)) { st->viterbi_len = 0; return; }
     }
     int is_turnover = (st->verified && st->viterbi_lead_gap_ms >= 900.0 && st->viterbi_len >= 5);
@@ -163,8 +140,7 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st, int add_word_
         double max_d = is_turnover ? 120.0 : (st->est_dot_ms * 1.22);
         double cand = find_bimodal_timing(st->viterbi_durs, st->viterbi_len, min_d, max_d, st->est_dot_ms, &cand_dah);
         if (cand != st->est_dot_ms) {
-            word_dot = cand;
-            word_dah = cand_dah;
+            word_dot = cand; word_dah = cand_dah;
             word_cgap = (st->est_char_gap_ms > cand * 3.4) ? st->est_char_gap_ms : (cand * 3.0);
         }
     }
@@ -192,7 +168,8 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st, int add_word_
         }
     }
     log_viterbi_debug(state, st, win_dot, win_dah, word_cgap);
-    if (st->viterbi_len == 1 && (decoded_word[0] == 'E' || decoded_word[0] == 'T' || decoded_word[0] == '?')) {
+    if ((st->viterbi_len == 1 && (decoded_word[0] == 'E' || decoded_word[0] == 'T' || decoded_word[0] == '?')) ||
+        strchr(decoded_word, '?') != NULL || is_sidelobe_dit_chatter(decoded_word)) {
         st->viterbi_len = 0;
         return;
     }
