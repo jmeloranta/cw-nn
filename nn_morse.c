@@ -108,6 +108,7 @@ static void nn_run_conv_backbone(const float seq[NN_WIN_TICKS][NN_FEAT_DIM], flo
 }
 
 static void nn_eval_key_state(NNMorseState *nn) {
+    if (!NN_HAS_WEIGHTS) return;
     float seq[NN_WIN_TICKS][NN_FEAT_DIM], c1[48][NN_C1_CH], c2[24][NN_C2_CH], c3[24][NN_C3_CH], kf[NN_KEY_IN];
     nn_morse_export_window(nn, seq);
     nn_run_conv_backbone(seq, c1, c2, c3);
@@ -141,6 +142,11 @@ static void nn_eval_key_state(NNMorseState *nn) {
 }
 
 static void nn_eval_logprobs(const NNMorseState *nn, const float tfeat[NN_TIMING_DIM], float out_logp[NN_NUM_CLASSES]) {
+    if (!NN_HAS_WEIGHTS) {
+        for (int c = 0; c < NN_NUM_CLASSES; c++)
+            out_logp[c] = -3.637586f;
+        return;
+    }
     float seq[NN_WIN_TICKS][NN_FEAT_DIM], c1[48][NN_C1_CH], c2[24][NN_C2_CH], c3[24][NN_C3_CH];
     float avg[NN_C3_CH] = {0}, mx3[NN_C3_CH] = {0}, seh[NN_SE_CH], seg[NN_C3_CH], pool[NN_POOL_DIM];
     nn_morse_export_window(nn, seq);
