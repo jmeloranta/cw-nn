@@ -27,7 +27,7 @@ static int is_valid_base_call(const char *s, size_t len) {
             return 0;
     }
     return (letters >= 2 && digits >= 1 && (digits == 1 || isdigit((unsigned char)s[0])) && pre_chars >= 1 &&
-            pre_chars <= 3 && suf_letters >= 1 && suf_letters <= 3);
+            pre_chars <= 3 && suf_letters >= 1 && suf_letters <= 4);
 }
 
 static int is_valid_portable_mod(const char *s, size_t len) {
