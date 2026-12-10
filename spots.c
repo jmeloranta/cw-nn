@@ -1,6 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
-#include "calldb.h"
 #include "spotter_internal.h"
+#include "calldb.h"
 #include "telnet_spot.h"
 #include <ctype.h>
 #include <math.h>
@@ -14,8 +14,7 @@ static int is_near_duplicate_call(const char *a, const char *b) {
     if (strcmp(a + la - 3, b + lb - 3) == 0) return 1;
     if (la == lb) {
         int diffs = 0;
-        for (size_t i = 0; i < la; i++)
-            if (a[i] != b[i]) diffs++;
+        for (size_t i = 0; i < la; i++) if (a[i] != b[i]) diffs++;
         return diffs == 1;
     }
     if (la == lb + 1) return (strcmp(a + 1, b) == 0 || strncmp(a, b, lb) == 0);
@@ -30,8 +29,7 @@ static int call_in_db_or_base(const char *call) {
         char base[16];
         size_t len = (size_t)(slash - call);
         if (len >= sizeof(base)) len = sizeof(base) - 1;
-        memcpy(base, call, len);
-        base[len] = '\0';
+        memcpy(base, call, len); base[len] = '\0';
         if (calldb_exists(base)) return 1;
     }
     return 0;
@@ -42,10 +40,7 @@ static void parse_contest_exchange(char *const *tokens, int n_tok, int idx, char
     if (idx + 1 >= n_tok) return;
     const char *t1 = tokens[idx + 1];
     if (strncmp(t1, "5NN", 3) != 0 && strncmp(t1, "599", 3) != 0) return;
-    if (strlen(t1) > 3) {
-        snprintf(out_tag, 16, "5NN %.6s", t1 + 3);
-        return;
-    }
+    if (strlen(t1) > 3) { snprintf(out_tag, 16, "5NN %.6s", t1 + 3); return; }
     if (idx + 2 < n_tok) {
         const char *t2 = tokens[idx + 2];
         size_t l2 = strlen(t2);
@@ -54,8 +49,7 @@ static void parse_contest_exchange(char *const *tokens, int n_tok, int idx, char
     }
 }
 
-static void record_spot(DecoderState *state, const StationTracker *st, const char *call, const char *mode_tag,
-                        int strong_ctx) {
+static void record_spot(DecoderState *state, const StationTracker *st, const char *call, const char *mode_tag, int strong_ctx) {
     int in_db = call_in_db_or_base(call);
     if (state->strict_db && calldb_count() > 0 && !in_db) return;
     if (!in_db && calldb_count() > 0 && !strong_ctx) {
@@ -63,10 +57,7 @@ static void record_spot(DecoderState *state, const StationTracker *st, const cha
         int seen = 0;
         const char *p = st->rolling_text;
         size_t clen = strlen(call);
-        while ((p = strstr(p, call)) != NULL) {
-            seen++;
-            p += clen;
-        }
+        while ((p = strstr(p, call)) != NULL) { seen++; p += clen; }
         if (seen < 2) return;
     }
 
@@ -84,20 +75,15 @@ static void record_spot(DecoderState *state, const StationTracker *st, const cha
     for (int i = 0; i < limit; i++) {
         double df = fabs(state->spots[i].freq_hz - freq_hz);
         if (strcmp(state->spots[i].callsign, call) == 0 && df < 150.0) {
-            state->spots[i].snr_db = snr_db;
-            state->spots[i].wpm = wpm;
-            if (strncmp(mode_tag, "5NN ", 4) == 0)
-                snprintf(state->spots[i].mode_tag, sizeof(state->spots[i].mode_tag), "%s", mode_tag);
+            state->spots[i].snr_db = snr_db; state->spots[i].wpm = wpm;
+            if (strncmp(mode_tag, "5NN ", 4) == 0) snprintf(state->spots[i].mode_tag, sizeof(state->spots[i].mode_tag), "%s", mode_tag);
             return;
         }
         size_t old_l = strlen(state->spots[i].callsign), new_l = strlen(call);
         int same_pfx = (df < 25.0 && old_l >= 4 && new_l >= 4 && strncmp(state->spots[i].callsign, call, 3) == 0);
         if ((df < 45.0 && is_near_duplicate_call(state->spots[i].callsign, call)) || same_pfx) {
-            if (in_db && new_l > old_l &&
-                (strncmp(call, state->spots[i].callsign, old_l) == 0 ||
-                 strcmp(call + 1, state->spots[i].callsign) == 0)) {
-                upgrade_slot = i;
-                break;
+            if (in_db && new_l > old_l && (strncmp(call, state->spots[i].callsign, old_l) == 0 || strcmp(call + 1, state->spots[i].callsign) == 0)) {
+                upgrade_slot = i; break;
             }
             return;
         }
@@ -114,35 +100,21 @@ static void record_spot(DecoderState *state, const StationTracker *st, const cha
     snprintf(sp->callsign, sizeof(sp->callsign), "%s", call);
     snprintf(sp->mode_tag, sizeof(sp->mode_tag), "%s", mode_tag);
     snprintf(sp->time_str, sizeof(sp->time_str), "%s", ts);
-    sp->freq_hz = freq_hz;
-    sp->wpm = wpm;
-    sp->snr_db = snr_db;
-    sp->in_db = in_db;
+    sp->freq_hz = freq_hz; sp->wpm = wpm; sp->snr_db = snr_db; sp->in_db = in_db;
     telnet_spot_broadcast(state, sp);
 
     const char *label = in_db ? "SPOT*" : "SPOT";
     if (state->dial_khz > 0.0) {
-        snprintf(state->last_spot_banner, sizeof(state->last_spot_banner),
-                 "[%s] [%-5s] %-10s @ %8.2f kHz | %2d WPM | %2d dB SNR | %s", ts, label, call,
-                 state->dial_khz + (freq_hz / 1000.0), wpm, snr_db, mode_tag);
+        snprintf(state->last_spot_banner, sizeof(state->last_spot_banner), "[%s] [%-5s] %-10s @ %8.2f kHz | %2d WPM | %2d dB SNR | %s",
+                 ts, label, call, state->dial_khz + (freq_hz / 1000.0), wpm, snr_db, mode_tag);
     } else {
-        snprintf(state->last_spot_banner, sizeof(state->last_spot_banner),
-                 "[%s] [%-5s] %-10s @ %6.1f Hz | %2d WPM | %2d dB SNR | %s", ts, label, call, freq_hz, wpm, snr_db,
-                 mode_tag);
+        snprintf(state->last_spot_banner, sizeof(state->last_spot_banner), "[%s] [%-5s] %-10s @ %6.1f Hz | %2d WPM | %2d dB SNR | %s",
+                 ts, label, call, freq_hz, wpm, snr_db, mode_tag);
     }
 
-    if (state->quiet_mode) {
-        printf("%s\n", state->last_spot_banner);
-        fflush(stdout);
-    }
-    if (state->log_file) {
-        fprintf(state->log_file, "%s\n", state->last_spot_banner);
-        fflush(state->log_file);
-    }
-    if (state->spot_file) {
-        fprintf(state->spot_file, "%s\n", state->last_spot_banner);
-        fflush(state->spot_file);
-    }
+    if (state->quiet_mode) { printf("%s\n", state->last_spot_banner); fflush(stdout); }
+    if (state->log_file) { fprintf(state->log_file, "%s\n", state->last_spot_banner); fflush(state->log_file); }
+    if (state->spot_file) { fprintf(state->spot_file, "%s\n", state->last_spot_banner); fflush(state->spot_file); }
 }
 
 void spotter_process_station_text(DecoderState *state, StationTracker *st) {
@@ -155,37 +127,25 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st) {
     char *tokens[64];
     int n_tok = 0;
     char *saveptr = NULL, *p = strtok_r(buf, " ", &saveptr);
-    while (p && n_tok < 64) {
-        tokens[n_tok++] = p;
-        p = strtok_r(NULL, " ", &saveptr);
-    }
+    while (p && n_tok < 64) { tokens[n_tok++] = p; p = strtok_r(NULL, " ", &saveptr); }
 
     for (int i = 0; i < n_tok - 1; i++) {
         if (spot_is_valid_callsign(tokens[i]) && call_in_db_or_base(tokens[i])) {
             if (strcmp(tokens[i + 1], "TEST") == 0 || strcmp(tokens[i + 1], "QRZ?") == 0) {
                 int hits = 0;
-                for (int k = 0; k < n_tok; k++)
-                    if (strcmp(tokens[k], tokens[i]) == 0) hits++;
-                if (strlen(tokens[i]) >= 5 || hits >= 2) {
-                    record_spot(state, st, tokens[i], "TEST", 1);
-                    continue;
-                }
+                for (int k = 0; k < n_tok; k++) if (strcmp(tokens[k], tokens[i]) == 0) hits++;
+                if (strlen(tokens[i]) >= 5 || hits >= 2) { record_spot(state, st, tokens[i], "TEST", 1); continue; }
             }
-            if (strlen(tokens[i]) >= 5 &&
-                (i == 0 || strcmp(tokens[i - 1], "TU") == 0 || strcmp(tokens[i - 1], "R") == 0) &&
+            if (strlen(tokens[i]) >= 5 && (i == 0 || strcmp(tokens[i - 1], "TU") == 0 || strcmp(tokens[i - 1], "R") == 0) &&
                 (strncmp(tokens[i + 1], "5NN", 3) == 0 || strncmp(tokens[i + 1], "599", 3) == 0)) {
-                char xtag[16];
-                parse_contest_exchange(tokens, n_tok, i, xtag);
-                record_spot(state, st, tokens[i], xtag, 1);
-                continue;
+                char xtag[16]; parse_contest_exchange(tokens, n_tok, i, xtag);
+                record_spot(state, st, tokens[i], xtag, 1); continue;
             }
         }
         if (i > 0 && strcmp(tokens[i], "DE") == 0 && spot_is_valid_callsign(tokens[i - 1]) &&
             spot_is_valid_callsign(tokens[i + 1]) && call_in_db_or_base(tokens[i + 1])) {
-            char xtag[16];
-            parse_contest_exchange(tokens, n_tok, i + 1, xtag);
-            record_spot(state, st, tokens[i + 1], xtag, 1);
-            continue;
+            char xtag[16]; parse_contest_exchange(tokens, n_tok, i + 1, xtag);
+            record_spot(state, st, tokens[i + 1], xtag, 1); continue;
         }
         int is_cq = (strcmp(tokens[i], "CQ") == 0 || strcmp(tokens[i], "TEST") == 0 || strcmp(tokens[i], "QRZ?") == 0);
         if (!is_cq) continue;
@@ -194,50 +154,30 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st) {
         const char *tag = (strcmp(tokens[i], "TEST") == 0) ? "TEST" : "CQ";
         while (cand_idx < n_tok && skipped < 4) {
             size_t tlen = strlen(tokens[cand_idx]);
-            if (strcmp(tokens[cand_idx], "DE") == 0 || (!spot_is_valid_callsign(tokens[cand_idx]) && tlen >= 3 &&
-                                                        strcmp(tokens[cand_idx] + tlen - 2, "DE") == 0)) {
-                has_de = 1;
-                cand_idx++;
-                break;
+            if (strcmp(tokens[cand_idx], "DE") == 0 || (!spot_is_valid_callsign(tokens[cand_idx]) && tlen >= 3 && strcmp(tokens[cand_idx] + tlen - 2, "DE") == 0)) {
+                has_de = 1; cand_idx++; break;
             }
             if (strcmp(tokens[cand_idx], "CQ") == 0 || strcmp(tokens[cand_idx], "TEST") == 0 ||
-                (!spot_is_valid_callsign(tokens[cand_idx]) && strncmp(tokens[cand_idx], "CQ", 2) == 0) ||
-                spot_is_cq_modifier(tokens[cand_idx])) {
+                (!spot_is_valid_callsign(tokens[cand_idx]) && strncmp(tokens[cand_idx], "CQ", 2) == 0) || spot_is_cq_modifier(tokens[cand_idx])) {
                 if (strcmp(tokens[cand_idx], "SOTA") == 0 || strcmp(tokens[cand_idx], "POTA") == 0 ||
-                    strcmp(tokens[cand_idx], "WWFF") == 0 || strcmp(tokens[cand_idx], "IOTA") == 0 ||
-                    strcmp(tokens[cand_idx], "BOTA") == 0)
-                    tag = tokens[cand_idx];
-                cand_idx++;
-                skipped++;
-            } else
-                break;
+                    strcmp(tokens[cand_idx], "WWFF") == 0 || strcmp(tokens[cand_idx], "IOTA") == 0 || strcmp(tokens[cand_idx], "BOTA") == 0) tag = tokens[cand_idx];
+                cand_idx++; skipped++;
+            } else break;
         }
         if (cand_idx >= n_tok || !spot_is_valid_callsign(tokens[cand_idx])) continue;
         const char *cand = tokens[cand_idx];
-        if (cand_idx + 1 < n_tok &&
-            (strcmp(tokens[cand_idx + 1], "5NN") == 0 || strcmp(tokens[cand_idx + 1], "599") == 0))
-            continue;
+        if (cand_idx + 1 < n_tok && (strcmp(tokens[cand_idx + 1], "5NN") == 0 || strcmp(tokens[cand_idx + 1], "599") == 0)) continue;
 
         int confirmed = 0, has_end = 0;
         if (cand_idx + 1 < n_tok && strcmp(tokens[cand_idx + 1], cand) == 0) confirmed = 1;
-        if (cand_idx + 1 < n_tok &&
-            (strcmp(tokens[cand_idx + 1], "TEST") == 0 || strcmp(tokens[cand_idx + 1], "CQ") == 0 ||
-             strcmp(tokens[cand_idx + 1], "K") == 0 || strcmp(tokens[cand_idx + 1], "Z") == 0 ||
-             strcmp(tokens[cand_idx + 1], "PSE") == 0 || strcmp(tokens[cand_idx + 1], "AR") == 0)) {
-            confirmed = 1;
-            has_end = 1;
-        }
+        if (cand_idx + 1 < n_tok && (strcmp(tokens[cand_idx + 1], "TEST") == 0 || strcmp(tokens[cand_idx + 1], "CQ") == 0 ||
+            strcmp(tokens[cand_idx + 1], "K") == 0 || strcmp(tokens[cand_idx + 1], "Z") == 0 || strcmp(tokens[cand_idx + 1], "PSE") == 0 || strcmp(tokens[cand_idx + 1], "AR") == 0)) { confirmed = 1; has_end = 1; }
         if (cand_idx > 0 && strcmp(tokens[cand_idx - 1], cand) == 0) confirmed = 1;
-        if (cand_idx + 2 < n_tok && strcmp(tokens[cand_idx + 1], "CQ") == 0 &&
-            strcmp(tokens[cand_idx + 2], "TEST") == 0)
-            confirmed = 1;
+        if (cand_idx + 2 < n_tok && strcmp(tokens[cand_idx + 1], "CQ") == 0 && strcmp(tokens[cand_idx + 2], "TEST") == 0) confirmed = 1;
         if (!confirmed && call_in_db_or_base(cand)) {
-            int hits = 0;
-            for (int k = 0; k < n_tok; k++)
-                if (strcmp(tokens[k], cand) == 0) hits++;
-            if (hits >= 2 || cand_idx == n_tok - 1 ||
-                (i > 0 && (strcmp(tokens[i - 1], "TU") == 0 || strcmp(tokens[i - 1], "R") == 0)))
-                confirmed = 1;
+            int hits = 0; for (int k = 0; k < n_tok; k++) if (strcmp(tokens[k], cand) == 0) hits++;
+            int at_word_end = (cand_idx < n_tok - 1) || (st->text_len > 0 && st->rolling_text[st->text_len - 1] == ' ');
+            if (hits >= 2 || (cand_idx == n_tok - 1 && at_word_end) || (i > 0 && (strcmp(tokens[i - 1], "TU") == 0 || strcmp(tokens[i - 1], "R") == 0))) confirmed = 1;
         }
         if (confirmed) record_spot(state, st, cand, tag, has_de && has_end);
     }
