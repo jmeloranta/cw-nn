@@ -55,7 +55,7 @@ train_nn_morse: train_nn_morse.c nn_morse.h
 	$(CC) $(BASE_CFLAGS) -o $@ train_nn_morse.c $(LDFLAGS)
 
 nn_train_data.bin: gen_nn_data
-	./gen_nn_data 96000 $@.tmp && mv -f $@.tmp $@
+	./gen_nn_data 96000 $@.tmp $(NOISE_WAV) && mv -f $@.tmp $@
 
 nn_weights.h:
 	$(MAKE) train_nn_morse nn_train_data.bin
