@@ -1,3 +1,4 @@
+#define MA_NO_ENGINE
 #define MINIAUDIO_IMPLEMENTATION
 #include "dsp_internal.h"
 #include "miniaudio.h"
