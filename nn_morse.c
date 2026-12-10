@@ -4,6 +4,9 @@
 
 #if defined(USE_NN_WEIGHTS) || __has_include("nn_weights.h")
 #include "nn_weights.h"
+#if !defined(NN_WEIGHTS_VERSION) || NN_WEIGHTS_VERSION != 3
+#error "nn_weights.h is out of date — run 'make train' before 'make'"
+#endif
 #else
 static const int NN_HAS_WEIGHTS = 0;
 static const float W_C1[NN_C1_CH][5][NN_FEAT_DIM] = {{{0}}};
@@ -330,10 +333,10 @@ double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
   int cls = char_to_nn_idx(ch);
   if (cls < 0)
     return 0.0;
-  double scale = g_bound_nn->qrm_collision ? 0.56 : 0.44;
+  double scale = g_bound_nn->qrm_collision ? 0.46 : 0.36;
   double delta =
       (-(double)g_bound_nn->elem_logp[end_elem_idx][cls] - 1.15) * scale;
-  return (delta < -2.0) ? -2.0 : ((delta > 1.8) ? 1.8 : delta);
+  return (delta < -1.6) ? -1.6 : ((delta > 1.5) ? 1.5 : delta);
 }
 double nn_morse_viterbi_word_bonus(int elem_idx) {
   if (!g_bound_nn || elem_idx < 3 || elem_idx >= 32 ||
