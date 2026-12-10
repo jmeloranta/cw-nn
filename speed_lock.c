@@ -11,6 +11,14 @@ static int has_bad_qmark(const char *w) {
   return (strcmp(w, "QRZ?") != 0);
 }
 
+static int has_qrm_chatter(const double *durs, int count) {
+  int tiny = 0;
+  for (int i = 0; i < count; i++)
+    if (durs[i] < 24.0)
+      tiny++;
+  return (tiny * 4 > count);
+}
+
 static void estimate_bimodal_dot_speed(const DecoderState *state,
                                        StationTracker *st, const double *durs,
                                        int count) {
@@ -20,23 +28,19 @@ static void estimate_bimodal_dot_speed(const DecoderState *state,
   }
   if (count < 4)
     return;
-  double nn_dot = 0.0, nn_dah = 0.0, min_d = 24.0, max_d = 130.0;
-  const double *gaps = st->early_elem_gaps + (st->early_buf_len - count);
-  int has_nn = (state->use_nn_wpm &&
-                nn_wpm_estimate(durs, gaps, count, &nn_dot, &nn_dah));
-  if (has_nn) {
-    min_d = fmax(24.0, nn_dot * 0.84);
-    max_d = fmin(130.0, nn_dot * 1.18);
-  }
   double dah_est = 0.0;
-  double best = find_bimodal_timing(durs, count, min_d, max_d, -1.0, &dah_est);
+  double best = find_bimodal_timing(durs, count, 24.0, 130.0, -1.0, &dah_est);
   if (best > 0.0) {
     st->est_dot_ms = best;
     st->est_dah_ms = dah_est;
     st->est_char_gap_ms = best * 3.0;
     return;
   }
-  if (has_nn) {
+  double nn_dot = 0.0, nn_dah = 0.0;
+  const double *gaps = st->early_elem_gaps + (st->early_buf_len - count);
+  if (state->use_nn_wpm && !st->qrm_collision &&
+      !has_qrm_chatter(durs, count) &&
+      nn_wpm_estimate(durs, gaps, count, &nn_dot, &nn_dah)) {
     st->est_dot_ms = nn_dot;
     st->est_dah_ms = nn_dah;
     st->est_char_gap_ms = nn_dot * 3.0;
@@ -111,23 +115,20 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
     if (i > 0 && st->early_elem_gaps[i] >= word_gap_thresh && wlen > 0) {
       char decoded_word[64];
       double local_dah = st->est_dah_ms, local_dot = st->est_dot_ms;
-      double nn_dot = 0.0, nn_dah = 0.0;
-      int has_nn =
-          (state->use_nn_wpm && wlen >= 4 &&
-           nn_wpm_estimate(word_durs, word_gaps, wlen, &nn_dot, &nn_dah));
       if (wlen >= 6) {
-        double lo =
-            has_nn ? fmax(24.0, nn_dot * 0.85) : (st->est_dot_ms * 0.72);
-        double hi =
-            has_nn ? fmin(130.0, nn_dot * 1.18) : (st->est_dot_ms * 1.32);
-        local_dot =
-            find_bimodal_timing(word_durs, wlen, lo, hi,
-                                has_nn ? nn_dot : st->est_dot_ms, &local_dah);
-        if (has_nn && local_dot == nn_dot)
+        local_dot = find_bimodal_timing(word_durs, wlen, st->est_dot_ms * 0.72,
+                                        st->est_dot_ms * 1.32, st->est_dot_ms,
+                                        &local_dah);
+      }
+      if (local_dot == st->est_dot_ms && state->use_nn_wpm && wlen >= 4 &&
+          !st->qrm_collision && !has_qrm_chatter(word_durs, wlen)) {
+        double nn_dot = 0.0, nn_dah = 0.0;
+        if (nn_wpm_estimate(word_durs, word_gaps, wlen, &nn_dot, &nn_dah) &&
+            nn_dot >= st->est_dot_ms * 0.85 &&
+            nn_dot <= st->est_dot_ms * 1.18) {
+          local_dot = nn_dot;
           local_dah = nn_dah;
-      } else if (has_nn) {
-        local_dot = nn_dot;
-        local_dah = nn_dah;
+        }
       }
       double local_cgap = (st->est_char_gap_ms > local_dot * 3.4)
                               ? st->est_char_gap_ms
@@ -221,31 +222,32 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
   double word_dah = (st->est_dah_ms > st->est_dot_ms * 2.0)
                         ? st->est_dah_ms
                         : (st->est_dot_ms * 3.0);
-  double nn_dot = 0.0, nn_dah = 0.0;
-  int has_nn = (state->use_nn_wpm && st->viterbi_len >= 4 &&
-                nn_wpm_estimate(st->viterbi_durs, st->viterbi_gaps,
-                                st->viterbi_len, &nn_dot, &nn_dah));
-  if (st->viterbi_len >= 6 || is_turnover || has_nn) {
+  if (st->viterbi_len >= 6 || is_turnover) {
     double cand_dah = word_dah;
     double min_d = is_turnover ? 24.0 : (st->est_dot_ms * 0.80);
     double max_d = is_turnover ? 120.0 : (st->est_dot_ms * 1.18);
-    if (has_nn) {
-      min_d = fmax(min_d, nn_dot * 0.85);
-      max_d = fmin(max_d, nn_dot * 1.18);
-    }
-    double fb = (has_nn && nn_dot >= min_d && nn_dot <= max_d) ? nn_dot
-                                                               : st->est_dot_ms;
-    double cand = (min_d < max_d)
-                      ? find_bimodal_timing(st->viterbi_durs, st->viterbi_len,
-                                            min_d, max_d, fb, &cand_dah)
-                      : st->est_dot_ms;
-    if (cand == nn_dot && has_nn)
-      cand_dah = nn_dah;
+    double cand = find_bimodal_timing(st->viterbi_durs, st->viterbi_len, min_d,
+                                      max_d, st->est_dot_ms, &cand_dah);
     if (cand != st->est_dot_ms) {
       word_dot = cand;
       word_dah = cand_dah;
       word_cgap = (st->est_char_gap_ms > cand * 3.4) ? st->est_char_gap_ms
                                                      : (cand * 3.0);
+    }
+  }
+  if (word_dot == st->est_dot_ms && state->use_nn_wpm && st->viterbi_len >= 4 &&
+      !st->qrm_collision &&
+      !has_qrm_chatter(st->viterbi_durs, st->viterbi_len)) {
+    double nn_dot = 0.0, nn_dah = 0.0;
+    double lo_lim = is_turnover ? 24.0 : (st->est_dot_ms * 0.85);
+    double hi_lim = is_turnover ? 120.0 : (st->est_dot_ms * 1.18);
+    if (nn_wpm_estimate(st->viterbi_durs, st->viterbi_gaps, st->viterbi_len,
+                        &nn_dot, &nn_dah) &&
+        nn_dot >= lo_lim && nn_dot <= hi_lim) {
+      word_dot = nn_dot;
+      word_dah = nn_dah;
+      word_cgap = (st->est_char_gap_ms > nn_dot * 3.4) ? st->est_char_gap_ms
+                                                       : (nn_dot * 3.0);
     }
   }
   int speed_shifted = (fabs(word_dot - st->est_dot_ms) > st->est_dot_ms * 0.12);
