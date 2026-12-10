@@ -7,9 +7,11 @@
 #define NN_KEY_CLASSES 4  // 0 = KEY_DOWN, 1 = INTRA_GAP, 2 = CHAR_GAP, 3 = WORD_GAP
 #define NN_C1_CH 32
 #define NN_C2_CH 48
-#define NN_SE_CH 12
+#define NN_C3_CH 64
+#define NN_SE_CH 16
 #define NN_POOL_SLOTS 12
-#define NN_POOL_DIM (NN_C2_CH * (NN_POOL_SLOTS + 1))
+#define NN_TIMING_DIM 12
+#define NN_POOL_DIM (NN_C3_CH * (NN_POOL_SLOTS + 1) + NN_TIMING_DIM)
 
 typedef struct {
     int enabled;
@@ -37,7 +39,8 @@ void nn_morse_set_phase_coh(NNMorseState *nn, double coh);
 void nn_morse_set_qrm(NNMorseState *nn, int qrm);
 void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low, double env_high, const double bins5[5],
                          double step_ms, double est_dot_ms);
-void nn_morse_on_element_end(NNMorseState *nn, int viterbi_slot);
+void nn_morse_on_element_end(NNMorseState *nn, int viterbi_slot, const double *durs, const double *gaps,
+                             double est_dot_ms);
 void nn_morse_on_tone_onset(NNMorseState *nn, int prev_viterbi_slot);
 void nn_morse_export_window(const NNMorseState *nn, float out_seq[NN_WIN_TICKS][NN_FEAT_DIM]);
 void nn_morse_bind_viterbi(const NNMorseState *nn);

@@ -270,8 +270,19 @@ static void feed_audio_segment(DecoderState *st_dec, StationTracker *st, uint32_
     sc->t_sec = t;
 }
 
+static void push_sim_elem(StationTracker *st, double dur_ms, double gap_ms) {
+    if (st->viterbi_len >= 32) {
+        memmove(st->viterbi_durs, st->viterbi_durs + 1, 31 * sizeof(double));
+        memmove(st->viterbi_gaps, st->viterbi_gaps + 1, 31 * sizeof(double));
+        st->viterbi_len = 31;
+    }
+    st->viterbi_durs[st->viterbi_len] = dur_ms;
+    st->viterbi_gaps[st->viterbi_len] = gap_ms;
+    st->viterbi_len++;
+}
+
 static void emit_morse_char(DecoderState *dec, StationTracker *st, uint32_t *rng, const float *noise_tbl,
-                            const char *pat, double dot_ms, double key_wt, double jitter, SimChan *sc,
+                            const char *pat, double dot_ms, double key_wt, double jitter, SimChan *sc, double *io_gap,
                             float snap_key[NN_WIN_TICKS][NN_FEAT_DIM], int *snap_state, int want_mode) {
     int plen = (int)strlen(pat), pick_k = (plen > 0) ? (int)(rand_u(rng) * plen) % plen : 0;
     for (int k = 0; pat[k] != '\0'; k++) {
@@ -290,10 +301,12 @@ static void emit_morse_char(DecoderState *dec, StationTracker *st, uint32_t *rng
                 *snap_state = 0;
             }
         }
+        push_sim_elem(st, dur_ms, *io_gap);
         if (pat[k + 1] != '\0') {
             double gap_ms = dot_ms * (2.0 - key_wt) * rand_range(rng, 1.0 - jitter, 1.0 + jitter);
             feed_audio_segment(dec, st, rng, noise_tbl, sc, 0,
                                ((int)((gap_ms / 1000.0) * SAMPLE_RATE)) & ~(SIM_STRIDE - 1));
+            *io_gap = gap_ms;
             if (snap_key && want_mode == 1) {
                 nn_morse_export_window(&st->nn, snap_key);
                 *snap_state = 1;
@@ -304,10 +317,10 @@ static void emit_morse_char(DecoderState *dec, StationTracker *st, uint32_t *rng
 
 typedef struct {
     int32_t y, key_state;
-    float x[NN_WIN_TICKS][NN_FEAT_DIM], x_key[NN_WIN_TICKS][NN_FEAT_DIM];
+    float tfeat[NN_TIMING_DIM], x[NN_WIN_TICKS][NN_FEAT_DIM], x_key[NN_WIN_TICKS][NN_FEAT_DIM];
 } TrainRec;
 int main(int argc, char **argv) {
-    int total_samples = (argc > 1) ? atoi(argv[1]) : 48000;
+    int total_samples = (argc > 1) ? atoi(argv[1]) : 96000;
     const char *out_path = (argc > 2) ? argv[2] : "nn_train_data.bin";
     TrainRec *recs = malloc((size_t)total_samples * sizeof(TrainRec));
     FILE *fp = fopen(out_path, "wb");
@@ -383,8 +396,9 @@ int main(int argc, char **argv) {
             st.early_redecoded = 1;
             st.est_dot_ms = dot_ms * rand_range(&rng, 0.80, 1.22);
             st.nn.enabled = 1;
+            double cur_gap = dot_ms * 3.0;
             feed_audio_segment(dec, &st, &rng, noise_tbl, &sc, 0,
-                               ((int)((dot_ms * 3.0 / 1000.0) * SAMPLE_RATE)) & ~(SIM_STRIDE - 1));
+                               ((int)((cur_gap / 1000.0) * SAMPLE_RATE)) & ~(SIM_STRIDE - 1));
             char cw[10];
             int cw_len = gen_random_cw_word(&rng, cw), use_cw = (rand_u(&rng) < 0.55),
                 n_prev = use_cw ? (cw_len - 1) : ((rand_u(&rng) < 0.15) ? 0 : (1 + (int)(rand_u(&rng) * 4.0)));
@@ -393,20 +407,22 @@ int main(int argc, char **argv) {
             if (turnover) sc.sig_amp *= rand_range(&rng, 2.2, 4.5);
             for (int p = 0; p < n_prev; p++) {
                 char pch = use_cw ? cw[p] : ALPHABET[(int)(rand_u(&rng) * NN_NUM_CLASSES) % NN_NUM_CLASSES];
-                emit_morse_char(dec, &st, &rng, noise_tbl, encode_symbol(pch), dot_ms, key_wt, jitter, &sc, NULL, NULL,
-                                -1);
+                emit_morse_char(dec, &st, &rng, noise_tbl, encode_symbol(pch), dot_ms, key_wt, jitter, &sc, &cur_gap,
+                                NULL, NULL, -1);
                 if (turnover && p == n_prev - 1) {
                     sc.sig_amp = orig_amp;
+                    cur_gap = rand_range(&rng, 650.0, 1050.0);
                     feed_audio_segment(dec, &st, &rng, noise_tbl, &sc, 0,
-                                       ((int)(rand_range(&rng, 0.65, 1.05) * SAMPLE_RATE)) & ~(SIM_STRIDE - 1));
+                                       ((int)((cur_gap / 1000.0) * SAMPLE_RATE)) & ~(SIM_STRIDE - 1));
                     st.env_high *= 0.45;
                     st.nn.prev_f0 = 0.0f;
                 } else {
                     double cg = (p == n_prev - 1 && rand_u(&rng) < 0.35)
                                     ? rand_range(&rng, 4.8, 8.5)
                                     : rand_range(&rng, is_contest ? 2.2 : 2.5, is_contest ? 3.2 : 4.5);
+                    cur_gap = dot_ms * cg;
                     feed_audio_segment(dec, &st, &rng, noise_tbl, &sc, 0,
-                                       ((int)((dot_ms * cg / 1000.0) * SAMPLE_RATE)) & ~(SIM_STRIDE - 1));
+                                       ((int)((cur_gap / 1000.0) * SAMPLE_RATE)) & ~(SIM_STRIDE - 1));
                 }
             }
             if (use_cw)
@@ -415,11 +431,20 @@ int main(int argc, char **argv) {
                           : (cw[cw_len - 1] >= '0' && cw[cw_len - 1] <= '9' ? 26 + cw[cw_len - 1] - '0'
                                                                             : (cw[cw_len - 1] == '/' ? 36 : 37));
             emit_morse_char(dec, &st, &rng, noise_tbl, encode_symbol(ALPHABET[cls]), dot_ms, key_wt, jitter, &sc,
-                            recs[n].x_key, &snap_st, mode);
+                            &cur_gap, recs[n].x_key, &snap_st, mode);
             feed_audio_segment(dec, &st, &rng, noise_tbl, &sc, 0,
                                (HOP_SIZE + (int)(rand_u(&rng) * (double)HOP_SIZE)) & ~(SIM_STRIDE - 1));
             recs[n].y = cls;
             nn_morse_export_window(&st.nn, recs[n].x);
+            memset(recs[n].tfeat, 0, sizeof(recs[n].tfeat));
+            float inv_d = 1.0f / (float)st.est_dot_ms;
+            for (int k = 0; k < 6; k++) {
+                int idx = st.viterbi_len - 1 - k;
+                if (idx >= 0) {
+                    recs[n].tfeat[2 * k] = (float)st.viterbi_durs[idx] * inv_d * 0.33f;
+                    recs[n].tfeat[2 * k + 1] = (float)st.viterbi_gaps[idx] * inv_d * 0.20f;
+                }
+            }
             if (snap_st < 0) {
                 double gm = (mode == 3) ? rand_range(&rng, 4.6, 8.0) : rand_range(&rng, 2.2, 3.6);
                 feed_audio_segment(dec, &st, &rng, noise_tbl, &sc, 0,

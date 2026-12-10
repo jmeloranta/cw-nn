@@ -9,28 +9,30 @@
 
 #define D_W1 (NN_C1_CH * 5 * NN_FEAT_DIM)
 #define D_W2 (NN_C2_CH * 5 * NN_C1_CH)
-#define D_SE1 (NN_SE_CH * NN_C2_CH)
-#define D_SE2 (NN_C2_CH * NN_SE_CH)
+#define D_W3 (NN_C3_CH * 5 * NN_C2_CH)
+#define D_SE1 (NN_SE_CH * NN_C3_CH)
+#define D_SE2 (NN_C3_CH * NN_SE_CH)
 #define D_WO (NN_NUM_CLASSES * NN_POOL_DIM)
 #define D_WK (NN_KEY_CLASSES * NN_C1_CH * 3)
 #define N_PARAMS                                                                                                       \
-    (D_W1 + NN_C1_CH + D_W2 + NN_C2_CH + D_SE1 + NN_SE_CH + D_SE2 + NN_C2_CH + D_WO + NN_NUM_CLASSES + D_WK +          \
-     NN_KEY_CLASSES)
+    (D_W1 + NN_C1_CH + D_W2 + NN_C2_CH + D_W3 + NN_C3_CH + D_SE1 + NN_SE_CH + D_SE2 + NN_C3_CH + D_WO +                \
+     NN_NUM_CLASSES + D_WK + NN_KEY_CLASSES)
 
 typedef struct {
     int32_t y, key_state;
-    float x[NN_WIN_TICKS][NN_FEAT_DIM], x_key[NN_WIN_TICKS][NN_FEAT_DIM];
+    float tfeat[NN_TIMING_DIM], x[NN_WIN_TICKS][NN_FEAT_DIM], x_key[NN_WIN_TICKS][NN_FEAT_DIM];
 } TrainRec;
 typedef struct {
-    float w1[NN_C1_CH][5][NN_FEAT_DIM], b1[NN_C1_CH], w2[NN_C2_CH][5][NN_C1_CH], b2[NN_C2_CH];
-    float wse1[NN_SE_CH][NN_C2_CH], bse1[NN_SE_CH], wse2[NN_C2_CH][NN_SE_CH], bse2[NN_C2_CH];
+    float w1[NN_C1_CH][5][NN_FEAT_DIM], b1[NN_C1_CH], w2[NN_C2_CH][5][NN_C1_CH], b2[NN_C2_CH],
+        w3[NN_C3_CH][5][NN_C2_CH], b3[NN_C3_CH];
+    float wse1[NN_SE_CH][NN_C3_CH], bse1[NN_SE_CH], wse2[NN_C3_CH][NN_SE_CH], bse2[NN_C3_CH];
     float wo[NN_NUM_CLASSES][NN_POOL_DIM], bo[NN_NUM_CLASSES], wk[NN_KEY_CLASSES][NN_C1_CH * 3], bk[NN_KEY_CLASSES];
 } Net;
-_Static_assert(sizeof(Net) == N_PARAMS * sizeof(float), "Net struct has unexpected padding");
+_Static_assert(sizeof(Net) == N_PARAMS * sizeof(float), "Net padding");
 typedef struct {
-    float c1[48][NN_C1_CH], c2[24][NN_C2_CH], avg[NN_C2_CH], mx2[NN_C2_CH], seh[NN_SE_CH], seg[NN_C2_CH],
-        pool[NN_POOL_DIM];
-    int mx_t[NN_C2_CH];
+    float c1[48][NN_C1_CH], c2[24][NN_C2_CH], c3[24][NN_C3_CH], avg[NN_C3_CH], mx3[NN_C3_CH], seh[NN_SE_CH],
+        seg[NN_C3_CH], pool[NN_POOL_DIM];
+    int mx_t[NN_C3_CH];
 } Cache;
 
 static inline uint32_t rng_next(uint32_t *s) {
@@ -51,13 +53,14 @@ static inline float rand_n(uint32_t *s) {
 
 static void init_net(Net *m, uint32_t *rng) {
     memset(m, 0, sizeof(*m));
-    float s1 = sqrtf(2.0f / (5 * NN_FEAT_DIM)), s2 = sqrtf(2.0f / (5 * NN_C1_CH));
     for (int i = 0; i < D_W1; i++)
-        ((float *)m->w1)[i] = rand_n(rng) * s1;
+        ((float *)m->w1)[i] = rand_n(rng) * sqrtf(2.0f / (5 * NN_FEAT_DIM));
     for (int i = 0; i < D_W2; i++)
-        ((float *)m->w2)[i] = rand_n(rng) * s2;
+        ((float *)m->w2)[i] = rand_n(rng) * sqrtf(2.0f / (5 * NN_C1_CH));
+    for (int i = 0; i < D_W3; i++)
+        ((float *)m->w3)[i] = rand_n(rng) * sqrtf(2.0f / (5 * NN_C2_CH));
     for (int i = 0; i < D_SE1; i++)
-        ((float *)m->wse1)[i] = rand_n(rng) * sqrtf(2.0f / NN_C2_CH);
+        ((float *)m->wse1)[i] = rand_n(rng) * sqrtf(2.0f / NN_C3_CH);
     for (int i = 0; i < D_SE2; i++)
         ((float *)m->wse2)[i] = rand_n(rng) * sqrtf(1.0f / NN_SE_CH);
     for (int i = 0; i < D_WO; i++)
@@ -80,11 +83,12 @@ static void fwd_c1(const Net *m, const float x[NN_WIN_TICKS][NN_FEAT_DIM], float
         }
 }
 
-static void fwd_char(const Net *m, const float x[NN_WIN_TICKS][NN_FEAT_DIM], Cache *ca, float lp[NN_NUM_CLASSES]) {
+static void fwd_char(const Net *m, const float x[NN_WIN_TICKS][NN_FEAT_DIM], const float tf[NN_TIMING_DIM], Cache *ca,
+                     float lp[NN_NUM_CLASSES]) {
     fwd_c1(m, x, ca->c1);
     memset(ca->avg, 0, sizeof(ca->avg));
-    memset(ca->mx2, 0, sizeof(ca->mx2));
-    for (int o = 0; o < NN_C2_CH; o++)
+    memset(ca->mx3, 0, sizeof(ca->mx3));
+    for (int o = 0; o < NN_C3_CH; o++)
         ca->mx_t[o] = 10;
     for (int t = 0; t < 24; t++)
         for (int o = 0; o < NN_C2_CH; o++) {
@@ -96,19 +100,31 @@ static void fwd_char(const Net *m, const float x[NN_WIN_TICKS][NN_FEAT_DIM], Cac
                         a += m->w2[o][k][c] * ca->c1[ti][c];
             }
             ca->c2[t][o] = a > 0.0f ? a : 0.0f;
-            ca->avg[o] += ca->c2[t][o] * (1.0f / 24.0f);
-            if (t >= 10 && ca->c2[t][o] > ca->mx2[o]) {
-                ca->mx2[o] = ca->c2[t][o];
+        }
+    for (int t = 0; t < 24; t++)
+        for (int o = 0; o < NN_C3_CH; o++) {
+            float a = m->b3[o];
+            for (int k = 0; k < 5; k++) {
+                int ti = t + (k - 2) * 4;
+                if ((unsigned)ti < 24)
+                    for (int c = 0; c < NN_C2_CH; c++)
+                        a += m->w3[o][k][c] * ca->c2[ti][c];
+            }
+            if (o < NN_C2_CH) a += ca->c2[t][o];
+            ca->c3[t][o] = a > 0.0f ? a : 0.0f;
+            ca->avg[o] += ca->c3[t][o] * (1.0f / 24.0f);
+            if (t >= 10 && ca->c3[t][o] > ca->mx3[o]) {
+                ca->mx3[o] = ca->c3[t][o];
                 ca->mx_t[o] = t;
             }
         }
     for (int r = 0; r < NN_SE_CH; r++) {
         float a = m->bse1[r];
-        for (int o = 0; o < NN_C2_CH; o++)
+        for (int o = 0; o < NN_C3_CH; o++)
             a += m->wse1[r][o] * ca->avg[o];
         ca->seh[r] = a > 0.0f ? a : 0.0f;
     }
-    for (int o = 0; o < NN_C2_CH; o++) {
+    for (int o = 0; o < NN_C3_CH; o++) {
         float a = m->bse2[o];
         for (int r = 0; r < NN_SE_CH; r++)
             a += m->wse2[o][r] * ca->seh[r];
@@ -116,10 +132,11 @@ static void fwd_char(const Net *m, const float x[NN_WIN_TICKS][NN_FEAT_DIM], Cac
     }
     int st = 24 - NN_POOL_SLOTS;
     for (int s = 0; s < NN_POOL_SLOTS; s++)
-        for (int o = 0; o < NN_C2_CH; o++)
-            ca->pool[s * NN_C2_CH + o] = ca->c2[st + s][o] * ca->seg[o];
-    for (int o = 0; o < NN_C2_CH; o++)
-        ca->pool[NN_POOL_SLOTS * NN_C2_CH + o] = ca->mx2[o] * ca->seg[o];
+        for (int o = 0; o < NN_C3_CH; o++)
+            ca->pool[s * NN_C3_CH + o] = ca->c3[st + s][o] * ca->seg[o];
+    for (int o = 0; o < NN_C3_CH; o++)
+        ca->pool[NN_POOL_SLOTS * NN_C3_CH + o] = ca->mx3[o] * ca->seg[o];
+    memcpy(ca->pool + NN_C3_CH * (NN_POOL_SLOTS + 1), tf, sizeof(float) * NN_TIMING_DIM);
     float mx = -1e9f, se = 0.0f;
     for (int c = 0; c < NN_NUM_CLASSES; c++) {
         float a = m->bo[c];
@@ -175,13 +192,16 @@ static void aug_window(const float src[NN_WIN_TICKS][NN_FEAT_DIM], float dst[NN_
 }
 
 static float step_sample(const Net *m, Net *g, const TrainRec *r, uint32_t *rng, float inv_bs) {
-    float xj[NN_WIN_TICKS][NN_FEAT_DIM], xkj[NN_WIN_TICKS][NN_FEAT_DIM];
+    float xj[NN_WIN_TICKS][NN_FEAT_DIM], xkj[NN_WIN_TICKS][NN_FEAT_DIM], tfj[NN_TIMING_DIM];
     aug_window(r->x, xj, rng, 1);
     aug_window(r->x_key, xkj, rng, 0);
+    for (int i = 0; i < NN_TIMING_DIM; i++)
+        tfj[i] = (r->tfeat[i] > 0.0f) ? (r->tfeat[i] + rand_n(rng) * 0.012f) : 0.0f;
     Cache ca;
-    float lp[NN_NUM_CLASSES], dpool[NN_POOL_DIM] = {0}, dseg[NN_C2_CH] = {0}, dseh[NN_SE_CH] = {0},
-                              davg[NN_C2_CH] = {0}, dc2[24][NN_C2_CH] = {{0}}, dc1[48][NN_C1_CH] = {{0}};
-    fwd_char(m, xj, &ca, lp);
+    float lp[NN_NUM_CLASSES], dpool[NN_POOL_DIM] = {0}, dseg[NN_C3_CH] = {0}, dseh[NN_SE_CH] = {0},
+                              davg[NN_C3_CH] = {0}, dc3[24][NN_C3_CH] = {{0}}, dc2[24][NN_C2_CH] = {{0}},
+                              dc1[48][NN_C1_CH] = {{0}};
+    fwd_char(m, xj, tfj, &ca, lp);
     float loss = 0.0f;
     for (int c = 0; c < NN_NUM_CLASSES; c++) {
         float tgt = (c == r->y) ? (1.0f - 0.05f + 0.05f / NN_NUM_CLASSES) : (0.05f / NN_NUM_CLASSES);
@@ -195,36 +215,51 @@ static float step_sample(const Net *m, Net *g, const TrainRec *r, uint32_t *rng,
     }
     int st = 24 - NN_POOL_SLOTS;
     for (int s = 0; s < NN_POOL_SLOTS; s++)
-        for (int o = 0; o < NN_C2_CH; o++) {
-            float dp = dpool[s * NN_C2_CH + o];
-            dseg[o] += dp * ca.c2[st + s][o];
-            dc2[st + s][o] += dp * ca.seg[o];
+        for (int o = 0; o < NN_C3_CH; o++) {
+            float dp = dpool[s * NN_C3_CH + o];
+            dseg[o] += dp * ca.c3[st + s][o];
+            dc3[st + s][o] += dp * ca.seg[o];
         }
-    for (int o = 0; o < NN_C2_CH; o++) {
-        float dp = dpool[NN_POOL_SLOTS * NN_C2_CH + o];
-        dseg[o] += dp * ca.mx2[o];
-        dc2[ca.mx_t[o]][o] += dp * ca.seg[o];
+    for (int o = 0; o < NN_C3_CH; o++) {
+        float dp = dpool[NN_POOL_SLOTS * NN_C3_CH + o];
+        dseg[o] += dp * ca.mx3[o];
+        dc3[ca.mx_t[o]][o] += dp * ca.seg[o];
     }
-    for (int o = 0; o < NN_C2_CH; o++) {
+    for (int o = 0; o < NN_C3_CH; o++) {
         float da = dseg[o] * ca.seg[o] * (1.0f - ca.seg[o]);
         g->bse2[o] += da;
-        for (int r_i = 0; r_i < NN_SE_CH; r_i++) {
-            g->wse2[o][r_i] += da * ca.seh[r_i];
-            dseh[r_i] += da * m->wse2[o][r_i];
+        for (int ri = 0; ri < NN_SE_CH; ri++) {
+            g->wse2[o][ri] += da * ca.seh[ri];
+            dseh[ri] += da * m->wse2[o][ri];
         }
     }
-    for (int r_i = 0; r_i < NN_SE_CH; r_i++) {
-        if (ca.seh[r_i] <= 0.0f) continue;
-        g->bse1[r_i] += dseh[r_i];
-        for (int o = 0; o < NN_C2_CH; o++) {
-            g->wse1[r_i][o] += dseh[r_i] * ca.avg[o];
-            davg[o] += dseh[r_i] * m->wse1[r_i][o];
+    for (int ri = 0; ri < NN_SE_CH; ri++) {
+        if (ca.seh[ri] <= 0.0f) continue;
+        g->bse1[ri] += dseh[ri];
+        for (int o = 0; o < NN_C3_CH; o++) {
+            g->wse1[ri][o] += dseh[ri] * ca.avg[o];
+            davg[o] += dseh[ri] * m->wse1[ri][o];
         }
     }
     for (int t = 0; t < 24; t++)
+        for (int o = 0; o < NN_C3_CH; o++) {
+            if (ca.c3[t][o] <= 0.0f) continue;
+            float dh = dc3[t][o] + davg[o] * (1.0f / 24.0f);
+            g->b3[o] += dh;
+            if (o < NN_C2_CH) dc2[t][o] += dh;
+            for (int k = 0; k < 5; k++) {
+                int ti = t + (k - 2) * 4;
+                if ((unsigned)ti < 24)
+                    for (int c = 0; c < NN_C2_CH; c++) {
+                        g->w3[o][k][c] += dh * ca.c2[ti][c];
+                        dc2[ti][c] += dh * m->w3[o][k][c];
+                    }
+            }
+        }
+    for (int t = 0; t < 24; t++)
         for (int o = 0; o < NN_C2_CH; o++) {
             if (ca.c2[t][o] <= 0.0f) continue;
-            float dh = dc2[t][o] + davg[o] * (1.0f / 24.0f);
+            float dh = dc2[t][o];
             g->b2[o] += dh;
             for (int k = 0; k < 5; k++) {
                 int ti = t * 2 + (k - 2) * 2;
@@ -278,8 +313,10 @@ static float step_sample(const Net *m, Net *g, const TrainRec *r, uint32_t *rng,
 static void export_header(const Net *m, const char *path) {
     FILE *fp = fopen(path, "w");
     if (!fp) return;
-    fprintf(fp, "#ifndef NN_WEIGHTS_H\n#define NN_WEIGHTS_H\n\nstatic const int NN_HAS_WEIGHTS = 1;\n");
-    fprintf(fp, "static const float W_C1[%d][5][%d] = {\n", NN_C1_CH, NN_FEAT_DIM);
+    fprintf(fp,
+            "#ifndef NN_WEIGHTS_H\n#define NN_WEIGHTS_H\n\nstatic const int NN_HAS_WEIGHTS = 1;\nstatic const float "
+            "W_C1[%d][5][%d] = {\n",
+            NN_C1_CH, NN_FEAT_DIM);
     for (int o = 0; o < NN_C1_CH; o++) {
         fprintf(fp, "  {");
         for (int k = 0; k < 5; k++) {
@@ -307,26 +344,40 @@ static void export_header(const Net *m, const char *path) {
     fprintf(fp, "};\nstatic const float B_C2[%d] = {", NN_C2_CH);
     for (int i = 0; i < NN_C2_CH; i++)
         fprintf(fp, "%.6ff%s", m->b2[i], i + 1 < NN_C2_CH ? "," : "");
-    fprintf(fp, "};\nstatic const float W_SE1[%d][%d] = {\n", NN_SE_CH, NN_C2_CH);
+    fprintf(fp, "};\nstatic const float W_C3[%d][5][%d] = {\n", NN_C3_CH, NN_C2_CH);
+    for (int o = 0; o < NN_C3_CH; o++) {
+        fprintf(fp, "  {");
+        for (int k = 0; k < 5; k++) {
+            fprintf(fp, "{");
+            for (int c = 0; c < NN_C2_CH; c++)
+                fprintf(fp, "%.6ff%s", m->w3[o][k][c], c + 1 < NN_C2_CH ? "," : "");
+            fprintf(fp, "}%s", k < 4 ? "," : "");
+        }
+        fprintf(fp, "}%s\n", o + 1 < NN_C3_CH ? "," : "");
+    }
+    fprintf(fp, "};\nstatic const float B_C3[%d] = {", NN_C3_CH);
+    for (int i = 0; i < NN_C3_CH; i++)
+        fprintf(fp, "%.6ff%s", m->b3[i], i + 1 < NN_C3_CH ? "," : "");
+    fprintf(fp, "};\nstatic const float W_SE1[%d][%d] = {\n", NN_SE_CH, NN_C3_CH);
     for (int r = 0; r < NN_SE_CH; r++) {
         fprintf(fp, "  {");
-        for (int o = 0; o < NN_C2_CH; o++)
-            fprintf(fp, "%.6ff%s", m->wse1[r][o], o + 1 < NN_C2_CH ? "," : "");
+        for (int o = 0; o < NN_C3_CH; o++)
+            fprintf(fp, "%.6ff%s", m->wse1[r][o], o + 1 < NN_C3_CH ? "," : "");
         fprintf(fp, "}%s\n", r + 1 < NN_SE_CH ? "," : "");
     }
     fprintf(fp, "};\nstatic const float B_SE1[%d] = {", NN_SE_CH);
     for (int i = 0; i < NN_SE_CH; i++)
         fprintf(fp, "%.6ff%s", m->bse1[i], i + 1 < NN_SE_CH ? "," : "");
-    fprintf(fp, "};\nstatic const float W_SE2[%d][%d] = {\n", NN_C2_CH, NN_SE_CH);
-    for (int o = 0; o < NN_C2_CH; o++) {
+    fprintf(fp, "};\nstatic const float W_SE2[%d][%d] = {\n", NN_C3_CH, NN_SE_CH);
+    for (int o = 0; o < NN_C3_CH; o++) {
         fprintf(fp, "  {");
         for (int r = 0; r < NN_SE_CH; r++)
             fprintf(fp, "%.6ff%s", m->wse2[o][r], r + 1 < NN_SE_CH ? "," : "");
-        fprintf(fp, "}%s\n", o + 1 < NN_C2_CH ? "," : "");
+        fprintf(fp, "}%s\n", o + 1 < NN_C3_CH ? "," : "");
     }
-    fprintf(fp, "};\nstatic const float B_SE2[%d] = {", NN_C2_CH);
-    for (int i = 0; i < NN_C2_CH; i++)
-        fprintf(fp, "%.6ff%s", m->bse2[i], i + 1 < NN_C2_CH ? "," : "");
+    fprintf(fp, "};\nstatic const float B_SE2[%d] = {", NN_C3_CH);
+    for (int i = 0; i < NN_C3_CH; i++)
+        fprintf(fp, "%.6ff%s", m->bse2[i], i + 1 < NN_C3_CH ? "," : "");
     fprintf(fp, "};\nstatic const float W_OUT[%d][%d] = {\n", NN_NUM_CLASSES, NN_POOL_DIM);
     for (int c = 0; c < NN_NUM_CLASSES; c++) {
         fprintf(fp, "  {");
@@ -349,12 +400,12 @@ static void export_header(const Net *m, const char *path) {
         fprintf(fp, "%.6ff%s", m->bk[i], i + 1 < NN_KEY_CLASSES ? "," : "");
     fprintf(fp, "};\n\n#endif\n");
     fclose(fp);
-    printf("[TRAIN] Exported best SE-Dilated-Ordered weights to %s\n", path);
+    printf("[TRAIN] Exported 3-Layer SE-Dilated+Timing weights to %s\n", path);
 }
 
 int main(int argc, char **argv) {
     const char *data_path = (argc > 1) ? argv[1] : "nn_train_data.bin";
-    int epochs = (argc > 2) ? atoi(argv[2]) : 22, bs = 128;
+    int epochs = (argc > 2) ? atoi(argv[2]) : 24, bs = 128;
     FILE *fp = fopen(data_path, "rb");
     uint32_t hdr[3];
     if (!fp || fread(hdr, sizeof(uint32_t), 3, fp) != 3) return 1;
@@ -363,7 +414,7 @@ int main(int argc, char **argv) {
     int *perm = malloc((size_t)n_tot * sizeof(int));
     if (!recs || !perm || fread(recs, sizeof(TrainRec), (size_t)n_tot, fp) != (size_t)n_tot) return 1;
     fclose(fp);
-    printf("[TRAIN] Loaded %d dual windows (%ux%u) from %s (OpenMP C11)\n", n_tot, hdr[1], hdr[2], data_path);
+    printf("[TRAIN] Loaded %d dual windows (%ux%u+t12) from %s\n", n_tot, hdr[1], hdr[2], data_path);
     uint32_t rng = 0x12345678u;
     for (int i = 0; i < n_tot; i++)
         perm[i] = i;
@@ -408,7 +459,7 @@ int main(int argc, char **argv) {
             step++;
             ep_loss += b_loss;
             n_b++;
-            float lr = 1e-4f + 0.5f * (3.5e-3f - 1e-4f) *
+            float lr = 1e-4f + 0.5f * (3.0e-3f - 1e-4f) *
                                    (1.0f + cosf((float)M_PI * (float)step / (float)(steps > 1 ? steps : 1)));
             float bc1 = 1.0f - powf(0.9f, (float)step), bc2 = 1.0f - powf(0.999f, (float)step);
             for (int p = 0; p < N_PARAMS; p++) {
@@ -423,7 +474,7 @@ int main(int argc, char **argv) {
         for (int i = 0; i < n_val; i++) {
             Cache ca;
             float lp[NN_NUM_CLASSES], klp[NN_KEY_CLASSES];
-            fwd_char(&net, recs[perm[i]].x, &ca, lp);
+            fwd_char(&net, recs[perm[i]].x, recs[perm[i]].tfeat, &ca, lp);
             fwd_key(&net, recs[perm[i]].x_key, ca.c1, klp);
             int bc = 0, bk = 0;
             for (int c = 1; c < NN_NUM_CLASSES; c++)

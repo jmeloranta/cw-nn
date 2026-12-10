@@ -114,7 +114,9 @@ static void handle_element_end(DecoderState *state, StationTracker *st, double r
     if (st->early_buf_len < 32) {
         st->early_elem_durs[st->early_buf_len] = dur;
         st->early_elem_gaps[st->early_buf_len] = gap;
-        if (!st->early_redecoded) nn_morse_on_element_end(&st->nn, st->early_buf_len);
+        if (!st->early_redecoded)
+            nn_morse_on_element_end(&st->nn, st->early_buf_len, st->early_elem_durs, st->early_elem_gaps,
+                                    st->est_dot_ms);
         st->early_buf_len++;
     }
 
@@ -152,7 +154,7 @@ static void handle_element_end(DecoderState *state, StationTracker *st, double r
         if (st->viterbi_len < 32) {
             st->viterbi_durs[st->viterbi_len] = dur;
             st->viterbi_gaps[st->viterbi_len] = gap;
-            nn_morse_on_element_end(&st->nn, st->viterbi_len);
+            nn_morse_on_element_end(&st->nn, st->viterbi_len, st->viterbi_durs, st->viterbi_gaps, st->est_dot_ms);
             st->viterbi_len++;
         }
     }
