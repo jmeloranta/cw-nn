@@ -29,7 +29,7 @@ gen_test%: gen_test%.c
 test_track%.wav: gen_test%
 	./$<
 
-gen_nn_data: gen_nn_data.c nn_morse.c morse_table.c tracker.c
+gen_nn_data: gen_nn_data.c nn_morse.c morse_table.c tracker.c fft.c
 	$(CC) -O3 -march=native -Wall -Wextra -std=c11 -fopenmp -o $@ $^ -lm -lpthread -ldl
 
 train_nn_morse: train_nn_morse.c nn_morse.h
