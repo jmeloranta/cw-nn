@@ -148,6 +148,7 @@ typedef struct {
   int strict_db;
   int telnet_port;
   int use_nn_decoder;
+  int use_nn_wpm;
   int iq_mode;
   double iq_offset_khz;
   int rtlsdr_mode;

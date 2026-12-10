@@ -343,7 +343,10 @@ double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
 }
 
 double nn_morse_viterbi_word_bonus(int elem_idx) {
-    if (!g_bound_nn || elem_idx < 3 || elem_idx >= 32 || !g_bound_nn->elem_valid[elem_idx - 1]) return 0.0;
-    double pw = (double)g_bound_nn->elem_wgap_prob[elem_idx - 1];
-    return (pw > 0.65) ? (-0.85 * ((pw - 0.65) / 0.35)) : ((pw < 0.25) ? (0.65 * ((0.25 - pw) / 0.25)) : 0.0);
+  if (!g_bound_nn || elem_idx < 3 || elem_idx >= 32 ||
+      !g_bound_nn->elem_valid[elem_idx - 1])
+    return 0.0;
+  double pw = (double)g_bound_nn->elem_wgap_prob[elem_idx - 1];
+  return (pw > 0.65) ? (-0.85 * ((pw - 0.65) / 0.35))
+                     : ((pw < 0.25) ? (0.65 * ((0.25 - pw) / 0.25)) : 0.0);
 }

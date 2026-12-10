@@ -4,6 +4,7 @@
 #include "kiwisdr_in.h"
 #include "morse.h"
 #include "morse_internal.h"
+#include "nn_wpm.h"
 #include "rtlsdr_in.h"
 #include "rtltcp_in.h"
 #include "skimmer.h"
@@ -32,51 +33,53 @@ int compare_doubles(const void *a, const void *b) {
 static void print_usage(const char *prog) {
   printf("Usage: %s [options] [input.wav]\n", prog);
   printf(
-      "  -s, --squelch        Base detection SNR threshold (default: 3.8)\n");
-  printf("      --no-auto        Disable dynamic auto-squelch on startup\n");
-  printf("  -f, --freq           USB VFO / I/Q center frequency in kHz (e.g., "
-         "7020.0)\n");
-  printf("  -w, --width          Decoder passband width in kHz (2.0..85.0, "
+      "  -s, --squelch          Base detection SNR threshold (default: 3.8)\n");
+  printf("      --no-auto          Disable dynamic auto-squelch on startup\n");
+  printf("  -f, --freq             USB VFO / I/Q center frequency in kHz "
+         "(e.g., 7020.0)\n");
+  printf("  -w, --width            Decoder passband width in kHz (2.0..85.0, "
          "default: 5.0)\n");
-  printf(
-      "  -d, --db             Callsign database path (default: MASTER.SCP)\n");
-  printf(
-      "      --strict-db      Only emit DX spots found in callsign database\n");
-  printf("      --telnet [port]  Start RBN/Telnet DX cluster server (default: "
-         "7300)\n");
-  printf("      --nn / --no-nn   Enable/disable hybrid neural + Viterbi "
-         "decoder\n");
-  printf("      --iq             Decode stereo I/Q WAV (+1500 Hz IF shift + "
+  printf("  -d, --db               Callsign database path (default: "
+         "MASTER.SCP)\n");
+  printf("      --strict-db        Only emit DX spots found in callsign "
+         "database\n");
+  printf("      --telnet [port]    Start RBN/Telnet DX cluster server "
+         "(default: 7300)\n");
+  printf("      --nn / --no-nn     Enable/disable neural decoder + WPM "
+         "estimator\n");
+  printf("      --nn-wpm / --no-nn-wpm  Enable/disable neural WPM estimator "
+         "independently\n");
+  printf("      --iq               Decode stereo I/Q WAV (+1500 Hz IF shift + "
          "AGC)\n");
-  printf("      --iq-offset      Pan I/Q baseband offset in kHz (e.g., -5.0 or "
-         "+5.0)\n");
-  printf("      --rtlsdr [idx]   Capture live I/Q from RTL-SDR device (default "
-         "idx: 0)\n");
-  printf("      --rtltcp <h[:p]> Capture live I/Q from remote rtl_tcp server "
+  printf("      --iq-offset        Pan I/Q baseband offset in kHz (e.g., -5.0 "
+         "or +5.0)\n");
+  printf("      --rtlsdr [idx]     Capture live I/Q from RTL-SDR device "
+         "(default idx: 0)\n");
+  printf("      --rtltcp <h[:p]>   Capture live I/Q from remote rtl_tcp server "
          "(port 1234)\n");
   printf("      --kiwisdr <h[:p]> [pw] Capture live HF I/Q from KiwiSDR "
          "(default port 8073)\n");
-  printf("      --rtlsdr-gain    Set RTL-SDR/Kiwi manual gain in dB (default: "
-         "auto)\n");
-  printf("      --rtlsdr-direct  Direct sampling mode: 0=off, 1=I-ADC, 2=Q-ADC "
-         "(HF)\n");
-  printf("      --tuner-bw       Analog tuner IF filter width in kHz (e.g., "
+  printf("      --rtlsdr-gain      Set RTL-SDR/Kiwi manual gain in dB "
+         "(default: auto)\n");
+  printf("      --rtlsdr-direct    Direct sampling mode: 0=off, 1=I-ADC, "
+         "2=Q-ADC (HF)\n");
+  printf("      --tuner-bw         Analog tuner IF filter width in kHz (e.g., "
          "300, 0=auto)\n");
-  printf("      --ppm            RTL-SDR crystal frequency error in PPM "
+  printf("      --ppm              RTL-SDR crystal frequency error in PPM "
          "(default: 0)\n");
-  printf("      --upconverter    HF upconverter LO frequency in kHz (e.g., "
+  printf("      --upconverter      HF upconverter LO frequency in kHz (e.g., "
          "125000.0)\n");
   printf(
       "      --monitor / --no-monitor  Enable/disable speaker monitor audio\n");
-  printf("  -l, --log            Decoded text log file (default: "
+  printf("  -l, --log              Decoded text log file (default: "
          "cw_skimmer_log.txt)\n");
-  printf(
-      "  -c, --csv            DX spot CSV log file (default: cw_spots.csv)\n");
-  printf("  -q, --quiet          Headless mode (no GUI, print spots/decodes to "
-         "stdout)\n");
-  printf("      --debug-elements Print element timings on speed lock to log & "
-         "stderr\n");
-  printf("  -h, --help           Show this help message\n");
+  printf("  -c, --csv              DX spot CSV log file (default: "
+         "cw_spots.csv)\n");
+  printf("  -q, --quiet            Headless mode (no GUI, print spots/decodes "
+         "to stdout)\n");
+  printf("      --debug-elements   Print element timings on speed lock to log "
+         "& stderr\n");
+  printf("  -h, --help             Show this help message\n");
 }
 
 static int parse_args(int argc, char **argv, DecoderState *state,
@@ -105,8 +108,14 @@ static int parse_args(int argc, char **argv, DecoderState *state,
                                : 7300;
     } else if (strcmp(a, "--nn") == 0) {
       state->use_nn_decoder = 1;
+      state->use_nn_wpm = 1;
     } else if (strcmp(a, "--no-nn") == 0) {
       state->use_nn_decoder = 0;
+      state->use_nn_wpm = 0;
+    } else if (strcmp(a, "--nn-wpm") == 0) {
+      state->use_nn_wpm = 1;
+    } else if (strcmp(a, "--no-nn-wpm") == 0) {
+      state->use_nn_wpm = 0;
     } else if (strcmp(a, "--iq") == 0) {
       state->iq_mode = 1;
       state->monitor_audio = 1;
@@ -203,6 +212,10 @@ int main(int argc, char **argv) {
   if (state->use_nn_decoder && !nn_morse_weights_loaded())
     fprintf(stderr,
             "[NN] Warning: nn_weights.h not compiled in; run make train.\n");
+  if (state->use_nn_wpm && !nn_wpm_weights_loaded())
+    fprintf(
+        stderr,
+        "[NN] Warning: nn_wpm_weights.h not compiled in; run make train.\n");
   int loaded_calls = calldb_load(state->db_path);
   if (loaded_calls > 0 && state->quiet_mode)
     fprintf(stderr, "[CALLDB] Loaded %d callsigns from %s\n", loaded_calls,
