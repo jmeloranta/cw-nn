@@ -276,9 +276,9 @@ double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
     if (!g_bound_nn || end_elem_idx < 0 || end_elem_idx >= 32 || !g_bound_nn->elem_valid[end_elem_idx]) return 0.0;
     int cls = char_to_nn_idx(ch);
     if (cls < 0) return 0.0;
-    double scale = g_bound_nn->qrm_collision ? 0.72 : 0.62;
+    double scale = g_bound_nn->qrm_collision ? 0.48 : 0.40;
     double delta = (-(double)g_bound_nn->elem_logp[end_elem_idx][cls] - 1.15) * scale;
-    return (delta < -2.6) ? -2.6 : ((delta > 2.4) ? 2.4 : delta);
+    return (delta < -1.8) ? -1.8 : ((delta > 1.6) ? 1.6 : delta);
 }
 
 double nn_morse_viterbi_word_bonus(int elem_idx) {
