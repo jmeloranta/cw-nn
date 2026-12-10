@@ -85,7 +85,7 @@ double score_viterbi_char(const double *durs, const double *gaps, int start, int
     char ch = decode_symbol(pat);
     if (ch == '\0') return 1e9;
 
-    double cost = elem_cost + cw_char_prior_cost(ch) + nn_morse_viterbi_char_cost(start + len - 1, ch);
+    double cost = elem_cost + cw_char_prior_cost(ch) + 2.2 * nn_morse_viterbi_char_cost(start + len - 1, ch);
 
     if (ch == '+' || ch == '@')
         cost += (ch == '+' && start == 0) ? 6.85 : 3.65;

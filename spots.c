@@ -204,8 +204,7 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st) {
             record_spot(state, st, tokens[i + 1], "TEST", 1);
             continue;
         }
-        if (next_done && strcmp(tokens[i], "DE") == 0 &&
-            (i == 0 || spot_is_valid_callsign(tokens[i - 1])) &&
+        if (next_done && strcmp(tokens[i], "DE") == 0 && (i == 0 || spot_is_valid_callsign(tokens[i - 1])) &&
             spot_is_valid_callsign(tokens[i + 1]) && call_in_db_or_base(tokens[i + 1])) {
             char xtag[16];
             parse_contest_exchange(tokens, n_tok, i + 1, xtag);
@@ -239,47 +238,47 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st) {
                 spot_is_cq_modifier(tokens[cand_idx])) {
                 if (is_prog_tag(tokens[cand_idx])) tag = tokens[cand_idx];
                 cand_idx++;
-skipped++;
-} else
-break;
-}
-if (cand_idx >= n_tok || !spot_is_valid_callsign(tokens[cand_idx])) continue;
-const char *cand = tokens[cand_idx];
-if (cand_idx + 1 < n_tok &&
-(strcmp(tokens[cand_idx + 1], "5NN") == 0 || strcmp(tokens[cand_idx + 1], "599") == 0))
-continue;
-int confirmed = 0, has_end = 0, prog = is_prog_tag(tag);
-int at_word_end = (cand_idx < n_tok - 1) || ended_space;
-if (cand_idx + 1 < n_tok && is_prog_tag(tokens[cand_idx + 1])) {
-tag = tokens[cand_idx + 1];
-prog = 1;
-confirmed = 1;
-has_end = 1;
-}
-if (cand_idx + 1 < n_tok && strcmp(tokens[cand_idx + 1], cand) == 0) confirmed = 1;
-if (cand_idx + 1 < n_tok &&
-(strcmp(tokens[cand_idx + 1], "TEST") == 0 || strcmp(tokens[cand_idx + 1], "CQ") == 0 ||
-strcmp(tokens[cand_idx + 1], "K") == 0 || strcmp(tokens[cand_idx + 1], "Z") == 0 ||
-strcmp(tokens[cand_idx + 1], "PSE") == 0 || strcmp(tokens[cand_idx + 1], "AR") == 0)) {
-confirmed = 1;
-has_end = 1;
-}
-if (cand_idx > 0 && strcmp(tokens[cand_idx - 1], cand) == 0) confirmed = 1;
-if (cand_idx + 2 < n_tok && strcmp(tokens[cand_idx + 1], "CQ") == 0 &&
-strcmp(tokens[cand_idx + 2], "TEST") == 0)
-confirmed = 1;
-if (prog && at_word_end) {
-confirmed = 1;
-has_end = 1;
-}
-if (!confirmed && call_in_db_or_base(cand)) {
-int hits = 0;
-for (int k = 0; k < n_tok; k++)
-if (strcmp(tokens[k], cand) == 0) hits++;
-if (hits >= 2 || (cand_idx == n_tok - 1 && at_word_end) ||
-(i > 0 && (strcmp(tokens[i - 1], "TU") == 0 || strcmp(tokens[i - 1], "R") == 0)))
-confirmed = 1;
-}
-if (confirmed) record_spot(state, st, cand, tag, (has_de && has_end) || (prog && at_word_end));
-}
+                skipped++;
+            } else
+                break;
+        }
+        if (cand_idx >= n_tok || !spot_is_valid_callsign(tokens[cand_idx])) continue;
+        const char *cand = tokens[cand_idx];
+        if (cand_idx + 1 < n_tok &&
+            (strcmp(tokens[cand_idx + 1], "5NN") == 0 || strcmp(tokens[cand_idx + 1], "599") == 0))
+            continue;
+        int confirmed = 0, has_end = 0, prog = is_prog_tag(tag);
+        int at_word_end = (cand_idx < n_tok - 1) || ended_space;
+        if (cand_idx + 1 < n_tok && is_prog_tag(tokens[cand_idx + 1])) {
+            tag = tokens[cand_idx + 1];
+            prog = 1;
+            confirmed = 1;
+            has_end = 1;
+        }
+        if (cand_idx + 1 < n_tok && strcmp(tokens[cand_idx + 1], cand) == 0) confirmed = 1;
+        if (cand_idx + 1 < n_tok &&
+            (strcmp(tokens[cand_idx + 1], "TEST") == 0 || strcmp(tokens[cand_idx + 1], "CQ") == 0 ||
+             strcmp(tokens[cand_idx + 1], "K") == 0 || strcmp(tokens[cand_idx + 1], "Z") == 0 ||
+             strcmp(tokens[cand_idx + 1], "PSE") == 0 || strcmp(tokens[cand_idx + 1], "AR") == 0)) {
+            confirmed = 1;
+            has_end = 1;
+        }
+        if (cand_idx > 0 && strcmp(tokens[cand_idx - 1], cand) == 0) confirmed = 1;
+        if (cand_idx + 2 < n_tok && strcmp(tokens[cand_idx + 1], "CQ") == 0 &&
+            strcmp(tokens[cand_idx + 2], "TEST") == 0)
+            confirmed = 1;
+        if (prog && at_word_end) {
+            confirmed = 1;
+            has_end = 1;
+        }
+        if (!confirmed && call_in_db_or_base(cand)) {
+            int hits = 0;
+            for (int k = 0; k < n_tok; k++)
+                if (strcmp(tokens[k], cand) == 0) hits++;
+            if (hits >= 2 || (cand_idx == n_tok - 1 && at_word_end) ||
+                (i > 0 && (strcmp(tokens[i - 1], "TU") == 0 || strcmp(tokens[i - 1], "R") == 0)))
+                confirmed = 1;
+        }
+        if (confirmed) record_spot(state, st, cand, tag, (has_de && has_end) || (prog && at_word_end));
+    }
 }

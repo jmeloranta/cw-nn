@@ -153,14 +153,14 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st, double step_ms
     }
     st->prev_iq_i = ci;
     st->prev_iq_q = cq;
-    st->has_prev_iq = (mag / st->env_low > 3.6);
+    st->has_prev_iq = (mag / st->env_low > 2.4);
     st->prev_long_win = use_long;
     nn_morse_set_phase_coh(&st->nn, coh);
     nn_morse_push_frame(&st->nn, mag, st->env_low, st->env_high, bins5, step_ms, st->est_dot_ms);
 }
 
 typedef struct {
-    double freq_hz, drift_hz_s, qrm_hz, qrm_ratio, qrm2_hz, qrm2_ratio, sig_amp, noise_sigma, qrn_prob;
+    double freq_hz, drift_hz_s, qrm_hz, qrm_ratio, qrm2_hz, qrm2_ratio, sig_amp, noise_sigma, qrn_prob, click_prob;
     double qsb_rate, qsb_depth, flutter_hz, flutter_depth, ramp_sec, phase, qrm_phase, qrm2_phase, t_sec;
     int has_qrm, qrm_state, qrm_rem, has_qrm2, qrm2_state, qrm2_rem;
 } SimChan;
@@ -180,9 +180,9 @@ static void feed_audio_segment(DecoderState *st_dec, StationTracker *st, uint32_
            ddph = 2.0 * M_PI * sc->drift_hz_s * dt_step;
     double sp_r = cos(ph), sp_i = sin(ph), ss_r = cos(dph0 + ddph * t), ss_i = sin(dph0 + ddph * t),
            ds_r = cos(ddph * dt_step), ds_i = sin(ddph * dt_step);
-    int ramp = (int)(sc->ramp_sec * SAMPLE_RATE), qrn_rem = 0, has_flt = (sc->flutter_depth > 0.0),
+    int ramp = (int)(sc->ramp_sec * SAMPLE_RATE), qrn_rem = 0, click_rem = 0, has_flt = (sc->flutter_depth > 0.0),
         has_drift = (sc->drift_hz_s != 0.0);
-    double qrn_amp = 0.0, q1_amp = sc->sig_amp * sc->qrm_ratio, q2_amp = sc->sig_amp * sc->qrm2_ratio;
+    double qrn_amp = 0.0, click_amp = 0.0, q1_amp = sc->sig_amp * sc->qrm_ratio, q2_amp = sc->sig_amp * sc->qrm2_ratio;
     uint32_t n_idx = xorshift32(rng) & NOISE_TBL_MASK;
     float n_scale = (float)((xorshift32(rng) & 1u) ? sc->noise_sigma : -sc->noise_sigma);
     st->is_tone_active = key_down;
@@ -248,9 +248,15 @@ static void feed_audio_segment(DecoderState *st_dec, StationTracker *st, uint32_
             qrn_rem = (int)rand_range(rng, 300.0, 4800.0);
             qrn_amp = sc->noise_sigma * rand_range(rng, 3.0, 10.5);
         }
+        if (click_rem <= 0 && sc->click_prob > 0.0 && rand_u(rng) < sc->click_prob * SIM_STRIDE) {
+            click_rem = (int)rand_range(rng, 384.0, 1920.0);
+            click_amp = sc->sig_amp * rand_range(rng, 0.45, 1.35);
+        }
         double qrn =
             (qrn_rem > 0) ? (qrn_rem -= SIM_STRIDE, qrn_amp * noise_tbl[(n_idx + 137u) & NOISE_TBL_MASK]) : 0.0;
-        st_dec->corr_ring[st_dec->corr_head] = (float)(sig + qrm + qrn) + n_scale * noise_tbl[n_idx];
+        double clk =
+            (click_rem > 0) ? (click_rem -= SIM_STRIDE, click_amp * noise_tbl[(n_idx + 733u) & NOISE_TBL_MASK]) : 0.0;
+        st_dec->corr_ring[st_dec->corr_head] = (float)(sig + qrm + qrn + clk) + n_scale * noise_tbl[n_idx];
         n_idx = (n_idx + 1u) & NOISE_TBL_MASK;
         st_dec->corr_head += SIM_STRIDE;
         if (st_dec->corr_head >= PRETRIG_RING_SIZE) st_dec->corr_head -= PRETRIG_RING_SIZE;
@@ -347,38 +353,39 @@ int main(int argc, char **argv) {
 #pragma omp for schedule(static, 64)
         for (int n = 0; n < total_samples; n++) {
             uint32_t rng = 0x9E3779B9u ^ (uint32_t)(n * 2654435761u);
-            int cls = n % NN_NUM_CLASSES, mode = n % NN_KEY_CLASSES, is_contest = (rand_u(&rng) < 0.55);
+            int cls = n % NN_NUM_CLASSES, mode = n % NN_KEY_CLASSES, is_contest = (rand_u(&rng) < 0.65);
             if (mode == 1 && (ALPHABET[cls] == 'E' || ALPHABET[cls] == 'T')) cls = (cls + 1) % NN_NUM_CLASSES;
-            double wpm = is_contest ? rand_range(&rng, 28.0, 45.0) : rand_range(&rng, 12.0, 42.0);
+            double wpm = is_contest ? rand_range(&rng, 26.0, 44.0) : rand_range(&rng, 12.0, 42.0);
             double dot_ms = 1200.0 / wpm,
-                   key_wt = is_contest ? rand_range(&rng, 0.85, 1.38) : rand_range(&rng, 0.68, 1.42);
-            double jitter = rand_range(&rng, 0.0, 0.19), freq_hz = rand_range(&rng, 240.0, 4600.0);
-            double snr_db = (rand_u(&rng) < 0.55) ? rand_range(&rng, 1.0, 12.0) : rand_range(&rng, 12.0, 32.0);
+                   key_wt = is_contest ? rand_range(&rng, 0.85, 1.42) : rand_range(&rng, 0.68, 1.42);
+            double jitter = rand_range(&rng, 0.0, 0.20), freq_hz = rand_range(&rng, 240.0, 4600.0);
+            double snr_db = (rand_u(&rng) < 0.45) ? rand_range(&rng, 1.0, 12.0) : rand_range(&rng, 12.0, 38.0);
             double flt_hz = (rand_u(&rng) < 0.35) ? rand_range(&rng, 2.5, 8.5) : 0.0;
-            int co_chan = (is_contest && rand_u(&rng) < 0.25);
+            int co_chan = (is_contest && rand_u(&rng) < 0.30);
             double qrm_df = co_chan ? rand_range(&rng, 0.0, 18.0)
-                                    : (is_contest ? rand_range(&rng, 28.0, 115.0) : rand_range(&rng, 45.0, 185.0));
+                                    : (is_contest ? rand_range(&rng, 22.0, 115.0) : rand_range(&rng, 45.0, 185.0));
             SimChan sc = {.freq_hz = freq_hz,
                           .drift_hz_s = (rand_u(&rng) < 0.45) ? rand_range(&rng, -4.5, 4.5) : 0.0,
                           .qrm_hz = freq_hz + ((rand_u(&rng) < 0.5) ? -1.0 : 1.0) * qrm_df,
-                          .qrm_ratio = co_chan ? rand_range(&rng, 0.30, 0.75) : rand_range(&rng, 0.45, 1.55),
-                          .qrm2_hz = freq_hz + ((rand_u(&rng) < 0.5) ? -1.0 : 1.0) * rand_range(&rng, 40.0, 160.0),
-                          .qrm2_ratio = rand_range(&rng, 0.25, 0.85),
+                          .qrm_ratio = co_chan ? rand_range(&rng, 0.30, 0.80) : rand_range(&rng, 0.45, 1.65),
+                          .qrm2_hz = freq_hz + ((rand_u(&rng) < 0.5) ? -1.0 : 1.0) * rand_range(&rng, 35.0, 160.0),
+                          .qrm2_ratio = rand_range(&rng, 0.25, 0.90),
                           .sig_amp = 0.04 * pow(10.0, snr_db / 20.0) * 0.25,
                           .noise_sigma = 0.04,
                           .qrn_prob = (rand_u(&rng) < 0.45) ? rand_range(&rng, 3e-6, 1.8e-5) : 0.0,
+                          .click_prob = is_contest ? rand_range(&rng, 4e-6, 2.2e-5) : 0.0,
                           .qsb_rate = rand_range(&rng, 0.25, 5.5),
                           .qsb_depth = rand_range(&rng, 0.15, 0.94),
                           .flutter_hz = flt_hz,
                           .flutter_depth = (flt_hz > 0.0) ? rand_range(&rng, 0.25, 0.75) : 0.0,
-                          .ramp_sec = (is_contest && rand_u(&rng) < 0.22) ? 0.001 : 0.004,
+                          .ramp_sec = (is_contest && rand_u(&rng) < 0.35) ? 0.001 : 0.005,
                           .phase = rand_range(&rng, 0.0, 2.0 * M_PI),
                           .qrm_phase = rand_range(&rng, 0.0, 2.0 * M_PI),
                           .qrm2_phase = rand_range(&rng, 0.0, 2.0 * M_PI),
                           .has_qrm = (is_contest || rand_u(&rng) < 0.48),
                           .qrm_state = (rand_u(&rng) < 0.5),
                           .qrm_rem = (int)(rand_range(&rng, 0.015, 0.140) * SAMPLE_RATE),
-                          .has_qrm2 = (is_contest && rand_u(&rng) < 0.55),
+                          .has_qrm2 = (is_contest && rand_u(&rng) < 0.60),
                           .qrm2_state = (rand_u(&rng) < 0.5),
                           .qrm2_rem = (int)(rand_range(&rng, 0.020, 0.150) * SAMPLE_RATE)};
             int bin = (int)llround((freq_hz / BIN_HZ) - MIN_BIN), snap_st = -1;
@@ -437,14 +444,16 @@ int main(int argc, char **argv) {
             recs[n].y = cls;
             nn_morse_export_window(&st.nn, recs[n].x);
             memset(recs[n].tfeat, 0, sizeof(recs[n].tfeat));
-            float inv_d = 1.0f / (float)st.est_dot_ms;
-            for (int k = 0; k < 6; k++) {
-                int idx = st.viterbi_len - 1 - k;
-                if (idx >= 0) {
-                    float td = (float)st.viterbi_durs[idx] * inv_d * 0.33f;
-                    float tg = (float)st.viterbi_gaps[idx] * inv_d * 0.20f;
-                    recs[n].tfeat[2 * k] = (td < 0.0f) ? 0.0f : ((td > 1.5f) ? 1.5f : td);
-                    recs[n].tfeat[2 * k + 1] = (tg < 0.0f) ? 0.0f : ((tg > 1.5f) ? 1.5f : tg);
+            if (rand_u(&rng) < 0.50) {
+                float inv_d = 1.0f / (float)st.est_dot_ms;
+                for (int k = 0; k < 6; k++) {
+                    int idx = st.viterbi_len - 1 - k;
+                    if (idx >= 0) {
+                        float td = (float)st.viterbi_durs[idx] * inv_d * 0.33f;
+                        float tg = (float)st.viterbi_gaps[idx] * inv_d * 0.20f;
+                        recs[n].tfeat[2 * k] = (td < 0.0f) ? 0.0f : ((td > 1.5f) ? 1.5f : td);
+                        recs[n].tfeat[2 * k + 1] = (tg < 0.0f) ? 0.0f : ((tg > 1.5f) ? 1.5f : tg);
+                    }
                 }
             }
             if (snap_st < 0) {
