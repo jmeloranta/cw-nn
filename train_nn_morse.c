@@ -28,7 +28,9 @@ typedef struct {
 } Net;
 _Static_assert(sizeof(Net) == N_PARAMS * sizeof(float), "Net struct has unexpected padding");
 typedef struct {
-    float c1[48][NN_C1_CH], c2[24][NN_C2_CH], avg[NN_C2_CH], seh[NN_SE_CH], seg[NN_C2_CH], pool[NN_POOL_DIM];
+    float c1[48][NN_C1_CH], c2[24][NN_C2_CH], avg[NN_C2_CH], mx2[NN_C2_CH], seh[NN_SE_CH], seg[NN_C2_CH],
+        pool[NN_POOL_DIM];
+    int mx_t[NN_C2_CH];
 } Cache;
 
 static inline uint32_t rng_next(uint32_t *s) {
@@ -81,6 +83,9 @@ static void fwd_c1(const Net *m, const float x[NN_WIN_TICKS][NN_FEAT_DIM], float
 static void fwd_char(const Net *m, const float x[NN_WIN_TICKS][NN_FEAT_DIM], Cache *ca, float lp[NN_NUM_CLASSES]) {
     fwd_c1(m, x, ca->c1);
     memset(ca->avg, 0, sizeof(ca->avg));
+    memset(ca->mx2, 0, sizeof(ca->mx2));
+    for (int o = 0; o < NN_C2_CH; o++)
+        ca->mx_t[o] = 10;
     for (int t = 0; t < 24; t++)
         for (int o = 0; o < NN_C2_CH; o++) {
             float a = m->b2[o];
@@ -92,6 +97,10 @@ static void fwd_char(const Net *m, const float x[NN_WIN_TICKS][NN_FEAT_DIM], Cac
             }
             ca->c2[t][o] = a > 0.0f ? a : 0.0f;
             ca->avg[o] += ca->c2[t][o] * (1.0f / 24.0f);
+            if (t >= 10 && ca->c2[t][o] > ca->mx2[o]) {
+                ca->mx2[o] = ca->c2[t][o];
+                ca->mx_t[o] = t;
+            }
         }
     for (int r = 0; r < NN_SE_CH; r++) {
         float a = m->bse1[r];
@@ -105,9 +114,12 @@ static void fwd_char(const Net *m, const float x[NN_WIN_TICKS][NN_FEAT_DIM], Cac
             a += m->wse2[o][r] * ca->seh[r];
         ca->seg[o] = 1.0f / (1.0f + expf(-a));
     }
-    for (int s = 0; s < 8; s++)
+    int st = 24 - NN_POOL_SLOTS;
+    for (int s = 0; s < NN_POOL_SLOTS; s++)
         for (int o = 0; o < NN_C2_CH; o++)
-            ca->pool[s * NN_C2_CH + o] = ca->c2[16 + s][o] * ca->seg[o];
+            ca->pool[s * NN_C2_CH + o] = ca->c2[st + s][o] * ca->seg[o];
+    for (int o = 0; o < NN_C2_CH; o++)
+        ca->pool[NN_POOL_SLOTS * NN_C2_CH + o] = ca->mx2[o] * ca->seg[o];
     float mx = -1e9f, se = 0.0f;
     for (int c = 0; c < NN_NUM_CLASSES; c++) {
         float a = m->bo[c];
@@ -181,12 +193,18 @@ static float step_sample(const Net *m, Net *g, const TrainRec *r, uint32_t *rng,
             dpool[j] += dl * m->wo[c][j];
         }
     }
-    for (int s = 0; s < 8; s++)
+    int st = 24 - NN_POOL_SLOTS;
+    for (int s = 0; s < NN_POOL_SLOTS; s++)
         for (int o = 0; o < NN_C2_CH; o++) {
             float dp = dpool[s * NN_C2_CH + o];
-            dseg[o] += dp * ca.c2[16 + s][o];
-            dc2[16 + s][o] += dp * ca.seg[o];
+            dseg[o] += dp * ca.c2[st + s][o];
+            dc2[st + s][o] += dp * ca.seg[o];
         }
+    for (int o = 0; o < NN_C2_CH; o++) {
+        float dp = dpool[NN_POOL_SLOTS * NN_C2_CH + o];
+        dseg[o] += dp * ca.mx2[o];
+        dc2[ca.mx_t[o]][o] += dp * ca.seg[o];
+    }
     for (int o = 0; o < NN_C2_CH; o++) {
         float da = dseg[o] * ca.seg[o] * (1.0f - ca.seg[o]);
         g->bse2[o] += da;

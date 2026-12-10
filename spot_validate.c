@@ -11,17 +11,23 @@ static int is_valid_base_call(const char *s, size_t len) {
         unsigned char c = (unsigned char)s[i];
         if (isalpha(c)) {
             letters++;
-            if (!seen_digit) pre_chars++;
-            else suf_letters++;
+            if (!seen_digit)
+                pre_chars++;
+            else
+                suf_letters++;
         } else if (isdigit(c)) {
             digits++;
-            if (i == 0) pre_chars++;
-            else if (!seen_digit) seen_digit = 1;
-            else if (suf_letters > 0) return 0;
-        } else return 0;
+            if (i == 0)
+                pre_chars++;
+            else if (!seen_digit)
+                seen_digit = 1;
+            else if (suf_letters > 0)
+                return 0;
+        } else
+            return 0;
     }
-    return (letters >= 2 && digits >= 1 && (digits == 1 || isdigit((unsigned char)s[0])) &&
-            pre_chars >= 1 && pre_chars <= 3 && suf_letters >= 1 && suf_letters <= 3);
+    return (letters >= 2 && digits >= 1 && (digits == 1 || isdigit((unsigned char)s[0])) && pre_chars >= 1 &&
+            pre_chars <= 3 && suf_letters >= 1 && suf_letters <= 3);
 }
 
 static int is_valid_portable_mod(const char *s, size_t len) {
@@ -37,10 +43,9 @@ int spot_is_valid_callsign(const char *call) {
     if (len < 3 || len > 11) return 0;
 
     if (strcmp(call, "TEST") == 0 || strcmp(call, "POTA") == 0 || strcmp(call, "SOTA") == 0 ||
-        strcmp(call, "IOTA") == 0 || strcmp(call, "QRZ") == 0 || strcmp(call, "5NN") == 0 ||
-        strcmp(call, "599") == 0 || strcmp(call, "579") == 0 || strcmp(call, "559") == 0 ||
-        strcmp(call, "QSL") == 0 || strcmp(call, "QTH") == 0 || strcmp(call, "QRM") == 0 ||
-        strcmp(call, "QRN") == 0 || strcmp(call, "QSB") == 0) {
+        strcmp(call, "IOTA") == 0 || strcmp(call, "QRZ") == 0 || strcmp(call, "5NN") == 0 || strcmp(call, "599") == 0 ||
+        strcmp(call, "579") == 0 || strcmp(call, "559") == 0 || strcmp(call, "QSL") == 0 || strcmp(call, "QTH") == 0 ||
+        strcmp(call, "QRM") == 0 || strcmp(call, "QRN") == 0 || strcmp(call, "QSB") == 0) {
         return 0;
     }
 

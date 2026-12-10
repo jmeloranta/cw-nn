@@ -218,13 +218,13 @@ void process_station_morse(DecoderState *state, StationTracker *st, int tone_det
                 st->viterbi_len = 0;
             memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
         }
-if (st->verified && st->log_idx >= 4 && st->silence_ms >= 2200.0) flush_station_log(state, st);
-}
-double timeout_ms =
-st->verified ? TRACKER_TIMEOUT_MS
-: ((st->early_buf_len == 0) ? 220.0 : ((st->early_buf_len >= 4) ? 2800.0 : CANDIDATE_TIMEOUT_MS));
-if (st->time_since_last_tone >= timeout_ms) {
-flush_station_log(state, st);
-st->active = 0;
-}
+        if (st->verified && st->log_idx >= 4 && st->silence_ms >= 2200.0) flush_station_log(state, st);
+    }
+    double timeout_ms =
+        st->verified ? TRACKER_TIMEOUT_MS
+                     : ((st->early_buf_len == 0) ? 220.0 : ((st->early_buf_len >= 4) ? 2800.0 : CANDIDATE_TIMEOUT_MS));
+    if (st->time_since_last_tone >= timeout_ms) {
+        flush_station_log(state, st);
+        st->active = 0;
+    }
 }

@@ -5,10 +5,11 @@
 #define NN_FEAT_DIM 10    // [env, d_env, snr_norm, coh, span, b-2, b-1, b0, b+1, b+2]
 #define NN_NUM_CLASSES 38 // A-Z (0..25), 0-9 (26..35), '/' (36), '?' (37)
 #define NN_KEY_CLASSES 4  // 0 = KEY_DOWN, 1 = INTRA_GAP, 2 = CHAR_GAP, 3 = WORD_GAP
-#define NN_C1_CH 24
-#define NN_C2_CH 32
-#define NN_SE_CH 8
-#define NN_POOL_DIM (NN_C2_CH * 8)
+#define NN_C1_CH 32
+#define NN_C2_CH 48
+#define NN_SE_CH 12
+#define NN_POOL_SLOTS 12
+#define NN_POOL_DIM (NN_C2_CH * (NN_POOL_SLOTS + 1))
 
 typedef struct {
     int enabled;

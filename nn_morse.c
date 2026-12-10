@@ -115,7 +115,7 @@ static void nn_eval_key_state(NNMorseState *nn) {
 }
 
 static void nn_eval_logprobs(const NNMorseState *nn, float out_logp[NN_NUM_CLASSES]) {
-    float seq[NN_WIN_TICKS][NN_FEAT_DIM], c1[48][NN_C1_CH], c2[24][NN_C2_CH], avg[NN_C2_CH] = {0};
+    float seq[NN_WIN_TICKS][NN_FEAT_DIM], c1[48][NN_C1_CH], c2[24][NN_C2_CH], avg[NN_C2_CH] = {0}, mx2[NN_C2_CH] = {0};
     nn_morse_export_window(nn, seq);
 
     for (int t = 0; t < 48; t++)
@@ -140,6 +140,7 @@ static void nn_eval_logprobs(const NNMorseState *nn, float out_logp[NN_NUM_CLASS
             }
             c2[t][o] = (acc > 0.0f) ? acc : 0.0f;
             avg[o] += c2[t][o] * (1.0f / 24.0f);
+            if (t >= 10 && c2[t][o] > mx2[o]) mx2[o] = c2[t][o];
         }
     float seh[NN_SE_CH], seg[NN_C2_CH], pool[NN_POOL_DIM];
     for (int r = 0; r < NN_SE_CH; r++) {
@@ -155,9 +156,12 @@ static void nn_eval_logprobs(const NNMorseState *nn, float out_logp[NN_NUM_CLASS
         seg[o] = 1.0f / (1.0f + expf(-a));
     }
 
-    for (int s = 0; s < 8; s++)
+    int start_t = 24 - NN_POOL_SLOTS;
+    for (int s = 0; s < NN_POOL_SLOTS; s++)
         for (int o = 0; o < NN_C2_CH; o++)
-            pool[s * NN_C2_CH + o] = c2[16 + s][o] * seg[o];
+            pool[s * NN_C2_CH + o] = c2[start_t + s][o] * seg[o];
+    for (int o = 0; o < NN_C2_CH; o++)
+        pool[NN_POOL_SLOTS * NN_C2_CH + o] = mx2[o] * seg[o];
 
     float logits[NN_NUM_CLASSES], max_l = -1e9f, sum_exp = 0.0f;
     for (int c = 0; c < NN_NUM_CLASSES; c++) {
@@ -251,10 +255,10 @@ double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
     if (!g_bound_nn || end_elem_idx < 0 || end_elem_idx >= 32 || !g_bound_nn->elem_valid[end_elem_idx]) return 0.0;
     int cls = char_to_nn_idx(ch);
     if (cls < 0) return 0.0;
-    double scale = g_bound_nn->qrm_collision ? 0.18 : 0.34;
-    double lo = g_bound_nn->qrm_collision ? -0.65 : -1.20;
-    double hi = g_bound_nn->qrm_collision ? 0.55 : 1.00;
-    double delta = (-(double)g_bound_nn->elem_logp[end_elem_idx][cls] - 1.30) * scale;
+    double scale = g_bound_nn->qrm_collision ? 0.14 : 0.24;
+    double lo = g_bound_nn->qrm_collision ? -0.55 : -0.95;
+    double hi = g_bound_nn->qrm_collision ? 0.45 : 0.75;
+    double delta = (-(double)g_bound_nn->elem_logp[end_elem_idx][cls] - 1.15) * scale;
     return (delta < lo) ? lo : ((delta > hi) ? hi : delta);
 }
 

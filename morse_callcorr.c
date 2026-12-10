@@ -148,7 +148,8 @@ static void retro_replace_tail(StationTracker *st, int span_len, const char *goo
 static void retro_fix_prev_callsign(StationTracker *st, const char *good) {
     if (!st || !good || st->log_idx < 4 || st->log_buf[st->log_idx - 1] != ' ') return;
     int e1 = st->log_idx - 1, s1 = e1;
-    while (s1 > 0 && st->log_buf[s1 - 1] != ' ') s1--;
+    while (s1 > 0 && st->log_buf[s1 - 1] != ' ')
+        s1--;
     int l1 = e1 - s1;
     if (l1 >= 3 && l1 < 15) {
         char t1[16];
@@ -161,16 +162,18 @@ static void retro_fix_prev_callsign(StationTracker *st, const char *good) {
     }
     if (s1 >= 3 && st->log_buf[s1 - 1] == ' ') {
         int e2 = s1 - 1, s2 = e2;
-        while (s2 > 0 && st->log_buf[s2 - 1] != ' ') s2--;
+        while (s2 > 0 && st->log_buf[s2 - 1] != ' ')
+            s2--;
         int l2 = e2 - s2;
         if (l1 >= 1 && l2 >= 1 && l1 + l2 == (int)strlen(good) && l1 + l2 < 15) {
             char comb[16], t1[16], t2[16];
-            memcpy(t2, st->log_buf + s2, (size_t)l2); t2[l2] = '\0';
-            memcpy(t1, st->log_buf + s1, (size_t)l1); t1[l1] = '\0';
+            memcpy(t2, st->log_buf + s2, (size_t)l2);
+            t2[l2] = '\0';
+            memcpy(t1, st->log_buf + s1, (size_t)l1);
+            t1[l1] = '\0';
             if (!is_valid_cw_abbrev(t2) && !is_valid_cw_abbrev(t1)) {
                 snprintf(comb, sizeof(comb), "%s%s", t2, t1);
-                if (strcmp(comb, good) != 0 && word_morse_dist(comb, good) <= 4)
-                    retro_replace_tail(st, e1 - s2, good);
+                if (strcmp(comb, good) != 0 && word_morse_dist(comb, good) <= 4) retro_replace_tail(st, e1 - s2, good);
             }
         }
     }
@@ -179,9 +182,11 @@ static void retro_fix_prev_callsign(StationTracker *st, const char *good) {
 static int rolling_ends_with_call_context(const StationTracker *st) {
     if (!st || st->text_len < 2) return 0;
     int end = st->text_len;
-    while (end > 0 && st->rolling_text[end - 1] == ' ') end--;
+    while (end > 0 && st->rolling_text[end - 1] == ' ')
+        end--;
     int start = end;
-    while (start > 0 && st->rolling_text[start - 1] != ' ') start--;
+    while (start > 0 && st->rolling_text[start - 1] != ' ')
+        start--;
     int len = end - start;
     if (len < 2 || len >= 16) return 0;
     char prev[16];
