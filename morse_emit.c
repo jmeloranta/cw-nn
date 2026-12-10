@@ -177,23 +177,17 @@ static int rejoin_split_tokens(StationTracker *st, const char *corrected,
   return 0;
 }
 
-static void try_ctc_word_rescue(StationTracker *st, char *corrected,
-                                size_t cap) {
-  if (!st || !st->nn.enabled || in_calldb_or_base(corrected) ||
-      is_valid_cw_abbrev(corrected))
-    return;
-  size_t len = strlen(corrected);
-  if (len < 3 || len > 8 || (!st->verified && st->valid_elements < 4) ||
-      (!st->qrm_collision && !has_callsign_shape(corrected)))
-    return;
-  char ctc[16];
-  int clen = nn_morse_ctc_decode(&st->nn, ctc, sizeof(ctc));
-  if (clen >= 3 && ((has_callsign_shape(ctc) && in_calldb_or_base(ctc)) ||
-                    is_strong_verify_abbrev(ctc))) {
-    snprintf(corrected, cap, "%s", ctc);
-    if (has_callsign_shape(ctc))
-      snprintf(st->last_callsign, sizeof(st->last_callsign), "%s", ctc);
-  }
+static void try_ctc_word_rescue(StationTracker *st, char *corrected, size_t cap) {
+    if (!st || !st->nn.enabled || in_calldb_or_base(corrected) || is_valid_cw_abbrev(corrected)) return;
+    if (has_callsign_shape(corrected)) return;
+    size_t len = strlen(corrected);
+    if (len < 3 || len > 8 || (!st->verified && st->valid_elements < 4) || !st->qrm_collision) return;
+    char ctc[16];
+    int clen = nn_morse_ctc_decode(&st->nn, ctc, sizeof(ctc));
+    if (clen >= 3 && ((has_callsign_shape(ctc) && in_calldb_or_base(ctc)) || is_strong_verify_abbrev(ctc))) {
+        snprintf(corrected, cap, "%s", ctc);
+        if (has_callsign_shape(ctc)) snprintf(st->last_callsign, sizeof(st->last_callsign), "%s", ctc);
+    }
 }
 
 static void emit_single_token(DecoderState *state, StationTracker *st,

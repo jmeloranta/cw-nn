@@ -315,6 +315,7 @@ void nn_morse_on_element_end(NNMorseState *nn, int viterbi_slot,
   nn->elem_wgap_prob[viterbi_slot] = 0.0f;
   nn->elem_valid[viterbi_slot] = 1;
 }
+
 void nn_morse_on_tone_onset(NNMorseState *nn, int prev_viterbi_slot) {
   if (!nn || !nn->enabled || prev_viterbi_slot < 0 || prev_viterbi_slot >= 32 ||
       !nn->elem_valid[prev_viterbi_slot])
@@ -323,9 +324,11 @@ void nn_morse_on_tone_onset(NNMorseState *nn, int prev_viterbi_slot) {
   nn->elem_wgap_prob[prev_viterbi_slot] =
       nn->has_key_prob ? nn->p_word_gap : 0.0f;
 }
+
 void nn_morse_bind_viterbi(const NNMorseState *nn) {
   g_bound_nn = (nn && nn->enabled) ? nn : NULL;
 }
+
 double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
   if (!g_bound_nn || end_elem_idx < 0 || end_elem_idx >= 32 ||
       !g_bound_nn->elem_valid[end_elem_idx])
@@ -338,11 +341,9 @@ double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
       (-(double)g_bound_nn->elem_logp[end_elem_idx][cls] - 1.15) * scale;
   return (delta < -1.6) ? -1.6 : ((delta > 1.5) ? 1.5 : delta);
 }
+
 double nn_morse_viterbi_word_bonus(int elem_idx) {
-  if (!g_bound_nn || elem_idx < 3 || elem_idx >= 32 ||
-      !g_bound_nn->elem_valid[elem_idx - 1])
-    return 0.0;
-  double pw = (double)g_bound_nn->elem_wgap_prob[elem_idx - 1];
-  return (pw > 0.65) ? (-1.25 * ((pw - 0.65) / 0.35))
-                     : ((pw < 0.25) ? (0.95 * ((0.25 - pw) / 0.25)) : 0.0);
+    if (!g_bound_nn || elem_idx < 3 || elem_idx >= 32 || !g_bound_nn->elem_valid[elem_idx - 1]) return 0.0;
+    double pw = (double)g_bound_nn->elem_wgap_prob[elem_idx - 1];
+    return (pw > 0.65) ? (-0.85 * ((pw - 0.65) / 0.35)) : ((pw < 0.25) ? (0.65 * ((0.25 - pw) / 0.25)) : 0.0);
 }
