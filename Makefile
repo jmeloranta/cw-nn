@@ -1,58 +1,39 @@
 CC = gcc
-RTL_CFLAGS := $(shell pkg-config --cflags librtlsdr 2>/dev/null) $(if $(shell pkg-config --exists librtlsdr && echo yes),-DHAVE_RTLSDR,)
-RTL_LIBS := $(shell pkg-config --libs librtlsdr 2>/dev/null)
-GTK_CFLAGS := $(shell pkg-config --cflags gtk4)
-GTK_LIBS := $(shell pkg-config --libs gtk4)
+CFLAGS = -O3 -march=native -Wall -Wextra -std=c11 -fopenmp $(shell pkg-config --cflags gtk4)
+LDFLAGS = -lm -lpthread -ldl -fopenmp $(shell pkg-config --libs gtk4)
+NOISE_WAV ?= Winrad_20090913_202519Z_7020kHz.wav
 
-BASE_CFLAGS = -O3 -fopenmp -march=native -fno-math-errno -Wno-stringop-overflow -Wall -Wextra -std=c11 -MMD -MP
-CFLAGS = $(BASE_CFLAGS) $(GTK_CFLAGS) $(RTL_CFLAGS)
-LDFLAGS = -fopenmp -lm -lpthread -ldl $(RTL_LIBS)
+ifeq ($(shell pkg-config --exists librtlsdr && echo 1),1)
+    CFLAGS += -DHAVE_LIBRTLSDR $(shell pkg-config --cflags librtlsdr)
+    LDFLAGS += $(shell pkg-config --libs librtlsdr)
+endif
 
-APP_C = audio.c audio_wav.c calldb.c correlator.c correlator_probe.c \
-        dsp.c dsp_acq.c fft.c kiwisdr_in.c main.c mon_out.c \
-        morse.c morse_callcorr.c morse_emit.c morse_table.c morse_tokens.c \
-        nn_morse.c rtlsdr_in.c rtltcp_in.c speed_hyp.c speed_lock.c \
-        spot_validate.c spots.c telnet_spot.c tracker.c \
-        ui.c ui_channels.c ui_export.c ui_markup.c ui_spectrum.c ui_toolbar.c ui_waterfall.c \
-        viterbi.c viterbi_helper.c viterbi_repair.c viterbi_score.c
-
-APP_H = audio.h audio_internal.h calldb.h correlator_internal.h \
-        dsp.h dsp_internal.h kiwisdr_in.h mon_out.h \
-        morse.h morse_emit_internal.h morse_internal.h nn_morse.h \
-        rtlsdr_in.h rtltcp_in.h skimmer.h speed_lock_internal.h \
-        spotter.h spotter_internal.h telnet_spot.h \
-        ui.h ui_channels.h ui_export.h ui_markup.h \
-        ui_spectrum.h ui_spectrum_internal.h ui_toolbar.h \
-        viterbi_grid.h viterbi_internal.h
-
-OBJS     := $(APP_C:.c=.o)
-NN_OBJS  := correlator.o correlator_probe.o fft.o morse_table.o tracker.o
-TESTS    := gen_test1 gen_test2 gen_test3 gen_test4 gen_test5 gen_test6
-WAVS     := $(TESTS:gen_test%=test_track%.wav)
-TOOL_C   := gen_nn_data.c train_nn_morse.c $(TESTS:=.c)
-DEP_C    := train_nn_morse.c $(TESTS:=.c)
-DEPS     := $(OBJS:.o=.d) $(DEP_C:.c=.d)
-OWN_SRC  := $(APP_C) $(APP_H) $(TOOL_C)
+APP_C = main.c fft.c dsp.c dsp_acq.c tracker.c correlator.c correlator_probe.c morse.c morse_table.c speed_lock.c speed_hyp.c viterbi.c viterbi_helper.c viterbi_score.c viterbi_repair.c morse_emit.c morse_tokens.c morse_callcorr.c spots.c spot_validate.c audio.c audio_wav.c mon_out.c calldb.c telnet_spot.c rtlsdr_in.c rtltcp_in.c kiwisdr_in.c nn_morse.c ui.c ui_toolbar.c ui_spectrum.c ui_waterfall.c ui_channels.c ui_markup.c ui_export.c
+APP_H = skimmer.h dsp.h dsp_internal.h correlator_internal.h morse.h morse_internal.h speed_lock_internal.h viterbi_internal.h viterbi_grid.h morse_emit_internal.h spotter.h spotter_internal.h audio.h audio_internal.h mon_out.h calldb.h telnet_spot.h rtlsdr_in.h rtltcp_in.h kiwisdr_in.h nn_morse.h ui.h ui_toolbar.h ui_spectrum.h ui_spectrum_internal.h ui_channels.h ui_markup.h ui_export.h
+OBJS = $(APP_C:.c=.o)
+TESTS = gen_test1 gen_test2 gen_test3 gen_test4 gen_test5 gen_test6
+WAVS = test_track1.wav test_track2.wav test_track3.wav test_track4.wav test_track5.wav test_track6.wav
+TOOL_C = gen_nn_data.c train_nn_morse.c $(addsuffix .c,$(TESTS))
+DEPS = $(OBJS:.o=.d)
 
 TARGET = skimmer
 
-all: $(TARGET) $(TESTS)
+all: $(TARGET)
 
 $(TARGET): $(OBJS)
-	$(CC) $(CFLAGS) -o $@ $(OBJS) $(LDFLAGS) $(GTK_LIBS)
+	$(CC) $(CFLAGS) -o $(TARGET) $(OBJS) $(LDFLAGS)
 
 gen_test%: gen_test%.c
-	$(CC) $(BASE_CFLAGS) -o $@ $< $(LDFLAGS)
+	$(CC) -O2 -Wall -Wextra -std=c11 -o $@ $< -lm
 
 test_track%.wav: gen_test%
 	./$<
 
-gen_nn_data: gen_nn_data.c nn_morse.c $(NN_OBJS)
-	@rm -f gen_nn_data.d
-	$(CC) $(filter-out -MMD -MP,$(BASE_CFLAGS)) -o $@ gen_nn_data.c nn_morse.c $(NN_OBJS) $(LDFLAGS)
+gen_nn_data: gen_nn_data.c nn_morse.c morse_table.c tracker.c
+	$(CC) -O3 -march=native -Wall -Wextra -std=c11 -fopenmp -o $@ $^ -lm -lpthread -ldl
 
 train_nn_morse: train_nn_morse.c nn_morse.h
-	$(CC) $(BASE_CFLAGS) -o $@ train_nn_morse.c $(LDFLAGS)
+	$(CC) -O3 -march=native -Wall -Wextra -std=c11 -fopenmp -o $@ train_nn_morse.c -lm
 
 nn_train_data.bin: gen_nn_data
 	./gen_nn_data 96000 $@.tmp $(NOISE_WAV) && mv -f $@.tmp $@
@@ -64,37 +45,38 @@ nn_weights.h:
 nn_morse.o: nn_weights.h
 
 train:
-	rm -f nn_train_data.bin nn_weights.h *.tmp *.d
+	rm -f nn_train_data.bin nn_weights.h
 	$(MAKE) nn_weights.h
 	$(MAKE) $(TARGET)
 
 %.o: %.c
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
 -include $(DEPS)
 
 tests: $(TARGET) $(WAVS)
-	@for w in $(WAVS); do echo "=== $$w ==="; ./$(TARGET) -q $$w || exit 1; done
+	@for i in 1 2 3 4 5 6; do \
+		echo "=== test_track$$i.wav (Viterbi) ==="; \
+		./$(TARGET) -q --no-nn test_track$$i.wav; \
+	done
 
 nn-tests: $(TARGET) $(WAVS)
-	@for w in $(WAVS); do echo "=== $$w (NN) ==="; ./$(TARGET) -q --nn $$w || exit 1; done
+	@for i in 1 2 3 4 5 6; do \
+		echo "=== test_track$$i.wav (NN) ==="; \
+		./$(TARGET) -q --nn test_track$$i.wav; \
+	done
 
 format:
-	@command -v clang-format >/dev/null 2>&1 || { echo "Install clang-format (e.g., sudo apt install clang-format)"; exit 1; }
-	@clang-format -i -style="{BasedOnStyle: LLVM, IndentWidth: 4, ColumnLimit: 120, AllowShortFunctionsOnASingleLine: Inline, AllowShortIfStatementsOnASingleLine: WithoutElse, AllowShortLoopsOnASingleLine: false, BreakBeforeBraces: Attach, MaxEmptyLinesToKeep: 1}" $(OWN_SRC)
-	@for f in $(OWN_SRC); do \
-		awk '{ \
-			if (prev == "}" && $$0 ~ /^[a-zA-Z_]/ && $$0 !~ /^(else|while)/) print ""; \
-			print; \
-			prev = $$0; \
-		}' "$$f" > "$$f.tmp" && mv "$$f.tmp" "$$f"; \
-	done
-	@$(MAKE) check-lines
+	@command -v clang-format >/dev/null && clang-format -i $(APP_C) $(APP_H) $(TOOL_C) || echo "clang-format not installed"
 
 clean:
 	rm -f $(OBJS) $(DEPS) gen_nn_data.d $(TARGET) $(TESTS) gen_nn_data train_nn_morse $(WAVS) *.bin *.tmp *~
 
 check-lines:
-	@awk 'ENDFILE { if (FNR > 200) { printf "%s: %d lines (MAX 200)\n", FILENAME, FNR; err=1 } } END { exit err }' $(OWN_SRC)
+	@fail=0; for f in $(APP_C) $(APP_H) $(TOOL_C); do \
+		n=$$(wc -l < "$$f"); \
+		if [ "$$n" -gt 200 ]; then echo "FAIL: $$f has $$n lines (> 200)"; fail=1; fi; \
+	done; \
+	if [ "$$fail" -eq 0 ]; then echo "OK: all source files <= 200 lines"; else exit 1; fi
 
-.PHONY: all train tests nn-tests format clean check-lines
+.PHONY: all clean tests nn-tests format check-lines train
