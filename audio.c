@@ -1,4 +1,5 @@
 #define _DEFAULT_SOURCE
+#define MA_NO_ENGINE
 #define MINIAUDIO_IMPLEMENTATION
 #include "audio_internal.h"
 #include "dsp.h"
