@@ -1,7 +1,7 @@
 #include "dsp_internal.h"
 #include "morse.h"
-#include <stdio.h>
 #include <math.h>
+#include <stdio.h>
 
 static double eval_ring_hop_mag(const DecoderState *state, int start_idx, double dphi, double phase) {
     const int stride = 4;
@@ -23,15 +23,18 @@ static double eval_ring_hop_mag(const DecoderState *state, int start_idx, double
     return sqrt(sum_i * sum_i + sum_q * sum_q) * stride;
 }
 
-static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
-                                      double peak_mag, double step_ms, double effective_sql) {
+static void replay_pretrigger_history(DecoderState *state, StationTracker *st, double peak_mag, double step_ms,
+                                      double effective_sql) {
     const int max_rewind = 140;
     int trig_idx = (state->corr_head + PRETRIG_RING_SIZE - WIN_SIZE) % PRETRIG_RING_SIZE;
     double best_f = st->kf_freq_hz, best_m = 0.0;
     for (int df = -8; df <= 8; df += 4) {
         double f = st->kf_freq_hz + (double)df;
         double m = eval_ring_hop_mag(state, trig_idx, (2.0 * M_PI * f) / SAMPLE_RATE, 0.0);
-        if (m > best_m) { best_m = m; best_f = f; }
+        if (m > best_m) {
+            best_m = m;
+            best_f = f;
+        }
     }
     st->kf_freq_hz = best_f;
 
@@ -46,7 +49,8 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
     st->is_tone_active = 0;
     st->p_tone = 0.05;
     st->prev_p_tone = 0.05;
-    for (int h = 0; h < 5; h++) st->tone_hist[h] = 0;
+    for (int h = 0; h < 5; h++)
+        st->tone_hist[h] = 0;
 
     int oldest_start = (state->corr_head + PRETRIG_RING_SIZE - WIN_SIZE - (max_rewind * HOP_SIZE)) % PRETRIG_RING_SIZE;
     double mags[141];
@@ -58,8 +62,8 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
     double onset_thresh = band_noise_floor * (effective_sql * 0.90);
     int cold_run = 0, first_hot = max_rewind;
     for (int r = max_rewind; r >= 3; r--) {
-        if (mags[r] > onset_thresh && mags[r - 1] > onset_thresh &&
-            mags[r - 2] > onset_thresh && mags[r - 3] > onset_thresh) {
+        if (mags[r] > onset_thresh && mags[r - 1] > onset_thresh && mags[r - 2] > onset_thresh &&
+            mags[r - 3] > onset_thresh) {
             first_hot = r - 3;
             cold_run = 0;
         } else if (++cold_run >= 34 && first_hot < max_rewind) {
@@ -90,7 +94,7 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
         int tone_detected = bayesian_tone_detect(st, snr, effective_sql);
         double dt = (r == start_r) ? (step_ms + (WIN_SIZE * 500.0) / SAMPLE_RATE) : step_ms;
         if (nn_active && st->env_high >= st->env_low * 2.6) {
-            double b5[5] = { band_noise_floor, 0.5 * mag, mag, 0.5 * mag, band_noise_floor };
+            double b5[5] = {band_noise_floor, 0.5 * mag, mag, 0.5 * mag, band_noise_floor};
             nn_morse_push_frame(&st->nn, mag, st->env_low, st->env_high, b5, dt, st->est_dot_ms);
         }
         process_station_morse(state, st, tone_detected, dt);
@@ -101,9 +105,8 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
     if (st->iq_phase < 0.0) st->iq_phase += 2.0 * M_PI;
 }
 
-static int find_best_peak_bin(const DecoderState *state, const double *residual_mags,
-                              const int *bin_cooldown, int nbins, double rel_floor,
-                              double sql_scale, double *out_score) {
+static int find_best_peak_bin(const DecoderState *state, const double *residual_mags, const int *bin_cooldown,
+                              int nbins, double rel_floor, double sql_scale, double *out_score) {
     int peak_bin = -1;
     double best_score = 0.0;
     for (int b = 5; b < nbins - 5; b++) {
@@ -115,7 +118,10 @@ static int find_best_peak_bin(const DecoderState *state, const double *residual_
 
         int is_peak = 1;
         for (int d = -3; d <= 3; d++) {
-            if (d != 0 && residual_mags[b] < residual_mags[b + d]) { is_peak = 0; break; }
+            if (d != 0 && residual_mags[b] < residual_mags[b + d]) {
+                is_peak = 0;
+                break;
+            }
         }
         if (!is_peak) continue;
 
@@ -125,8 +131,7 @@ static int find_best_peak_bin(const DecoderState *state, const double *residual_
         if (b >= 14 && residual_mags[b] < residual_mags[b - 14] * 4.5) far_ok = 0;
         if (b + 14 < nbins && residual_mags[b] < residual_mags[b + 14] * 4.5) far_ok = 0;
         if (far_ok && residual_mags[b] > rel_floor && inst_snr > best_score &&
-            residual_mags[b] > residual_mags[b - 5] * 1.25 &&
-            residual_mags[b] > residual_mags[b + 5] * 1.25) {
+            residual_mags[b] > residual_mags[b - 5] * 1.25 && residual_mags[b] > residual_mags[b + 5] * 1.25) {
             best_score = inst_snr;
             peak_bin = b;
         }
@@ -167,8 +172,7 @@ static int alloc_station_slot(DecoderState *state, int *bin_cooldown, double can
     return slot;
 }
 
-void acquire_new_stations(DecoderState *state, double *residual_mags,
-                          int *bin_cooldown, double band_max_mag,
+void acquire_new_stations(DecoderState *state, double *residual_mags, int *bin_cooldown, double band_max_mag,
                           double effective_sql, double step_ms) {
     double rel_floor = band_max_mag * 0.015;
     double sql_scale = effective_sql / 3.8;
@@ -193,8 +197,8 @@ void acquire_new_stations(DecoderState *state, double *residual_mags,
                     if (cb >= 0 && cb < NUM_BINS && bin_cooldown[cb] < 350) bin_cooldown[cb] = 350;
                 }
             } else if (state->debug_elements && (st->early_buf_len > 0 || st->is_tone_active)) {
-                fprintf(stderr, "[ACQ TRK %02d] bin=%d (%.1f Hz) inst_snr=%.2f acq=%.2f local_nf=%.2f\n",
-                        st->track_id, peak_bin, st->kf_freq_hz, best_score, acq_val, nf_val);
+                fprintf(stderr, "[ACQ TRK %02d] bin=%d (%.1f Hz) inst_snr=%.2f acq=%.2f local_nf=%.2f\n", st->track_id,
+                        peak_bin, st->kf_freq_hz, best_score, acq_val, nf_val);
                 if (state->log_file) {
                     fprintf(state->log_file, "[ACQ TRK %02d] bin=%d (%.1f Hz) inst_snr=%.2f acq=%.2f local_nf=%.2f\n",
                             st->track_id, peak_bin, st->kf_freq_hz, best_score, acq_val, nf_val);

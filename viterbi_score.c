@@ -1,29 +1,46 @@
-#include "viterbi_internal.h"
 #include "nn_morse.h"
+#include "viterbi_internal.h"
 #include <ctype.h>
 
 static double cw_char_prior_cost(char ch) {
     switch (ch) {
-        case 'E': case 'T': case 'A': case 'N':
-        case 'I': case 'S': case 'R': case 'D':
-        case 'C': case 'K': case 'M': case 'O':
-        case 'W': case 'U': case 'L': case 'P':
-        case 'G': case 'B': case 'Y':
-            return 0.18;
-        case 'H': case 'V': case 'F': case 'J':
-        case 'X': case 'Z': case 'Q':
-            return 0.34;
-        default:
-            if (isdigit((unsigned char)ch)) return 0.22;
-            return 0.32;
+    case 'E':
+    case 'T':
+    case 'A':
+    case 'N':
+    case 'I':
+    case 'S':
+    case 'R':
+    case 'D':
+    case 'C':
+    case 'K':
+    case 'M':
+    case 'O':
+    case 'W':
+    case 'U':
+    case 'L':
+    case 'P':
+    case 'G':
+    case 'B':
+    case 'Y':
+        return 0.18;
+    case 'H':
+    case 'V':
+    case 'F':
+    case 'J':
+    case 'X':
+    case 'Z':
+    case 'Q':
+        return 0.34;
+    default:
+        if (isdigit((unsigned char)ch)) return 0.22;
+        return 0.32;
     }
 }
 
-double score_viterbi_char(const double *durs, const double *gaps, int start, int len,
-                          double dot_ms, double dah_ms, double char_gap_ms,
-                          int callsign_state, int has_slash,
-                          int prefix_len, int suffix_len, int after_punct,
-                          int post_rst, char *out_ch) {
+double score_viterbi_char(const double *durs, const double *gaps, int start, int len, double dot_ms, double dah_ms,
+                          double char_gap_ms, int callsign_state, int has_slash, int prefix_len, int suffix_len,
+                          int after_punct, int post_rst, char *out_ch) {
     if (len < 1 || len > 6) return 1e9;
     if (dah_ms < dot_ms * 2.2) dah_ms = dot_ms * 3.0;
 
@@ -37,8 +54,8 @@ double score_viterbi_char(const double *durs, const double *gaps, int start, int
 
     for (int k = 0; k < len; k++) {
         double u = durs[start + k] / dot_ms;
-        double thresh_u = (len == 6 && k == 5 && callsign_state == 1 && prefix_len >= 3)
-                          ? (base_thresh_u + 0.48) : base_thresh_u;
+        double thresh_u =
+            (len == 6 && k == 5 && callsign_state == 1 && prefix_len >= 3) ? (base_thresh_u + 0.48) : base_thresh_u;
 
         if (u < thresh_u) {
             pat[k] = '.';
@@ -70,8 +87,10 @@ double score_viterbi_char(const double *durs, const double *gaps, int start, int
 
     double cost = elem_cost + cw_char_prior_cost(ch) + nn_morse_viterbi_char_cost(start + len - 1, ch);
 
-    if (ch == '+' || ch == '@') cost += (ch == '+' && start == 0) ? 6.85 : 3.65;
-    else if (ch == '=' || ch == ',') cost += 2.35;
+    if (ch == '+' || ch == '@')
+        cost += (ch == '+' && start == 0) ? 6.85 : 3.65;
+    else if (ch == '=' || ch == ',')
+        cost += 2.35;
     if (after_punct && isalnum((unsigned char)ch)) cost += 1.85;
 
     if (len == 6 && ch == '?') {
@@ -105,28 +124,33 @@ double score_viterbi_char(const double *durs, const double *gaps, int start, int
     } else if (callsign_state == 1) {
         if (len == 1 && ch == 'E' && prefix_len >= 3) cost += 0.55;
         if (isdigit((unsigned char)ch)) {
-            if (prefix_len >= 1 && prefix_len <= 2) cost -= 0.45;
-            else if (prefix_len >= 3) cost += 0.90;
+            if (prefix_len >= 1 && prefix_len <= 2)
+                cost -= 0.45;
+            else if (prefix_len >= 3)
+                cost += 0.90;
         }
     } else if (callsign_state == 2) {
-        if (isdigit((unsigned char)ch)) cost += 1.15;
-        else if (isalpha((unsigned char)ch)) cost -= 0.30;
+        if (isdigit((unsigned char)ch))
+            cost += 1.15;
+        else if (isalpha((unsigned char)ch))
+            cost -= 0.30;
     } else if (callsign_state == 3 && !has_slash) {
-        if (isdigit((unsigned char)ch)) cost += 1.85;
-        else if (isalpha((unsigned char)ch) && suffix_len >= 3) cost += 0.95;
-        else if (suffix_len >= 2 && len == 1 && (ch == 'E' || ch == 'T')) cost += 1.25;
-        else if (ch == 'X' || ch == 'Y' || ch == 'Z' || ch == 'Q') cost -= 0.22;
+        if (isdigit((unsigned char)ch))
+            cost += 1.85;
+        else if (isalpha((unsigned char)ch) && suffix_len >= 3)
+            cost += 0.95;
+        else if (suffix_len >= 2 && len == 1 && (ch == 'E' || ch == 'T'))
+            cost += 1.25;
+        else if (ch == 'X' || ch == 'Y' || ch == 'Z' || ch == 'Q')
+            cost -= 0.22;
     }
 
     *out_ch = ch;
     return cost;
 }
 
-void advance_callsign_state(char ch, int cur_cs, int cur_slash,
-                            int cur_pre, int cur_suf,
-                            int *next_cs, int *next_slash,
-                            int *next_pre, int *next_suf,
-                            int *next_punct) {
+void advance_callsign_state(char ch, int cur_cs, int cur_slash, int cur_pre, int cur_suf, int *next_cs, int *next_slash,
+                            int *next_pre, int *next_suf, int *next_punct) {
     *next_cs = cur_cs;
     *next_slash = cur_slash;
     *next_pre = cur_pre;

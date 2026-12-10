@@ -1,8 +1,8 @@
 #include "ui_markup.h"
+#include <ctype.h>
 #include <gtk/gtk.h>
 #include <stdio.h>
 #include <string.h>
-#include <ctype.h>
 
 int get_sorted_verified_stations(const DecoderState *state, int *sorted_idx) {
     int count = 0;
@@ -13,8 +13,7 @@ int get_sorted_verified_stations(const DecoderState *state, int *sorted_idx) {
     }
     for (int i = 0; i < count - 1; i++) {
         for (int j = i + 1; j < count; j++) {
-            if (state->stations[sorted_idx[j]].kf_freq_hz <
-                state->stations[sorted_idx[i]].kf_freq_hz) {
+            if (state->stations[sorted_idx[j]].kf_freq_hz < state->stations[sorted_idx[i]].kf_freq_hz) {
                 int tmp = sorted_idx[i];
                 sorted_idx[i] = sorted_idx[j];
                 sorted_idx[j] = tmp;
@@ -29,18 +28,19 @@ static int is_callsign_token(const char *tok, size_t len) {
     int has_alpha = 0, has_digit = 0;
     for (size_t i = 0; i < len; i++) {
         unsigned char c = (unsigned char)tok[i];
-        if (isalpha(c)) has_alpha = 1;
-        else if (isdigit(c)) has_digit = 1;
-        else if (c != '/') return 0;
+        if (isalpha(c))
+            has_alpha = 1;
+        else if (isdigit(c))
+            has_digit = 1;
+        else if (c != '/')
+            return 0;
     }
     return has_alpha && has_digit;
 }
 
 static int is_rst_token(const char *tok, size_t len) {
     if (len != 3) return 0;
-    return (tok[0] >= '1' && tok[0] <= '5') &&
-           (tok[1] >= '1' && tok[1] <= '9') &&
-           (tok[2] >= '1' && tok[2] <= '9');
+    return (tok[0] >= '1' && tok[0] <= '5') && (tok[1] >= '1' && tok[1] <= '9') && (tok[2] >= '1' && tok[2] <= '9');
 }
 
 void format_highlighted_markup(const char *text, char *out, size_t out_size) {
@@ -56,7 +56,8 @@ void format_highlighted_markup(const char *text, char *out, size_t out_size) {
             continue;
         }
         size_t start = i;
-        while (i < n && text[i] != ' ') i++;
+        while (i < n && text[i] != ' ')
+            i++;
         size_t len = i - start;
 
         char word[64];
@@ -66,8 +67,7 @@ void format_highlighted_markup(const char *text, char *out, size_t out_size) {
 
         char *escaped = g_markup_escape_text(word, -1);
         const char *color = "#e6edf3";
-        if ((len == 2 && strcmp(word, "CQ") == 0) ||
-            (len == 4 && strcmp(word, "TEST") == 0) ||
+        if ((len == 2 && strcmp(word, "CQ") == 0) || (len == 4 && strcmp(word, "TEST") == 0) ||
             (len == 4 && strcmp(word, "QRZ?") == 0)) {
             color = "#f2cc60";
         } else if (is_callsign_token(word, len)) {

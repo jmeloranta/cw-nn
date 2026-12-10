@@ -2,7 +2,7 @@
 #include <math.h>
 #include <string.h>
 
-#ifdef USE_NN_WEIGHTS
+#if defined(USE_NN_WEIGHTS) || __has_include("nn_weights.h")
 #include "nn_weights.h"
 #else
 static const int NN_HAS_WEIGHTS = 0;
@@ -20,8 +20,10 @@ static const float W_KEY[NN_KEY_CLASSES][NN_C1_CH * 3] = {{0}};
 static const float B_KEY[NN_KEY_CLASSES] = {0};
 #endif
 
-static const NNMorseState *g_bound_nn = NULL;
-static inline float clampf(float x, float lo, float hi) { return (x < lo) ? lo : ((x > hi) ? hi : x); }
+static _Thread_local const NNMorseState *g_bound_nn = NULL;
+static inline float clampf(float x, float lo, float hi) {
+    return (x < lo) ? lo : ((x > hi) ? hi : x);
+}
 
 static int char_to_nn_idx(char ch) {
     if (ch >= 'A' && ch <= 'Z') return ch - 'A';
@@ -31,9 +33,17 @@ static int char_to_nn_idx(char ch) {
     return -1;
 }
 
-int nn_morse_weights_loaded(void) { return NN_HAS_WEIGHTS; }
-void nn_morse_set_phase_coh(NNMorseState *nn, double coh) { if (nn) nn->cur_coh = clampf((float)coh, -1.0f, 1.0f); }
-void nn_morse_set_qrm(NNMorseState *nn, int qrm) { if (nn) nn->qrm_collision = qrm ? 1 : 0; }
+int nn_morse_weights_loaded(void) {
+    return NN_HAS_WEIGHTS;
+}
+
+void nn_morse_set_phase_coh(NNMorseState *nn, double coh) {
+    if (nn) nn->cur_coh = clampf((float)coh, -1.0f, 1.0f);
+}
+
+void nn_morse_set_qrm(NNMorseState *nn, int qrm) {
+    if (nn) nn->qrm_collision = qrm ? 1 : 0;
+}
 
 void nn_morse_reset(NNMorseState *nn) {
     if (!nn) return;
@@ -41,15 +51,27 @@ void nn_morse_reset(NNMorseState *nn) {
     memset(nn->win_sum, 0, sizeof(nn->win_sum));
     nn->win_weight = 0.0f;
     memset(nn->ring, 0, sizeof(nn->ring));
-    nn->ring_head = 0; nn->prev_f0 = 0.0f; nn->cur_coh = 0.0f;
-    nn->p_key_down = 0.5f; nn->p_char_gap = 0.0f; nn->p_word_gap = 0.0f; nn->has_key_prob = 0; nn->qrm_collision = 0;
+    nn->ring_head = 0;
+    nn->prev_f0 = 0.0f;
+    nn->cur_coh = 0.0f;
+    nn->p_key_down = 0.5f;
+    nn->p_char_gap = 0.0f;
+    nn->p_word_gap = 0.0f;
+    nn->has_key_prob = 0;
+    nn->qrm_collision = 0;
     memset(nn->elem_valid, 0, sizeof(nn->elem_valid));
 }
 
-void nn_morse_init(NNMorseState *nn) { if (nn) { nn->enabled = NN_HAS_WEIGHTS; nn_morse_reset(nn); } }
+void nn_morse_init(NNMorseState *nn) {
+    if (nn) {
+        nn->enabled = NN_HAS_WEIGHTS;
+        nn_morse_reset(nn);
+    }
+}
 
 void nn_morse_export_window(const NNMorseState *nn, float out_seq[NN_WIN_TICKS][NN_FEAT_DIM]) {
-    for (int t = 0; t < NN_WIN_TICKS; t++) memcpy(out_seq[t], nn->ring[(nn->ring_head + t) % NN_WIN_TICKS], sizeof(float) * NN_FEAT_DIM);
+    for (int t = 0; t < NN_WIN_TICKS; t++)
+        memcpy(out_seq[t], nn->ring[(nn->ring_head + t) % NN_WIN_TICKS], sizeof(float) * NN_FEAT_DIM);
 }
 
 static void nn_eval_c1_at(const NNMorseState *nn, int center, float out_h[NN_C1_CH]) {
@@ -59,7 +81,8 @@ static void nn_eval_c1_at(const NNMorseState *nn, int center, float out_h[NN_C1_
             int ti = center + k - 2;
             if ((unsigned)ti < NN_WIN_TICKS) {
                 int ridx = (nn->ring_head + ti) % NN_WIN_TICKS;
-                for (int c = 0; c < NN_FEAT_DIM; c++) acc += W_C1[o][k][c] * nn->ring[ridx][c];
+                for (int c = 0; c < NN_FEAT_DIM; c++)
+                    acc += W_C1[o][k][c] * nn->ring[ridx][c];
             }
         }
         out_h[o] = (acc > 0.0f) ? acc : 0.0f;
@@ -74,10 +97,16 @@ static void nn_eval_key_state(NNMorseState *nn) {
     float logits[NN_KEY_CLASSES], max_l = -1e9f, sum_e = 0.0f;
     for (int cls = 0; cls < NN_KEY_CLASSES; cls++) {
         float acc = B_KEY[cls];
-        for (int s = 0; s < 3; s++) for (int o = 0; o < NN_C1_CH; o++) acc += W_KEY[cls][s * NN_C1_CH + o] * h[s][o];
-        logits[cls] = acc; if (acc > max_l) max_l = acc;
+        for (int s = 0; s < 3; s++)
+            for (int o = 0; o < NN_C1_CH; o++)
+                acc += W_KEY[cls][s * NN_C1_CH + o] * h[s][o];
+        logits[cls] = acc;
+        if (acc > max_l) max_l = acc;
     }
-    for (int cls = 0; cls < NN_KEY_CLASSES; cls++) { logits[cls] = expf(logits[cls] - max_l); sum_e += logits[cls]; }
+    for (int cls = 0; cls < NN_KEY_CLASSES; cls++) {
+        logits[cls] = expf(logits[cls] - max_l);
+        sum_e += logits[cls];
+    }
     float inv_s = 1.0f / (sum_e + 1e-12f);
     nn->p_key_down = logits[0] * inv_s;
     nn->p_char_gap = logits[2] * inv_s;
@@ -89,35 +118,64 @@ static void nn_eval_logprobs(const NNMorseState *nn, float out_logp[NN_NUM_CLASS
     float seq[NN_WIN_TICKS][NN_FEAT_DIM], c1[48][NN_C1_CH], c2[24][NN_C2_CH], avg[NN_C2_CH] = {0};
     nn_morse_export_window(nn, seq);
 
-    for (int t = 0; t < 48; t++) for (int o = 0; o < NN_C1_CH; o++) {
-        float acc = B_C1[o];
-        for (int k = 0; k < 5; k++) { int ti = t * 2 + k - 2; if ((unsigned)ti < NN_WIN_TICKS) for (int c = 0; c < NN_FEAT_DIM; c++) acc += W_C1[o][k][c] * seq[ti][c]; }
-        c1[t][o] = (acc > 0.0f) ? acc : 0.0f;
-    }
-    for (int t = 0; t < 24; t++) for (int o = 0; o < NN_C2_CH; o++) {
-        float acc = B_C2[o];
-        for (int k = 0; k < 5; k++) { int ti = t * 2 + (k - 2) * 2; if ((unsigned)ti < 48) for (int c = 0; c < NN_C1_CH; c++) acc += W_C2[o][k][c] * c1[ti][c]; }
-        c2[t][o] = (acc > 0.0f) ? acc : 0.0f; avg[o] += c2[t][o] * (1.0f / 24.0f);
-    }
+    for (int t = 0; t < 48; t++)
+        for (int o = 0; o < NN_C1_CH; o++) {
+            float acc = B_C1[o];
+            for (int k = 0; k < 5; k++) {
+                int ti = t * 2 + k - 2;
+                if ((unsigned)ti < NN_WIN_TICKS)
+                    for (int c = 0; c < NN_FEAT_DIM; c++)
+                        acc += W_C1[o][k][c] * seq[ti][c];
+            }
+            c1[t][o] = (acc > 0.0f) ? acc : 0.0f;
+        }
+    for (int t = 0; t < 24; t++)
+        for (int o = 0; o < NN_C2_CH; o++) {
+            float acc = B_C2[o];
+            for (int k = 0; k < 5; k++) {
+                int ti = t * 2 + (k - 2) * 2;
+                if ((unsigned)ti < 48)
+                    for (int c = 0; c < NN_C1_CH; c++)
+                        acc += W_C2[o][k][c] * c1[ti][c];
+            }
+            c2[t][o] = (acc > 0.0f) ? acc : 0.0f;
+            avg[o] += c2[t][o] * (1.0f / 24.0f);
+        }
     float seh[NN_SE_CH], seg[NN_C2_CH], pool[NN_POOL_DIM];
-    for (int r = 0; r < NN_SE_CH; r++) { float a = B_SE1[r]; for (int o = 0; o < NN_C2_CH; o++) a += W_SE1[r][o] * avg[o]; seh[r] = (a > 0.0f) ? a : 0.0f; }
-    for (int o = 0; o < NN_C2_CH; o++) { float a = B_SE2[o]; for (int r = 0; r < NN_SE_CH; r++) a += W_SE2[o][r] * seh[r]; seg[o] = 1.0f / (1.0f + expf(-a)); }
+    for (int r = 0; r < NN_SE_CH; r++) {
+        float a = B_SE1[r];
+        for (int o = 0; o < NN_C2_CH; o++)
+            a += W_SE1[r][o] * avg[o];
+        seh[r] = (a > 0.0f) ? a : 0.0f;
+    }
+    for (int o = 0; o < NN_C2_CH; o++) {
+        float a = B_SE2[o];
+        for (int r = 0; r < NN_SE_CH; r++)
+            a += W_SE2[o][r] * seh[r];
+        seg[o] = 1.0f / (1.0f + expf(-a));
+    }
 
-    for (int s = 0; s < 8; s++) for (int o = 0; o < NN_C2_CH; o++) pool[s * NN_C2_CH + o] = c2[16 + s][o] * seg[o];
+    for (int s = 0; s < 8; s++)
+        for (int o = 0; o < NN_C2_CH; o++)
+            pool[s * NN_C2_CH + o] = c2[16 + s][o] * seg[o];
 
     float logits[NN_NUM_CLASSES], max_l = -1e9f, sum_exp = 0.0f;
     for (int c = 0; c < NN_NUM_CLASSES; c++) {
         float acc = B_OUT[c];
-        for (int j = 0; j < NN_POOL_DIM; j++) acc += W_OUT[c][j] * pool[j];
-        logits[c] = acc; if (acc > max_l) max_l = acc;
+        for (int j = 0; j < NN_POOL_DIM; j++)
+            acc += W_OUT[c][j] * pool[j];
+        logits[c] = acc;
+        if (acc > max_l) max_l = acc;
     }
-    for (int c = 0; c < NN_NUM_CLASSES; c++) sum_exp += expf(logits[c] - max_l);
+    for (int c = 0; c < NN_NUM_CLASSES; c++)
+        sum_exp += expf(logits[c] - max_l);
     float log_z = max_l + logf(sum_exp + 1e-12f);
-    for (int c = 0; c < NN_NUM_CLASSES; c++) out_logp[c] = logits[c] - log_z;
+    for (int c = 0; c < NN_NUM_CLASSES; c++)
+        out_logp[c] = logits[c] - log_z;
 }
 
-void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low, double env_high,
-                         const double bins5[5], double step_ms, double est_dot_ms) {
+void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low, double env_high, const double bins5[5],
+                         double step_ms, double est_dot_ms) {
     if (!nn || !nn->enabled) return;
     float nl = (env_low > 1e-6) ? (float)env_low : 1e-4f, cur_m = (float)mag;
     float nh = (env_high > (double)cur_m) ? (float)env_high : cur_m;
@@ -135,25 +193,40 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low, double en
     }
     double dot = (est_dot_ms > 20.0) ? est_dot_ms : 60.0;
     float d_ticks = (float)((step_ms / dot) * 4.0);
-    for (int j = 0; j < 9; j++) nn->win_sum[j] += f[j] * d_ticks;
-    nn->win_weight += d_ticks; nn->phase_accum += d_ticks;
+    for (int j = 0; j < 9; j++)
+        nn->win_sum[j] += f[j] * d_ticks;
+    nn->win_weight += d_ticks;
+    nn->phase_accum += d_ticks;
 
     int advanced = 0;
     while (nn->phase_accum >= 1.0f) {
         nn->phase_accum -= 1.0f;
         float inv_w = (nn->win_weight > 1e-5f) ? (1.0f / nn->win_weight) : 1.0f;
         float af0 = nn->win_sum[0] * inv_w;
-        float feat[NN_FEAT_DIM] = {
-            af0, af0 - nn->prev_f0, nn->win_sum[1] * inv_w, nn->win_sum[2] * inv_w,
-            nn->win_sum[3] * inv_w, nn->win_sum[4] * inv_w, nn->win_sum[5] * inv_w,
-            nn->win_sum[6] * inv_w, nn->win_sum[7] * inv_w, nn->win_sum[8] * inv_w
-        };
+        float feat[NN_FEAT_DIM] = {af0,
+                                   af0 - nn->prev_f0,
+                                   nn->win_sum[1] * inv_w,
+                                   nn->win_sum[2] * inv_w,
+                                   nn->win_sum[3] * inv_w,
+                                   nn->win_sum[4] * inv_w,
+                                   nn->win_sum[5] * inv_w,
+                                   nn->win_sum[6] * inv_w,
+                                   nn->win_sum[7] * inv_w,
+                                   nn->win_sum[8] * inv_w};
         nn->prev_f0 = af0;
         memcpy(nn->ring[nn->ring_head], feat, sizeof(float) * NN_FEAT_DIM);
-        nn->ring_head = (nn->ring_head + 1) % NN_WIN_TICKS; advanced = 1;
+        nn->ring_head = (nn->ring_head + 1) % NN_WIN_TICKS;
+        advanced = 1;
+        for (int j = 0; j < 9; j++)
+            nn->win_sum[j] = f[j];
+        nn->win_weight = 1.0f;
     }
     if (advanced) nn_eval_key_state(nn);
-    if (nn->win_weight > 0.0f) { for (int j = 0; j < 9; j++) nn->win_sum[j] = f[j] * nn->phase_accum; nn->win_weight = nn->phase_accum; }
+    if (nn->win_weight > 0.0f) {
+        for (int j = 0; j < 9; j++)
+            nn->win_sum[j] = f[j] * nn->phase_accum;
+        nn->win_weight = nn->phase_accum;
+    }
 }
 
 void nn_morse_on_element_end(NNMorseState *nn, int viterbi_slot) {
@@ -164,12 +237,15 @@ void nn_morse_on_element_end(NNMorseState *nn, int viterbi_slot) {
 }
 
 void nn_morse_on_tone_onset(NNMorseState *nn, int prev_viterbi_slot) {
-    if (!nn || !nn->enabled || prev_viterbi_slot < 0 || prev_viterbi_slot >= 32 || !nn->elem_valid[prev_viterbi_slot]) return;
+    if (!nn || !nn->enabled || prev_viterbi_slot < 0 || prev_viterbi_slot >= 32 || !nn->elem_valid[prev_viterbi_slot])
+        return;
     nn_eval_key_state(nn);
     nn->elem_wgap_prob[prev_viterbi_slot] = nn->has_key_prob ? nn->p_word_gap : 0.0f;
 }
 
-void nn_morse_bind_viterbi(const NNMorseState *nn) { g_bound_nn = (nn && nn->enabled) ? nn : NULL; }
+void nn_morse_bind_viterbi(const NNMorseState *nn) {
+    g_bound_nn = (nn && nn->enabled) ? nn : NULL;
+}
 
 double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
     if (!g_bound_nn || end_elem_idx < 0 || end_elem_idx >= 32 || !g_bound_nn->elem_valid[end_elem_idx]) return 0.0;

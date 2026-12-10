@@ -1,8 +1,8 @@
 #include "dsp_internal.h"
 #include "morse.h"
-#include <string.h>
 #include <math.h>
 #include <stdint.h>
+#include <string.h>
 
 void mask_guard_band(double *mags, int center_bin) {
     for (int g = -GUARD_BINS; g <= GUARD_BINS; g++) {
@@ -15,7 +15,8 @@ static int detect_adjacent_station_qrm(const DecoderState *state, int idx) {
     const StationTracker *st = &state->stations[idx];
     for (int j = 0; j < MAX_STATIONS; j++) {
         if (j != idx && state->stations[j].active && state->stations[j].verified &&
-            fabs(state->stations[j].kf_freq_hz - st->kf_freq_hz) < 200.0) return 1;
+            fabs(state->stations[j].kf_freq_hz - st->kf_freq_hz) < 200.0)
+            return 1;
     }
     return 0;
 }
@@ -37,18 +38,25 @@ static void prune_duplicate_stations(DecoderState *state, int *bin_cooldown) {
         for (int j = i + 1; j < MAX_STATIONS; j++) {
             if (!state->stations[j].active) continue;
             if (fabs(state->stations[i].kf_freq_hz - state->stations[j].kf_freq_hz) < 150.0) {
-                if (state->stations[i].verified && !state->stations[j].verified) cooldown_pruned_track(state, &state->stations[j], bin_cooldown);
-                else if (!state->stations[i].verified && state->stations[j].verified) cooldown_pruned_track(state, &state->stations[i], bin_cooldown);
-                else if (state->stations[i].track_id < state->stations[j].track_id) { flush_station_log(state, &state->stations[j]); cooldown_pruned_track(state, &state->stations[j], bin_cooldown); }
-                else { flush_station_log(state, &state->stations[i]); cooldown_pruned_track(state, &state->stations[i], bin_cooldown); }
+                if (state->stations[i].verified && !state->stations[j].verified)
+                    cooldown_pruned_track(state, &state->stations[j], bin_cooldown);
+                else if (!state->stations[i].verified && state->stations[j].verified)
+                    cooldown_pruned_track(state, &state->stations[i], bin_cooldown);
+                else if (state->stations[i].track_id < state->stations[j].track_id) {
+                    flush_station_log(state, &state->stations[j]);
+                    cooldown_pruned_track(state, &state->stations[j], bin_cooldown);
+                } else {
+                    flush_station_log(state, &state->stations[i]);
+                    cooldown_pruned_track(state, &state->stations[i], bin_cooldown);
+                }
             }
         }
     }
 }
 
-static void step_station_group(DecoderState *state, const double *raw_mags, double *residual_mags,
-                               int *bin_cooldown, uint8_t *fail_count, int verified_pass,
-                               double effective_sql, double step_ms, double dt_s) {
+static void step_station_group(DecoderState *state, const double *raw_mags, double *residual_mags, int *bin_cooldown,
+                               uint8_t *fail_count, int verified_pass, double effective_sql, double step_ms,
+                               double dt_s) {
     int active_idx[MAX_STATIONS], active_cnt = 0;
     for (int i = 0; i < MAX_STATIONS; i++) {
         if (state->stations[i].active && (state->stations[i].verified != 0) == verified_pass)
@@ -57,11 +65,11 @@ static void step_station_group(DecoderState *state, const double *raw_mags, doub
     if (active_cnt == 0) return;
 
     int nn_active = (state->use_nn_decoder && nn_morse_weights_loaded());
-    int tone_det[MAX_STATIONS] = { 0 };
+    int tone_det[MAX_STATIONS] = {0};
     double snap_mags[NUM_BINS];
     memcpy(snap_mags, residual_mags, sizeof(snap_mags));
 
-    #pragma omp parallel for schedule(static) if(active_cnt >= 4)
+#pragma omp parallel for schedule(static) if (active_cnt >= 4)
     for (int k = 0; k < active_cnt; k++) {
         int i = active_idx[k];
         StationTracker *st = &state->stations[i];
@@ -74,7 +82,8 @@ static void step_station_group(DecoderState *state, const double *raw_mags, doub
             int b0 = st->tracked_bin - 2;
             if (b0 < 0) b0 = 0;
             if (b0 > NUM_BINS - 5) b0 = NUM_BINS - 5;
-            nn_morse_push_frame(&st->nn, st->last_corr_mag, st->env_low, st->env_high, &raw_mags[b0], step_ms, st->est_dot_ms);
+            nn_morse_push_frame(&st->nn, st->last_corr_mag, st->env_low, st->env_high, &raw_mags[b0], step_ms,
+                                st->est_dot_ms);
         }
         tone_det[i] = bayesian_tone_detect(st, corr_snr, effective_sql);
         if (tone_det[i] || st->last_frame_snr == 0.0) st->last_frame_snr = corr_snr;
@@ -111,23 +120,21 @@ static void step_station_group(DecoderState *state, const double *raw_mags, doub
 }
 
 void process_fft_frame(DecoderState *state, double step_ms) {
-    static unsigned long frame_count = 0;
-    static int bin_cooldown[NUM_BINS];
-    static uint8_t fail_count[NUM_BINS];
     int nbins = (state->active_bins >= 160 && state->active_bins <= NUM_BINS) ? state->active_bins : 413;
-    frame_count++;
+    state->frame_count++;
     if (state->qrn_hold_frames > 0) state->qrn_hold_frames--;
 
-    int decay_fc = ((frame_count % 2400) == 0);
+    int decay_fc = ((state->frame_count % 2400) == 0);
     for (int b = 0; b < nbins; b++) {
-        if (bin_cooldown[b] > 0) bin_cooldown[b]--;
-        if (decay_fc && fail_count[b] > 0) fail_count[b]--;
+        if (state->bin_cooldown[b] > 0) state->bin_cooldown[b]--;
+        if (decay_fc && state->fail_count[b] > 0) state->fail_count[b]--;
     }
 
     double real[FFT_SIZE], imag[FFT_SIZE];
     memset(real, 0, sizeof(real));
     memset(imag, 0, sizeof(imag));
-    for (int i = 0; i < WIN_SIZE; i++) real[i] = state->sample_ring[i] * state->hann_window[i];
+    for (int i = 0; i < WIN_SIZE; i++)
+        real[i] = state->sample_ring[i] * state->hann_window[i];
     fft_radix2(real, imag, FFT_SIZE);
 
     double mags[NUM_BINS], band_max_mag = 0.0;
@@ -135,10 +142,11 @@ void process_fft_frame(DecoderState *state, double step_ms) {
         int fft_idx = MIN_BIN + b;
         mags[b] = sqrt(real[fft_idx] * real[fft_idx] + imag[fft_idx] * imag[fft_idx]);
         if (mags[b] > band_max_mag) band_max_mag = mags[b];
-        state->display_spectrum[b] = (mags[b] > state->display_spectrum[b])
-            ? mags[b] : ((0.72 * state->display_spectrum[b]) + (0.28 * mags[b]));
+        state->display_spectrum[b] =
+            (mags[b] > state->display_spectrum[b]) ? mags[b] : ((0.72 * state->display_spectrum[b]) + (0.28 * mags[b]));
     }
-    for (int b = nbins; b < NUM_BINS; b++) mags[b] = mags[b % nbins];
+    for (int b = nbins; b < NUM_BINS; b++)
+        mags[b] = mags[b % nbins];
 
     double instant_local[NUM_BINS];
     double instant_noise = estimate_band_noise(mags, NULL);
@@ -153,7 +161,8 @@ void process_fft_frame(DecoderState *state, double step_ms) {
     if (effective_sql > 15.0) effective_sql = 15.0;
 
     int hot_bins = 0;
-    for (int b = 0; b < nbins; b++) if (mags[b] > state->local_noise_floor[b] * 3.5) hot_bins++;
+    for (int b = 0; b < nbins; b++)
+        if (mags[b] > state->local_noise_floor[b] * 3.5) hot_bins++;
     int blank_thresh = (state->consecutive_blanked == 0) ? ((nbins * 13) / 20) : ((nbins * 3) / 4);
     if (hot_bins > blank_thresh && state->avg_noise_floor > 0.1 && state->consecutive_blanked < 2) {
         state->nb_blanked_frames++;
@@ -178,29 +187,33 @@ void process_fft_frame(DecoderState *state, double step_ms) {
         if (state->local_noise_floor[b] > max_local_nf) state->local_noise_floor[b] = max_local_nf;
     }
 
-    prune_duplicate_stations(state, bin_cooldown);
+    prune_duplicate_stations(state, state->bin_cooldown);
 
     double residual_mags[NUM_BINS];
     memcpy(residual_mags, mags, sizeof(residual_mags));
 
     double dt_s = step_ms / 1000.0;
-    step_station_group(state, mags, residual_mags, bin_cooldown, fail_count, 1, effective_sql, step_ms, dt_s);
-    step_station_group(state, mags, residual_mags, bin_cooldown, fail_count, 0, effective_sql, step_ms, dt_s);
+    step_station_group(state, mags, residual_mags, state->bin_cooldown, state->fail_count, 1, effective_sql, step_ms,
+                       dt_s);
+    step_station_group(state, mags, residual_mags, state->bin_cooldown, state->fail_count, 0, effective_sql, step_ms,
+                       dt_s);
 
     double res_p75 = 0.0, res_noise = estimate_band_noise(residual_mags, &res_p75);
-    double target_offset = ((res_p75 / res_noise) - 1.75) * 1.1;
+    double safe_rn = (res_noise > 1e-6) ? res_noise : 1e-6;
+    double target_offset = ((res_p75 / safe_rn) - 1.75) * 1.1;
     if (target_offset < 0.0) target_offset = 0.0;
     if (target_offset > 1.8) target_offset = 1.8;
     state->dyn_squelch_offset = (0.998 * state->dyn_squelch_offset) + (0.002 * target_offset);
     if (state->dyn_squelch_offset > 0.75 && state->qrn_hold_frames < 40) state->qrn_hold_frames = 40;
 
     for (int b = 0; b < nbins; b++) {
-        double inst_snr = mags[b] / state->local_noise_floor[b];
+        double safe_nf = (state->local_noise_floor[b] > 1e-6) ? state->local_noise_floor[b] : 1e-6;
+        double inst_snr = mags[b] / safe_nf;
         if (inst_snr > 12.0) inst_snr = 12.0;
         state->acq_accum[b] = (0.55 * state->acq_accum[b]) + (0.45 * inst_snr);
     }
 
-    if (frame_count >= 20 && state->avg_noise_floor >= 0.03) {
-        acquire_new_stations(state, residual_mags, bin_cooldown, band_max_mag, effective_sql, step_ms);
+    if (state->frame_count >= 20 && state->avg_noise_floor >= 0.03) {
+        acquire_new_stations(state, residual_mags, state->bin_cooldown, band_max_mag, effective_sql, step_ms);
     }
 }

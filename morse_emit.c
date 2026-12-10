@@ -1,8 +1,9 @@
+#define _POSIX_C_SOURCE 200809L
 #include "morse_emit_internal.h"
 #include "calldb.h"
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
-#include <ctype.h>
 #include <time.h>
 
 void spotter_process_station_text(DecoderState *state, StationTracker *st);
@@ -19,6 +20,13 @@ static int in_calldb_or_base(const char *call) {
         if (calldb_exists(base)) return 1;
     }
     return 0;
+}
+
+static int is_strong_verify_abbrev(const char *w) {
+    return (strcmp(w, "CQ") == 0 || strcmp(w, "TEST") == 0 || strcmp(w, "CONTEST") == 0 ||
+            strcmp(w, "5NN") == 0 || strcmp(w, "599") == 0 || strcmp(w, "579") == 0 ||
+            strcmp(w, "QRZ") == 0 || strcmp(w, "QRZ?") == 0 || strcmp(w, "POTA") == 0 ||
+            strcmp(w, "SOTA") == 0 || strcmp(w, "IOTA") == 0);
 }
 
 void append_char_display(StationTracker *st, char c) {
@@ -43,10 +51,19 @@ void append_char_log(StationTracker *st, char c) {
 
 void flush_station_log(DecoderState *state, StationTracker *st) {
     if (!st || !st->verified || st->log_idx <= 0) return;
+    while (st->log_idx > 0 && st->log_buf[st->log_idx - 1] == ' ') st->log_buf[--st->log_idx] = '\0';
+    if (st->log_idx <= 4 && !has_callsign_shape(st->log_buf) &&
+        strcmp(st->log_buf, "CQ") != 0 && strcmp(st->log_buf, "TEST") != 0 &&
+        strcmp(st->log_buf, "TU") != 0 && strcmp(st->log_buf, "73") != 0 && strcmp(st->log_buf, "AGN") != 0) {
+        st->log_idx = 0;
+        st->log_buf[0] = '\0';
+        return;
+    }
     spotter_process_station_text(state, st);
     time_t now = time(NULL);
+    struct tm tm_buf;
     char ts[16];
-    strftime(ts, sizeof(ts), "%H:%M:%S", localtime(&now));
+    strftime(ts, sizeof(ts), "%H:%M:%S", localtime_r(&now, &tm_buf));
     int wpm = (int)(1200.0 / st->est_dot_ms + 0.5);
     if (state->quiet_mode) {
         if (state->dial_khz > 0.0) printf("[%s] [TRK %02d @ %8.2f kHz | %2d WPM]: %s\n", ts, st->track_id, state->dial_khz + (st->kf_freq_hz / 1000.0), wpm, st->log_buf);
@@ -67,13 +84,13 @@ static int is_all_alpha(const char *s) {
     return s[0] != '\0';
 }
 
-static void rejoin_split_tokens(StationTracker *st, const char *corrected, int wlen) {
-    if (st->log_idx < 2 || st->log_buf[st->log_idx - 1] != ' ') return;
+static int rejoin_split_tokens(StationTracker *st, const char *corrected, int wlen) {
+    if (st->log_idx < 2 || st->log_buf[st->log_idx - 1] != ' ') return 0;
     int p = st->log_idx - 2;
     while (p > 0 && st->log_buf[p - 1] != ' ') p--;
     char prev[16] = {0};
     snprintf(prev, sizeof(prev), "%.*s", (st->log_idx - 1) - p, st->log_buf + p);
-    int should_join = 0;
+    int should_join = 0, formed_call = 0;
     if (wlen <= 4 && strchr(corrected, '/') != NULL && has_callsign_shape(prev)) should_join = 1;
     else if (strcmp(prev, "7") == 0 && strcmp(corrected, "3") == 0) should_join = 1;
     else if (wlen >= 1 && wlen <= 3 && strlen(prev) >= 3 && strlen(prev) <= 5 &&
@@ -85,12 +102,14 @@ static void rejoin_split_tokens(StationTracker *st, const char *corrected, int w
                          has_callsign_shape(prev) && has_callsign_shape(joined) && strlen(joined) <= 6);
         if (has_callsign_shape(joined) && (scp_hit || split_2x3)) {
             should_join = 1;
+            formed_call = 1;
             snprintf(st->last_callsign, sizeof(st->last_callsign), "%.*s", (int)sizeof(st->last_callsign) - 1, joined);
         }
     }
     if (should_join) {
         st->log_buf[--st->log_idx] = '\0';
         if (st->text_len > 0 && st->rolling_text[st->text_len - 1] == ' ') st->rolling_text[--st->text_len] = '\0';
+        return formed_call;
     } else if (calldb_count() > 0 && p >= 2 && st->log_buf[p - 1] == ' ' && strlen(prev) == 1 && wlen == 1) {
         int p2 = p - 2;
         while (p2 > 0 && st->log_buf[p2 - 1] != ' ') p2--;
@@ -106,16 +125,18 @@ static void rejoin_split_tokens(StationTracker *st, const char *corrected, int w
                     st->rolling_text[st->text_len - 2] = prev[0]; st->rolling_text[st->text_len - 1] = '\0'; st->text_len--;
                 }
                 snprintf(st->last_callsign, sizeof(st->last_callsign), "%.*s", (int)sizeof(st->last_callsign) - 1, joined3);
+                return 1;
             }
         }
     }
+    return 0;
 }
 
 static void emit_single_token(DecoderState *state, StationTracker *st, const char *tok, int add_space) {
     char corrected[64];
     correct_callsign_with_db(st, tok, corrected, sizeof(corrected));
     int wlen = (int)strlen(corrected);
-    rejoin_split_tokens(st, corrected, wlen);
+    int rejoined_call = rejoin_split_tokens(st, corrected, wlen);
 
     int has_qmark = (strchr(corrected, '?') != NULL), noise_chars = 0;
     for (int k = 0; k < wlen; k++) {
@@ -124,7 +145,7 @@ static void emit_single_token(DecoderState *state, StationTracker *st, const cha
     }
     int is_noise = (wlen >= 1 && strcmp(corrected, "TEST") != 0 && (noise_chars * 100 >= wlen * 65));
     int is_call = has_callsign_shape(corrected), is_abbrev = is_valid_cw_abbrev(corrected);
-    int short_non_abbrev = (wlen <= 2 && !is_abbrev);
+    int short_non_abbrev = (wlen <= 2 && !is_abbrev && !rejoined_call);
 
     if (is_noise || has_qmark) {
         if (!st->verified) st->valid_elements = 0;
@@ -134,11 +155,15 @@ static void emit_single_token(DecoderState *state, StationTracker *st, const cha
     }
 
     int realistic_speed = (st->est_dot_ms >= 26.0 && st->est_dot_ms <= 115.0);
+    int has_db = (calldb_count() > 0);
+    if (rejoined_call && realistic_speed && !is_noise && !has_qmark) st->verified = 1;
+
     for (size_t i = 0; corrected[i] != '\0'; i++) {
         if (!is_noise && !has_qmark && !short_non_abbrev) st->valid_elements++;
         if (!st->verified && realistic_speed && !is_noise && !has_qmark) {
-            if ((is_call && (in_calldb_or_base(corrected) || st->valid_elements >= 4)) ||
-                (is_abbrev && (wlen >= 3 || st->valid_elements >= 4 || (st->early_redecoded && strcmp(corrected, "CQ") == 0)))) st->verified = 1;
+            int call_ok = is_call && (in_calldb_or_base(corrected) || (!has_db && st->valid_elements >= 5));
+            int kw_ok = is_strong_verify_abbrev(corrected) && (st->valid_elements >= 4 || (st->early_redecoded && strcmp(corrected, "CQ") == 0));
+            if (call_ok || kw_ok) st->verified = 1;
         }
         append_char_display(st, corrected[i]);
         append_char_log(st, corrected[i]);

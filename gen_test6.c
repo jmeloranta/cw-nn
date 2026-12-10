@@ -1,9 +1,9 @@
+#include <ctype.h>
+#include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <stdint.h>
 #include <string.h>
-#include <math.h>
-#include <ctype.h>
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -17,18 +17,12 @@ typedef struct {
 } MorseMap;
 
 static const MorseMap TABLE[] = {
-    {'A', ".-"},    {'B', "-..."},  {'C', "-.-."},  {'D', "-.."},
-    {'E', "."},     {'F', "..-."},  {'G', "--."},   {'H', "...."},
-    {'I', ".."},    {'J', ".---"},  {'K', "-.-"},   {'L', ".-.."},
-    {'M', "--"},    {'N', "-."},    {'O', "---"},   {'P', ".--."},
-    {'Q', "--.-"},  {'R', ".-."},   {'S', "..."},   {'T', "-"},
-    {'U', "..-"},   {'V', "...-"},  {'W', ".--"},   {'X', "-..-"},
-    {'Y', "-.--"},  {'Z', "--.."},
-    {'0', "-----"}, {'1', ".----"}, {'2', "..---"}, {'3', "...--"},
-    {'4', "....-"}, {'5', "....."}, {'6', "-...."}, {'7', "--..."},
-    {'8', "---.."}, {'9', "----."},
-    {'/', "-..-."}, {'?', "..--.."}, {'=', "-...-"}, {'+', ".-.-."}
-};
+    {'A', ".-"},    {'B', "-..."},  {'C', "-.-."},   {'D', "-.."},   {'E', "."},     {'F', "..-."},  {'G', "--."},
+    {'H', "...."},  {'I', ".."},    {'J', ".---"},   {'K', "-.-"},   {'L', ".-.."},  {'M', "--"},    {'N', "-."},
+    {'O', "---"},   {'P', ".--."},  {'Q', "--.-"},   {'R', ".-."},   {'S', "..."},   {'T', "-"},     {'U', "..-"},
+    {'V', "...-"},  {'W', ".--"},   {'X', "-..-"},   {'Y', "-.--"},  {'Z', "--.."},  {'0', "-----"}, {'1', ".----"},
+    {'2', "..---"}, {'3', "...--"}, {'4', "....-"},  {'5', "....."}, {'6', "-...."}, {'7', "--..."}, {'8', "---.."},
+    {'9', "----."}, {'/', "-..-."}, {'?', "..--.."}, {'=', "-...-"}, {'+', ".-.-."}};
 
 static const char *lookup_morse(char c) {
     c = (char)toupper((unsigned char)c);
@@ -77,9 +71,8 @@ static void write_wav_header(FILE *f, uint32_t num_samples) {
     fwrite(&data_bytes, 4, 1, f);
 }
 
-static void mix_station(float *mix_buf, size_t total_samples,
-                        double start_sec, const char *msg,
-                        double freq_hz, double wpm, double amp) {
+static void mix_station(float *mix_buf, size_t total_samples, double start_sec, const char *msg, double freq_hz,
+                        double wpm, double amp) {
     double dot_ms = 1200.0 / wpm;
     size_t idx = (size_t)(start_sec * SAMPLE_RATE);
     double phase = 0.0;
@@ -101,8 +94,10 @@ static void mix_station(float *mix_buf, size_t total_samples,
 
             for (size_t i = 0; i < n && idx < total_samples; i++, idx++) {
                 double env = 1.0;
-                if (i < r) env = 0.5 * (1.0 - cos(M_PI * (double)i / (double)r));
-                else if (i >= n - r) env = 0.5 * (1.0 - cos(M_PI * (double)(n - 1 - i) / (double)r));
+                if (i < r)
+                    env = 0.5 * (1.0 - cos(M_PI * (double)i / (double)r));
+                else if (i >= n - r)
+                    env = 0.5 * (1.0 - cos(M_PI * (double)(n - 1 - i) / (double)r));
 
                 phase += (2.0 * M_PI * freq_hz) / SAMPLE_RATE;
                 mix_buf[idx] += (float)(amp * env * sin(phase));
@@ -154,4 +149,3 @@ int main(void) {
     printf("Generated test_track6.wav (single weak DX station @ 815 Hz, 18 WPM)\n");
     return 0;
 }
-

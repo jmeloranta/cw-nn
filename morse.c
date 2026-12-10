@@ -3,7 +3,7 @@
 #include <string.h>
 
 #define HANN_STRETCH_SHORT_MS 7.0
-#define HANN_STRETCH_LONG_MS  10.0
+#define HANN_STRETCH_LONG_MS 10.0
 
 static double interpolate_edge_fraction(const StationTracker *st, int rising) {
     double denom = rising ? (st->p_tone - st->prev_p_tone) : (st->prev_p_tone - st->p_tone);
@@ -19,7 +19,7 @@ static double interpolate_edge_fraction(const StationTracker *st, int rising) {
 static void update_farnsworth_char_gap(StationTracker *st, double gap_ms) {
     if (!st || st->est_dot_ms <= 1.0) return;
     double max_gate = (st->est_dot_ms >= 42.0) ? 3.85 : 3.65;
-    double max_med  = (st->est_dot_ms >= 42.0) ? 3.35 : 3.25;
+    double max_med = (st->est_dot_ms >= 42.0) ? 3.35 : 3.25;
     if (gap_ms < st->est_dot_ms * 2.2 || gap_ms > st->est_dot_ms * max_gate) return;
 
     st->gap_hist[st->gap_hist_idx] = gap_ms;
@@ -28,7 +28,8 @@ static void update_farnsworth_char_gap(StationTracker *st, double gap_ms) {
 
     if (st->gap_hist_count >= 3) {
         double sorted[ELEM_HIST_LEN];
-        for (int k = 0; k < st->gap_hist_count; k++) sorted[k] = st->gap_hist[k];
+        for (int k = 0; k < st->gap_hist_count; k++)
+            sorted[k] = st->gap_hist[k];
         qsort(sorted, st->gap_hist_count, sizeof(double), compare_doubles);
         double med = sorted[st->gap_hist_count / 2];
         if (med < st->est_dot_ms * 3.0) med = st->est_dot_ms * 3.0;
@@ -124,16 +125,25 @@ static void handle_element_end(DecoderState *state, StationTracker *st, double r
     } else {
         double speed_dur = dur + 0.65 * stretch;
         double dah_ref = (st->est_dah_ms > st->est_dot_ms * 2.0) ? st->est_dah_ms : (st->est_dot_ms * 3.0);
-        if (dur >= st->est_dot_ms * 0.72 && dur <= st->est_dot_ms * 1.38) update_median_speed(st, speed_dur);
-        else if (dur >= dah_ref * 0.78 && dur <= dah_ref * 1.28) update_median_speed(st, speed_dur * (st->est_dot_ms / dah_ref));
+        if (dur >= st->est_dot_ms * 0.72 && dur <= st->est_dot_ms * 1.38)
+            update_median_speed(st, speed_dur);
+        else if (dur >= dah_ref * 0.78 && dur <= dah_ref * 1.28)
+            update_median_speed(st, speed_dur * (st->est_dot_ms / dah_ref));
         update_farnsworth_char_gap(st, gap);
     }
 
     if (!just_redecoded) {
         double word_gap_thresh = get_word_gap_threshold(st);
-        if (st->viterbi_len > 0 && gap >= word_gap_thresh) { flush_viterbi_window(state, st, 1); memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid)); }
-        else if (st->viterbi_len >= 22 && gap >= st->est_dot_ms * 2.25) { flush_viterbi_window(state, st, 0); memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid)); }
-        else if (st->viterbi_len >= 31) { flush_viterbi_window(state, st, 0); memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid)); }
+        if (st->viterbi_len > 0 && gap >= word_gap_thresh) {
+            flush_viterbi_window(state, st, 1);
+            memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
+        } else if (st->viterbi_len >= 22 && gap >= st->est_dot_ms * 2.25) {
+            flush_viterbi_window(state, st, 0);
+            memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
+        } else if (st->viterbi_len >= 31) {
+            flush_viterbi_window(state, st, 0);
+            memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
+        }
 
         if (st->viterbi_len == 0) st->viterbi_lead_gap_ms = gap;
         if (st->viterbi_len < 32) {
@@ -149,8 +159,10 @@ void process_station_morse(DecoderState *state, StationTracker *st, int tone_det
     if (!st || !st->active) return;
 
     if (tone_detected) {
-        if (!st->is_tone_active) handle_tone_onset(state, st, step_ms);
-        else st->active_ms += step_ms;
+        if (!st->is_tone_active)
+            handle_tone_onset(state, st, step_ms);
+        else
+            st->active_ms += step_ms;
         st->time_since_last_tone = 0.0;
         if (!st->verified && st->active_ms > 1200.0) st->active = 0;
         return;
@@ -163,8 +175,7 @@ void process_station_morse(DecoderState *state, StationTracker *st, int tone_det
         double gap = st->pending_gap_ms;
         st->silence_ms = step_ms - on_ms;
 
-        double min_valid_dur = st->early_redecoded ? (st->est_dot_ms * 0.68)
-                             : ((st->early_buf_len == 0) ? 20.0 : 15.0);
+        double min_valid_dur = st->early_redecoded ? (st->est_dot_ms * 0.68) : ((st->early_buf_len == 0) ? 20.0 : 15.0);
         if (min_valid_dur < 14.0) min_valid_dur = 14.0;
         if (raw_dur >= min_valid_dur) {
             st->active_ms = 0.0;
@@ -184,26 +195,27 @@ void process_station_morse(DecoderState *state, StationTracker *st, int tone_det
         }
         double silence_flush_thresh = get_word_gap_threshold(st) + (st->est_dot_ms * 0.25);
         if (st->viterbi_len > 0 && st->silence_ms >= silence_flush_thresh) {
-            if (st->verified && st->viterbi_len >= 3 &&
-                st->viterbi_durs[st->viterbi_len - 1] < st->est_dot_ms * 0.76) {
+            if (st->verified && st->viterbi_len >= 3 && st->viterbi_durs[st->viterbi_len - 1] < st->est_dot_ms * 0.76) {
                 st->viterbi_len--;
             }
-            if (st->verified && st->viterbi_len >= 3 &&
-                st->viterbi_durs[0] < st->est_dot_ms * 0.76) {
+            if (st->verified && st->viterbi_len >= 3 && st->viterbi_durs[0] < st->est_dot_ms * 0.76) {
                 st->viterbi_lead_gap_ms += st->viterbi_durs[0] + st->viterbi_gaps[1];
                 memmove(st->viterbi_durs, st->viterbi_durs + 1, (st->viterbi_len - 1) * sizeof(double));
                 memmove(st->viterbi_gaps, st->viterbi_gaps + 1, (st->viterbi_len - 1) * sizeof(double));
                 st->viterbi_len--;
             }
-            if (st->viterbi_len > 1) flush_viterbi_window(state, st, 1);
-            else st->viterbi_len = 0;
+            if (st->viterbi_len > 1)
+                flush_viterbi_window(state, st, 1);
+            else
+                st->viterbi_len = 0;
             memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
         }
         if (st->verified && st->log_idx >= 4 && st->silence_ms >= 2200.0) flush_station_log(state, st);
     }
 
-    double timeout_ms = st->verified ? TRACKER_TIMEOUT_MS
-                      : ((st->early_buf_len == 0) ? 220.0 : ((st->early_buf_len >= 4) ? 2800.0 : CANDIDATE_TIMEOUT_MS));
+    double timeout_ms =
+        st->verified ? TRACKER_TIMEOUT_MS
+                     : ((st->early_buf_len == 0) ? 220.0 : ((st->early_buf_len >= 4) ? 2800.0 : CANDIDATE_TIMEOUT_MS));
     if (st->time_since_last_tone >= timeout_ms) {
         flush_station_log(state, st);
         st->active = 0;

@@ -1,8 +1,8 @@
 #ifndef UI_SPECTRUM_H
 #define UI_SPECTRUM_H
 
-#include <gtk/gtk.h>
 #include "skimmer.h"
+#include <gtk/gtk.h>
 
 typedef struct UiSpectrum UiSpectrum;
 

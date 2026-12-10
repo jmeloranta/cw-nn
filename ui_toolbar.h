@@ -1,9 +1,9 @@
 #ifndef UI_TOOLBAR_H
 #define UI_TOOLBAR_H
 
-#include <gtk/gtk.h>
-#include "skimmer.h"
 #include "audio.h"
+#include "skimmer.h"
+#include <gtk/gtk.h>
 
 typedef struct UiToolbar UiToolbar;
 

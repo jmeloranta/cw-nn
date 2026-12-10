@@ -1,34 +1,24 @@
 #include "ui_channels.h"
-#include "ui_markup.h"
 #include "morse.h"
+#include "ui_markup.h"
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
-#include <math.h>
 
 typedef struct {
     UiChannels *owner;
     int row;
 } DropSlotCtx;
-
 typedef struct {
-    int was_active;
+    int was_active, last_wpm, last_tx, last_cond;
     long long last_freq_key;
-    int last_wpm;
-    int last_tx;
-    int last_cond;
-    char last_sym[16];
-    char last_text[TEXT_VIEW_LEN + 1];
+    char last_sym[16], last_text[TEXT_VIEW_LEN + 1];
 } RowCache;
 
 struct UiChannels {
     DecoderState *state;
-    GtkWidget *freq[MAX_UI_ROWS];
-    GtkWidget *wpm[MAX_UI_ROWS];
-    GtkWidget *tx[MAX_UI_ROWS];
-    GtkWidget *cond[MAX_UI_ROWS];
-    GtkWidget *sym[MAX_UI_ROWS];
-    GtkWidget *text[MAX_UI_ROWS];
-    GtkWidget *drop[MAX_UI_ROWS];
+    GtkWidget *freq[MAX_UI_ROWS], *wpm[MAX_UI_ROWS], *tx[MAX_UI_ROWS], *cond[MAX_UI_ROWS];
+    GtkWidget *sym[MAX_UI_ROWS], *text[MAX_UI_ROWS], *drop[MAX_UI_ROWS];
     int station_idx[MAX_UI_ROWS];
     DropSlotCtx slot_ctx[MAX_UI_ROWS];
     RowCache cache[MAX_UI_ROWS];
@@ -38,7 +28,6 @@ static void on_drop_track_clicked(GtkButton *btn, gpointer user_data) {
     (void)btn;
     DropSlotCtx *ctx = (DropSlotCtx *)user_data;
     if (!ctx || !ctx->owner || !ctx->owner->state) return;
-
     UiChannels *ch = ctx->owner;
     ma_mutex_lock(&ch->state->state_mutex);
     int idx = ch->station_idx[ctx->row];
@@ -52,7 +41,6 @@ static void on_drop_track_clicked(GtkButton *btn, gpointer user_data) {
 UiChannels *ui_channels_create(GtkWidget *parent, DecoderState *state) {
     UiChannels *ch = g_new0(UiChannels, 1);
     ch->state = state;
-
     GtkWidget *rows_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
     gtk_widget_set_margin_start(rows_box, 8);
     gtk_widget_set_margin_end(rows_box, 8);
@@ -103,16 +91,13 @@ UiChannels *ui_channels_create(GtkWidget *parent, DecoderState *state) {
         gtk_box_append(GTK_BOX(row), ch->drop[i]);
         gtk_box_append(GTK_BOX(rows_box), row);
     }
-
     return ch;
 }
 
 void ui_channels_update(UiChannels *ch) {
     if (!ch || !ch->state) return;
     DecoderState *state = ch->state;
-    int has_rf = (state->dial_khz > 0.0);
-
-    int sorted_idx[MAX_STATIONS];
+    int has_rf = (state->dial_khz > 0.0), sorted_idx[MAX_STATIONS];
     int active_count = get_sorted_verified_stations(state, sorted_idx);
 
     for (int i = 0; i < MAX_UI_ROWS; i++) {
@@ -127,21 +112,23 @@ void ui_channels_update(UiChannels *ch) {
             int wpm = (int)((st->est_dot_ms > 1.0 ? (1200.0 / st->est_dot_ms) : 20.0) + 0.5);
             double contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
             int b = (st->tracked_bin >= 0 && st->tracked_bin < NUM_BINS) ? st->tracked_bin : 0;
-            int has_qrn = (state->qrn_hold_frames > 0) ||
-                          (state->avg_noise_floor > 0.05 &&
-                           (st->env_low > state->avg_noise_floor * 1.45 ||
-                            state->local_noise_floor[b] > state->avg_noise_floor * 1.55));
-
-            int cond = 0;
-            if (st->qrm_collision) cond = 1;
-            else if (has_qrn) cond = 4;
-            else if (fabs(st->kf_drift_hz_s) >= 1.2) cond = 2;
-            else if (contrast > 6.5 && st->last_frame_snr < contrast * 0.45) cond = 3;
+            int has_qrn =
+                (state->qrn_hold_frames > 0) ||
+                (state->avg_noise_floor > 0.05 && (st->env_low > state->avg_noise_floor * 1.45 ||
+                                                   state->local_noise_floor[b] > state->avg_noise_floor * 1.55));
+            int cond = st->qrm_collision
+                           ? 1
+                           : (has_qrn ? 4
+                                      : (fabs(st->kf_drift_hz_s) >= 1.2
+                                             ? 2
+                                             : ((contrast > 6.5 && st->last_frame_snr < contrast * 0.45) ? 3 : 0)));
 
             if (rc->was_active != 1 || rc->last_freq_key != freq_key) {
                 char fbuf[40];
-                if (has_rf) snprintf(fbuf, sizeof(fbuf), "[%d] %8.2f kHz", i + 1, rf_khz);
-                else snprintf(fbuf, sizeof(fbuf), "[%d] %6.1f Hz", i + 1, st->kf_freq_hz);
+                if (has_rf)
+                    snprintf(fbuf, sizeof(fbuf), "[%d] %8.2f kHz", i + 1, rf_khz);
+                else
+                    snprintf(fbuf, sizeof(fbuf), "[%d] %6.1f Hz", i + 1, st->kf_freq_hz);
                 gtk_label_set_text(GTK_LABEL(ch->freq[i]), fbuf);
                 rc->last_freq_key = freq_key;
             }
@@ -153,18 +140,17 @@ void ui_channels_update(UiChannels *ch) {
             }
             if (rc->was_active != 1 || rc->last_tx != st->is_tone_active) {
                 gtk_label_set_markup(GTK_LABEL(ch->tx[i]),
-                    st->is_tone_active
-                        ? "<span foreground=\"#3fb950\" weight=\"bold\">● TX</span>"
-                        : "<span foreground=\"#484f58\">○ --</span>");
+                                     st->is_tone_active ? "<span foreground=\"#3fb950\" weight=\"bold\">● TX</span>"
+                                                        : "<span foreground=\"#484f58\">○ --</span>");
                 rc->last_tx = st->is_tone_active;
             }
             if (rc->was_active != 1 || rc->last_cond != cond) {
-                const char *cm = "<span foreground=\"#7ee787\">CLR</span>";
-                if (cond == 1) cm = "<span foreground=\"#ff7b72\" weight=\"bold\">QRM</span>";
-                else if (cond == 4) cm = "<span foreground=\"#ffa657\" weight=\"bold\">QRN</span>";
-                else if (cond == 2) cm = "<span foreground=\"#f2cc60\" weight=\"bold\">DRF</span>";
-                else if (cond == 3) cm = "<span foreground=\"#d2a8ff\" weight=\"bold\">QSB</span>";
-                gtk_label_set_markup(GTK_LABEL(ch->cond[i]), cm);
+                static const char *k_cm[5] = {"<span foreground=\"#7ee787\">CLR</span>",
+                                              "<span foreground=\"#ff7b72\" weight=\"bold\">QRM</span>",
+                                              "<span foreground=\"#f2cc60\" weight=\"bold\">DRF</span>",
+                                              "<span foreground=\"#d2a8ff\" weight=\"bold\">QSB</span>",
+                                              "<span foreground=\"#ffa657\" weight=\"bold\">QRN</span>"};
+                gtk_label_set_markup(GTK_LABEL(ch->cond[i]), k_cm[cond]);
                 rc->last_cond = cond;
             }
             if (rc->was_active != 1 || strcmp(rc->last_sym, st->current_symbol) != 0) {
@@ -184,8 +170,7 @@ void ui_channels_update(UiChannels *ch) {
         } else if (rc->was_active != 0) {
             ch->station_idx[i] = -1;
             char fbuf[40];
-            if (has_rf) snprintf(fbuf, sizeof(fbuf), "[%d]  ----.-- kHz", i + 1);
-            else snprintf(fbuf, sizeof(fbuf), "[%d]  ---.- Hz", i + 1);
+            snprintf(fbuf, sizeof(fbuf), has_rf ? "[%d]  ----.-- kHz" : "[%d]  ---.- Hz", i + 1);
             gtk_label_set_text(GTK_LABEL(ch->freq[i]), fbuf);
             gtk_label_set_text(GTK_LABEL(ch->wpm[i]), "-- WPM");
             gtk_label_set_markup(GTK_LABEL(ch->tx[i]), "<span foreground=\"#484f58\">○ --</span>");

@@ -1,10 +1,10 @@
 #define _DEFAULT_SOURCE
 #include "mon_out.h"
 #include "miniaudio.h"
-#include <stdatomic.h>
-#include <string.h>
 #include <math.h>
+#include <stdatomic.h>
 #include <stdio.h>
+#include <string.h>
 
 #define MON_RATE 48000
 #define MON_RING 131072
@@ -14,10 +14,11 @@
 
 static ma_device g_dev;
 static atomic_int g_open = 0;
+static atomic_int g_started = 0;
+static int g_init_failed = 0;
 static float g_ring[MON_RING];
 static atomic_uint g_head = 0;
 static atomic_uint g_tail = 0;
-static int g_started = 0;
 static float g_last_sample = 0.0f;
 
 static double g_lo_phase = 0.0;
@@ -36,7 +37,8 @@ unsigned int mon_out_buffered(void) {
 }
 
 static void mon_cb(ma_device *dev, void *pOut, const void *pIn, ma_uint32 frameCount) {
-    (void)dev; (void)pIn;
+    (void)dev;
+    (void)pIn;
     float *out = (float *)pOut;
     if (!atomic_load_explicit(&g_open, memory_order_acquire)) {
         memset(out, 0, frameCount * sizeof(float));
@@ -46,12 +48,12 @@ static void mon_cb(ma_device *dev, void *pOut, const void *pIn, ma_uint32 frameC
     unsigned int t = atomic_load_explicit(&g_tail, memory_order_relaxed);
     unsigned int avail = h - t;
 
-    if (!g_started) {
+    if (!atomic_load_explicit(&g_started, memory_order_relaxed)) {
         if (avail < 16384) {
             memset(out, 0, frameCount * sizeof(float));
             return;
         }
-        g_started = 1;
+        atomic_store_explicit(&g_started, 1, memory_order_relaxed);
     }
 
     if (avail < frameCount) {
@@ -64,7 +66,7 @@ static void mon_cb(ma_device *dev, void *pOut, const void *pIn, ma_uint32 frameC
             out[i] = g_last_sample;
         }
         atomic_store_explicit(&g_tail, t + avail, memory_order_release);
-        g_started = 0;
+        atomic_store_explicit(&g_started, 0, memory_order_relaxed);
         return;
     }
 
@@ -76,7 +78,11 @@ static void mon_cb(ma_device *dev, void *pOut, const void *pIn, ma_uint32 frameC
 }
 
 void mon_out_push(const DecoderState *state, const float *samples, ma_uint32 frame_count) {
-    if (!atomic_load_explicit(&g_open, memory_order_acquire) || !state || !state->monitor_audio || !samples) return;
+    if (!state || !state->monitor_audio || !samples) return;
+    if (!atomic_load_explicit(&g_open, memory_order_acquire)) {
+        if (!g_init_failed) mon_out_start((DecoderState *)state);
+        if (!atomic_load_explicit(&g_open, memory_order_acquire)) return;
+    }
     unsigned int h = atomic_load_explicit(&g_head, memory_order_relaxed);
     unsigned int t = atomic_load_explicit(&g_tail, memory_order_acquire);
 
@@ -88,7 +94,7 @@ void mon_out_push(const DecoderState *state, const float *samples, ma_uint32 fra
     const double bfo_dphi = (2.0 * M_PI * MON_PITCH_HZ) / MON_RATE;
     double bfo_sr = cos(bfo_dphi), bfo_si = sin(bfo_dphi);
     double br = cos(g_bfo_phase), bi = sin(g_bfo_phase);
-    const double alpha = 0.0072; // ~220 Hz 1-pole cutoff at 192 kHz (2-pole cascaded = ~440 Hz CW BW)
+    const double alpha = 0.0072;
 
     for (ma_uint32 i = 0; i < frame_count; i++) {
         double x = (double)samples[i];
@@ -116,8 +122,10 @@ void mon_out_push(const DecoderState *state, const float *samples, ma_uint32 fra
             br = nbr;
 
             double aa = fabs(audio);
-            if (aa > g_agc) g_agc = 0.992 * g_agc + 0.008 * aa;
-            else g_agc *= 0.99992;
+            if (aa > g_agc)
+                g_agc = 0.992 * g_agc + 0.008 * aa;
+            else
+                g_agc *= 0.99992;
             if (g_agc < 0.005) g_agc = 0.005;
 
             float s = (float)(audio * (0.28 / g_agc));
@@ -140,10 +148,18 @@ void mon_out_start(DecoderState *state) {
     if (atomic_load(&g_open) || !state || !state->monitor_audio) return;
     atomic_store(&g_head, 0);
     atomic_store(&g_tail, 0);
-    g_started = 0; g_last_sample = 0.0f;
-    g_lo_phase = 0.0; g_bfo_phase = 0.0;
-    g_lpf1_i = 0.0; g_lpf1_q = 0.0; g_lpf2_i = 0.0; g_lpf2_q = 0.0;
-    g_acc_i = 0.0; g_acc_q = 0.0; g_agc = 0.02; g_cnt = 0;
+    atomic_store(&g_started, 0);
+    g_last_sample = 0.0f;
+    g_lo_phase = 0.0;
+    g_bfo_phase = 0.0;
+    g_lpf1_i = 0.0;
+    g_lpf1_q = 0.0;
+    g_lpf2_i = 0.0;
+    g_lpf2_q = 0.0;
+    g_acc_i = 0.0;
+    g_acc_q = 0.0;
+    g_agc = 0.02;
+    g_cnt = 0;
 
     ma_device_config cfg = ma_device_config_init(ma_device_type_playback);
     cfg.playback.format = ma_format_f32;
@@ -153,18 +169,22 @@ void mon_out_start(DecoderState *state) {
     cfg.dataCallback = mon_cb;
 
     if (ma_device_init(NULL, &cfg, &g_dev) != MA_SUCCESS) {
+        g_init_failed = 1;
         fprintf(stderr, "[MON] Failed to init audio playback device.\n");
         return;
     }
+    g_init_failed = 0;
     atomic_store_explicit(&g_open, 1, memory_order_release);
     if (ma_device_start(&g_dev) != MA_SUCCESS) {
         atomic_store_explicit(&g_open, 0, memory_order_release);
+        g_init_failed = 1;
         fprintf(stderr, "[MON] Failed to start audio playback device.\n");
         ma_device_uninit(&g_dev);
     }
 }
 
 void mon_out_stop(void) {
+    g_init_failed = 0;
     if (!atomic_exchange_explicit(&g_open, 0, memory_order_acq_rel)) return;
     ma_device_uninit(&g_dev);
 }

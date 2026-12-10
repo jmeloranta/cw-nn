@@ -1,9 +1,9 @@
-#include "ui_spectrum_internal.h"
-#include "ui_markup.h"
 #include "dsp.h"
+#include "ui_markup.h"
+#include "ui_spectrum_internal.h"
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
-#include <math.h>
 
 struct UiSpectrum {
     DecoderState *state;
@@ -51,10 +51,11 @@ void ui_spectrum_tick(UiSpectrum *sp) {
         if (!isfinite(sp->raw_spec[b]) || sp->raw_spec[b] < 0.0) sp->raw_spec[b] = 0.0;
     }
     for (int b = 0; b < nb; b++) {
-        double left  = (b > 0) ? sp->raw_spec[b - 1] : sp->raw_spec[b];
+        double left = (b > 0) ? sp->raw_spec[b - 1] : sp->raw_spec[b];
         double right = (b < nb - 1) ? sp->raw_spec[b + 1] : sp->raw_spec[b];
         double spatial = 0.20 * left + 0.60 * sp->raw_spec[b] + 0.20 * right;
-        if (!sp->initialized || !isfinite(sp->smooth_spec[b])) sp->smooth_spec[b] = spatial;
+        if (!sp->initialized || !isfinite(sp->smooth_spec[b]))
+            sp->smooth_spec[b] = spatial;
         else {
             double alpha = (spatial > sp->smooth_spec[b]) ? 0.45 : 0.25;
             sp->smooth_spec[b] = (1.0 - alpha) * sp->smooth_spec[b] + alpha * spatial;
@@ -62,7 +63,8 @@ void ui_spectrum_tick(UiSpectrum *sp) {
     }
 
     double target_peak = noise_floor * 7.0;
-    for (int b = 0; b < nb; b++) if (sp->smooth_spec[b] > target_peak) target_peak = sp->smooth_spec[b];
+    for (int b = 0; b < nb; b++)
+        if (sp->smooth_spec[b] > target_peak) target_peak = sp->smooth_spec[b];
     if (!isfinite(target_peak) || target_peak < 1e-4) target_peak = 1e-4;
     if (!sp->initialized || !isfinite(sp->smooth_peak) || sp->smooth_peak < 1e-4) {
         sp->smooth_peak = target_peak;
@@ -76,10 +78,13 @@ void ui_spectrum_tick(UiSpectrum *sp) {
     gtk_widget_queue_draw(sp->area);
 }
 
-static void draw_grid_and_curve(UiSpectrum *sp, cairo_t *cr, int width, int spec_h,
-                                double min_hz, double span_hz, double dial_khz, double peak) {
+static void draw_grid_and_curve(UiSpectrum *sp, cairo_t *cr, int width, int spec_h, double min_hz, double span_hz,
+                                double dial_khz, double peak) {
     int nb = sp->nbins;
-    double step_hz = (span_hz > 45000.0) ? 10000.0 : ((span_hz > 22000.0) ? 5000.0 : ((span_hz > 14000.0) ? 2000.0 : ((span_hz > 7500.0) ? 1000.0 : 500.0)));
+    double step_hz =
+        (span_hz > 45000.0)
+            ? 10000.0
+            : ((span_hz > 22000.0) ? 5000.0 : ((span_hz > 14000.0) ? 2000.0 : ((span_hz > 7500.0) ? 1000.0 : 500.0)));
     double base_hz = (dial_khz > 0.0) ? (dial_khz * 1000.0) : 0.0;
     double first_rf = ceil((base_hz + min_hz) / step_hz) * step_hz;
 
@@ -94,8 +99,10 @@ static void draw_grid_and_curve(UiSpectrum *sp, cairo_t *cr, int width, int spec
         cairo_stroke(cr);
 
         char lbl[24];
-        if (dial_khz > 0.0) snprintf(lbl, sizeof(lbl), (step_hz < 1000.0) ? "%.1f" : "%.0f", rf / 1000.0);
-        else snprintf(lbl, sizeof(lbl), "%d", (int)llround(rf));
+        if (dial_khz > 0.0)
+            snprintf(lbl, sizeof(lbl), (step_hz < 1000.0) ? "%.1f" : "%.0f", rf / 1000.0);
+        else
+            snprintf(lbl, sizeof(lbl), "%d", (int)llround(rf));
         double lbl_x = (x - 18 + 46 > width) ? (width - 48) : ((x < 18) ? 2 : (x - 18));
         cairo_set_source_rgb(cr, 0.65, 0.72, 0.80);
         cairo_move_to(cr, lbl_x, spec_h + 14);
@@ -135,7 +142,8 @@ static void on_draw_spectrum(GtkDrawingArea *area, cairo_t *cr, int width, int h
     DxSpot spots_copy[MAX_SPOTS];
 
     ma_mutex_lock(&sp->state->state_mutex);
-    dial_khz = sp->state->dial_khz; mon_hz = sp->state->monitor_hz;
+    dial_khz = sp->state->dial_khz;
+    mon_hz = sp->state->monitor_hz;
     int active_count = get_sorted_verified_stations(sp->state, sorted_idx);
     for (int i = 0; i < active_count; i++) {
         track_hz[i] = sp->state->stations[sorted_idx[i]].kf_freq_hz;
@@ -191,14 +199,18 @@ static void on_draw_spectrum(GtkDrawingArea *area, cairo_t *cr, int width, int h
 }
 
 static void on_click_spectrum(GtkGestureClick *g, int n_press, double x, double y, gpointer user_data) {
-    (void)g; (void)n_press; (void)y;
+    (void)g;
+    (void)n_press;
+    (void)y;
     UiSpectrum *sp = (UiSpectrum *)user_data;
     int w = gtk_widget_get_width(sp->area);
     if (!sp || !sp->state || w <= 0) return;
     double min_hz = bin_to_hz(0), span_hz = bin_to_hz(sp->nbins - 1) - min_hz;
     double hz = min_hz + (x / (double)w) * span_hz;
     if (hz < 200.0) hz = 200.0;
+    ma_mutex_lock(&sp->state->state_mutex);
     sp->state->monitor_hz = hz;
+    ma_mutex_unlock(&sp->state->state_mutex);
     gtk_widget_queue_draw(sp->area);
 }
 

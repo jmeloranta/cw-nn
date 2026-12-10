@@ -1,7 +1,7 @@
 #include "ui.h"
-#include "ui_toolbar.h"
 #include "ui_channels.h"
 #include "ui_spectrum.h"
+#include "ui_toolbar.h"
 #include <gtk/gtk.h>
 #include <stdio.h>
 #include <string.h>
@@ -68,14 +68,16 @@ static void apply_dark_css(void) {
     const char *css =
         "window { background-color: #0d1117; color: #e6edf3; font-family: Monospace; }"
         ".toolbar { background-color: #161b22; padding: 8px; border-bottom: 1px solid #30363d; }"
-        ".toolbar button, .toolbar togglebutton { background-color: #21262d; color: #e6edf3; border: 1px solid #30363d; border-radius: 5px; padding: 4px 10px; }"
+        ".toolbar button, .toolbar togglebutton { background-color: #21262d; color: #e6edf3; border: 1px solid "
+        "#30363d; border-radius: 5px; padding: 4px 10px; }"
         ".toolbar button:hover, .toolbar togglebutton:hover { background-color: #30363d; }"
-        ".toolbar togglebutton:checked { background-color: #1f6feb; color: #ffffff; border-color: #388bfd; font-weight: bold; }"
+        ".toolbar togglebutton:checked { background-color: #1f6feb; color: #ffffff; border-color: #388bfd; "
+        "font-weight: bold; }"
         ".channel-row { background-color: #161b22; border: 1px solid #21262d; border-radius: 6px; padding: 4px 10px; }"
         ".status-bar { background-color: #161b22; padding: 6px 10px; border-top: 1px solid #30363d; }";
     gtk_css_provider_load_from_string(provider, css);
-    gtk_style_context_add_provider_for_display(
-        gdk_display_get_default(), GTK_STYLE_PROVIDER(provider), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(provider),
+                                               GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref(provider);
 }
 

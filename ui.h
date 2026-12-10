@@ -1,8 +1,8 @@
 #ifndef UI_H
 #define UI_H
 
-#include "skimmer.h"
 #include "audio.h"
+#include "skimmer.h"
 
 int run_gtk_ui(DecoderState *state, AudioSession *session);
 

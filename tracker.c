@@ -1,6 +1,6 @@
 #include "dsp.h"
-#include <string.h>
 #include <math.h>
+#include <string.h>
 
 void init_tracker(StationTracker *st, int track_id, int bin_idx, const double *mags) {
     memset(st, 0, sizeof(StationTracker));
@@ -45,10 +45,11 @@ void init_tracker(StationTracker *st, int track_id, int bin_idx, const double *m
 }
 
 void kalman_update_freq(StationTracker *st, double z_hz, double dt_s) {
+    if (dt_s <= 0.0) return;
     double f_pred = st->kf_freq_hz + st->kf_drift_hz_s * dt_s;
     double d_pred = st->kf_drift_hz_s;
 
-    const double q_freq  = 0.8;
+    const double q_freq = 0.8;
     const double q_drift = 0.20;
 
     double p00 = st->kf_p00 + dt_s * (st->kf_p10 + st->kf_p01) + dt_s * dt_s * st->kf_p11 + q_freq * dt_s;
@@ -71,11 +72,12 @@ void kalman_update_freq(StationTracker *st, double z_hz, double dt_s) {
 
     st->kf_p00 = (1.0 - k0) * p00;
     st->kf_p01 = (1.0 - k0) * p01;
-    st->kf_p10 = p10 - k1 * p00;
+    st->kf_p10 = st->kf_p01;
     st->kf_p11 = p11 - k1 * p01;
 }
 
-void update_station_frequency(StationTracker *st, const double *mags, const double *local_nf, double dt_s, double *out_snr) {
+void update_station_frequency(StationTracker *st, const double *mags, const double *local_nf, double dt_s,
+                              double *out_snr) {
     int pred_bin = (int)round(st->kf_freq_hz / BIN_HZ) - MIN_BIN;
     if (pred_bin < 0) pred_bin = 0;
     if (pred_bin >= NUM_BINS) pred_bin = NUM_BINS - 1;

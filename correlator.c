@@ -16,10 +16,10 @@ static void update_envelope_slicer(StationTracker *st, double mag, double band_n
     int hold_target = (int)(st->est_dot_ms * 10.0 / (dt_s * 1000.0));
     if (hold_target < 48) hold_target = 48;
 
-    double word_sil_gate = (st->est_char_gap_ms * 1.25 > st->est_dot_ms * 4.5)
-                         ? (st->est_char_gap_ms * 1.25) : (st->est_dot_ms * 4.5);
-    if (!st->is_tone_active && st->verified && st->silence_ms >= word_sil_gate &&
-        mag > band_noise_floor * 3.2 && mag < st->env_high * 0.65) {
+    double word_sil_gate =
+        (st->est_char_gap_ms * 1.25 > st->est_dot_ms * 4.5) ? (st->est_char_gap_ms * 1.25) : (st->est_dot_ms * 4.5);
+    if (!st->is_tone_active && st->verified && st->silence_ms >= word_sil_gate && mag > band_noise_floor * 3.2 &&
+        mag < st->env_high * 0.65) {
         st->env_high = 0.40 * st->env_high + 0.60 * mag;
         st->env_hold_frames = hold_target;
     } else if (st->env_high <= 1e-6) {
@@ -53,8 +53,7 @@ double eval_station_correlator_snr(const DecoderState *state, StationTracker *st
     if (!close_qrm && st->verified && st->early_redecoded) {
         for (int d = -10; d <= 10; d++) {
             int nb = b_idx + d;
-            if ((d < -2 || d > 2) && nb >= 0 && nb < NUM_BINS &&
-                state->display_spectrum[nb] > band_noise_floor * 4.5 &&
+            if ((d < -2 || d > 2) && nb >= 0 && nb < NUM_BINS && state->display_spectrum[nb] > band_noise_floor * 4.5 &&
                 state->display_spectrum[nb] > st->env_high * 0.50) {
                 close_qrm = 1;
                 break;
@@ -67,7 +66,10 @@ double eval_station_correlator_snr(const DecoderState *state, StationTracker *st
     int is_weak_sig = (est_contrast < 4.8 && st->est_dot_ms >= 42.0);
     int use_long_win = (st->verified && st->early_redecoded &&
                         (st->est_dot_ms >= 75.0 || is_weak_sig || (close_qrm && st->est_dot_ms >= 36.0)));
-    if (use_long_win != st->prev_long_win) { st->has_prev_iq = 0; st->prev_long_win = use_long_win; }
+    if (use_long_win != st->prev_long_win) {
+        st->has_prev_iq = 0;
+        st->prev_long_win = use_long_win;
+    }
 
     double sum_i = 0.0, sum_q = 0.0, mag_l = 0.0, mag_c = 0.0, mag_r = 0.0;
     double mag = correlator_eval_3probe(state, st, use_long_win, close_qrm, &sum_i, &sum_q, &mag_l, &mag_c, &mag_r);
@@ -117,14 +119,15 @@ int bayesian_tone_detect(StationTracker *st, double snr, double squelch_snr) {
     if (!st->is_tone_active && snr < squelch_snr * 0.35 && st->p_tone < 0.01 &&
         (!nn_active || st->qrm_collision || st->nn.p_key_down < 0.45)) {
         st->p_tone *= 0.25;
-        for (int h = 0; h < 4; h++) st->tone_hist[h] = st->tone_hist[h + 1];
+        for (int h = 0; h < 4; h++)
+            st->tone_hist[h] = st->tone_hist[h + 1];
         st->tone_hist[4] = 0;
-        return 0;
+        return (st->tone_hist[2] + st->tone_hist[3] + st->tone_hist[4]) >= 2;
     }
 
     double contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
-    double eff_squelch = st->qrm_collision ? (squelch_snr * 1.24)
-                       : ((contrast < 4.8) ? (squelch_snr * 0.74) : squelch_snr);
+    double eff_squelch =
+        st->qrm_collision ? (squelch_snr * 1.24) : ((contrast < 4.8) ? (squelch_snr * 0.74) : squelch_snr);
     if (!st->qrm_collision && st->verified && st->early_redecoded && st->est_dot_ms >= 68.0) {
         eff_squelch *= 0.88;
     }
@@ -136,14 +139,15 @@ int bayesian_tone_detect(StationTracker *st, double snr, double squelch_snr) {
     }
     double thresh = st->is_tone_active ? (eff_squelch * (st->qrm_collision ? 0.90 : 0.84)) : eff_squelch;
 
-    double likelihood_on  = 1.0 / (1.0 + exp(-(snr - thresh) * 2.2));
+    double likelihood_on = 1.0 / (1.0 + exp(-(snr - thresh) * 2.2));
     double likelihood_off = 1.0 / (1.0 + exp((snr - (thresh - 0.35)) * 2.2));
 
     double num = likelihood_on * prior_on;
     st->p_tone = num / (num + (likelihood_off * (1.0 - prior_on)));
 
     int raw_decision = st->is_tone_active ? (st->p_tone > 0.40) : (st->p_tone > 0.56);
-    for (int h = 0; h < 4; h++) st->tone_hist[h] = st->tone_hist[h + 1];
+    for (int h = 0; h < 4; h++)
+        st->tone_hist[h] = st->tone_hist[h + 1];
     st->tone_hist[4] = raw_decision;
     return (st->tone_hist[2] + st->tone_hist[3] + st->tone_hist[4]) >= 2;
 }

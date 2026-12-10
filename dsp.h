@@ -12,7 +12,8 @@ void mask_guard_band(double *mags, int center_bin);
 
 void kalman_update_freq(StationTracker *st, double z_hz, double dt_s);
 void init_tracker(StationTracker *st, int track_id, int initial_bin, const double *mags);
-void update_station_frequency(StationTracker *st, const double *masked_mags, const double *local_noise, double dt_s, double *out_eff_snr);
+void update_station_frequency(StationTracker *st, const double *masked_mags, const double *local_noise, double dt_s,
+                              double *out_eff_snr);
 
 double eval_station_correlator_snr(const DecoderState *state, StationTracker *st, double dt_s);
 int bayesian_tone_detect(StationTracker *st, double snr, double squelch_snr);

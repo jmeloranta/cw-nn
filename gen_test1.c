@@ -1,9 +1,9 @@
+#include <ctype.h>
+#include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <stdint.h>
 #include <string.h>
-#include <math.h>
-#include <ctype.h>
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -17,18 +17,12 @@ typedef struct {
 } MorseMap;
 
 static const MorseMap TABLE[] = {
-    {'A', ".-"},    {'B', "-..."},  {'C', "-.-."},  {'D', "-.."},
-    {'E', "."},     {'F', "..-."},  {'G', "--."},   {'H', "...."},
-    {'I', ".."},    {'J', ".---"},  {'K', "-.-"},   {'L', ".-.."},
-    {'M', "--"},    {'N', "-."},    {'O', "---"},   {'P', ".--."},
-    {'Q', "--.-"},  {'R', ".-."},   {'S', "..."},   {'T', "-"},
-    {'U', "..-"},   {'V', "...-"},  {'W', ".--"},   {'X', "-..-"},
-    {'Y', "-.--"},  {'Z', "--.."},
-    {'0', "-----"}, {'1', ".----"}, {'2', "..---"}, {'3', "...--"},
-    {'4', "....-"}, {'5', "....."}, {'6', "-...."}, {'7', "--..."},
-    {'8', "---.."}, {'9', "----."},
-    {'/', "-..-."}, {'?', "..--.."}, {'=', "-...-"}, {'+', ".-.-."}
-};
+    {'A', ".-"},    {'B', "-..."},  {'C', "-.-."},   {'D', "-.."},   {'E', "."},     {'F', "..-."},  {'G', "--."},
+    {'H', "...."},  {'I', ".."},    {'J', ".---"},   {'K', "-.-"},   {'L', ".-.."},  {'M', "--"},    {'N', "-."},
+    {'O', "---"},   {'P', ".--."},  {'Q', "--.-"},   {'R', ".-."},   {'S', "..."},   {'T', "-"},     {'U', "..-"},
+    {'V', "...-"},  {'W', ".--"},   {'X', "-..-"},   {'Y', "-.--"},  {'Z', "--.."},  {'0', "-----"}, {'1', ".----"},
+    {'2', "..---"}, {'3', "...--"}, {'4', "....-"},  {'5', "....."}, {'6', "-...."}, {'7', "--..."}, {'8', "---.."},
+    {'9', "----."}, {'/', "-..-."}, {'?', "..--.."}, {'=', "-...-"}, {'+', ".-.-."}};
 
 static const char *lookup_morse(char c) {
     c = (char)toupper((unsigned char)c);
@@ -77,8 +71,8 @@ static void write_wav_header(FILE *f, uint32_t num_samples) {
     fwrite(&data_bytes, 4, 1, f);
 }
 
-static void append_tone(float **buf, size_t *len, size_t *cap,
-                        double freq_hz, double dur_ms, double amp, double *phase) {
+static void append_tone(float **buf, size_t *len, size_t *cap, double freq_hz, double dur_ms, double amp,
+                        double *phase) {
     size_t n = (size_t)((dur_ms / 1000.0) * SAMPLE_RATE + 0.5);
     size_t ramp = (size_t)(0.005 * SAMPLE_RATE); // 5 ms raised-cosine edge
     if (ramp * 2 > n) ramp = n / 2;

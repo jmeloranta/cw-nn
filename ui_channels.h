@@ -1,8 +1,8 @@
 #ifndef UI_CHANNELS_H
 #define UI_CHANNELS_H
 
-#include <gtk/gtk.h>
 #include "skimmer.h"
+#include <gtk/gtk.h>
 
 typedef struct UiChannels UiChannels;
 

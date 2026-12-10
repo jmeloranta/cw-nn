@@ -1,9 +1,9 @@
+#include <ctype.h>
+#include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <stdint.h>
 #include <string.h>
-#include <math.h>
-#include <ctype.h>
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -17,18 +17,12 @@ typedef struct {
 } MorseMap;
 
 static const MorseMap TABLE[] = {
-    {'A', ".-"},    {'B', "-..."},  {'C', "-.-."},  {'D', "-.."},
-    {'E', "."},     {'F', "..-."},  {'G', "--."},   {'H', "...."},
-    {'I', ".."},    {'J', ".---"},  {'K', "-.-"},   {'L', ".-.."},
-    {'M', "--"},    {'N', "-."},    {'O', "---"},   {'P', ".--."},
-    {'Q', "--.-"},  {'R', ".-."},   {'S', "..."},   {'T', "-"},
-    {'U', "..-"},   {'V', "...-"},  {'W', ".--"},   {'X', "-..-"},
-    {'Y', "-.--"},  {'Z', "--.."},
-    {'0', "-----"}, {'1', ".----"}, {'2', "..---"}, {'3', "...--"},
-    {'4', "....-"}, {'5', "....."}, {'6', "-...."}, {'7', "--..."},
-    {'8', "---.."}, {'9', "----."},
-    {'/', "-..-."}, {'?', "..--.."}, {'=', "-...-"}, {'+', ".-.-."}
-};
+    {'A', ".-"},    {'B', "-..."},  {'C', "-.-."},   {'D', "-.."},   {'E', "."},     {'F', "..-."},  {'G', "--."},
+    {'H', "...."},  {'I', ".."},    {'J', ".---"},   {'K', "-.-"},   {'L', ".-.."},  {'M', "--"},    {'N', "-."},
+    {'O', "---"},   {'P', ".--."},  {'Q', "--.-"},   {'R', ".-."},   {'S', "..."},   {'T', "-"},     {'U', "..-"},
+    {'V', "...-"},  {'W', ".--"},   {'X', "-..-"},   {'Y', "-.--"},  {'Z', "--.."},  {'0', "-----"}, {'1', ".----"},
+    {'2', "..---"}, {'3', "...--"}, {'4', "....-"},  {'5', "....."}, {'6', "-...."}, {'7', "--..."}, {'8', "---.."},
+    {'9', "----."}, {'/', "-..-."}, {'?', "..--.."}, {'=', "-...-"}, {'+', ".-.-."}};
 
 static const char *lookup_morse(char c) {
     c = (char)toupper((unsigned char)c);
@@ -77,11 +71,8 @@ static void write_wav_header(FILE *f, uint32_t num_samples) {
     fwrite(&data_bytes, 4, 1, f);
 }
 
-static void mix_station(float *mix_buf, size_t total_samples,
-                        double start_sec, const char *msg,
-                        double base_freq_hz, double drift_hz_per_sec,
-                        double wpm, double amp,
-                        double qsb_rate_hz, double qsb_depth,
+static void mix_station(float *mix_buf, size_t total_samples, double start_sec, const char *msg, double base_freq_hz,
+                        double drift_hz_per_sec, double wpm, double amp, double qsb_rate_hz, double qsb_depth,
                         double fist_jitter) {
     double dot_ms = 1200.0 / wpm;
     size_t idx = (size_t)(start_sec * SAMPLE_RATE);
@@ -107,8 +98,10 @@ static void mix_station(float *mix_buf, size_t total_samples,
             for (size_t i = 0; i < n && idx < total_samples; i++, idx++) {
                 double t = (double)idx / SAMPLE_RATE;
                 double env = 1.0;
-                if (i < r) env = 0.5 * (1.0 - cos(M_PI * (double)i / (double)r));
-                else if (i >= n - r) env = 0.5 * (1.0 - cos(M_PI * (double)(n - 1 - i) / (double)r));
+                if (i < r)
+                    env = 0.5 * (1.0 - cos(M_PI * (double)i / (double)r));
+                else if (i >= n - r)
+                    env = 0.5 * (1.0 - cos(M_PI * (double)(n - 1 - i) / (double)r));
 
                 double qsb = 1.0 - qsb_depth * 0.5 * (1.0 - cos(2.0 * M_PI * qsb_rate_hz * t));
                 double inst_freq = base_freq_hz + drift_hz_per_sec * (t - start_sec);
@@ -134,14 +127,14 @@ int main(void) {
     if (!mix) return 1;
 
     // 8 simultaneous stations spread across the full 50 - 5000 Hz passband
-    mix_station(mix, total_samples, 0.5, "CQ DX DE ZL1AA ZL1AA K",       240.0,  0.0, 16.0, 0.19, 0.00, 0.00, 0.00);
-    mix_station(mix, total_samples, 0.8, "CQ TEST DE K3LR K3LR TEST",   620.0,  0.0, 35.0, 0.25, 0.00, 0.00, 0.00);
-    mix_station(mix, total_samples, 1.1, "K3LR DE W9XYZ 599 IL",       1090.0,  0.0, 22.0, 0.23, 0.00, 0.00, 0.00);
-    mix_station(mix, total_samples, 1.3, "CQ POTA DE N4BAMA/P K",      1580.0,  0.0, 18.0, 0.24, 0.25, 0.55, 0.00);
-    mix_station(mix, total_samples, 0.7, "CQ WW DE OH2BH OH2BH",       2150.0,  3.0, 28.0, 0.22, 0.00, 0.00, 0.00);
-    mix_station(mix, total_samples, 1.5, "R TU 73 DE G4JKL SK",        2780.0,  0.0, 14.0, 0.21, 0.00, 0.00, 0.00);
-    mix_station(mix, total_samples, 1.0, "CQ SOTA DE W0MNA/P K",       3450.0,  0.0, 25.0, 0.23, 0.00, 0.00, 0.10);
-    mix_station(mix, total_samples, 1.7, "QRZ? DE JA3ABC JA3ABC",      4520.0, -1.5, 30.0, 0.22, 0.00, 0.00, 0.00);
+    mix_station(mix, total_samples, 0.5, "CQ DX DE ZL1AA ZL1AA K", 240.0, 0.0, 16.0, 0.19, 0.00, 0.00, 0.00);
+    mix_station(mix, total_samples, 0.8, "CQ TEST DE K3LR K3LR TEST", 620.0, 0.0, 35.0, 0.25, 0.00, 0.00, 0.00);
+    mix_station(mix, total_samples, 1.1, "K3LR DE W9XYZ 599 IL", 1090.0, 0.0, 22.0, 0.23, 0.00, 0.00, 0.00);
+    mix_station(mix, total_samples, 1.3, "CQ POTA DE N4BAMA/P K", 1580.0, 0.0, 18.0, 0.24, 0.25, 0.55, 0.00);
+    mix_station(mix, total_samples, 0.7, "CQ WW DE OH2BH OH2BH", 2150.0, 3.0, 28.0, 0.22, 0.00, 0.00, 0.00);
+    mix_station(mix, total_samples, 1.5, "R TU 73 DE G4JKL SK", 2780.0, 0.0, 14.0, 0.21, 0.00, 0.00, 0.00);
+    mix_station(mix, total_samples, 1.0, "CQ SOTA DE W0MNA/P K", 3450.0, 0.0, 25.0, 0.23, 0.00, 0.00, 0.10);
+    mix_station(mix, total_samples, 1.7, "QRZ? DE JA3ABC JA3ABC", 4520.0, -1.5, 30.0, 0.22, 0.00, 0.00, 0.00);
 
     // AWGN + sparse QRN static crashes (scaled for 48 kHz)
     const double noise_std = 0.075;

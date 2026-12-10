@@ -2,8 +2,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-double find_bimodal_timing(const double *durs, int count, double min_dot, double max_dot,
-                           double fallback_dot, double *out_dah) {
+double find_bimodal_timing(const double *durs, int count, double min_dot, double max_dot, double fallback_dot,
+                           double *out_dah) {
     double sorted[32];
     int n = 0;
     for (int i = 0; i < count && n < 32; i++) {
@@ -21,8 +21,10 @@ double find_bimodal_timing(const double *durs, int count, double min_dot, double
 
     for (int split = 1; split <= n - 1; split++) {
         double sum_d = 0.0, sum_a = 0.0;
-        for (int i = 0; i < split; i++) sum_d += sorted[i];
-        for (int i = split; i < n; i++) sum_a += sorted[i];
+        for (int i = 0; i < split; i++)
+            sum_d += sorted[i];
+        for (int i = split; i < n; i++)
+            sum_a += sorted[i];
         double mean_d = sum_d / split;
         double mean_a = sum_a / (n - split);
 
@@ -52,12 +54,11 @@ double find_bimodal_timing(const double *durs, int count, double min_dot, double
     return best_dot;
 }
 
-void decode_with_speed_hypotheses(const double *durs, const double *gaps, int n,
-                                  double base_dot, double base_dah, double base_cgap,
-                                  double lead_gap, char *out_buf, size_t out_cap,
+void decode_with_speed_hypotheses(const double *durs, const double *gaps, int n, double base_dot, double base_dah,
+                                  double base_cgap, double lead_gap, char *out_buf, size_t out_cap,
                                   double *out_best_dot, double *out_best_dah) {
-    double best_cost = viterbi_segment_elements(durs, gaps, n, base_dot, base_dah, base_cgap,
-                                                lead_gap, out_buf, out_cap);
+    double best_cost =
+        viterbi_segment_elements(durs, gaps, n, base_dot, base_dah, base_cgap, lead_gap, out_buf, out_cap);
     double win_dot = base_dot;
     double win_dah = base_dah;
 
@@ -68,9 +69,9 @@ void decode_with_speed_hypotheses(const double *durs, const double *gaps, int n,
     }
 
     double ratio = (base_dot > 1.0) ? (base_dah / base_dot) : 3.0;
-    double cand_dots[3] = { base_dot * 0.84, base_dot * 1.18, 0.0 };
-    double cand_dahs[3] = { base_dah * 0.84, base_dah * 1.18, 0.0 };
-    double cand_bias[3] = { 0.35, 0.35, 0.30 };
+    double cand_dots[3] = {base_dot * 0.84, base_dot * 1.18, 0.0};
+    double cand_dahs[3] = {base_dah * 0.84, base_dah * 1.18, 0.0};
+    double cand_bias[3] = {0.35, 0.35, 0.30};
     int num_cands = 2;
 
     double min_d = 1e9, max_d = 0.0;
@@ -80,7 +81,7 @@ void decode_with_speed_hypotheses(const double *durs, const double *gaps, int n,
     }
     if (min_d >= 24.0 && min_d <= 85.0 && max_d / min_d >= 3.35) {
         cand_dots[2] = min_d;
-        cand_dahs[2] = (max_d < min_d * 4.2) ? max_d : (min_d * 3.75);
+        cand_dahs[2] = (max_d < min_d * 3.45) ? max_d : (min_d * 3.35);
         num_cands = 3;
     }
 

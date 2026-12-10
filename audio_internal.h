@@ -2,9 +2,9 @@
 #define AUDIO_INTERNAL_H
 
 #include "audio.h"
+#include "kiwisdr_in.h"
 #include "rtlsdr_in.h"
 #include "rtltcp_in.h"
-#include "kiwisdr_in.h"
 
 struct AudioSession {
     DecoderState *state;
@@ -23,10 +23,9 @@ struct AudioSession {
     atomic_int stop_flag;
 };
 
-void audio_process_chunk(DecoderState *state, const float *samples,
-                         ma_uint32 frame_count, double step_ms);
-void mix_iq_to_if(const float *iq_in, float *mono_out, ma_uint32 frames,
-                  double offset_khz, double *phase, double *agc_peak);
+void audio_process_chunk(DecoderState *state, const float *samples, ma_uint32 frame_count, double step_ms);
+void mix_iq_to_if(const float *iq_in, float *mono_out, ma_uint32 frames, double offset_khz, double *phase,
+                  double *agc_peak);
 void wav_worker_run(AudioSession *sess);
 
 #endif

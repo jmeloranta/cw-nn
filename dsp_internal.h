@@ -3,8 +3,7 @@
 
 #include "dsp.h"
 
-void acquire_new_stations(DecoderState *state, double *residual_mags,
-                          int *bin_cooldown, double band_max_mag,
+void acquire_new_stations(DecoderState *state, double *residual_mags, int *bin_cooldown, double band_max_mag,
                           double effective_sql, double step_ms);
 
 #endif

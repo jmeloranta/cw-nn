@@ -74,10 +74,22 @@ tests: $(TARGET) $(WAVS)
 nn-tests: $(TARGET) $(WAVS)
 	@for w in $(WAVS); do echo "=== $$w (NN) ==="; ./$(TARGET) -q --nn $$w || exit 1; done
 
+format:
+	@command -v clang-format >/dev/null 2>&1 || { echo "Install clang-format (e.g., sudo apt install clang-format)"; exit 1; }
+	@clang-format -i -style="{BasedOnStyle: LLVM, IndentWidth: 4, ColumnLimit: 120, AllowShortFunctionsOnASingleLine: Inline, AllowShortIfStatementsOnASingleLine: WithoutElse, AllowShortLoopsOnASingleLine: false, BreakBeforeBraces: Attach, MaxEmptyLinesToKeep: 1}" $(OWN_SRC)
+	@for f in $(OWN_SRC); do \
+		awk '{ \
+			if (prev == "}" && $$0 ~ /^[a-zA-Z_]/ && $$0 !~ /^(else|while)/) print ""; \
+			print; \
+			prev = $$0; \
+		}' "$$f" > "$$f.tmp" && mv "$$f.tmp" "$$f"; \
+	done
+	@$(MAKE) check-lines
+
 clean:
 	rm -f $(OBJS) $(DEPS) $(TARGET) $(TESTS) gen_nn_data train_nn_morse *.wav *.bin *~
 
 check-lines:
 	@awk 'ENDFILE { if (FNR > 200) { printf "%s: %d lines (MAX 200)\n", FILENAME, FNR; err=1 } } END { exit err }' $(OWN_SRC)
 
-.PHONY: all train tests nn-tests clean check-lines
+.PHONY: all train tests nn-tests format clean check-lines

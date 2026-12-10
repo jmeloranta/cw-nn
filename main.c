@@ -1,25 +1,26 @@
 #define _DEFAULT_SOURCE
-#include "skimmer.h"
 #include "audio.h"
-#include "rtlsdr_in.h"
-#include "rtltcp_in.h"
+#include "calldb.h"
 #include "kiwisdr_in.h"
-#include "ui.h"
 #include "morse.h"
 #include "morse_internal.h"
-#include "calldb.h"
-
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#include "rtlsdr_in.h"
+#include "rtltcp_in.h"
+#include "skimmer.h"
+#include "ui.h"
 #include <ctype.h>
 #include <math.h>
 #include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <time.h>
-
 int run_gtk_ui(DecoderState *state, AudioSession *session);
 static volatile sig_atomic_t keep_running = 1;
-static void handle_sigint(int sig) { (void)sig; keep_running = 0; }
+static void handle_sigint(int sig) {
+    (void)sig;
+    keep_running = 0;
+}
 
 int compare_doubles(const void *a, const void *b) {
     double da = *(const double *)a, db = *(const double *)b;
@@ -28,28 +29,28 @@ int compare_doubles(const void *a, const void *b) {
 
 static void print_usage(const char *prog) {
     printf("Usage: %s [options] [input.wav]\n", prog);
-    printf("  -s, --squelch <snr>     Base detection SNR threshold (default: 3.8)\n");
+    printf("  -s, --squelch      Base detection SNR threshold (default: 3.8)\n");
     printf("      --no-auto           Disable dynamic auto-squelch on startup\n");
-    printf("  -f, --freq <khz>        USB VFO / I/Q center frequency in kHz (e.g., 7020.0)\n");
-    printf("  -w, --width <khz>       Decoder passband width in kHz (2.0..85.0, default: 5.0)\n");
-    printf("  -d, --db <file>         Callsign database path (default: MASTER.SCP)\n");
+    printf("  -f, --freq         USB VFO / I/Q center frequency in kHz (e.g., 7020.0)\n");
+    printf("  -w, --width        Decoder passband width in kHz (2.0..85.0, default: 5.0)\n");
+    printf("  -d, --db          Callsign database path (default: MASTER.SCP)\n");
     printf("      --strict-db         Only emit DX spots found in callsign database\n");
     printf("      --nn                Use hybrid neural + Viterbi sequence decoder\n");
     printf("      --no-nn             Disable neural decoder (use pure Viterbi)\n");
     printf("      --iq                Decode stereo I/Q WAV (+1500 Hz IF shift + AGC)\n");
-    printf("      --iq-offset <khz>   Pan I/Q baseband offset in kHz (e.g., -5.0 or +5.0)\n");
+    printf("      --iq-offset    Pan I/Q baseband offset in kHz (e.g., -5.0 or +5.0)\n");
     printf("      --rtlsdr [idx]      Capture live I/Q from RTL-SDR device (default idx: 0)\n");
     printf("      --rtltcp <host[:p]> Capture live I/Q from remote rtl_tcp server (port 1234)\n");
     printf("      --kiwisdr <h[:p]> [pw] Capture live HF I/Q from KiwiSDR (default port 8073)\n");
-    printf("      --rtlsdr-gain <db>  Set RTL-SDR/Kiwi manual gain in dB (default: auto)\n");
-    printf("      --rtlsdr-direct <m> Direct sampling mode: 0=off, 1=I-ADC, 2=Q-ADC (HF)\n");
-    printf("      --tuner-bw <khz>    Analog tuner IF filter width in kHz (e.g., 300, 0=auto)\n");
-    printf("      --ppm <err>         RTL-SDR crystal frequency error in PPM (default: 0)\n");
-    printf("      --upconverter <khz> HF upconverter LO frequency in kHz (e.g., 125000.0)\n");
+    printf("      --rtlsdr-gain   Set RTL-SDR/Kiwi manual gain in dB (default: auto)\n");
+    printf("      --rtlsdr-direct  Direct sampling mode: 0=off, 1=I-ADC, 2=Q-ADC (HF)\n");
+    printf("      --tuner-bw     Analog tuner IF filter width in kHz (e.g., 300, 0=auto)\n");
+    printf("      --ppm          RTL-SDR crystal frequency error in PPM (default: 0)\n");
+    printf("      --upconverter  HF upconverter LO frequency in kHz (e.g., 125000.0)\n");
     printf("      --monitor           Play demodulated IF passband to speaker/headphones\n");
     printf("      --no-monitor        Disable speaker monitor audio\n");
-    printf("  -l, --log <file>        Decoded text log file (default: cw_skimmer_log.txt)\n");
-    printf("  -c, --csv <file>        DX spot CSV log file (default: cw_spots.csv)\n");
+    printf("  -l, --log         Decoded text log file (default: cw_skimmer_log.txt)\n");
+    printf("  -c, --csv         DX spot CSV log file (default: cw_spots.csv)\n");
     printf("  -q, --quiet             Headless mode (no GUI, print spots/decodes to stdout)\n");
     printf("      --debug-elements    Print element timings on speed lock to log & stderr\n");
     printf("  -h, --help              Show this help message\n");
@@ -78,19 +79,27 @@ static int parse_args(int argc, char **argv, DecoderState *state, const char **w
         } else if (strcmp(a, "--no-nn") == 0) {
             state->use_nn_decoder = 0;
         } else if (strcmp(a, "--iq") == 0) {
-            state->iq_mode = 1; state->monitor_audio = 1;
+            state->iq_mode = 1;
+            state->monitor_audio = 1;
         } else if (strcmp(a, "--iq-offset") == 0 && has_val) {
             state->iq_offset_khz = atof(argv[++i]);
         } else if (strcmp(a, "--rtlsdr") == 0) {
-            state->rtlsdr_mode = 1; state->iq_mode = 1;
+            state->rtlsdr_mode = 1;
+            state->iq_mode = 1;
             if (has_val && isdigit((unsigned char)argv[i + 1][0])) state->rtlsdr_dev_index = atoi(argv[++i]);
         } else if (strcmp(a, "--rtltcp") == 0 && has_val) {
-            state->rtltcp_mode = 1; state->rtlsdr_mode = 1; state->iq_mode = 1;
+            state->rtltcp_mode = 1;
+            state->rtlsdr_mode = 1;
+            state->iq_mode = 1;
             snprintf(state->rtltcp_host, sizeof(state->rtltcp_host), "%s", argv[++i]);
         } else if (strcmp(a, "--kiwisdr") == 0 && has_val) {
-            state->kiwisdr_mode = 1; state->rtlsdr_mode = 1; state->iq_mode = 1; state->monitor_audio = 1;
+            state->kiwisdr_mode = 1;
+            state->rtlsdr_mode = 1;
+            state->iq_mode = 1;
+            state->monitor_audio = 1;
             snprintf(state->kiwisdr_host, sizeof(state->kiwisdr_host), "%s", argv[++i]);
-            if (i + 1 < argc && argv[i + 1][0] != '-') snprintf(state->kiwisdr_pwd, sizeof(state->kiwisdr_pwd), "%s", argv[++i]);
+            if (i + 1 < argc && argv[i + 1][0] != '-')
+                snprintf(state->kiwisdr_pwd, sizeof(state->kiwisdr_pwd), "%s", argv[++i]);
         } else if (strcmp(a, "--rtlsdr-gain") == 0 && has_val) {
             state->rtlsdr_gain_tenths = (int)llround(atof(argv[++i]) * 10.0);
         } else if (strcmp(a, "--rtlsdr-direct") == 0 && has_val) {
@@ -114,13 +123,18 @@ static int parse_args(int argc, char **argv, DecoderState *state, const char **w
         } else if (strcmp(a, "--debug-elements") == 0) {
             state->debug_elements = 1;
         } else if (strcmp(a, "-h") == 0 || strcmp(a, "--help") == 0) {
-            print_usage(argv[0]); return 1;
+            print_usage(argv[0]);
+            return 1;
         } else if (a[0] != '-') {
-            if (*wav_path) { fprintf(stderr, "Error: Unexpected extra argument '%s'\n", a); return -1; }
+            if (*wav_path) {
+                fprintf(stderr, "Error: Unexpected extra argument '%s'\n", a);
+                return -1;
+            }
             *wav_path = a;
         } else {
             fprintf(stderr, "Error: Unknown option or missing value for '%s'\n", a);
-            print_usage(argv[0]); return -1;
+            print_usage(argv[0]);
+            return -1;
         }
     }
     return 0;
@@ -129,69 +143,89 @@ static int parse_args(int argc, char **argv, DecoderState *state, const char **w
 int main(int argc, char **argv) {
     signal(SIGINT, handle_sigint);
     signal(SIGTERM, handle_sigint);
-
     DecoderState *state = calloc(1, sizeof(DecoderState));
     if (!state) return 1;
-
-    state->next_track_id = 1; state->active_bins = 413; state->squelch_snr = 3.8; state->monitor_hz = 1500.0;
-    state->auto_squelch = 1; state->peak_dbfs = -60.0; state->rtlsdr_gain_tenths = -1;
+    state->next_track_id = 1;
+    state->active_bins = 413;
+    state->squelch_snr = 3.8;
+    state->monitor_hz = 1500.0;
+    state->auto_squelch = 1;
+    state->peak_dbfs = -60.0;
+    state->rtlsdr_gain_tenths = -1;
     snprintf(state->db_path, sizeof(state->db_path), "MASTER.SCP");
     snprintf(state->log_path, sizeof(state->log_path), "cw_skimmer_log.txt");
     snprintf(state->csv_path, sizeof(state->csv_path), "cw_spots.csv");
     snprintf(state->last_spot_banner, sizeof(state->last_spot_banner), "Listening for CQ / QRZ / Callsigns...");
-
     const char *wav_path = NULL;
     int arg_rc = parse_args(argc, argv, state, &wav_path);
-    if (arg_rc != 0) { free(state); return arg_rc > 0 ? 0 : 1; }
-
+    if (arg_rc != 0) {
+        free(state);
+        return arg_rc > 0 ? 0 : 1;
+    }
     if (state->rtlsdr_mode && state->dial_khz <= 0.0) state->dial_khz = 7020.0;
     if (state->iq_mode && state->dial_khz > 1.5) state->dial_khz += state->iq_offset_khz - 1.5;
     if (state->use_nn_decoder && !nn_morse_weights_loaded())
         fprintf(stderr, "[NN] Warning: nn_weights.h not compiled in; run make train.\n");
-
     int loaded_calls = calldb_load(state->db_path);
     if (loaded_calls > 0 && state->quiet_mode)
         fprintf(stderr, "[CALLDB] Loaded %d callsigns from %s\n", loaded_calls, state->db_path);
-
-    if (ma_mutex_init(&state->state_mutex) != MA_SUCCESS) { calldb_free(); free(state); return 1; }
-
-    for (int i = 0; i < WIN_SIZE; i++) state->hann_window[i] = 0.5 * (1.0 - cos((2.0 * M_PI * i) / (WIN_SIZE - 1)));
-    for (int i = 0; i < CORR_WIN_SIZE; i++) state->corr_hann_window[i] = 0.5 * (1.0 - cos((2.0 * M_PI * i) / (CORR_WIN_SIZE - 1)));
+    if (ma_mutex_init(&state->state_mutex) != MA_SUCCESS) {
+        calldb_free();
+        free(state);
+        return 1;
+    }
+    for (int i = 0; i < WIN_SIZE; i++)
+        state->hann_window[i] = 0.5 * (1.0 - cos((2.0 * M_PI * i) / (WIN_SIZE - 1)));
+    for (int i = 0; i < CORR_WIN_SIZE; i++)
+        state->corr_hann_window[i] = 0.5 * (1.0 - cos((2.0 * M_PI * i) / (CORR_WIN_SIZE - 1)));
     state->ring_fill = WIN_SIZE / 2;
-
     state->log_file = fopen(state->log_path, "a");
     if (state->log_file) {
-        time_t now = time(NULL); char ts[32];
-        strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", localtime(&now));
+        time_t now = time(NULL);
+        struct tm tm_buf;
+        char ts[32];
+        strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", localtime_r(&now, &tm_buf));
         if (state->quiet_mode) printf("\n--- Session started: %s ---\n", ts);
-        fprintf(state->log_file, "\n--- Session started: %s ---\n", ts); fflush(state->log_file);
+        fprintf(state->log_file, "\n--- Session started: %s ---\n", ts);
+        fflush(state->log_file);
     }
     state->spot_file = fopen(state->csv_path, "a");
-
     int ok = 0;
     if (state->quiet_mode) {
-        if (state->kiwisdr_mode) ok = run_kiwisdr_quiet(state, &keep_running);
-        else if (state->rtltcp_mode) ok = run_rtltcp_quiet(state, &keep_running);
-        else if (state->rtlsdr_mode) ok = run_rtlsdr_quiet(state, &keep_running);
-        else if (wav_path != NULL) ok = run_wav_playback_quiet(state, wav_path, &keep_running);
-        else ok = run_live_capture_quiet(state, &keep_running);
+        if (state->kiwisdr_mode)
+            ok = run_kiwisdr_quiet(state, &keep_running);
+        else if (state->rtltcp_mode)
+            ok = run_rtltcp_quiet(state, &keep_running);
+        else if (state->rtlsdr_mode)
+            ok = run_rtlsdr_quiet(state, &keep_running);
+        else if (wav_path != NULL)
+            ok = run_wav_playback_quiet(state, wav_path, &keep_running);
+        else
+            ok = run_live_capture_quiet(state, &keep_running);
     } else {
         AudioSession *sess = audio_session_create(state, wav_path);
-if (sess) { ok = run_gtk_ui(state, sess); audio_session_destroy(sess); }
-}
-ma_mutex_lock(&state->state_mutex);
-for (int i = 0; i < MAX_STATIONS; i++) {
-StationTracker *st = &state->stations[i];
-if (st->active) {
-for (int f = 0; f < 160 && st->active; f++) { st->prev_p_tone = st->p_tone; st->p_tone = 0.01; process_station_morse(state, st, 0, 5.0); }
-if (st->active) flush_station_log(state, st);
-}
-}
-ma_mutex_unlock(&state->state_mutex);
-if (state->log_file) fclose(state->log_file);
-if (state->spot_file) fclose(state->spot_file);
-ma_mutex_uninit(&state->state_mutex);
-calldb_free();
-free(state);
-return ok ? 0 : 1;
+        if (sess) {
+            ok = run_gtk_ui(state, sess);
+            audio_session_destroy(sess);
+        }
+    }
+    ma_mutex_lock(&state->state_mutex);
+    for (int i = 0; i < MAX_STATIONS; i++) {
+        StationTracker *st = &state->stations[i];
+        if (st->active) {
+            for (int f = 0; f < 160 && st->active; f++) {
+                st->prev_p_tone = st->p_tone;
+                st->p_tone = 0.01;
+                process_station_morse(state, st, 0, 5.0);
+            }
+            if (st->active) flush_station_log(state, st);
+        }
+    }
+    ma_mutex_unlock(&state->state_mutex);
+    if (state->log_file) fclose(state->log_file);
+    if (state->spot_file) fclose(state->spot_file);
+    ma_mutex_uninit(&state->state_mutex);
+    calldb_free();
+    free(state);
+    return ok ? 0 : 1;
 }

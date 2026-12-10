@@ -16,10 +16,9 @@ typedef struct {
     int post_rst[33][4];
 } ViterbiGrid;
 
-static inline void viterbi_relax(ViterbiGrid *g, int next_i, int next_cs,
-                                 int prev_i, int prev_cs, char ch, int sp_mode,
-                                 int next_slash, int next_pre, int next_suf,
-                                 int next_punct, int eff_rst, double total) {
+static inline void viterbi_relax(ViterbiGrid *g, int next_i, int next_cs, int prev_i, int prev_cs, char ch, int sp_mode,
+                                 int next_slash, int next_pre, int next_suf, int next_punct, int eff_rst,
+                                 double total) {
     if (total < g->dp[next_i][next_cs]) {
         g->dp[next_i][next_cs] = total;
         g->parent[next_i][next_cs] = prev_i;
@@ -34,10 +33,8 @@ static inline void viterbi_relax(ViterbiGrid *g, int next_i, int next_cs,
     }
 }
 
-void viterbi_try_repairs(ViterbiGrid *g, const double *durs, const double *gaps,
-                         int n, int i, int s, double dot_ms, double dah_ms,
-                         double char_gap_ms, double gap_cost, int eff_rst);
-
+void viterbi_try_repairs(ViterbiGrid *g, const double *durs, const double *gaps, int n, int i, int s, double dot_ms,
+                         double dah_ms, double char_gap_ms, double gap_cost, int eff_rst);
 
 char decode_symbol(const char *pat);
 

@@ -1,20 +1,25 @@
+#define _POSIX_C_SOURCE 200809L
 #include "spotter_internal.h"
 #include "calldb.h"
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
-#include <math.h>
 #include <time.h>
 
 static int is_near_duplicate_call(const char *a, const char *b) {
     size_t la = strlen(a), lb = strlen(b);
     if (la < 4 || lb < 4) return 0;
+    if (strcmp(a + la - 3, b + lb - 3) == 0) return 1;
     if (la == lb) {
         int diffs = 0;
-        for (size_t i = 0; i < la; i++) if (a[i] != b[i]) diffs++;
+        for (size_t i = 0; i < la; i++)
+            if (a[i] != b[i]) diffs++;
         return diffs == 1;
     }
-    if (la == lb + 1) return (strcmp(a + 1, b) == 0 || strncmp(a, b, lb) == 0 || (lb >= 4 && strcmp(a + 2, b + 1) == 0));
-    if (lb == la + 1) return (strcmp(b + 1, a) == 0 || strncmp(b, a, la) == 0 || (la >= 4 && strcmp(b + 2, a + 1) == 0));
+    if (la == lb + 1)
+        return (strcmp(a + 1, b) == 0 || strncmp(a, b, lb) == 0);
+    if (lb == la + 1)
+        return (strcmp(b + 1, a) == 0 || strncmp(b, a, la) == 0);
     return 0;
 }
 
@@ -46,8 +51,10 @@ static void record_spot(DecoderState *state, const StationTracker *st, const cha
 
     double freq_hz = st->kf_freq_hz;
     int wpm = (int)(1200.0 / st->est_dot_ms + 0.5);
-    double snr_ratio = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
-    int snr_db = (snr_ratio > 1.0) ? (int)(20.0 * log10(snr_ratio) + 0.5) : 0;
+    int b_idx = (st->tracked_bin >= 0 && st->tracked_bin < NUM_BINS) ? st->tracked_bin : 0;
+    double nf = (state->local_noise_floor[b_idx] > 1e-6) ? state->local_noise_floor[b_idx] : st->env_low;
+    double snr_ratio = (nf > 1e-6) ? (st->env_high / nf) : 1.0;
+    int snr_db = (snr_ratio > 1.0) ? (int)(20.0 * log10(snr_ratio) - 12.0 + 0.5) : 1;
     if (snr_db < 1) snr_db = 1;
     if (snr_db > 60) snr_db = 60;
 
@@ -74,8 +81,9 @@ static void record_spot(DecoderState *state, const StationTracker *st, const cha
     }
 
     time_t now = time(NULL);
+    struct tm tm_buf;
     char ts[16];
-    strftime(ts, sizeof(ts), "%H:%M:%S", localtime(&now));
+    strftime(ts, sizeof(ts), "%H:%M:%S", localtime_r(&now, &tm_buf));
 
     int slot = (upgrade_slot >= 0) ? upgrade_slot : (state->spot_count++ % MAX_SPOTS);
     DxSpot *sp = &state->spots[slot];
@@ -107,13 +115,14 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st) {
     if (!state || !st || !st->verified || st->text_len < 6) return;
 
     char buf[TEXT_VIEW_LEN + 1];
-    memcpy(buf, st->rolling_text, st->text_len);
+    memcpy(buf, st->rolling_text, (size_t)st->text_len);
     buf[st->text_len] = '\0';
 
     char *tokens[64];
     int n_tok = 0;
-    char *p = strtok(buf, " ");
-    while (p && n_tok < 64) { tokens[n_tok++] = p; p = strtok(NULL, " "); }
+    char *saveptr = NULL;
+    char *p = strtok_r(buf, " ", &saveptr);
+    while (p && n_tok < 64) { tokens[n_tok++] = p; p = strtok_r(NULL, " ", &saveptr); }
 
     for (int i = 0; i < n_tok - 1; i++) {
         if (spot_is_valid_callsign(tokens[i]) && call_in_db_or_base(tokens[i]) &&

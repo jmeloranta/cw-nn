@@ -1,13 +1,11 @@
-#include "viterbi_internal.h"
 #include "calldb.h"
+#include "viterbi_internal.h"
 #include <string.h>
 
-static const char *KNOWN_TOKENS[] = {
-    "CQ", "DE", "TEST", "CONTEST", "QRZ", "QRZ?", "AGN", "PSE", "TU", "TNX",
-    "5NN", "599", "579", "559", "ENN", "RST", "UR", "73", "88",
-    "BK", "SK", "AR", "KN", "RR", "CFM", "QSL", "QTH", "QRM", "QRN",
-    "QSB", "POTA", "SOTA", "IOTA", "WW", "DX", "NAME", "RIG", "ANT", "WX"
-};
+static const char *KNOWN_TOKENS[] = {"CQ",   "DE",   "TEST", "CONTEST", "QRZ", "QRZ?", "AGN", "PSE", "TU",  "TNX",
+                                     "5NN",  "599",  "579",  "559",     "ENN", "RST",  "UR",  "73",  "88",  "BK",
+                                     "SK",   "AR",   "KN",   "RR",      "CFM", "QSL",  "QTH", "QRM", "QRN", "QSB",
+                                     "POTA", "SOTA", "IOTA", "WW",      "DX",  "NAME", "RIG", "ANT", "WX"};
 
 #define KNOWN_TOKEN_COUNT (sizeof(KNOWN_TOKENS) / sizeof(KNOWN_TOKENS[0]))
 
@@ -22,9 +20,8 @@ int is_known_token(const char *w) {
     return 0;
 }
 
-void extract_active_word(const int parent[][4], const int parent_cs[][4],
-                         const char chosen_ch[][4], const int insert_space[][4],
-                         int idx, int cs, char *out_word, size_t cap) {
+void extract_active_word(const int parent[][4], const int parent_cs[][4], const char chosen_ch[][4],
+                         const int insert_space[][4], int idx, int cs, char *out_word, size_t cap) {
     char rev[36];
     int rlen = 0;
     int cur = idx;

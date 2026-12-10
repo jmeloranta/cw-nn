@@ -1,7 +1,7 @@
 #include "morse_internal.h"
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
-#include <math.h>
 
 typedef struct {
     const char *pattern;
@@ -9,19 +9,13 @@ typedef struct {
 } MorseMap;
 
 static const MorseMap MORSE_TABLE[] = {
-    {".-", 'A'},    {"-...", 'B'},  {"-.-.", 'C'},  {"-..", 'D'},
-    {".", 'E'},     {"..-.", 'F'},  {"--.", 'G'},   {"....", 'H'},
-    {"..", 'I'},    {".---", 'J'},  {"-.-", 'K'},   {".-..", 'L'},
-    {"--", 'M'},    {"-.", 'N'},    {"---", 'O'},   {".--.", 'P'},
-    {"--.-", 'Q'},  {".-.", 'R'},   {"...", 'S'},   {"-", 'T'},
-    {"..-", 'U'},   {"...-", 'V'},  {".--", 'W'},   {"-..-", 'X'},
-    {"-.--", 'Y'},  {"--..", 'Z'},
-    {"-----", '0'}, {".----", '1'}, {"..---", '2'}, {"...--", '3'},
-    {"....-", '4'}, {".....", '5'}, {"-....", '6'}, {"--...", '7'},
-    {"---..", '8'}, {"----.", '9'},
-    {".-.-.-", '.'}, {"--..--", ','}, {"..--..", '?'}, {"-..-.", '/'},
-    {"-...-", '='},  {".-.-.", '+'},  {"-...-", '@'}
-};
+    {".-", 'A'},    {"-...", 'B'},   {"-.-.", 'C'},   {"-..", 'D'},    {".", 'E'},     {"..-.", 'F'},  {"--.", 'G'},
+    {"....", 'H'},  {"..", 'I'},     {".---", 'J'},   {"-.-", 'K'},    {".-..", 'L'},  {"--", 'M'},    {"-.", 'N'},
+    {"---", 'O'},   {".--.", 'P'},   {"--.-", 'Q'},   {".-.", 'R'},    {"...", 'S'},   {"-", 'T'},     {"..-", 'U'},
+    {"...-", 'V'},  {".--", 'W'},    {"-..-", 'X'},   {"-.--", 'Y'},   {"--..", 'Z'},  {"-----", '0'}, {".----", '1'},
+    {"..---", '2'}, {"...--", '3'},  {"....-", '4'},  {".....", '5'},  {"-....", '6'}, {"--...", '7'}, {"---..", '8'},
+    {"----.", '9'}, {".-.-.-", '.'}, {"--..--", ','}, {"..--..", '?'}, {"-..-.", '/'}, {"-...-", '='}, {".-.-.", '+'},
+    {".--.-.", '@'}};
 
 #define MORSE_TABLE_SIZE (sizeof(MORSE_TABLE) / sizeof(MORSE_TABLE[0]))
 
@@ -69,15 +63,15 @@ void update_median_speed(StationTracker *st, double dot_sample_ms) {
     }
 
     double prev_dot = st->est_dot_ms;
-    double weight_ratio = (prev_dot > 1.0 && st->est_dah_ms > prev_dot * 2.0)
-                          ? (st->est_dah_ms / prev_dot) : 3.0;
+    double weight_ratio = (prev_dot > 1.0 && st->est_dah_ms > prev_dot * 2.0) ? (st->est_dah_ms / prev_dot) : 3.0;
 
     st->dot_hist[st->dot_hist_idx] = dot_sample_ms;
     st->dot_hist_idx = (st->dot_hist_idx + 1) % ELEM_HIST_LEN;
     if (st->dot_hist_count < ELEM_HIST_LEN) st->dot_hist_count++;
 
     double sorted[ELEM_HIST_LEN];
-    for (int i = 0; i < st->dot_hist_count; i++) sorted[i] = st->dot_hist[i];
+    for (int i = 0; i < st->dot_hist_count; i++)
+        sorted[i] = st->dot_hist[i];
     qsort(sorted, st->dot_hist_count, sizeof(double), compare_doubles);
 
     double med = sorted[st->dot_hist_count / 2];

@@ -1,9 +1,9 @@
 #ifndef AUDIO_H
 #define AUDIO_H
 
-#include <stddef.h>
-#include <signal.h>
 #include "skimmer.h"
+#include <signal.h>
+#include <stddef.h>
 
 typedef struct AudioSession AudioSession;
 

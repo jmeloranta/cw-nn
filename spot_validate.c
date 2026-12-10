@@ -1,11 +1,40 @@
 #include "spotter_internal.h"
-#include <string.h>
 #include <ctype.h>
+#include <string.h>
+
+static int is_valid_base_call(const char *s, size_t len) {
+    if (len < 3 || len > 8) return 0;
+    if (isdigit((unsigned char)s[0]) && len < 4) return 0;
+
+    int letters = 0, digits = 0, pre_chars = 0, suf_letters = 0, seen_digit = 0;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (isalpha(c)) {
+            letters++;
+            if (!seen_digit) pre_chars++;
+            else suf_letters++;
+        } else if (isdigit(c)) {
+            digits++;
+            if (i == 0) pre_chars++;
+            else if (!seen_digit) seen_digit = 1;
+            else if (suf_letters > 0) return 0;
+        } else return 0;
+    }
+    return (letters >= 2 && digits >= 1 && (digits == 1 || isdigit((unsigned char)s[0])) &&
+            pre_chars >= 1 && pre_chars <= 3 && suf_letters >= 1 && suf_letters <= 3);
+}
+
+static int is_valid_portable_mod(const char *s, size_t len) {
+    if (len < 1 || len > 4) return 0;
+    for (size_t i = 0; i < len; i++) {
+        if (!isalnum((unsigned char)s[i])) return 0;
+    }
+    return 1;
+}
 
 int spot_is_valid_callsign(const char *call) {
-    int len = (int)strlen(call);
-    if (len < 3 || len > 10) return 0;
-    if (isdigit((unsigned char)call[0]) && len < 4) return 0;
+    size_t len = strlen(call);
+    if (len < 3 || len > 11) return 0;
 
     if (strcmp(call, "TEST") == 0 || strcmp(call, "POTA") == 0 || strcmp(call, "SOTA") == 0 ||
         strcmp(call, "IOTA") == 0 || strcmp(call, "QRZ") == 0 || strcmp(call, "5NN") == 0 ||
@@ -16,33 +45,17 @@ int spot_is_valid_callsign(const char *call) {
     }
 
     const char *slash = strchr(call, '/');
-    if (slash) {
-        if (strchr(slash + 1, '/') != NULL) return 0;
-        size_t left_len = (size_t)(slash - call);
-        size_t right_len = strlen(slash + 1);
-        if (left_len == 0 || right_len == 0) return 0;
-        if (left_len > 3 && right_len > 3) return 0;
-    }
+    if (!slash) return is_valid_base_call(call, len);
+    if (strchr(slash + 1, '/') != NULL) return 0;
 
-    int letters = 0, digits = 0, pre_chars = 0, suf_letters = 0, seen_digit = 0, seg_start = 1;
-    for (int i = 0; i < len; i++) {
-        unsigned char c = (unsigned char)call[i];
-        if (c == '/') { pre_chars = 0; suf_letters = 0; seen_digit = 0; seg_start = 1; continue; }
-        if (isalpha(c)) {
-            letters++;
-            if (!seen_digit) pre_chars++;
-            else suf_letters++;
-            seg_start = 0;
-        } else if (isdigit(c)) {
-            digits++;
-            if (seg_start) { pre_chars++; seg_start = 0; }
-            else if (!seen_digit) seen_digit = 1;
-            else if (suf_letters > 0) return 0;
-        } else return 0;
-    }
+    size_t left_len = (size_t)(slash - call);
+    const char *right = slash + 1;
+    size_t right_len = strlen(right);
 
-    if (letters < 2 || digits < 1 || pre_chars < 1 || pre_chars > 3 || suf_letters < 1 || suf_letters > 3) return 0;
-    return isalnum((unsigned char)call[0]) && isalnum((unsigned char)call[len - 1]);
+    if (right_len > left_len && right_len >= 3) {
+        return is_valid_portable_mod(call, left_len) && is_valid_base_call(right, right_len);
+    }
+    return is_valid_base_call(call, left_len) && is_valid_portable_mod(right, right_len);
 }
 
 int spot_is_cq_modifier(const char *tok) {

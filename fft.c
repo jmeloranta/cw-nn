@@ -1,6 +1,20 @@
 #include "dsp.h"
-#include <stdlib.h>
 #include <math.h>
+#include <pthread.h>
+#include <stdlib.h>
+
+static double g_tw_r[FFT_SIZE], g_tw_i[FFT_SIZE];
+static pthread_once_t g_tw_once = PTHREAD_ONCE_INIT;
+
+static void init_twiddles(void) {
+    for (int step = 1; step < FFT_SIZE; step <<= 1) {
+        for (int m = 0; m < step; m++) {
+            double th = -M_PI * (double)m / (double)step;
+            g_tw_r[step + m] = cos(th);
+            g_tw_i[step + m] = sin(th);
+        }
+    }
+}
 
 static double select_kth(double *arr, int n, int k) {
     for (int i = 0; i <= k; i++) {
@@ -16,35 +30,31 @@ static double select_kth(double *arr, int n, int k) {
 }
 
 void fft_radix2(double *real, double *imag, int n) {
-    static double tw_r[FFT_SIZE], tw_i[FFT_SIZE];
-    static int tw_init = 0;
-    if (!tw_init && n == FFT_SIZE) {
-        for (int step = 1; step < FFT_SIZE; step <<= 1) {
-            for (int m = 0; m < step; m++) {
-                double th = -M_PI * (double)m / (double)step;
-                tw_r[step + m] = cos(th);
-                tw_i[step + m] = sin(th);
-            }
-        }
-        tw_init = 1;
-    }
+    if (n == FFT_SIZE) pthread_once(&g_tw_once, init_twiddles);
 
     int j = 0;
     for (int i = 0; i < n; i++) {
         if (i < j) {
-            double tr = real[i]; real[i] = real[j]; real[j] = tr;
-            double ti = imag[i]; imag[i] = imag[j]; imag[j] = ti;
+            double tr = real[i];
+            real[i] = real[j];
+            real[j] = tr;
+            double ti = imag[i];
+            imag[i] = imag[j];
+            imag[j] = ti;
         }
         int m = n >> 1;
-        while (m >= 1 && j >= m) { j -= m; m >>= 1; }
+        while (m >= 1 && j >= m) {
+            j -= m;
+            m >>= 1;
+        }
         j += m;
     }
 
     for (int step = 1; step < n; step <<= 1) {
         for (int k = 0; k < n; k += (step << 1)) {
             for (int m = 0; m < step; m++) {
-                double wr = (n == FFT_SIZE) ? tw_r[step + m] : cos(-M_PI * m / step);
-                double wi = (n == FFT_SIZE) ? tw_i[step + m] : sin(-M_PI * m / step);
+                double wr = (n == FFT_SIZE) ? g_tw_r[step + m] : cos(-M_PI * m / step);
+                double wi = (n == FFT_SIZE) ? g_tw_i[step + m] : sin(-M_PI * m / step);
                 int i1 = k + m, i2 = i1 + step;
                 double tr = wr * real[i2] - wi * imag[i2];
                 double ti = wr * imag[i2] + wi * real[i2];
@@ -57,7 +67,9 @@ void fft_radix2(double *real, double *imag, int n) {
     }
 }
 
-double bin_to_hz(int bin_idx) { return (MIN_BIN + bin_idx) * BIN_HZ; }
+double bin_to_hz(int bin_idx) {
+    return (MIN_BIN + bin_idx) * BIN_HZ;
+}
 
 double interpolate_subbin_hz(const double *mags, int bin_idx) {
     if (bin_idx <= 0 || bin_idx >= NUM_BINS - 1) return bin_to_hz(bin_idx);
@@ -89,7 +101,7 @@ double estimate_band_noise(const double *mags, double *out_p75) {
 
 void estimate_local_band_noise(const double *mags, double *out_local, double global_fallback) {
     const int half_win = 16;
-    #pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static)
     for (int b = 0; b < NUM_BINS; b++) {
         double win[36];
         int lo = (b > half_win) ? (b - half_win) : 0;

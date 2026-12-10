@@ -1,13 +1,13 @@
 #define _DEFAULT_SOURCE
 #include "audio_internal.h"
 #include "mon_out.h"
-#include <stdio.h>
-#include <unistd.h>
 #include <math.h>
+#include <stdio.h>
 #include <time.h>
+#include <unistd.h>
 
-void mix_iq_to_if(const float *iq_in, float *mono_out, ma_uint32 frames,
-                  double offset_khz, double *phase, double *agc_peak) {
+void mix_iq_to_if(const float *iq_in, float *mono_out, ma_uint32 frames, double offset_khz, double *phase,
+                  double *agc_peak) {
     const double shift_hz = 1500.0 - (offset_khz * 1000.0);
     const double dphi = (2.0 * M_PI * shift_hz) / SAMPLE_RATE;
     double step_r = cos(dphi), step_i = sin(dphi);
@@ -19,8 +19,10 @@ void mix_iq_to_if(const float *iq_in, float *mono_out, ma_uint32 frames,
         double y = si * wr - sq * wi;
 
         double ay = fabs(y);
-        if (ay > *agc_peak) *agc_peak = 0.9999 * (*agc_peak) + 0.0001 * ay;
-        else *agc_peak *= 0.9999998;
+        if (ay > *agc_peak)
+            *agc_peak = 0.9999 * (*agc_peak) + 0.0001 * ay;
+        else
+            *agc_peak *= 0.9999998;
         if (*agc_peak < 1e-4) *agc_peak = 1e-4;
 
         double gain = 0.35 / (*agc_peak);
@@ -34,8 +36,8 @@ void mix_iq_to_if(const float *iq_in, float *mono_out, ma_uint32 frames,
     *phase = fmod(*phase + dphi * frames, 2.0 * M_PI);
 }
 
-static void feed_wav_decoder(DecoderState *state, ma_decoder *decoder,
-                             int throttle, int (*should_continue)(void *), void *ctx) {
+static void feed_wav_decoder(DecoderState *state, ma_decoder *decoder, int throttle, int (*should_continue)(void *),
+                             void *ctx) {
     float raw_buf[2048];
     float mono_buf[1024];
     double step_ms = ((double)HOP_SIZE / SAMPLE_RATE) * 1000.0;
@@ -57,14 +59,14 @@ static void feed_wav_decoder(DecoderState *state, ma_decoder *decoder,
             total_frames += frames_read;
             if (throttle) {
                 if (state->monitor_audio) {
-                    while (should_continue(ctx) && mon_out_buffered() > 36000) usleep(4000);
+                    while (should_continue(ctx) && mon_out_buffered() > 36000)
+                        usleep(4000);
                 } else {
                     struct timespec now;
                     clock_gettime(CLOCK_MONOTONIC, &now);
                     double elapsed_us = (now.tv_sec - t0.tv_sec) * 1e6 + (now.tv_nsec - t0.tv_nsec) * 1e-3;
                     double target_us = ((double)total_frames / SAMPLE_RATE) * 1e6;
-                    if (target_us > elapsed_us + 1000.0)
-                        usleep((useconds_t)(target_us - elapsed_us));
+                    if (target_us > elapsed_us + 1000.0) usleep((useconds_t)(target_us - elapsed_us));
                 }
             }
         }
@@ -101,8 +103,7 @@ void wav_worker_run(AudioSession *sess) {
 
 int run_wav_playback_quiet(DecoderState *state, const char *wav_path, volatile sig_atomic_t *keep_running) {
     state->is_wav_mode = 1;
-    snprintf(state->source_name, sizeof(state->source_name), "%s: %s",
-             state->iq_mode ? "IQ WAV" : "WAV", wav_path);
+    snprintf(state->source_name, sizeof(state->source_name), "%s: %s", state->iq_mode ? "IQ WAV" : "WAV", wav_path);
 
     ma_uint32 ch = state->iq_mode ? 2 : 1;
     ma_decoder_config dec_cfg = ma_decoder_config_init(ma_format_f32, ch, SAMPLE_RATE);
@@ -123,7 +124,8 @@ int run_live_capture_quiet(DecoderState *state, volatile sig_atomic_t *keep_runn
         audio_session_destroy(sess);
         return 0;
     }
-    while (*keep_running) usleep(65000);
+    while (*keep_running)
+        usleep(65000);
     audio_session_destroy(sess);
     return 1;
 }

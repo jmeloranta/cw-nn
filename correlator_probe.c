@@ -39,7 +39,8 @@ static double eval_subhop_on_frac(const DecoderState *state, double freq_hz, dou
     const int c0 = (WIN_SIZE / 2) - half;
     double i1 = 0.0, q1 = 0.0, i2 = 0.0, q2 = 0.0;
     correlate_samples(state->sample_ring, NULL, half, c0, WIN_SIZE, iq_phase + dphi * c0, dphi, &i1, &q1);
-    correlate_samples(state->sample_ring, NULL, half, c0 + half, WIN_SIZE, iq_phase + dphi * (c0 + half), dphi, &i2, &q2);
+    correlate_samples(state->sample_ring, NULL, half, c0 + half, WIN_SIZE, iq_phase + dphi * (c0 + half), dphi, &i2,
+                      &q2);
     double m1 = hypot(i1, q1), m2 = hypot(i2, q2);
     double tot = m1 + m2;
     if (tot < 1e-6) return 0.5;
@@ -55,22 +56,22 @@ static double eval_probe_mag(const DecoderState *state, int use_long_win, double
     if (use_long_win) {
         double start_phase = iq_phase - dphi * (CORR_WIN_SIZE - WIN_SIZE);
         int start_idx = (state->corr_head + PRETRIG_RING_SIZE - CORR_WIN_SIZE) % PRETRIG_RING_SIZE;
-        correlate_samples(state->corr_ring, state->corr_hann_window, CORR_WIN_SIZE,
-                          start_idx, PRETRIG_RING_SIZE, start_phase, dphi, &sum_i, &sum_q);
+        correlate_samples(state->corr_ring, state->corr_hann_window, CORR_WIN_SIZE, start_idx, PRETRIG_RING_SIZE,
+                          start_phase, dphi, &sum_i, &sum_q);
         double scale = (double)WIN_SIZE / (double)CORR_WIN_SIZE;
         sum_i *= scale;
         sum_q *= scale;
     } else {
-        correlate_samples(state->sample_ring, state->hann_window, WIN_SIZE,
-                          0, WIN_SIZE, iq_phase, dphi, &sum_i, &sum_q);
+        correlate_samples(state->sample_ring, state->hann_window, WIN_SIZE, 0, WIN_SIZE, iq_phase, dphi, &sum_i,
+                          &sum_q);
     }
     if (out_i) *out_i = sum_i;
     if (out_q) *out_q = sum_q;
     return hypot(sum_i, sum_q);
 }
 
-static void apply_sic_nulling(const DecoderState *state, const StationTracker *st,
-                              int use_long_win, double *io_i, double *io_q) {
+static void apply_sic_nulling(const DecoderState *state, const StationTracker *st, int use_long_win, double *io_i,
+                              double *io_q) {
     int win_len = use_long_win ? CORR_WIN_SIZE : WIN_SIZE;
     double win_sec = (double)win_len / SAMPLE_RATE;
     double start_shift = use_long_win ? (double)(CORR_WIN_SIZE - WIN_SIZE) : 0.0;
@@ -97,10 +98,8 @@ static void apply_sic_nulling(const DecoderState *state, const StationTracker *s
     }
 }
 
-double correlator_eval_3probe(const DecoderState *state, StationTracker *st,
-                              int use_long_win, int close_qrm, double *out_i,
-                              double *out_q, double *out_mag_l, double *out_mag_c,
-                              double *out_mag_r) {
+double correlator_eval_3probe(const DecoderState *state, StationTracker *st, int use_long_win, int close_qrm,
+                              double *out_i, double *out_q, double *out_mag_l, double *out_mag_c, double *out_mag_r) {
     double ci = 0.0, cq = 0.0;
     double mag_c = eval_probe_mag(state, use_long_win, st->kf_freq_hz, st->iq_phase, &ci, &cq);
     if (close_qrm) {
@@ -139,14 +138,20 @@ double correlator_eval_3probe(const DecoderState *state, StationTracker *st,
     return mag;
 }
 
-void correlator_pull_afc(StationTracker *st, int close_qrm, double mag_l,
-                         double mag_c, double mag_r, double sum_i, double sum_q,
-                         double dt_s) {
-    (void)sum_i; (void)sum_q;
+void correlator_pull_afc(StationTracker *st, int close_qrm, double mag_l, double mag_c, double mag_r, double sum_i,
+                         double sum_q, double dt_s) {
+    (void)sum_i;
+    (void)sum_q;
     if (!close_qrm && (mag_l > 0.0 || mag_r > 0.0)) {
         double peak_m = mag_c, offset_hz = 0.0;
-        if (mag_l > peak_m) { peak_m = mag_l; offset_hz = -PROBE_DF_HZ; }
-        if (mag_r > peak_m) { peak_m = mag_r; offset_hz = PROBE_DF_HZ; }
+        if (mag_l > peak_m) {
+            peak_m = mag_l;
+            offset_hz = -PROBE_DF_HZ;
+        }
+        if (mag_r > peak_m) {
+            peak_m = mag_r;
+            offset_hz = PROBE_DF_HZ;
+        }
         if (offset_hz == 0.0) {
             double denom = mag_l - 2.0 * mag_c + mag_r;
             if (denom < -1e-6) {
@@ -160,4 +165,3 @@ void correlator_pull_afc(StationTracker *st, int close_qrm, double mag_l,
         if (fabs(target_hz - bin_to_hz(st->anchor_bin)) <= 18.0) kalman_update_freq(st, target_hz, dt_s);
     }
 }
-
