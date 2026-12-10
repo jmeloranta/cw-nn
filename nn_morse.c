@@ -1,6 +1,5 @@
 #include "nn_morse.h"
 #include <math.h>
-#include <stddef.h>
 #include <string.h>
 
 #if defined(USE_NN_WEIGHTS) || __has_include("nn_weights.h")
@@ -21,6 +20,8 @@ static const float W_OUT[NN_NUM_CLASSES][NN_POOL_DIM] = {{0}};
 static const float B_OUT[NN_NUM_CLASSES] = {0};
 static const float W_KEY[NN_KEY_CLASSES][NN_KEY_IN] = {{0}};
 static const float B_KEY[NN_KEY_CLASSES] = {0};
+static const float W_CTC[NN_CTC_CLASSES][NN_C3_CH] = {{0}};
+static const float B_CTC[NN_CTC_CLASSES] = {0};
 #endif
 
 static _Thread_local const NNMorseState *g_bound_nn = NULL;
@@ -35,9 +36,13 @@ static inline float lrelu(float x) {
 static int char_to_nn_idx(char ch) {
     if (ch >= 'A' && ch <= 'Z') return ch - 'A';
     if (ch >= '0' && ch <= '9') return 26 + (ch - '0');
-    if (ch == '/') return 36;
-    if (ch == '?') return 37;
-    return -1;
+    return (ch == '/') ? 36 : ((ch == '?') ? 37 : -1);
+}
+
+static char nn_idx_to_char(int idx) {
+    if (idx >= 0 && idx < 26) return (char)('A' + idx);
+    if (idx >= 26 && idx < 36) return (char)('0' + (idx - 26));
+    return (idx == 36) ? '/' : ((idx == 37) ? '?' : '\0');
 }
 
 int nn_morse_weights_loaded(void) {
@@ -130,10 +135,8 @@ static void nn_eval_key_state(NNMorseState *nn) {
         logits[cls] = acc;
         if (acc > max_l) max_l = acc;
     }
-    for (int cls = 0; cls < NN_KEY_CLASSES; cls++) {
-        logits[cls] = expf(logits[cls] - max_l);
-        sum_e += logits[cls];
-    }
+    for (int cls = 0; cls < NN_KEY_CLASSES; cls++)
+        sum_e += (logits[cls] = expf(logits[cls] - max_l));
     float inv_s = 1.0f / (sum_e + 1e-12f);
     nn->p_key_down = logits[0] * inv_s;
     nn->p_char_gap = logits[2] * inv_s;
@@ -175,20 +178,43 @@ static void nn_eval_logprobs(const NNMorseState *nn, const float tfeat[NN_TIMING
     for (int o = 0; o < NN_C3_CH; o++)
         pool[NN_POOL_SLOTS * NN_C3_CH + o] = mx3[o] * seg[o];
     memcpy(pool + NN_C3_CH * (NN_POOL_SLOTS + 1), tfeat, sizeof(float) * NN_TIMING_DIM);
-
     float logits[NN_NUM_CLASSES], max_l = -1e9f, sum_exp = 0.0f;
     for (int c = 0; c < NN_NUM_CLASSES; c++) {
         float acc = B_OUT[c];
         for (int j = 0; j < NN_POOL_DIM; j++)
             acc += W_OUT[c][j] * pool[j];
-        logits[c] = acc;
-        if (acc > max_l) max_l = acc;
+        if ((logits[c] = acc) > max_l) max_l = acc;
     }
     for (int c = 0; c < NN_NUM_CLASSES; c++)
         sum_exp += expf(logits[c] - max_l);
     float log_z = max_l + logf(sum_exp + 1e-12f);
     for (int c = 0; c < NN_NUM_CLASSES; c++)
         out_logp[c] = logits[c] - log_z;
+}
+
+int nn_morse_ctc_decode(const NNMorseState *nn, char *out_word, size_t out_cap) {
+    if (!nn || !nn->enabled || !NN_HAS_WEIGHTS || !out_word || out_cap < 2) return 0;
+    float seq[NN_WIN_TICKS][NN_FEAT_DIM], c1[48][NN_C1_CH], c2[24][NN_C2_CH], c3[24][NN_C3_CH];
+    nn_morse_export_window(nn, seq);
+    nn_run_conv_backbone(seq, c1, c2, c3);
+    int prev = NN_CTC_CLASSES - 1, pos = 0;
+    for (int t = 0; t < 24 && pos + 1 < (int)out_cap; t++) {
+        int best = NN_CTC_CLASSES - 1;
+        float best_l = -1e9f;
+        for (int c = 0; c < NN_CTC_CLASSES; c++) {
+            float a = B_CTC[c];
+            for (int o = 0; o < NN_C3_CH; o++)
+                a += W_CTC[c][o] * c3[t][o];
+            if (a > best_l) {
+                best_l = a;
+                best = c;
+            }
+        }
+        if (best != NN_CTC_CLASSES - 1 && best != prev) out_word[pos++] = nn_idx_to_char(best);
+        prev = best;
+    }
+    out_word[pos] = '\0';
+    return pos;
 }
 
 void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low, double env_high, const double bins5[5],
@@ -213,7 +239,6 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low, double en
         nn->win_sum[j] += f[j] * d_ticks;
     nn->win_weight += d_ticks;
     nn->phase_accum += d_ticks;
-
     int advanced = 0;
     while (nn->phase_accum >= 1.0f) {
         nn->phase_accum -= 1.0f;
@@ -247,14 +272,10 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low, double en
 void nn_morse_on_element_end(NNMorseState *nn, int viterbi_slot, const double *durs, const double *gaps,
                              double est_dot_ms) {
     if (!nn || !nn->enabled || viterbi_slot < 0 || viterbi_slot >= 32) return;
-    float tfeat[NN_TIMING_DIM] = {0};
-    float inv_d = (est_dot_ms > 15.0) ? (1.0f / (float)est_dot_ms) : (1.0f / 60.0f);
-    for (int k = 0; k < 6; k++) {
-        int idx = viterbi_slot - k;
-        if (idx >= 0 && durs && gaps) {
-            tfeat[2 * k] = clampf((float)durs[idx] * inv_d * 0.33f, 0.0f, 1.5f);
-            tfeat[2 * k + 1] = clampf((float)gaps[idx] * inv_d * 0.20f, 0.0f, 1.5f);
-        }
+    float tfeat[NN_TIMING_DIM] = {0}, inv_d = (est_dot_ms > 15.0) ? (1.0f / (float)est_dot_ms) : (1.0f / 60.0f);
+    for (int k = 0; k < 6 && viterbi_slot - k >= 0 && durs && gaps; k++) {
+        tfeat[2 * k] = clampf((float)durs[viterbi_slot - k] * inv_d * 0.33f, 0.0f, 1.5f);
+        tfeat[2 * k + 1] = clampf((float)gaps[viterbi_slot - k] * inv_d * 0.20f, 0.0f, 1.5f);
     }
     nn_eval_logprobs(nn, tfeat, nn->elem_logp[viterbi_slot]);
     nn->elem_wgap_prob[viterbi_slot] = 0.0f;
@@ -276,15 +297,13 @@ double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
     if (!g_bound_nn || end_elem_idx < 0 || end_elem_idx >= 32 || !g_bound_nn->elem_valid[end_elem_idx]) return 0.0;
     int cls = char_to_nn_idx(ch);
     if (cls < 0) return 0.0;
-    double scale = g_bound_nn->qrm_collision ? 0.48 : 0.40;
+    double scale = g_bound_nn->qrm_collision ? 0.56 : 0.44;
     double delta = (-(double)g_bound_nn->elem_logp[end_elem_idx][cls] - 1.15) * scale;
-    return (delta < -1.8) ? -1.8 : ((delta > 1.6) ? 1.6 : delta);
+    return (delta < -2.0) ? -2.0 : ((delta > 1.8) ? 1.8 : delta);
 }
 
 double nn_morse_viterbi_word_bonus(int elem_idx) {
     if (!g_bound_nn || elem_idx < 3 || elem_idx >= 32 || !g_bound_nn->elem_valid[elem_idx - 1]) return 0.0;
     double pw = (double)g_bound_nn->elem_wgap_prob[elem_idx - 1];
-    if (pw > 0.65) return -1.25 * ((pw - 0.65) / 0.35);
-    if (pw < 0.25) return 0.95 * ((0.25 - pw) / 0.25);
-    return 0.0;
+    return (pw > 0.65) ? (-1.25 * ((pw - 0.65) / 0.35)) : ((pw < 0.25) ? (0.95 * ((0.25 - pw) / 0.25)) : 0.0);
 }

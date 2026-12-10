@@ -1,10 +1,14 @@
 #ifndef NN_MORSE_H
 #define NN_MORSE_H
 
+#include <stddef.h>
+
 #define NN_WIN_TICKS 96   // 24 dits of context at 4 ticks per dit
 #define NN_FEAT_DIM 10    // [env, d_env, snr_norm, coh, span, b-2, b-1, b0, b+1, b+2]
 #define NN_NUM_CLASSES 38 // A-Z (0..25), 0-9 (26..35), '/' (36), '?' (37)
-#define NN_KEY_CLASSES 4  // 0 = KEY_DOWN, 1 = INTRA_GAP, 2 = CHAR_GAP, 3 = WORD_GAP
+#define NN_CTC_CLASSES 39 // 0..37 = symbols, 38 = CTC <BLANK>
+#define NN_CTC_MAX_LEN 8
+#define NN_KEY_CLASSES 4 // 0 = KEY_DOWN, 1 = INTRA_GAP, 2 = CHAR_GAP, 3 = WORD_GAP
 #define NN_C1_CH 32
 #define NN_C2_CH 48
 #define NN_C3_CH 64
@@ -47,5 +51,6 @@ void nn_morse_export_window(const NNMorseState *nn, float out_seq[NN_WIN_TICKS][
 void nn_morse_bind_viterbi(const NNMorseState *nn);
 double nn_morse_viterbi_char_cost(int end_elem_idx, char ch);
 double nn_morse_viterbi_word_bonus(int elem_idx);
+int nn_morse_ctc_decode(const NNMorseState *nn, char *out_word, size_t out_cap);
 
 #endif // NN_MORSE_H
