@@ -156,9 +156,20 @@ static int rejoin_split_tokens(StationTracker *st, const char *corrected, int wl
     return 0;
 }
 
+static void try_ctc_word_rescue(StationTracker *st, char *corrected, size_t cap) {
+    if (!st || !st->nn.enabled || in_calldb_or_base(corrected) || is_valid_cw_abbrev(corrected)) return;
+    char ctc[16];
+    int clen = nn_morse_ctc_decode(&st->nn, ctc, sizeof(ctc));
+    if (clen >= 3 && ((has_callsign_shape(ctc) && in_calldb_or_base(ctc)) || is_strong_verify_abbrev(ctc))) {
+        snprintf(corrected, cap, "%s", ctc);
+        if (has_callsign_shape(ctc)) snprintf(st->last_callsign, sizeof(st->last_callsign), "%s", ctc);
+    }
+}
+
 static void emit_single_token(DecoderState *state, StationTracker *st, const char *tok, int add_space) {
     char corrected[64];
     correct_callsign_with_db(st, tok, corrected, sizeof(corrected));
+    try_ctc_word_rescue(st, corrected, sizeof(corrected));
     int wlen = (int)strlen(corrected);
     int rejoined_call = rejoin_split_tokens(st, corrected, wlen);
 
