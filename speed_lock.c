@@ -122,11 +122,10 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
     if (i > 0 && st->early_elem_gaps[i] >= word_gap_thresh && wlen > 0) {
       char decoded_word[64];
       double local_dah = st->est_dah_ms, local_dot = st->est_dot_ms;
-      if (wlen >= 6) {
+      if (wlen >= 6)
         local_dot = find_bimodal_timing(word_durs, wlen, st->est_dot_ms * 0.72,
                                         st->est_dot_ms * 1.32, st->est_dot_ms,
                                         &local_dah);
-      }
       double local_cgap = (st->est_char_gap_ms > local_dot * 3.4)
                               ? st->est_char_gap_ms
                               : (local_dot * 3.0);
@@ -161,27 +160,13 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
              sizeof(st->nn.elem_logp[0]));
       st->nn.elem_wgap_prob[i] = st->nn.elem_wgap_prob[wstart + i];
       st->nn.elem_valid[i] = st->nn.elem_valid[wstart + i];
-    } else if (wstart > 0) {
+    } else if (wstart > 0)
       st->nn.elem_valid[i] = 0;
-    }
   }
   for (int i = wlen; i < 32; i++)
     st->nn.elem_valid[i] = 0;
   st->viterbi_lead_gap_ms = lead_gap;
   st->early_redecoded = 1;
-}
-
-static void log_viterbi_debug(const DecoderState *state,
-                              const StationTracker *st, double win_dot,
-                              double win_dah, double word_cgap) {
-  if (!state->debug_elements || !st->verified)
-    return;
-  fprintf(stderr, "[DBG TRK %02d dot=%.1f dah=%.1f cgap=%.1f lead=%.1f n=%d]: ",
-          st->track_id, win_dot, win_dah, word_cgap, st->viterbi_lead_gap_ms,
-          st->viterbi_len);
-  for (int k = 0; k < st->viterbi_len; k++)
-    fprintf(stderr, "%.0f(g%.0f) ", st->viterbi_durs[k], st->viterbi_gaps[k]);
-  fprintf(stderr, "\n");
 }
 
 static int is_sidelobe_dit_chatter(const char *w) {
@@ -287,7 +272,6 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
       st->est_dah_ms = 0.78 * st->est_dah_ms + 0.22 * win_dah;
     }
   }
-  log_viterbi_debug(state, st, win_dot, win_dah, word_cgap);
   if ((st->viterbi_len == 1 && !st->verified &&
        (decoded_word[0] == 'E' || decoded_word[0] == 'T' ||
         decoded_word[0] == '?')) ||
