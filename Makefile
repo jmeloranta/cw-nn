@@ -54,10 +54,11 @@ gen_nn_data: gen_nn_data.c nn_morse.c $(NN_OBJS)
 train_nn_morse: train_nn_morse.c nn_morse.h
 	$(CC) $(BASE_CFLAGS) -o $@ train_nn_morse.c $(LDFLAGS)
 
-nn_train_data.bin: | gen_nn_data
+nn_train_data.bin: gen_nn_data
 	./gen_nn_data 96000 $@.tmp && mv -f $@.tmp $@
 
-nn_weights.h: | train_nn_morse nn_train_data.bin
+nn_weights.h:
+	$(MAKE) train_nn_morse nn_train_data.bin
 	rm -f $@ && ./train_nn_morse nn_train_data.bin 24
 
 nn_morse.o: nn_weights.h
