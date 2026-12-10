@@ -6,9 +6,7 @@
 #include <string.h>
 
 static int has_bad_qmark(const char *w) {
-  if (!strchr(w, '?'))
-    return 0;
-  return (strcmp(w, "QRZ?") != 0);
+  return strchr(w, '?') && strcmp(w, "QRZ?") != 0;
 }
 
 static int has_qrm_chatter(const double *durs, int count) {
@@ -284,7 +282,8 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
   }
   log_viterbi_debug(state, st, win_dot, win_dah, word_cgap);
   if ((st->viterbi_len == 1 && !st->verified &&
-       (decoded_word == 'E' || decoded_word == 'T' || decoded_word == '?')) ||
+       (decoded_word[0] == 'E' || decoded_word[0] == 'T' ||
+        decoded_word[0] == '?')) ||
       has_bad_qmark(decoded_word) || is_sidelobe_dit_chatter(decoded_word)) {
     st->viterbi_len = 0;
     return;
