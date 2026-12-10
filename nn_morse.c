@@ -1,5 +1,6 @@
 #include "nn_morse.h"
 #include <math.h>
+#include <stddef.h>
 #include <string.h>
 
 #if defined(USE_NN_WEIGHTS) || __has_include("nn_weights.h")
