@@ -92,7 +92,7 @@ format:
 	@$(MAKE) check-lines
 
 clean:
-	rm -f $(OBJS) $(DEPS) gen_nn_data.d $(TARGET) $(TESTS) gen_nn_data train_nn_morse *.wav *.bin *.tmp *~
+	rm -f $(OBJS) $(DEPS) gen_nn_data.d $(TARGET) $(TESTS) gen_nn_data train_nn_morse $(WAVS) *.bin *.tmp *~
 
 check-lines:
 	@awk 'ENDFILE { if (FNR > 200) { printf "%s: %d lines (MAX 200)\n", FILENAME, FNR; err=1 } } END { exit err }' $(OWN_SRC)
