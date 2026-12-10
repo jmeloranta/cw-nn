@@ -109,7 +109,14 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
   double word_gap_thresh = (st->est_char_gap_ms * mult > st->est_dot_ms * 3.25)
                                ? (st->est_char_gap_ms * mult)
                                : (st->est_dot_ms * 3.25);
-  int use_nn = (state->use_nn_decoder && nn_morse_weights_loaded());
+  int use_nn = (state->use_nn_decoder && nn_morse_weights_loaded() && firm);
+  if (use_nn) {
+    st->nn.prev_f0 = 0.0f;
+    memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
+    for (int i = 0; i < st->early_buf_len; i++)
+      nn_morse_on_element_end(&st->nn, i, st->early_elem_durs,
+                              st->early_elem_gaps, st->est_dot_ms);
+  }
   nn_morse_bind_viterbi(use_nn ? &st->nn : NULL);
   for (int i = 0; i < st->early_buf_len; i++) {
     if (i > 0 && st->early_elem_gaps[i] >= word_gap_thresh && wlen > 0) {

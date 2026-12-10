@@ -1,4 +1,5 @@
 #include "morse_internal.h"
+#include "nn_wpm.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -140,10 +141,19 @@ static void handle_element_end(DecoderState *state, StationTracker *st,
   if (st->early_buf_len < 32) {
     st->early_elem_durs[st->early_buf_len] = dur;
     st->early_elem_gaps[st->early_buf_len] = gap;
-    if (!st->early_redecoded)
-      nn_morse_on_element_end(&st->nn, st->early_buf_len, st->early_elem_durs,
-                              st->early_elem_gaps, st->est_dot_ms);
     st->early_buf_len++;
+    if (!st->early_redecoded && state->use_nn_wpm && st->early_buf_len >= 4) {
+      double nn_dot = 0.0, nn_dah = 0.0;
+      if (nn_wpm_estimate(st->early_elem_durs, st->early_elem_gaps,
+                          st->early_buf_len, &nn_dot, &nn_dah)) {
+        st->est_dot_ms = nn_dot;
+        st->est_dah_ms = nn_dah;
+      }
+    }
+    if (!st->early_redecoded)
+      nn_morse_on_element_end(&st->nn, st->early_buf_len - 1,
+                              st->early_elem_durs, st->early_elem_gaps,
+                              st->est_dot_ms);
   }
 
   int just_redecoded = 0;
@@ -179,7 +189,6 @@ static void handle_element_end(DecoderState *state, StationTracker *st,
       flush_viterbi_window(state, st, 0);
       memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
     }
-
     if (st->viterbi_len == 0)
       st->viterbi_lead_gap_ms = gap;
     if (st->viterbi_len < 32) {
@@ -221,9 +230,8 @@ void process_station_morse(DecoderState *state, StationTracker *st,
                                : ((st->early_buf_len == 0) ? 20.0 : 15.0);
     if (min_valid_dur < 15.0)
       min_valid_dur = 15.0;
-    if (raw_dur >= min_valid_dur) {
+    if (raw_dur >= min_valid_dur)
       handle_element_end(state, st, raw_dur, gap);
-    }
   } else {
     st->silence_ms += step_ms;
     st->time_since_last_tone += step_ms;
@@ -240,9 +248,8 @@ void process_station_morse(DecoderState *state, StationTracker *st,
         get_word_gap_threshold(st) + (st->est_dot_ms * 0.25);
     if (st->viterbi_len > 0 && st->silence_ms >= silence_flush_thresh) {
       if (st->verified && st->viterbi_len >= 3 &&
-          st->viterbi_durs[st->viterbi_len - 1] < st->est_dot_ms * 0.72) {
+          st->viterbi_durs[st->viterbi_len - 1] < st->est_dot_ms * 0.72)
         st->viterbi_len--;
-      }
       if (st->verified && st->viterbi_len >= 3 &&
           st->viterbi_durs[0] < st->est_dot_ms * 0.72) {
         size_t rem = (size_t)(st->viterbi_len - 1);
