@@ -4,6 +4,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+static int has_bad_qmark(const char *w) {
+    if (!strchr(w, '?')) return 0;
+    return (strcmp(w, "QRZ?") != 0);
+}
+
 static void estimate_bimodal_dot_speed(StationTracker *st, const double *durs, int count) {
     if (count >= 6) {
         durs++;
@@ -98,7 +103,7 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
                 st->est_dot_ms = 0.72 * st->est_dot_ms + 0.28 * win_dot;
                 st->est_dah_ms = 0.72 * st->est_dah_ms + 0.28 * win_dah;
             }
-            if (wlen >= 2 && strchr(decoded_word, '?') == NULL) emit_word_and_space(state, st, decoded_word, 1);
+            if (wlen >= 2 && !has_bad_qmark(decoded_word)) emit_word_and_space(state, st, decoded_word, 1);
             wlen = 0;
             wstart = i;
             lead_gap = st->early_elem_gaps[i];
@@ -209,7 +214,7 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st, int add_word_
     }
     log_viterbi_debug(state, st, win_dot, win_dah, word_cgap);
     if ((st->viterbi_len == 1 && (decoded_word[0] == 'E' || decoded_word[0] == 'T' || decoded_word[0] == '?')) ||
-        strchr(decoded_word, '?') != NULL || is_sidelobe_dit_chatter(decoded_word)) {
+        has_bad_qmark(decoded_word) || is_sidelobe_dit_chatter(decoded_word)) {
         st->viterbi_len = 0;
         return;
     }

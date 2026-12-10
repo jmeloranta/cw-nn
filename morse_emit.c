@@ -104,12 +104,16 @@ static int rejoin_split_tokens(StationTracker *st, const char *corrected, int wl
         should_join = 1;
     else if (strcmp(prev, "7") == 0 && strcmp(corrected, "3") == 0)
         should_join = 1;
+    else if ((strcmp(prev, "PO") == 0 || strcmp(prev, "SO") == 0 || strcmp(prev, "IO") == 0 ||
+              strcmp(prev, "BO") == 0) &&
+             strcmp(corrected, "TA") == 0)
+        should_join = 1;
     else if (wlen >= 1 && wlen <= 3 && strlen(prev) >= 3 && strlen(prev) <= 5 && !is_valid_cw_abbrev(prev) &&
              !is_valid_cw_abbrev(corrected)) {
         char joined[24];
         snprintf(joined, sizeof(joined), "%s%s", prev, corrected);
         int scp_hit = (calldb_count() > 0 && calldb_exists(joined));
-        int split_2x3 = (strlen(prev) <= 4 && wlen <= 2 && is_all_alpha(corrected) && has_callsign_shape(prev) &&
+        int split_2x3 = (strlen(prev) <= 4 && wlen <= 3 && is_all_alpha(corrected) && has_callsign_shape(prev) &&
                          has_callsign_shape(joined) && strlen(joined) <= 6);
         if (has_callsign_shape(joined) && (scp_hit || split_2x3)) {
             should_join = 1;
@@ -179,13 +183,12 @@ static void emit_single_token(DecoderState *state, StationTracker *st, const cha
     }
 
     int realistic_speed = (st->est_dot_ms >= 26.0 && st->est_dot_ms <= 115.0);
-    int has_db = (calldb_count() > 0);
     if (rejoined_call && realistic_speed && !is_noise && !has_qmark) st->verified = 1;
 
     for (size_t i = 0; corrected[i] != '\0'; i++) {
         if (!is_noise && !has_qmark && !short_non_abbrev) st->valid_elements++;
         if (!st->verified && realistic_speed && !is_noise && !has_qmark) {
-            int call_ok = is_call && (in_calldb_or_base(corrected) || (!has_db && st->valid_elements >= 5));
+            int call_ok = is_call && (in_calldb_or_base(corrected) || (wlen >= 5 && st->valid_elements >= 7));
             int kw_ok = is_strong_verify_abbrev(corrected) &&
                         (st->valid_elements >= 4 || (st->early_redecoded && strcmp(corrected, "CQ") == 0));
             if (call_ok || kw_ok) st->verified = 1;

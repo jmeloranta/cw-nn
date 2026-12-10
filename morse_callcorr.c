@@ -62,12 +62,8 @@ static int try_morse_2char_db_rescue(const char *w, char *out, size_t cap) {
             if (d1 > 2) continue;
             cand[i] = alpha[a];
             if (has_callsign_shape(cand) && calldb_exists(cand)) {
-                if (d1 < best_dist) {
-                    best_dist = d1;
-                    snprintf(best, sizeof(best), "%s", cand);
-                    hits = 1;
-                } else if (d1 == best_dist && strcmp(best, cand) != 0)
-                    hits++;
+                if (d1 < best_dist) { best_dist = d1; snprintf(best, sizeof(best), "%s", cand); hits = 1; }
+                else if (d1 == best_dist && strcmp(best, cand) != 0) hits++;
             }
             for (size_t j = i + 1; j < len; j++) {
                 char orig_j = cand[j];
@@ -77,12 +73,8 @@ static int try_morse_2char_db_rescue(const char *w, char *out, size_t cap) {
                     if (d2 > 3) continue;
                     cand[j] = alpha[b];
                     if (has_callsign_shape(cand) && calldb_exists(cand)) {
-                        if (d2 < best_dist) {
-                            best_dist = d2;
-                            snprintf(best, sizeof(best), "%s", cand);
-                            hits = 1;
-                        } else if (d2 == best_dist && strcmp(best, cand) != 0)
-                            hits++;
+                        if (d2 < best_dist) { best_dist = d2; snprintf(best, sizeof(best), "%s", cand); hits = 1; }
+                        else if (d2 == best_dist && strcmp(best, cand) != 0) hits++;
                     }
                 }
                 cand[j] = orig_j;
@@ -90,10 +82,7 @@ static int try_morse_2char_db_rescue(const char *w, char *out, size_t cap) {
         }
         cand[i] = orig_i;
     }
-    if (hits == 1 && best[0] != '\0') {
-        snprintf(out, cap, "%s", best);
-        return 1;
-    }
+    if (hits == 1 && best[0] != '\0') { snprintf(out, cap, "%s", best); return 1; }
     return 0;
 }
 
@@ -144,8 +133,7 @@ static void retro_replace_tail(StationTracker *st, int span_len, const char *goo
 static void retro_fix_prev_callsign(StationTracker *st, const char *good) {
     if (!st || !good || st->log_idx < 4 || st->log_buf[st->log_idx - 1] != ' ') return;
     int e1 = st->log_idx - 1, s1 = e1;
-    while (s1 > 0 && st->log_buf[s1 - 1] != ' ')
-        s1--;
+    while (s1 > 0 && st->log_buf[s1 - 1] != ' ') s1--;
     int l1 = e1 - s1;
     if (l1 >= 3 && l1 < 15) {
         char t1[16];
@@ -158,15 +146,12 @@ static void retro_fix_prev_callsign(StationTracker *st, const char *good) {
     }
     if (s1 >= 3 && st->log_buf[s1 - 1] == ' ') {
         int e2 = s1 - 1, s2 = e2;
-        while (s2 > 0 && st->log_buf[s2 - 1] != ' ')
-            s2--;
+        while (s2 > 0 && st->log_buf[s2 - 1] != ' ') s2--;
         int l2 = e2 - s2;
         if (l1 >= 1 && l2 >= 1 && l1 + l2 == (int)strlen(good) && l1 + l2 < 15) {
             char comb[16], t1[16], t2[16];
-            memcpy(t2, st->log_buf + s2, (size_t)l2);
-            t2[l2] = '\0';
-            memcpy(t1, st->log_buf + s1, (size_t)l1);
-            t1[l1] = '\0';
+            memcpy(t2, st->log_buf + s2, (size_t)l2); t2[l2] = '\0';
+            memcpy(t1, st->log_buf + s1, (size_t)l1); t1[l1] = '\0';
             if (!is_valid_cw_abbrev(t2) && !is_valid_cw_abbrev(t1)) {
                 memcpy(comb, t2, (size_t)l2);
                 memcpy(comb + l2, t1, (size_t)l1);
@@ -180,11 +165,9 @@ static void retro_fix_prev_callsign(StationTracker *st, const char *good) {
 static int rolling_ends_with_call_context(const StationTracker *st) {
     if (!st || st->text_len < 2) return 0;
     int end = st->text_len;
-    while (end > 0 && st->rolling_text[end - 1] == ' ')
-        end--;
+    while (end > 0 && st->rolling_text[end - 1] == ' ') end--;
     int start = end;
-    while (start > 0 && st->rolling_text[start - 1] != ' ')
-        start--;
+    while (start > 0 && st->rolling_text[start - 1] != ' ') start--;
     int len = end - start;
     if (len < 2 || len >= 16) return 0;
     char prev[16];
@@ -211,10 +194,7 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word, char *out
     if (is_valid_cw_abbrev(cand) || calldb_count() <= 0 || !is_call_candidate_loose(cand)) return;
 
     int valid_shape = has_callsign_shape(cand);
-    if (valid_shape && calldb_exists(cand)) {
-        update_last_callsign(st, cand);
-        return;
-    }
+    if (valid_shape && calldb_exists(cand)) { update_last_callsign(st, cand); return; }
 
     char consensus[16];
     if (resolve_repeat_callsign(st, cand, consensus, sizeof(consensus))) {
@@ -223,14 +203,11 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word, char *out
         return;
     }
 
+    int in_ctx = rolling_ends_with_call_context(st);
     int weak_or_qrm = (!st || st->qrm_collision || st->env_low <= 1e-6 || (st->env_high / st->env_low) < 5.5);
-    if (valid_shape && !weak_or_qrm) {
-        update_last_callsign(st, cand);
-        return;
-    }
+    if (valid_shape && !weak_or_qrm) { update_last_callsign(st, cand); return; }
 
     char best[16];
-    int in_ctx = rolling_ends_with_call_context(st);
     if (calldb_suggest_1char(cand, best, sizeof(best)) ||
         (in_ctx &&
          (calldb_suggest_morse(cand, best, sizeof(best)) || try_morse_2char_db_rescue(cand, best, sizeof(best))))) {
