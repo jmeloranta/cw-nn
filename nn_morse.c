@@ -18,13 +18,17 @@ static const float W_SE2[NN_C3_CH][NN_SE_CH] = {{0}};
 static const float B_SE2[NN_C3_CH] = {0};
 static const float W_OUT[NN_NUM_CLASSES][NN_POOL_DIM] = {{0}};
 static const float B_OUT[NN_NUM_CLASSES] = {0};
-static const float W_KEY[NN_KEY_CLASSES][NN_C1_CH * 3] = {{0}};
+static const float W_KEY[NN_KEY_CLASSES][NN_KEY_IN] = {{0}};
 static const float B_KEY[NN_KEY_CLASSES] = {0};
 #endif
 
 static _Thread_local const NNMorseState *g_bound_nn = NULL;
 static inline float clampf(float x, float lo, float hi) {
     return (x < lo) ? lo : ((x > hi) ? hi : x);
+}
+
+static inline float lrelu(float x) {
+    return (x > 0.0f) ? x : (0.05f * x);
 }
 
 static int char_to_nn_idx(char ch) {
@@ -49,26 +53,14 @@ void nn_morse_set_qrm(NNMorseState *nn, int qrm) {
 
 void nn_morse_reset(NNMorseState *nn) {
     if (!nn) return;
-    nn->phase_accum = 0.0f;
-    memset(nn->win_sum, 0, sizeof(nn->win_sum));
-    nn->win_weight = 0.0f;
-    memset(nn->ring, 0, sizeof(nn->ring));
-    nn->ring_head = 0;
-    nn->prev_f0 = 0.0f;
-    nn->cur_coh = 0.0f;
+    memset(nn, 0, offsetof(NNMorseState, elem_logp));
+    nn->enabled = NN_HAS_WEIGHTS;
     nn->p_key_down = 0.5f;
-    nn->p_char_gap = 0.0f;
-    nn->p_word_gap = 0.0f;
-    nn->has_key_prob = 0;
-    nn->qrm_collision = 0;
     memset(nn->elem_valid, 0, sizeof(nn->elem_valid));
 }
 
 void nn_morse_init(NNMorseState *nn) {
-    if (nn) {
-        nn->enabled = NN_HAS_WEIGHTS;
-        nn_morse_reset(nn);
-    }
+    if (nn) nn_morse_reset(nn);
 }
 
 void nn_morse_export_window(const NNMorseState *nn, float out_seq[NN_WIN_TICKS][NN_FEAT_DIM]) {
@@ -76,32 +68,63 @@ void nn_morse_export_window(const NNMorseState *nn, float out_seq[NN_WIN_TICKS][
         memcpy(out_seq[t], nn->ring[(nn->ring_head + t) % NN_WIN_TICKS], sizeof(float) * NN_FEAT_DIM);
 }
 
-static void nn_eval_c1_at(const NNMorseState *nn, int center, float out_h[NN_C1_CH]) {
-    for (int o = 0; o < NN_C1_CH; o++) {
-        float acc = B_C1[o];
-        for (int k = 0; k < 5; k++) {
-            int ti = center + k - 2;
-            if ((unsigned)ti < NN_WIN_TICKS) {
-                int ridx = (nn->ring_head + ti) % NN_WIN_TICKS;
-                for (int c = 0; c < NN_FEAT_DIM; c++)
-                    acc += W_C1[o][k][c] * nn->ring[ridx][c];
+static void nn_run_conv_backbone(const float seq[NN_WIN_TICKS][NN_FEAT_DIM], float c1[48][NN_C1_CH],
+                                 float c2[24][NN_C2_CH], float c3[24][NN_C3_CH]) {
+    for (int t = 0; t < 48; t++)
+        for (int o = 0; o < NN_C1_CH; o++) {
+            float a = B_C1[o];
+            for (int k = 0; k < 5; k++) {
+                int ti = t * 2 + k - 2;
+                if ((unsigned)ti < NN_WIN_TICKS)
+                    for (int c = 0; c < NN_FEAT_DIM; c++)
+                        a += W_C1[o][k][c] * seq[ti][c];
             }
+            c1[t][o] = lrelu(a);
         }
-        out_h[o] = (acc > 0.0f) ? acc : 0.0f;
-    }
+    for (int t = 0; t < 24; t++)
+        for (int o = 0; o < NN_C2_CH; o++) {
+            float a = B_C2[o];
+            for (int k = 0; k < 5; k++) {
+                int ti = t * 2 + (k - 2) * 2;
+                if ((unsigned)ti < 48)
+                    for (int c = 0; c < NN_C1_CH; c++)
+                        a += W_C2[o][k][c] * c1[ti][c];
+            }
+            c2[t][o] = lrelu(a);
+        }
+    for (int t = 0; t < 24; t++)
+        for (int o = 0; o < NN_C3_CH; o++) {
+            float a = B_C3[o];
+            for (int k = 0; k < 5; k++) {
+                int ti = t + (k - 2) * 4;
+                if ((unsigned)ti < 24)
+                    for (int c = 0; c < NN_C2_CH; c++)
+                        a += W_C3[o][k][c] * c2[ti][c];
+            }
+            if (o < NN_C2_CH) a += c2[t][o];
+            c3[t][o] = lrelu(a);
+        }
 }
 
 static void nn_eval_key_state(NNMorseState *nn) {
-    float h[3][NN_C1_CH];
-    nn_eval_c1_at(nn, 84, h[0]);
-    nn_eval_c1_at(nn, 90, h[1]);
-    nn_eval_c1_at(nn, 94, h[2]);
+    float seq[NN_WIN_TICKS][NN_FEAT_DIM], c1[48][NN_C1_CH], c2[24][NN_C2_CH], c3[24][NN_C3_CH], kf[NN_KEY_IN];
+    nn_morse_export_window(nn, seq);
+    nn_run_conv_backbone(seq, c1, c2, c3);
+    static const int t1[3] = {42, 45, 47}, t2[3] = {20, 22, 23};
+    int p = 0;
+    for (int s = 0; s < 3; s++) {
+        memcpy(kf + p, c1[t1[s]], sizeof(float) * NN_C1_CH);
+        p += NN_C1_CH;
+        memcpy(kf + p, c2[t2[s]], sizeof(float) * NN_C2_CH);
+        p += NN_C2_CH;
+        memcpy(kf + p, c3[t2[s]], sizeof(float) * NN_C3_CH);
+        p += NN_C3_CH;
+    }
     float logits[NN_KEY_CLASSES], max_l = -1e9f, sum_e = 0.0f;
     for (int cls = 0; cls < NN_KEY_CLASSES; cls++) {
         float acc = B_KEY[cls];
-        for (int s = 0; s < 3; s++)
-            for (int o = 0; o < NN_C1_CH; o++)
-                acc += W_KEY[cls][s * NN_C1_CH + o] * h[s][o];
+        for (int i = 0; i < NN_KEY_IN; i++)
+            acc += W_KEY[cls][i] * kf[i];
         logits[cls] = acc;
         if (acc > max_l) max_l = acc;
     }
@@ -118,51 +141,19 @@ static void nn_eval_key_state(NNMorseState *nn) {
 
 static void nn_eval_logprobs(const NNMorseState *nn, const float tfeat[NN_TIMING_DIM], float out_logp[NN_NUM_CLASSES]) {
     float seq[NN_WIN_TICKS][NN_FEAT_DIM], c1[48][NN_C1_CH], c2[24][NN_C2_CH], c3[24][NN_C3_CH];
-    float avg[NN_C3_CH] = {0}, mx3[NN_C3_CH] = {0};
+    float avg[NN_C3_CH] = {0}, mx3[NN_C3_CH] = {0}, seh[NN_SE_CH], seg[NN_C3_CH], pool[NN_POOL_DIM];
     nn_morse_export_window(nn, seq);
-
-    for (int t = 0; t < 48; t++)
-        for (int o = 0; o < NN_C1_CH; o++) {
-            float acc = B_C1[o];
-            for (int k = 0; k < 5; k++) {
-                int ti = t * 2 + k - 2;
-                if ((unsigned)ti < NN_WIN_TICKS)
-                    for (int c = 0; c < NN_FEAT_DIM; c++)
-                        acc += W_C1[o][k][c] * seq[ti][c];
-            }
-            c1[t][o] = (acc > 0.0f) ? acc : 0.0f;
-        }
-    for (int t = 0; t < 24; t++)
-        for (int o = 0; o < NN_C2_CH; o++) {
-            float acc = B_C2[o];
-            for (int k = 0; k < 5; k++) {
-                int ti = t * 2 + (k - 2) * 2;
-                if ((unsigned)ti < 48)
-                    for (int c = 0; c < NN_C1_CH; c++)
-                        acc += W_C2[o][k][c] * c1[ti][c];
-            }
-            c2[t][o] = (acc > 0.0f) ? acc : 0.0f;
-        }
+    nn_run_conv_backbone(seq, c1, c2, c3);
     for (int t = 0; t < 24; t++)
         for (int o = 0; o < NN_C3_CH; o++) {
-            float acc = B_C3[o];
-            for (int k = 0; k < 5; k++) {
-                int ti = t + (k - 2) * 4;
-                if ((unsigned)ti < 24)
-                    for (int c = 0; c < NN_C2_CH; c++)
-                        acc += W_C3[o][k][c] * c2[ti][c];
-            }
-            if (o < NN_C2_CH) acc += c2[t][o];
-            c3[t][o] = (acc > 0.0f) ? acc : 0.0f;
             avg[o] += c3[t][o] * (1.0f / 24.0f);
             if (t >= 10 && c3[t][o] > mx3[o]) mx3[o] = c3[t][o];
         }
-    float seh[NN_SE_CH], seg[NN_C3_CH], pool[NN_POOL_DIM];
     for (int r = 0; r < NN_SE_CH; r++) {
         float a = B_SE1[r];
         for (int o = 0; o < NN_C3_CH; o++)
             a += W_SE1[r][o] * avg[o];
-        seh[r] = (a > 0.0f) ? a : 0.0f;
+        seh[r] = lrelu(a);
     }
     for (int o = 0; o < NN_C3_CH; o++) {
         float a = B_SE2[o];
@@ -170,7 +161,6 @@ static void nn_eval_logprobs(const NNMorseState *nn, const float tfeat[NN_TIMING
             a += W_SE2[o][r] * seh[r];
         seg[o] = 1.0f / (1.0f + expf(-a));
     }
-
     int start_t = 24 - NN_POOL_SLOTS;
     for (int s = 0; s < NN_POOL_SLOTS; s++)
         for (int o = 0; o < NN_C3_CH; o++)
@@ -279,16 +269,15 @@ double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
     if (!g_bound_nn || end_elem_idx < 0 || end_elem_idx >= 32 || !g_bound_nn->elem_valid[end_elem_idx]) return 0.0;
     int cls = char_to_nn_idx(ch);
     if (cls < 0) return 0.0;
-    double scale = g_bound_nn->qrm_collision ? 0.16 : 0.28;
-    double lo = g_bound_nn->qrm_collision ? -0.60 : -1.05, hi = g_bound_nn->qrm_collision ? 0.50 : 0.85;
+    double scale = g_bound_nn->qrm_collision ? 0.72 : 0.62;
     double delta = (-(double)g_bound_nn->elem_logp[end_elem_idx][cls] - 1.15) * scale;
-    return (delta < lo) ? lo : ((delta > hi) ? hi : delta);
+    return (delta < -2.6) ? -2.6 : ((delta > 2.4) ? 2.4 : delta);
 }
 
 double nn_morse_viterbi_word_bonus(int elem_idx) {
     if (!g_bound_nn || elem_idx < 3 || elem_idx >= 32 || !g_bound_nn->elem_valid[elem_idx - 1]) return 0.0;
     double pw = (double)g_bound_nn->elem_wgap_prob[elem_idx - 1];
-    if (pw > 0.68) return -0.45 * ((pw - 0.68) / 0.32);
-    if (pw < 0.25) return 0.30 * ((0.25 - pw) / 0.25);
+    if (pw > 0.65) return -1.25 * ((pw - 0.65) / 0.35);
+    if (pw < 0.25) return 0.95 * ((0.25 - pw) / 0.25);
     return 0.0;
 }

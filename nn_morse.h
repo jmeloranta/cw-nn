@@ -12,6 +12,7 @@
 #define NN_POOL_SLOTS 12
 #define NN_TIMING_DIM 12
 #define NN_POOL_DIM (NN_C3_CH * (NN_POOL_SLOTS + 1) + NN_TIMING_DIM)
+#define NN_KEY_IN ((NN_C1_CH + NN_C2_CH + NN_C3_CH) * 3)
 
 typedef struct {
     int enabled;
