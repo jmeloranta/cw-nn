@@ -58,6 +58,8 @@ nn_train_data.bin: | gen_nn_data
 nn_weights.h: | train_nn_morse nn_train_data.bin
 	./train_nn_morse nn_train_data.bin 24
 
+nn_morse.o: nn_weights.h
+
 train:
 	rm -f nn_train_data.bin nn_weights.h *.d
 	$(MAKE) nn_weights.h

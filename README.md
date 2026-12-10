@@ -40,14 +40,14 @@ A real-time, multi-channel **CW (Morse Code) Skimmer** written in pure C11 with 
 ## Building & Training
 
 ```bash
-# Build skimmer and synthetic benchmark generators
+# Train the pure-C11 CNN (if nn_weights.h is missing) and build skimmer + benchmark generators
 make
+
+# Force-regenerate synthetic training data and retrain the neural network from scratch
+make train
 
 # Verify all source files adhere to the <= 200 lines/file rule
 make check-lines
-
-# Generate synthetic contest/QSB/QRM training data and train the pure-C11 CNN (exports nn_weights.h)
-make train
 
 # Run synthetic regression benchmarks (pure Viterbi vs. Hybrid NN+Viterbi)
 make tests
