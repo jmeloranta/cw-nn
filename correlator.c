@@ -85,6 +85,7 @@ double eval_station_correlator_snr(const DecoderState *state, StationTracker *st
         }
     }
     nn_morse_set_phase_coh(&st->nn, coh);
+    nn_morse_set_qrm(&st->nn, st->qrm_collision);
 
     double min_mag_gate = band_noise_floor * 0.35;
     double local_snr = (det_mag > min_mag_gate) ? (det_mag / st->env_low) : 0.0;
@@ -112,9 +113,9 @@ double eval_station_correlator_snr(const DecoderState *state, StationTracker *st
 
 int bayesian_tone_detect(StationTracker *st, double snr, double squelch_snr) {
     st->prev_p_tone = st->p_tone;
-    int nn_active = (st->nn.enabled && st->nn.has_key_prob);
+    int nn_active = (st->verified && st->nn.enabled && st->nn.has_key_prob);
     if (!st->is_tone_active && snr < squelch_snr * 0.35 && st->p_tone < 0.01 &&
-        (!nn_active || st->nn.p_key_down < 0.45)) {
+        (!nn_active || st->qrm_collision || st->nn.p_key_down < 0.45)) {
         st->p_tone *= 0.25;
         for (int h = 0; h < 4; h++) st->tone_hist[h] = st->tone_hist[h + 1];
         st->tone_hist[4] = 0;
@@ -122,7 +123,7 @@ int bayesian_tone_detect(StationTracker *st, double snr, double squelch_snr) {
     }
 
     double contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
-    double eff_squelch = st->qrm_collision ? (squelch_snr * 1.18)
+    double eff_squelch = st->qrm_collision ? (squelch_snr * 1.24)
                        : ((contrast < 4.8) ? (squelch_snr * 0.74) : squelch_snr);
     if (!st->qrm_collision && st->verified && st->early_redecoded && st->est_dot_ms >= 68.0) {
         eff_squelch *= 0.88;
@@ -130,10 +131,10 @@ int bayesian_tone_detect(StationTracker *st, double snr, double squelch_snr) {
 
     double prior_on = (st->p_tone * 0.72) + ((1.0 - st->p_tone) * 0.28);
     if (nn_active) {
-        double nn_w = (contrast < 4.8) ? 0.36 : 0.22;
+        double nn_w = st->qrm_collision ? 0.08 : ((contrast < 4.8) ? 0.36 : 0.22);
         prior_on = ((1.0 - nn_w) * prior_on) + (nn_w * (double)st->nn.p_key_down);
     }
-    double thresh = st->is_tone_active ? (eff_squelch * (st->qrm_collision ? 0.88 : 0.84)) : eff_squelch;
+    double thresh = st->is_tone_active ? (eff_squelch * (st->qrm_collision ? 0.90 : 0.84)) : eff_squelch;
 
     double likelihood_on  = 1.0 / (1.0 + exp(-(snr - thresh) * 2.2));
     double likelihood_off = 1.0 / (1.0 + exp((snr - (thresh - 0.35)) * 2.2));

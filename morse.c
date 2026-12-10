@@ -56,6 +56,9 @@ static void handle_tone_onset(DecoderState *state, StationTracker *st, double st
         st->silence_ms = 0.0;
         return;
     }
+    int prev_slot = st->early_redecoded ? (st->viterbi_len - 1) : (st->early_buf_len - 1);
+    if (prev_slot >= 0) nn_morse_on_tone_onset(&st->nn, prev_slot);
+
     st->is_tone_active = 1;
     st->pending_gap_ms = micro_gap;
     st->silence_ms = 0.0;
@@ -128,14 +131,11 @@ static void handle_element_end(DecoderState *state, StationTracker *st, double r
 
     if (!just_redecoded) {
         double word_gap_thresh = get_word_gap_threshold(st);
-        if (st->viterbi_len > 0 && gap >= word_gap_thresh) flush_viterbi_window(state, st, 1);
-        else if (st->viterbi_len >= 22 && gap >= st->est_dot_ms * 2.25) flush_viterbi_window(state, st, 0);
-        else if (st->viterbi_len >= 31) flush_viterbi_window(state, st, 0);
+        if (st->viterbi_len > 0 && gap >= word_gap_thresh) { flush_viterbi_window(state, st, 1); memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid)); }
+        else if (st->viterbi_len >= 22 && gap >= st->est_dot_ms * 2.25) { flush_viterbi_window(state, st, 0); memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid)); }
+        else if (st->viterbi_len >= 31) { flush_viterbi_window(state, st, 0); memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid)); }
 
-        if (st->viterbi_len == 0) {
-            st->viterbi_lead_gap_ms = gap;
-            memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
-        }
+        if (st->viterbi_len == 0) st->viterbi_lead_gap_ms = gap;
         if (st->viterbi_len < 32) {
             st->viterbi_durs[st->viterbi_len] = dur;
             st->viterbi_gaps[st->viterbi_len] = gap;
@@ -197,6 +197,7 @@ void process_station_morse(DecoderState *state, StationTracker *st, int tone_det
             }
             if (st->viterbi_len > 1) flush_viterbi_window(state, st, 1);
             else st->viterbi_len = 0;
+            memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
         }
         if (st->verified && st->log_idx >= 4 && st->silence_ms >= 2200.0) flush_station_log(state, st);
     }

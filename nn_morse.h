@@ -23,6 +23,7 @@ typedef struct {
     float p_char_gap;
     float p_word_gap;
     int has_key_prob;
+    int qrm_collision;
     float elem_logp[32][NN_NUM_CLASSES];
     float elem_wgap_prob[32];
     int elem_valid[32];
@@ -35,9 +36,13 @@ void   nn_morse_set_phase_coh(NNMorseState *nn, double coh);
 void   nn_morse_push_frame(NNMorseState *nn, double mag, double env_low, double env_high,
                            const double bins5[5], double step_ms, double est_dot_ms);
 void   nn_morse_on_element_end(NNMorseState *nn, int viterbi_slot);
+void   nn_morse_on_tone_onset(NNMorseState *nn, int prev_viterbi_slot);
 void   nn_morse_export_window(const NNMorseState *nn, float out_seq[NN_WIN_TICKS][NN_FEAT_DIM]);
 void   nn_morse_bind_viterbi(const NNMorseState *nn);
 double nn_morse_viterbi_char_cost(int end_elem_idx, char ch);
 double nn_morse_viterbi_word_bonus(int elem_idx);
+
+void   nn_morse_set_phase_coh(NNMorseState *nn, double coh);
+void   nn_morse_set_qrm(NNMorseState *nn, int qrm);
 
 #endif // NN_MORSE_H

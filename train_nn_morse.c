@@ -78,9 +78,24 @@ static void fwd_key(const Net *m, const float xk[NN_WIN_TICKS][NN_FEAT_DIM], flo
     for (int c = 0; c < NN_KEY_CLASSES; c++) lp[c] -= lz;
 }
 
+static void aug_window(const float src[NN_WIN_TICKS][NN_FEAT_DIM], float dst[NN_WIN_TICKS][NN_FEAT_DIM], uint32_t *rng, int allow_shift) {
+    int sh = (allow_shift && rand_u(rng) < 0.30f) ? ((rand_u(rng) < 0.5f) ? -1 : 1) : 0;
+    int drop_bin = (rand_u(rng) < 0.25f) ? ((rand_u(rng) < 0.5f) ? 5 : 9) : -1;
+    float bin_scale = (drop_bin >= 0) ? ((rand_u(rng) < 0.5f) ? 0.0f : (0.5f + rand_u(rng) * 0.85f)) : 1.0f;
+    for (int t = 0; t < NN_WIN_TICKS; t++) {
+        int st = t + sh;
+        if (st < 0) st = 0; else if (st >= NN_WIN_TICKS) st = NN_WIN_TICKS - 1;
+        for (int c = 0; c < NN_FEAT_DIM; c++) {
+            float v = src[st][c] + rand_n(rng) * 0.015f;
+            if (c == drop_bin) v *= bin_scale;
+            dst[t][c] = v;
+        }
+    }
+}
+
 static float step_sample(const Net *m, Net *g, const TrainRec *r, uint32_t *rng, float inv_bs) {
     float xj[NN_WIN_TICKS][NN_FEAT_DIM], xkj[NN_WIN_TICKS][NN_FEAT_DIM];
-    for (int t = 0; t < NN_WIN_TICKS; t++) for (int c = 0; c < NN_FEAT_DIM; c++) { xj[t][c] = r->x[t][c] + rand_n(rng) * 0.015f; xkj[t][c] = r->x_key[t][c] + rand_n(rng) * 0.015f; }
+    aug_window(r->x, xj, rng, 1); aug_window(r->x_key, xkj, rng, 0);
     Cache ca; float lp[NN_NUM_CLASSES], dpool[NN_POOL_DIM] = {0}, dseg[NN_C2_CH] = {0}, dseh[NN_SE_CH] = {0}, davg[NN_C2_CH] = {0}, dc2[24][NN_C2_CH] = {{0}}, dc1[48][NN_C1_CH] = {{0}};
     fwd_char(m, xj, &ca, lp);
     float loss = 0.0f;
@@ -129,10 +144,10 @@ static void export_header(const Net *m, const char *path) {
     for (int o = 0; o < NN_C2_CH; o++) { fprintf(fp, "  {"); for (int k = 0; k < 5; k++) { fprintf(fp, "{"); for (int c = 0; c < NN_C1_CH; c++) fprintf(fp, "%.6ff%s", m->w2[o][k][c], c + 1 < NN_C1_CH ? "," : ""); fprintf(fp, "}%s", k < 4 ? "," : ""); } fprintf(fp, "}%s\n", o + 1 < NN_C2_CH ? "," : ""); }
     fprintf(fp, "};\nstatic const float B_C2[%d] = {", NN_C2_CH); for (int i = 0; i < NN_C2_CH; i++) fprintf(fp, "%.6ff%s", m->b2[i], i + 1 < NN_C2_CH ? "," : "");
     fprintf(fp, "};\nstatic const float W_SE1[%d][%d] = {\n", NN_SE_CH, NN_C2_CH);
-    for (int r = 0; r < NN_SE_CH; r++) { fprintf(fp, "  {"); for (int o = 0; o < NN_C2_CH; o++) fprintf(fp, "%.6ff%s", m->wse1[r][o], o + 1 < NN_C2_CH ? "," : ""); fprintf(fp, "}%s\n", r + 1 < NN_SE_CH ? "," : ""); }
-    fprintf(fp, "};\nstatic const float B_SE1[%d] = {", NN_SE_CH); for (int i = 0; i < NN_SE_CH; i++) fprintf(fp, "%.6ff%s", m->bse1[i], i + 1 < NN_SE_CH ? "," : "");
-    fprintf(fp, "};\nstatic const float W_SE2[%d][%d] = {\n", NN_C2_CH, NN_SE_CH);
-    for (int o = 0; o < NN_C2_CH; o++) { fprintf(fp, "  {"); for (int r = 0; r < NN_SE_CH; r++) fprintf(fp, "%.6ff%s", m->wse2[o][r], r + 1 < NN_SE_CH ? "," : ""); fprintf(fp, "}%s\n", o + 1 < NN_C2_CH ? "," : ""); }
+for (int r = 0; r < NN_SE_CH; r++) { fprintf(fp, "  {"); for (int o = 0; o < NN_C2_CH; o++) fprintf(fp, "%.6ff%s", m->wse1[r][o], o + 1 < NN_C2_CH ? "," : ""); fprintf(fp, "}%s\n", r + 1 < NN_SE_CH ? "," : ""); }
+fprintf(fp, "};\nstatic const float B_SE1[%d] = {", NN_SE_CH); for (int i = 0; i < NN_SE_CH; i++) fprintf(fp, "%.6ff%s", m->bse1[i], i + 1 < NN_SE_CH ? "," : "");
+fprintf(fp, "};\nstatic const float W_SE2[%d][%d] = {\n", NN_C2_CH, NN_SE_CH);
+for (int o = 0; o < NN_C2_CH; o++) { fprintf(fp, "  {"); for (int r = 0; r < NN_SE_CH; r++) fprintf(fp, "%.6ff%s", m->wse2[o][r], r + 1 < NN_SE_CH ? "," : ""); fprintf(fp, "}%s\n", o + 1 < NN_C2_CH ? "," : ""); }
 fprintf(fp, "};\nstatic const float B_SE2[%d] = {", NN_C2_CH); for (int i = 0; i < NN_C2_CH; i++) fprintf(fp, "%.6ff%s", m->bse2[i], i + 1 < NN_C2_CH ? "," : "");
 fprintf(fp, "};\nstatic const float W_OUT[%d][%d] = {\n", NN_NUM_CLASSES, NN_POOL_DIM);
 for (int c = 0; c < NN_NUM_CLASSES; c++) { fprintf(fp, "  {"); for (int j = 0; j < NN_POOL_DIM; j++) fprintf(fp, "%.6ff%s", m->wo[c][j], j + 1 < NN_POOL_DIM ? "," : ""); fprintf(fp, "}%s\n", c + 1 < NN_NUM_CLASSES ? "," : ""); }
@@ -140,7 +155,7 @@ fprintf(fp, "};\nstatic const float B_OUT[%d] = {", NN_NUM_CLASSES); for (int i 
 fprintf(fp, "};\nstatic const float W_KEY[%d][%d] = {\n", NN_KEY_CLASSES, NN_C1_CH * 3);
 for (int c = 0; c < NN_KEY_CLASSES; c++) { fprintf(fp, "  {"); for (int o = 0; o < NN_C1_CH * 3; o++) fprintf(fp, "%.6ff%s", m->wk[c][o], o + 1 < NN_C1_CH * 3 ? "," : ""); fprintf(fp, "}%s\n", c + 1 < NN_KEY_CLASSES ? "," : ""); }
 fprintf(fp, "};\nstatic const float B_KEY[%d] = {", NN_KEY_CLASSES); for (int i = 0; i < NN_KEY_CLASSES; i++) fprintf(fp, "%.6ff%s", m->bk[i], i + 1 < NN_KEY_CLASSES ? "," : "");
-fprintf(fp, "};\n\n#endif\n"); fclose(fp); printf("[TRAIN] Exported SE-Dilated-Ordered weights to %s\n", path);
+fprintf(fp, "};\n\n#endif\n"); fclose(fp); printf("[TRAIN] Exported best SE-Dilated-Ordered weights to %s\n", path);
 }
 int main(int argc, char **argv) {
 const char *data_path = (argc > 1) ? argv[1] : "nn_train_data.bin";
@@ -155,8 +170,8 @@ uint32_t rng = 0x12345678u;
 for (int i = 0; i < n_tot; i++) perm[i] = i;
 for (int i = n_tot - 1; i > 0; i--) { int j = (int)(rng_next(&rng) % (uint32_t)(i + 1)); int t = perm[i]; perm[i] = perm[j]; perm[j] = t; }
 int n_val = n_tot / 10, n_tr = n_tot - n_val, steps = epochs * (n_tr / bs), step = 0;
-Net net, grad; init_net(&net, &rng);
-float *w = (float *)&net, *g = (float *)&grad, *m1 = calloc(N_PARAMS, sizeof(float)), *m2 = calloc(N_PARAMS, sizeof(float));
+Net net, best_net, grad; init_net(&net, &rng); best_net = net;
+float *w = (float *)&net, *g = (float *)&grad, *m1 = calloc(N_PARAMS, sizeof(float)), *m2 = calloc(N_PARAMS, sizeof(float)), best_score = -1.0f;
 struct timespec t0; clock_gettime(CLOCK_MONOTONIC, &t0);
 for (int ep = 1; ep <= epochs; ep++) {
 for (int i = n_tr - 1; i > 0; i--) { int j = (int)(rng_next(&rng) % (uint32_t)(i + 1)); int t = perm[n_val + i]; perm[n_val + i] = perm[n_val + j]; perm[n_val + j] = t; }
@@ -191,9 +206,12 @@ for (int c = 1; c < NN_KEY_CLASSES; c++) if (klp[c] > klp[bk]) bk = c;
 if (bc == recs[perm[i]].y) c_ok++;
 if (bk == recs[perm[i]].key_state) k_ok++;
 }
+float score = (float)c_ok + 0.5f * (float)k_ok;
+if (score > best_score) { best_score = score; best_net = net; }
 struct timespec now; clock_gettime(CLOCK_MONOTONIC, &now);
 printf("Epoch %2d/%d | loss = %.4f | char_acc = %.2f%% | key_acc = %.2f%% | elapsed = %.1fs\n",
 ep, epochs, ep_loss / n_b, 100.0 * c_ok / n_val, 100.0 * k_ok / n_val, (now.tv_sec - t0.tv_sec) + (now.tv_nsec - t0.tv_nsec) * 1e-9);
 }
-export_header(&net, "nn_weights.h"); free(m1); free(m2); free(perm); free(recs); return 0;
+export_header(&best_net, "nn_weights.h"); free(m1); free(m2); free(perm); free(recs); return 0;
 }
+

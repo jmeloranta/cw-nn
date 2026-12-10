@@ -60,8 +60,9 @@ static void record_spot(DecoderState *state, const StationTracker *st, const cha
             state->spots[i].wpm = wpm;
             return;
         }
-        if (df < 45.0 && is_near_duplicate_call(state->spots[i].callsign, call)) {
-            size_t old_l = strlen(state->spots[i].callsign), new_l = strlen(call);
+        size_t old_l = strlen(state->spots[i].callsign), new_l = strlen(call);
+        int same_pfx = (df < 25.0 && old_l >= 4 && new_l >= 4 && strncmp(state->spots[i].callsign, call, 3) == 0);
+        if ((df < 45.0 && is_near_duplicate_call(state->spots[i].callsign, call)) || same_pfx) {
             if (in_db && new_l > old_l &&
                 (strncmp(call, state->spots[i].callsign, old_l) == 0 || strcmp(call + 1, state->spots[i].callsign) == 0)) {
                 upgrade_slot = i;

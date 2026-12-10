@@ -33,6 +33,7 @@ static int char_to_nn_idx(char ch) {
 
 int nn_morse_weights_loaded(void) { return NN_HAS_WEIGHTS; }
 void nn_morse_set_phase_coh(NNMorseState *nn, double coh) { if (nn) nn->cur_coh = clampf((float)coh, -1.0f, 1.0f); }
+void nn_morse_set_qrm(NNMorseState *nn, int qrm) { if (nn) nn->qrm_collision = qrm ? 1 : 0; }
 
 void nn_morse_reset(NNMorseState *nn) {
     if (!nn) return;
@@ -41,7 +42,7 @@ void nn_morse_reset(NNMorseState *nn) {
     nn->win_weight = 0.0f;
     memset(nn->ring, 0, sizeof(nn->ring));
     nn->ring_head = 0; nn->prev_f0 = 0.0f; nn->cur_coh = 0.0f;
-    nn->p_key_down = 0.5f; nn->p_char_gap = 0.0f; nn->p_word_gap = 0.0f; nn->has_key_prob = 0;
+    nn->p_key_down = 0.5f; nn->p_char_gap = 0.0f; nn->p_word_gap = 0.0f; nn->has_key_prob = 0; nn->qrm_collision = 0;
     memset(nn->elem_valid, 0, sizeof(nn->elem_valid));
 }
 
@@ -121,11 +122,11 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low, double en
     float nl = (env_low > 1e-6) ? (float)env_low : 1e-4f, cur_m = (float)mag;
     float nh = (env_high > (double)cur_m) ? (float)env_high : cur_m;
     if (nh < nl * 2.1f) nh = nl * 2.1f;
-    float span = nh - nl, bnf = (bins5 && bins5[0] > 1e-6) ? (float)bins5[0] : nl;
+    float span = nh - nl;
     const float inv_log_norm = 1.0f / 1.6094379f;
     float f[9];
     f[0] = clampf((cur_m - nl) / span, 0.0f, 1.35f);
-    f[1] = tanhf(((cur_m > nl) ? (cur_m - nl) : 0.0f) / (bnf * 3.5f));
+    f[1] = tanhf(((cur_m > nl) ? (cur_m - nl) : 0.0f) / (nl * 3.5f));
     f[2] = nn->cur_coh;
     f[3] = tanhf(logf((nh / nl) + 1e-4f) * 0.50f);
     for (int b = 0; b < 5; b++) {
@@ -158,8 +159,14 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low, double en
 void nn_morse_on_element_end(NNMorseState *nn, int viterbi_slot) {
     if (!nn || !nn->enabled || viterbi_slot < 0 || viterbi_slot >= 32) return;
     nn_eval_logprobs(nn, nn->elem_logp[viterbi_slot]);
-    nn->elem_wgap_prob[viterbi_slot] = nn->has_key_prob ? nn->p_word_gap : 0.0f;
+    nn->elem_wgap_prob[viterbi_slot] = 0.0f;
     nn->elem_valid[viterbi_slot] = 1;
+}
+
+void nn_morse_on_tone_onset(NNMorseState *nn, int prev_viterbi_slot) {
+    if (!nn || !nn->enabled || prev_viterbi_slot < 0 || prev_viterbi_slot >= 32 || !nn->elem_valid[prev_viterbi_slot]) return;
+    nn_eval_key_state(nn);
+    nn->elem_wgap_prob[prev_viterbi_slot] = nn->has_key_prob ? nn->p_word_gap : 0.0f;
 }
 
 void nn_morse_bind_viterbi(const NNMorseState *nn) { g_bound_nn = (nn && nn->enabled) ? nn : NULL; }
@@ -168,14 +175,17 @@ double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
     if (!g_bound_nn || end_elem_idx < 0 || end_elem_idx >= 32 || !g_bound_nn->elem_valid[end_elem_idx]) return 0.0;
     int cls = char_to_nn_idx(ch);
     if (cls < 0) return 0.0;
-    double delta = (-(double)g_bound_nn->elem_logp[end_elem_idx][cls] - 1.30) * 0.28;
-    return (delta < -0.75) ? -0.75 : ((delta > 0.65) ? 0.65 : delta);
+    double scale = g_bound_nn->qrm_collision ? 0.18 : 0.34;
+    double lo = g_bound_nn->qrm_collision ? -0.65 : -1.20;
+    double hi = g_bound_nn->qrm_collision ? 0.55 : 1.00;
+    double delta = (-(double)g_bound_nn->elem_logp[end_elem_idx][cls] - 1.30) * scale;
+    return (delta < lo) ? lo : ((delta > hi) ? hi : delta);
 }
 
 double nn_morse_viterbi_word_bonus(int elem_idx) {
-    if (!g_bound_nn || elem_idx <= 0 || elem_idx >= 32 || !g_bound_nn->elem_valid[elem_idx - 1]) return 0.0;
+    if (!g_bound_nn || elem_idx < 3 || elem_idx >= 32 || !g_bound_nn->elem_valid[elem_idx - 1]) return 0.0;
     double pw = (double)g_bound_nn->elem_wgap_prob[elem_idx - 1];
-    if (pw > 0.55) return -0.45 * ((pw - 0.55) / 0.45);
-    if (pw < 0.25) return 0.25 * ((0.25 - pw) / 0.25);
+    if (pw > 0.68) return -0.45 * ((pw - 0.68) / 0.32);
+    if (pw < 0.25) return 0.30 * ((0.25 - pw) / 0.25);
     return 0.0;
 }

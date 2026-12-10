@@ -60,7 +60,7 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
     }
 
     double word_durs[32], word_gaps[32];
-    int wlen = 0;
+    int wlen = 0, wstart = 0;
     double lead_gap = st->early_elem_gaps[0];
     double mult = (st->est_char_gap_ms > st->est_dot_ms * 3.4) ? 1.34 : 1.22;
     double word_gap_thresh = (st->est_char_gap_ms * mult > st->est_dot_ms * 3.25)
@@ -87,7 +87,7 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
                 st->est_dah_ms = 0.72 * st->est_dah_ms + 0.28 * win_dah;
             }
             if (wlen >= 2 && strchr(decoded_word, '?') == NULL) emit_word_and_space(state, st, decoded_word, 1);
-            wlen = 0; lead_gap = st->early_elem_gaps[i];
+            wlen = 0; wstart = i; lead_gap = st->early_elem_gaps[i];
         }
         if (wlen < 32) { word_durs[wlen] = st->early_elem_durs[i]; word_gaps[wlen] = st->early_elem_gaps[i]; wlen++; }
     }
@@ -96,7 +96,13 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
     st->viterbi_len = 0;
     for (int i = 0; i < wlen && i < 32; i++) {
         st->viterbi_durs[i] = word_durs[i]; st->viterbi_gaps[i] = word_gaps[i]; st->viterbi_len++;
+        if (wstart > 0 && (wstart + i) < 32) {
+            memcpy(st->nn.elem_logp[i], st->nn.elem_logp[wstart + i], sizeof(st->nn.elem_logp[0]));
+            st->nn.elem_wgap_prob[i] = st->nn.elem_wgap_prob[wstart + i];
+            st->nn.elem_valid[i] = st->nn.elem_valid[wstart + i];
+        }
     }
+    for (int i = wlen; i < 32; i++) st->nn.elem_valid[i] = 0;
     st->viterbi_lead_gap_ms = lead_gap;
     st->early_redecoded = 1;
 }
@@ -130,14 +136,14 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st, int add_word_
         for (int k = 1; k < st->viterbi_len; k++) if (st->viterbi_gaps[k] < st->est_dot_ms * 0.50) bad_gaps++;
         if (bad_gaps * 3 > (st->viterbi_len - 1)) { st->viterbi_len = 0; return; }
     }
-    int is_turnover = (st->verified && st->viterbi_lead_gap_ms >= 900.0 && st->viterbi_len >= 5);
+    int is_turnover = (st->verified && !st->qrm_collision && st->viterbi_lead_gap_ms >= 900.0 && st->viterbi_len >= 5);
     double word_dot = st->est_dot_ms;
     double word_dah = (st->est_dah_ms > st->est_dot_ms * 2.0) ? st->est_dah_ms : (st->est_dot_ms * 3.0);
     double word_cgap = st->est_char_gap_ms;
     if (st->viterbi_len >= 6 || is_turnover) {
         double cand_dah = word_dah;
-        double min_d = is_turnover ? 24.0 : (st->est_dot_ms * 0.78);
-        double max_d = is_turnover ? 120.0 : (st->est_dot_ms * 1.22);
+        double min_d = is_turnover ? 24.0 : (st->est_dot_ms * 0.80);
+        double max_d = is_turnover ? 120.0 : (st->est_dot_ms * 1.18);
         double cand = find_bimodal_timing(st->viterbi_durs, st->viterbi_len, min_d, max_d, st->est_dot_ms, &cand_dah);
         if (cand != st->est_dot_ms) {
             word_dot = cand; word_dah = cand_dah;
@@ -157,12 +163,13 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st, int add_word_
 
     if (st->viterbi_len >= 4) {
         double ref_dot = (st->locked_dot_ms > 1.0) ? st->locked_dot_ms : st->est_dot_ms;
+        double lo_g = st->qrm_collision ? 0.85 : 0.80, hi_g = st->qrm_collision ? 1.14 : 1.20;
         if (is_turnover && win_dot >= 24.0 && win_dot <= 120.0) {
             st->est_dot_ms = 0.45 * st->est_dot_ms + 0.55 * win_dot;
             st->est_dah_ms = 0.45 * st->est_dah_ms + 0.55 * win_dah;
             st->locked_dot_ms = st->est_dot_ms;
             st->est_char_gap_ms = st->est_dot_ms * 3.0;
-        } else if (win_dot >= ref_dot * 0.80 && win_dot <= ref_dot * 1.20) {
+        } else if (win_dot >= ref_dot * lo_g && win_dot <= ref_dot * hi_g) {
             st->est_dot_ms = 0.78 * st->est_dot_ms + 0.22 * win_dot;
             st->est_dah_ms = 0.78 * st->est_dah_ms + 0.22 * win_dah;
         }
