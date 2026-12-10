@@ -19,22 +19,22 @@ static int has_qrm_chatter(const double *durs, int count) {
   return (tiny * 4 > count);
 }
 
-static void estimate_bimodal_dot_speed(const DecoderState *state,
-                                       StationTracker *st, const double *durs,
-                                       int count) {
+static int estimate_bimodal_dot_speed(const DecoderState *state,
+                                      StationTracker *st, const double *durs,
+                                      int count) {
   if (count >= 6) {
     durs++;
     count--;
   }
   if (count < 4)
-    return;
+    return 0;
   double dah_est = 0.0;
   double best = find_bimodal_timing(durs, count, 24.0, 130.0, -1.0, &dah_est);
   if (best > 0.0) {
     st->est_dot_ms = best;
     st->est_dah_ms = dah_est;
     st->est_char_gap_ms = best * 3.0;
-    return;
+    return 1;
   }
   double nn_dot = 0.0, nn_dah = 0.0;
   const double *gaps = st->early_elem_gaps + (st->early_buf_len - count);
@@ -44,7 +44,7 @@ static void estimate_bimodal_dot_speed(const DecoderState *state,
     st->est_dot_ms = nn_dot;
     st->est_dah_ms = nn_dah;
     st->est_char_gap_ms = nn_dot * 3.0;
-    return;
+    return 0;
   }
   double sorted[32];
   int n = 0;
@@ -60,6 +60,7 @@ static void estimate_bimodal_dot_speed(const DecoderState *state,
       st->est_char_gap_ms = q25 * 3.0;
     }
   }
+  return 0;
 }
 
 static void estimate_early_char_gap(StationTracker *st) {
@@ -92,9 +93,11 @@ static void estimate_early_char_gap(StationTracker *st) {
 void redecode_early_characters(DecoderState *state, StationTracker *st) {
   if (!st || st->early_redecoded || st->early_buf_len < 6)
     return;
-  estimate_bimodal_dot_speed(state, st, st->early_elem_durs, st->early_buf_len);
+  int firm = estimate_bimodal_dot_speed(state, st, st->early_elem_durs,
+                                        st->early_buf_len);
   estimate_early_char_gap(st);
-  st->locked_dot_ms = st->est_dot_ms;
+  if (firm)
+    st->locked_dot_ms = st->est_dot_ms;
   if (!st->verified) {
     st->text_len = 0;
     st->rolling_text[0] = '\0';
@@ -218,14 +221,15 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
   }
   int is_turnover = (st->verified && !st->qrm_collision &&
                      st->viterbi_lead_gap_ms >= 520.0 && st->viterbi_len >= 5);
+  int unlocked = (st->locked_dot_ms <= 1.0);
   double word_dot = st->est_dot_ms, word_cgap = st->est_char_gap_ms;
   double word_dah = (st->est_dah_ms > st->est_dot_ms * 2.0)
                         ? st->est_dah_ms
                         : (st->est_dot_ms * 3.0);
-  if (st->viterbi_len >= 6 || is_turnover) {
+  if (st->viterbi_len >= 6 || is_turnover || unlocked) {
     double cand_dah = word_dah;
-    double min_d = is_turnover ? 24.0 : (st->est_dot_ms * 0.80);
-    double max_d = is_turnover ? 120.0 : (st->est_dot_ms * 1.18);
+    double min_d = (is_turnover || unlocked) ? 24.0 : (st->est_dot_ms * 0.80);
+    double max_d = (is_turnover || unlocked) ? 120.0 : (st->est_dot_ms * 1.18);
     double cand = find_bimodal_timing(st->viterbi_durs, st->viterbi_len, min_d,
                                       max_d, st->est_dot_ms, &cand_dah);
     if (cand != st->est_dot_ms) {
@@ -233,6 +237,8 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
       word_dah = cand_dah;
       word_cgap = (st->est_char_gap_ms > cand * 3.4) ? st->est_char_gap_ms
                                                      : (cand * 3.0);
+      if (unlocked)
+        st->locked_dot_ms = cand;
     }
   }
   if (word_dot == st->est_dot_ms && state->use_nn_wpm && st->viterbi_len >= 4 &&
@@ -266,7 +272,7 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
         (st->locked_dot_ms > 1.0) ? st->locked_dot_ms : st->est_dot_ms;
     double lo_g = st->qrm_collision ? 0.85 : 0.80,
            hi_g = st->qrm_collision ? 1.14 : 1.20;
-    if (is_turnover && win_dot >= 24.0 && win_dot <= 120.0) {
+    if ((is_turnover || unlocked) && win_dot >= 24.0 && win_dot <= 120.0) {
       st->est_dot_ms = 0.45 * st->est_dot_ms + 0.55 * win_dot;
       st->est_dah_ms = 0.45 * st->est_dah_ms + 0.55 * win_dah;
       st->locked_dot_ms = st->est_dot_ms;
