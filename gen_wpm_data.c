@@ -75,11 +75,12 @@ int main(int argc, char **argv) {
     double wpm = (rand_u(&rng) < 0.70) ? rand_range(&rng, 18.0, 48.0)
                                        : rand_range(&rng, 9.0, 56.0);
     double dot = 1200.0 / wpm;
-    double key_wt = rand_range(&rng, 0.78, 1.38);
-    double jitter = rand_range(&rng, 0.0, 0.16);
+    double key_wt = rand_range(&rng, 0.82, 1.32);
+    double jitter = rand_range(&rng, 0.0, 0.14);
     double cgap_mult = (rand_u(&rng) < 0.25) ? rand_range(&rng, 3.0, 4.8)
                                              : rand_range(&rng, 2.6, 3.4);
     double wgap_mult = rand_range(&rng, 5.5, 8.5);
+    double edge_bias = rand_range(&rng, -4.5, 1.5);
     double durs[64], gaps[64];
     int cnt = 0;
     char text[24];
@@ -93,27 +94,32 @@ int main(int argc, char **argv) {
       const char *pat = encode_symbol(text[i]);
       for (int k = 0; pat[k] && cnt < 60; k++) {
         double base = (pat[k] == '-') ? (dot * 3.0) : dot;
-        double d = base * key_wt * rand_range(&rng, 1.0 - jitter, 1.0 + jitter);
+        double d =
+            base * key_wt * rand_range(&rng, 1.0 - jitter, 1.0 + jitter) +
+            edge_bias;
+        d = fmax(15.0, round(d / 2.5) * 2.5);
+        double g = fmax(15.0, round((next_gap - edge_bias) / 2.5) * 2.5);
         if (pat[k] == '-' && rand_u(&rng) < 0.025 && cnt + 1 < 60) {
           double f = rand_range(&rng, 0.35, 0.65);
           durs[cnt] = d * f;
-          gaps[cnt++] = next_gap;
+          gaps[cnt++] = g;
           durs[cnt] = d * (1.0 - f);
           gaps[cnt++] = rand_range(&rng, 8.0, 18.0);
         } else {
           durs[cnt] = d;
-          gaps[cnt++] = next_gap;
+          gaps[cnt++] = g;
         }
-        next_gap =
-            pat[k + 1]
-                ? (dot * (2.0 - key_wt) * rand_range(&rng, 1.0 - jitter, 1.0 + jitter))
-                : (dot * cgap_mult * rand_range(&rng, 0.90, 1.12));
+        next_gap = pat[k + 1]
+                       ? (dot * (2.0 - key_wt) *
+                          rand_range(&rng, 1.0 - jitter, 1.0 + jitter))
+                       : (dot * cgap_mult * rand_range(&rng, 0.90, 1.12));
       }
     }
     int use_n = 4 + (int)(rand_u(&rng) * (double)(cnt - 3));
     if (use_n > NN_WPM_WIN)
       use_n = NN_WPM_WIN;
-    int off = (cnt > use_n) ? (int)(rand_u(&rng) * (double)(cnt - use_n + 1)) : 0;
+    int off =
+        (cnt > use_n) ? (int)(rand_u(&rng) * (double)(cnt - use_n + 1)) : 0;
     recs[n].log_dot = (float)log(dot);
     double eff_ratio = (3.0 * key_wt < 2.25)
                            ? 2.25
