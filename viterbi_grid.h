@@ -43,7 +43,8 @@ static inline void viterbi_relax(ViterbiGrid *g, int next_i, int next_cs, int pr
     }
 }
 
-void viterbi_try_repairs(ViterbiGrid *g, const double *durs, const double *gaps, int n, int i, int s, double dot_ms,
+void viterbi_try_repairs(ViterbiGrid *g, const double *durs, const double *gaps, int n, int i, int s, int sp_mode,
+                         int eff_cs, int eff_slash, int eff_plen, int eff_slen, int eff_apunct, double dot_ms,
                          double dah_ms, double char_gap_ms, double gap_cost, int eff_rst);
 
 #endif

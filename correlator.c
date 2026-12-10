@@ -92,8 +92,8 @@ double eval_station_correlator_snr(const DecoderState *state, StationTracker *st
     double min_mag_gate = band_noise_floor * 0.35;
     double local_snr = (det_mag > min_mag_gate) ? (det_mag / st->env_low) : 0.0;
 
-    if (st->verified && (mag / st->env_low) > 3.6) {
-        correlator_pull_afc(st, close_qrm, mag_l, mag_c, mag_r, sum_i, sum_q, dt_s);
+    if (st->verified && (mag / st->env_low) > 2.4) {
+        if ((mag / st->env_low) > 3.6) correlator_pull_afc(st, close_qrm, mag_l, mag_c, mag_r, sum_i, sum_q, dt_s);
         st->prev_iq_i = sum_i;
         st->prev_iq_q = sum_q;
         st->has_prev_iq = 1;
@@ -127,17 +127,17 @@ int bayesian_tone_detect(StationTracker *st, double snr, double squelch_snr) {
 
     double contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
     double eff_squelch =
-        st->qrm_collision ? (squelch_snr * 1.24) : ((contrast < 4.8) ? (squelch_snr * 0.74) : squelch_snr);
+        st->qrm_collision ? (squelch_snr * 1.08) : ((contrast < 4.8) ? (squelch_snr * 0.74) : squelch_snr);
     if (!st->qrm_collision && st->verified && st->early_redecoded && st->est_dot_ms >= 68.0) {
         eff_squelch *= 0.88;
     }
 
     double prior_on = (st->p_tone * 0.72) + ((1.0 - st->p_tone) * 0.28);
     if (nn_active) {
-        double nn_w = st->qrm_collision ? 0.08 : ((contrast < 4.8) ? 0.36 : 0.22);
+        double nn_w = st->qrm_collision ? 0.14 : ((contrast < 4.8) ? 0.36 : 0.22);
         prior_on = ((1.0 - nn_w) * prior_on) + (nn_w * (double)st->nn.p_key_down);
     }
-    double thresh = st->is_tone_active ? (eff_squelch * (st->qrm_collision ? 0.90 : 0.84)) : eff_squelch;
+    double thresh = st->is_tone_active ? (eff_squelch * 0.80) : eff_squelch;
 
     double likelihood_on = 1.0 / (1.0 + exp(-(snr - thresh) * 2.2));
     double likelihood_off = 1.0 / (1.0 + exp((snr - (thresh - 0.35)) * 2.2));

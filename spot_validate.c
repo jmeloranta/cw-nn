@@ -1,3 +1,4 @@
+#include "calldb.h"
 #include "spotter_internal.h"
 #include <ctype.h>
 #include <string.h>
@@ -26,8 +27,10 @@ static int is_valid_base_call(const char *s, size_t len) {
         } else
             return 0;
     }
-    return (letters >= 2 && digits >= 1 && (digits == 1 || isdigit((unsigned char)s[0])) && pre_chars >= 1 &&
-            pre_chars <= 3 && suf_letters >= 1 && suf_letters <= 4);
+    if (letters >= 2 && digits >= 1 && (digits == 1 || isdigit((unsigned char)s[0])) && pre_chars >= 1 &&
+        pre_chars <= 3 && suf_letters >= 1 && suf_letters <= 4)
+        return 1;
+    return (calldb_count() > 0 && letters >= 2 && digits >= 1 && suf_letters >= 1 && calldb_exists(s));
 }
 
 static int is_valid_portable_mod(const char *s, size_t len) {

@@ -441,8 +441,10 @@ int main(int argc, char **argv) {
             for (int k = 0; k < 6; k++) {
                 int idx = st.viterbi_len - 1 - k;
                 if (idx >= 0) {
-                    recs[n].tfeat[2 * k] = (float)st.viterbi_durs[idx] * inv_d * 0.33f;
-                    recs[n].tfeat[2 * k + 1] = (float)st.viterbi_gaps[idx] * inv_d * 0.20f;
+                    float td = (float)st.viterbi_durs[idx] * inv_d * 0.33f;
+                    float tg = (float)st.viterbi_gaps[idx] * inv_d * 0.20f;
+                    recs[n].tfeat[2 * k] = (td < 0.0f) ? 0.0f : ((td > 1.5f) ? 1.5f : td);
+                    recs[n].tfeat[2 * k + 1] = (tg < 0.0f) ? 0.0f : ((tg > 1.5f) ? 1.5f : tg);
                 }
             }
             if (snap_st < 0) {

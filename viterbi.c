@@ -143,7 +143,8 @@ double viterbi_segment_elements(const double *durs, const double *gaps, int n, d
                 }
 
                 if (sp_mode == 0) {
-                    viterbi_try_repairs(&g, durs, gaps, n, i, s, dot_ms, dah_ms, char_gap_ms, gap_cost, eff_rst);
+                    viterbi_try_repairs(&g, durs, gaps, n, i, s, sp_mode, eff_cs, eff_slash, eff_plen, eff_slen,
+                                        eff_apunct, dot_ms, dah_ms, char_gap_ms, gap_cost, eff_rst);
                 }
             }
         }

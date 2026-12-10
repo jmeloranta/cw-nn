@@ -112,8 +112,9 @@ void update_station_frequency(StationTracker *st, const double *mags, const doub
             kalman_update_freq(st, z_hz, dt_s);
             if (!st->verified) {
                 st->anchor_bin = best_bin;
-            } else if (!run_locked) {
-                double new_anchor_hz = 0.992 * anchor_hz + 0.008 * st->kf_freq_hz;
+            } else {
+                double creep = run_locked ? 0.0015 : 0.008;
+                double new_anchor_hz = (1.0 - creep) * anchor_hz + creep * st->kf_freq_hz;
                 int new_anchor_bin = (int)round(new_anchor_hz / BIN_HZ) - MIN_BIN;
                 if (new_anchor_bin >= 0 && new_anchor_bin < NUM_BINS) {
                     st->anchor_bin = new_anchor_bin;

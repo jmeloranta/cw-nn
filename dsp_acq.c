@@ -25,18 +25,31 @@ static double eval_ring_hop_mag(const DecoderState *state, int start_idx, double
 
 static void replay_pretrigger_history(DecoderState *state, StationTracker *st, double peak_mag, double step_ms,
                                       double effective_sql) {
-    const int max_rewind = 140;
-    int trig_idx = (state->corr_head + PRETRIG_RING_SIZE - WIN_SIZE) % PRETRIG_RING_SIZE;
+    const int max_rewind = 420;
     double best_f = st->kf_freq_hz, best_m = 0.0;
-    for (int df = -8; df <= 8; df += 4) {
+    for (int df = -8; df <= 8; df += 2) {
         double f = st->kf_freq_hz + (double)df;
-        double m = eval_ring_hop_mag(state, trig_idx, (2.0 * M_PI * f) / SAMPLE_RATE, 0.0);
-        if (m > best_m) {
-            best_m = m;
+        double dp = (2.0 * M_PI * f) / SAMPLE_RATE, m_sum = 0.0;
+        for (int h = 0; h < 3; h++) {
+            int idx = (state->corr_head + PRETRIG_RING_SIZE - WIN_SIZE - h * HOP_SIZE) % PRETRIG_RING_SIZE;
+            m_sum += eval_ring_hop_mag(state, idx, dp, 0.0);
+        }
+        if (m_sum > best_m) {
+            best_m = m_sum;
             best_f = f;
         }
     }
     st->kf_freq_hz = best_f;
+
+    for (int j = 0; j < MAX_STATIONS; j++) {
+        const StationTracker *other = &state->stations[j];
+        if (other == st || !other->active || !other->verified) continue;
+        double adf = fabs(other->kf_freq_hz - st->kf_freq_hz);
+        if (adf >= 10.0 && adf <= 220.0) {
+            st->qrm_collision = 1;
+            break;
+        }
+    }
 
     double dphi = (2.0 * M_PI * st->kf_freq_hz) / SAMPLE_RATE;
     double band_noise_floor = state->local_noise_floor[st->tracked_bin];
@@ -53,7 +66,7 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st, d
         st->tone_hist[h] = 0;
 
     int oldest_start = (state->corr_head + PRETRIG_RING_SIZE - WIN_SIZE - (max_rewind * HOP_SIZE)) % PRETRIG_RING_SIZE;
-    double mags[141];
+    double mags[421];
     for (int r = 0; r <= max_rewind; r++) {
         int s_idx = (oldest_start + r * HOP_SIZE) % PRETRIG_RING_SIZE;
         mags[r] = eval_ring_hop_mag(state, s_idx, dphi, dphi * (r * HOP_SIZE));
@@ -66,7 +79,7 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st, d
             mags[r - 3] > onset_thresh) {
             first_hot = r - 3;
             cold_run = 0;
-        } else if (++cold_run >= 34 && first_hot < max_rewind)
+        } else if (++cold_run >= 160 && first_hot < max_rewind)
             break;
     }
     int start_r = (first_hot >= 2) ? (first_hot - 2) : 0;
@@ -92,7 +105,7 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st, d
         int tone_detected = bayesian_tone_detect(st, snr, effective_sql);
         double dt = (r == start_r) ? (step_ms + (WIN_SIZE * 500.0) / SAMPLE_RATE) : step_ms;
         if (nn_active && st->env_high >= st->env_low * 2.6) {
-            double b5[5] = {band_noise_floor, 0.5 * mag, mag, 0.5 * mag, band_noise_floor};
+            double b5[5] = {0.50 * mag, 0.85 * mag, mag, 0.85 * mag, 0.50 * mag};
             nn_morse_push_frame(&st->nn, mag, st->env_low, st->env_high, b5, dt, st->est_dot_ms);
         }
         process_station_morse(state, st, tone_detected, dt);
@@ -122,10 +135,10 @@ static int find_best_peak_bin(const DecoderState *state, const double *residual_
         if (!is_peak) continue;
 
         int far_ok = 1;
-        if (b >= 12 && residual_mags[b] < residual_mags[b - 12] * 5.5) far_ok = 0;
-        if (b + 12 < nbins && residual_mags[b] < residual_mags[b + 12] * 5.5) far_ok = 0;
-        if (b >= 14 && residual_mags[b] < residual_mags[b - 14] * 4.5) far_ok = 0;
-        if (b + 14 < nbins && residual_mags[b] < residual_mags[b + 14] * 4.5) far_ok = 0;
+        if (b >= 12 && residual_mags[b] < residual_mags[b - 12] * 14.0) far_ok = 0;
+        if (b + 12 < nbins && residual_mags[b] < residual_mags[b + 12] * 14.0) far_ok = 0;
+        if (b >= 14 && residual_mags[b] < residual_mags[b - 14] * 11.0) far_ok = 0;
+        if (b + 14 < nbins && residual_mags[b] < residual_mags[b + 14] * 11.0) far_ok = 0;
         if (far_ok && residual_mags[b] > rel_floor && inst_snr > best_score &&
             residual_mags[b] > residual_mags[b - 5] * 1.25 && residual_mags[b] > residual_mags[b + 5] * 1.25) {
             best_score = inst_snr;
@@ -139,7 +152,7 @@ static int find_best_peak_bin(const DecoderState *state, const double *residual_
 static int alloc_station_slot(DecoderState *state, int *bin_cooldown, double cand_hz, double best_score, int force) {
     for (int j = 0; j < MAX_STATIONS; j++) {
         if (!state->stations[j].active) continue;
-        double min_sep = force ? 85.0 : (state->stations[j].verified ? 185.0 : 145.0);
+        double min_sep = force ? 85.0 : (state->stations[j].verified ? 155.0 : 130.0);
         if (fabs(cand_hz - state->stations[j].kf_freq_hz) < min_sep) {
             if (force || (!state->stations[j].verified && state->stations[j].early_buf_len == 0 &&
                           !state->stations[j].is_tone_active && best_score > state->stations[j].last_frame_snr * 1.5)) {

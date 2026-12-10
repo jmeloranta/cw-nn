@@ -106,7 +106,7 @@ static void apply_sic_nulling(const DecoderState *state, const StationTracker *s
         if (qmag <= qrm->env_low * 3.0) continue;
 
         double dphi_start = (2.0 * M_PI * df * start_shift) / SAMPLE_RATE;
-        double rot = (qrm->iq_phase - st->iq_phase) - dphi_start - (M_PI * df * win_sec);
+        double rot = (qrm->iq_phase - st->iq_phase) - dphi_start + (M_PI * df * win_sec);
         double cr = cos(rot) * rho, ci = -sin(rot) * rho;
         *io_i -= (qi * cr - qq * ci);
         *io_q -= (qi * ci + qq * cr);

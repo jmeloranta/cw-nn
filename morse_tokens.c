@@ -28,12 +28,12 @@ int has_callsign_shape(const char *w) {
 
 int is_valid_cw_abbrev(const char *w) {
     static const char *abbrevs[] = {
-        "CQ",  "DE",   "TU",   "73",   "88",  "5NN", "599",  "579", "559", "TEST", "RST", "QRZ", "QRZ?",
-        "QTH", "QSL",  "QRM",  "QRN",  "QSB", "QRP", "QRS",  "QRQ", "AGN", "NR",   "BK",  "KN",  "SK",
-        "AR",  "AS",   "CL",   "VA",   "PSE", "GA",  "GE",   "GM",  "GN",  "GL",   "GD",  "HI",  "HW",
-        "NO",  "OK",   "RR",   "R",    "K",   "OP",  "NAME", "WX",  "RIG", "ANT",  "PWR", "FER", "FB",
-        "OM",  "YL",   "ES",   "UR",   "TNX", "TKS", "CPY",  "SRI", "HR",  "BTU",  "TX",  "QSO", "HERE",
-        "DX",  "POTA", "SOTA", "IOTA", "WW",  "WPX", "FD",   "NA",  "EU",  "SA",   "OC",  "AF",  "JA"};
+        "CQ",  "DE",  "TU",  "73",  "88",   "5NN", "599", "579", "559", "TEST", "RST", "QRZ",  "QRZ?", "QTH",
+        "QSL", "QRM", "QRN", "QSB", "QRP",  "QRS", "QRQ", "AGN", "NR",  "BK",   "KN",  "SK",   "AR",   "AS",
+        "CL",  "VA",  "PSE", "GA",  "GE",   "GM",  "GN",  "GL",  "GD",  "HI",   "HW",  "NO",   "OK",   "RR",
+        "R",   "K",   "UP",  "OP",  "NAME", "WX",  "RIG", "ANT", "PWR", "FER",  "FB",  "OM",   "YL",   "ES",
+        "UR",  "TNX", "TKS", "CPY", "SRI",  "HR",  "BTU", "TX",  "QSO", "HERE", "DX",  "POTA", "SOTA", "IOTA",
+        "WW",  "WPX", "FD",  "NA",  "EU",   "SA",  "OC",  "AF",  "JA"};
     for (size_t i = 0; i < sizeof(abbrevs) / sizeof(abbrevs[0]); i++) {
         if (strcmp(w, abbrevs[i]) == 0) return 1;
     }
@@ -151,6 +151,14 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word, c
                 }
             }
         }
+        if (len >= 6 && (strcmp(in_word + len - 2, "5N") == 0 || strcmp(in_word + len - 2, "59") == 0)) {
+            char base_call[16];
+            snprintf(base_call, sizeof(base_call), "%.*s", (int)(len - 2), in_word);
+            if (has_callsign_shape(base_call) && calldb_exists(base_call)) {
+                snprintf(out_word, out_cap, "%s %s", base_call, (in_word[len - 1] == 'N') ? "5NN" : "599");
+                return;
+            }
+        }
     }
     if (strcmp(in_word, "CONTEST") != 0) {
         const char *suffixes[] = {"TEST", "5NN", "599", "VNN", "HNN"};
@@ -207,14 +215,13 @@ int snap_contest_keyword(const StationTracker *st, char *word, size_t cap) {
     if (!st || !st->verified || is_valid_cw_abbrev(word) || has_callsign_shape(word)) return 0;
     if (calldb_count() > 0 && calldb_exists(word)) return 0;
     size_t wlen = strlen(word);
-    if (wlen < 2 || wlen > 8) return 0;
+    if (wlen < 3 || wlen > 8) return 0;
 
     char m_in[64];
     int l1 = encode_word_elems(word, m_in, sizeof(m_in));
     if (l1 < 5) return 0;
 
-    static const char *targets[] = {"TEST", "CQ", "DE", "POTA", "SOTA", "CONTEST", "PSE", "UR",
-                                    "TU",   "73", "SK", "BK",   "AR",   "599",     "579", "5NN"};
+    static const char *targets[] = {"TEST", "POTA", "SOTA", "CONTEST", "PSE", "599", "579", "5NN"};
     for (size_t i = 0; i < sizeof(targets) / sizeof(targets[0]); i++) {
         size_t tlen = strlen(targets[i]);
         if (wlen + 1 < tlen || tlen + 1 < wlen) continue;

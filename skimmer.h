@@ -10,7 +10,7 @@
 #define SAMPLE_RATE 192000                      // 192 kHz IF pipeline
 #define WIN_SIZE 3840                           // 3840-sample Hann window (20 ms, ~100 Hz main lobe)
 #define CORR_WIN_SIZE 7680                      // 7680-sample Hann window (40 ms, ~50 Hz narrowband matched filter)
-#define PRETRIG_RING_SIZE 262144                // 1.36 s circular audio history for pre-trigger replay
+#define PRETRIG_RING_SIZE 524288                // 2.73 s circular audio history for pre-trigger replay
 #define FFT_SIZE 16384                          // Zero-padded to 16384 points (11.71875 Hz/bin)
 #define HOP_SIZE 960                            // 960 samples = 5.0 ms step (200 Hz frame rate)
 #define BIN_HZ ((double)SAMPLE_RATE / FFT_SIZE) // 11.71875 Hz
@@ -25,7 +25,7 @@
 #define MAX_UI_ROWS 12              // Visible channel rows in the UI
 #define MAX_SPOTS 64                // Local ring buffer of deduplicated DX spots
 #define GUARD_BINS 11               // +/- 11 bins (+/- 128.9 Hz) Hann main-lobe + first-sidelobe exclusion
-#define TRACKER_TIMEOUT_MS 4500.0   // Hold track across QSB fades (4.5s) without lingering on dead channels
+#define TRACKER_TIMEOUT_MS 4800.0   // Hold track across QSB fades (4.8s) without blocking adjacent channels
 #define CANDIDATE_TIMEOUT_MS 1150.0 // Allow slow/weak CQ + word gap (1.15s) before expiring candidate
 
 #define SPEC_COLS 64

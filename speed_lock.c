@@ -3,7 +3,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
 static int has_bad_qmark(const char *w) {
     if (!strchr(w, '?')) return 0;
     return (strcmp(w, "QRZ?") != 0);
@@ -68,7 +67,6 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
     estimate_bimodal_dot_speed(st, st->early_elem_durs, st->early_buf_len);
     estimate_early_char_gap(st);
     st->locked_dot_ms = st->est_dot_ms;
-
     if (!st->verified) {
         st->text_len = 0;
         st->rolling_text[0] = '\0';
@@ -76,14 +74,12 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
         st->log_buf[0] = '\0';
         st->valid_elements = 0;
     }
-
     double word_durs[32], word_gaps[32];
     int wlen = 0, wstart = 0;
     double lead_gap = st->early_elem_gaps[0];
     double mult = (st->est_char_gap_ms > st->est_dot_ms * 3.4) ? 1.34 : 1.22;
     double word_gap_thresh =
         (st->est_char_gap_ms * mult > st->est_dot_ms * 3.25) ? (st->est_char_gap_ms * mult) : (st->est_dot_ms * 3.25);
-
     int use_nn = (state->use_nn_decoder && nn_morse_weights_loaded());
     nn_morse_bind_viterbi(use_nn ? &st->nn : NULL);
     for (int i = 0; i < st->early_buf_len; i++) {
@@ -95,7 +91,6 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
                                            : st->est_dot_ms;
             double local_cgap = (st->est_char_gap_ms > local_dot * 3.4) ? st->est_char_gap_ms : (local_dot * 3.0);
             if (local_dot == st->est_dot_ms) local_dah = st->est_dah_ms;
-
             double win_dot = local_dot, win_dah = local_dah;
             decode_with_speed_hypotheses(word_durs, word_gaps, wlen, local_dot, local_dah, local_cgap, lead_gap,
                                          decoded_word, sizeof(decoded_word), &win_dot, &win_dah);
@@ -115,7 +110,6 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
         }
     }
     nn_morse_bind_viterbi(NULL);
-
     st->viterbi_len = 0;
     for (int i = 0; i < wlen && i < 32; i++) {
         st->viterbi_durs[i] = word_durs[i];
@@ -149,11 +143,11 @@ static void log_viterbi_debug(const DecoderState *state, const StationTracker *s
 
 static int is_sidelobe_dit_chatter(const char *w) {
     size_t len = strlen(w), dits = 0;
-    if (len < 5) return 0;
+    if (len < 7 || strchr(w, ' ') != NULL) return 0;
     for (size_t i = 0; i < len; i++) {
-        if (w[i] == 'E' || w[i] == 'I' || w[i] == 'S' || w[i] == 'H' || w[i] == '5' || w[i] == ' ') dits++;
+        if (w[i] == 'E' || w[i] == 'I' || w[i] == 'S' || w[i] == 'H') dits++;
     }
-    return (dits * 10 >= len * 8);
+    return (dits * 10 >= len * 9);
 }
 
 void flush_viterbi_window(DecoderState *state, StationTracker *st, int add_word_space) {
@@ -164,17 +158,16 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st, int add_word_
         }
         return;
     }
-
-    if (st->viterbi_len >= 5) {
+    if (st->viterbi_len >= 8) {
         int bad_gaps = 0;
         for (int k = 1; k < st->viterbi_len; k++)
-            if (st->viterbi_gaps[k] < st->est_dot_ms * 0.50) bad_gaps++;
-        if (bad_gaps * 3 > (st->viterbi_len - 1)) {
+            if (st->viterbi_gaps[k] < st->est_dot_ms * 0.45) bad_gaps++;
+        if (bad_gaps * 2 > (st->viterbi_len - 1)) {
             st->viterbi_len = 0;
             return;
         }
     }
-    int is_turnover = (st->verified && !st->qrm_collision && st->viterbi_lead_gap_ms >= 900.0 && st->viterbi_len >= 5);
+    int is_turnover = (st->verified && !st->qrm_collision && st->viterbi_lead_gap_ms >= 520.0 && st->viterbi_len >= 5);
     double word_dot = st->est_dot_ms;
     double word_dah = (st->est_dah_ms > st->est_dot_ms * 2.0) ? st->est_dah_ms : (st->est_dot_ms * 3.0);
     double word_cgap = st->est_char_gap_ms;
@@ -189,16 +182,14 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st, int add_word_
             word_cgap = (st->est_char_gap_ms > cand * 3.4) ? st->est_char_gap_ms : (cand * 3.0);
         }
     }
-
-    int use_nn = (state->use_nn_decoder && nn_morse_weights_loaded() && st->early_redecoded);
+    int speed_shifted = (fabs(word_dot - st->est_dot_ms) > st->est_dot_ms * 0.12);
+    int use_nn = (state->use_nn_decoder && nn_morse_weights_loaded() && st->early_redecoded && !speed_shifted);
     nn_morse_bind_viterbi(use_nn ? &st->nn : NULL);
-
     char decoded_word[64];
     double win_dot = word_dot, win_dah = word_dah;
     decode_with_speed_hypotheses(st->viterbi_durs, st->viterbi_gaps, st->viterbi_len, word_dot, word_dah, word_cgap,
                                  st->viterbi_lead_gap_ms, decoded_word, sizeof(decoded_word), &win_dot, &win_dah);
     nn_morse_bind_viterbi(NULL);
-
     if (st->viterbi_len >= 4) {
         double ref_dot = (st->locked_dot_ms > 1.0) ? st->locked_dot_ms : st->est_dot_ms;
         double lo_g = st->qrm_collision ? 0.85 : 0.80, hi_g = st->qrm_collision ? 1.14 : 1.20;
@@ -213,7 +204,8 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st, int add_word_
         }
     }
     log_viterbi_debug(state, st, win_dot, win_dah, word_cgap);
-    if ((st->viterbi_len == 1 && (decoded_word[0] == 'E' || decoded_word[0] == 'T' || decoded_word[0] == '?')) ||
+    if ((st->viterbi_len == 1 && !st->verified &&
+         (decoded_word[0] == 'E' || decoded_word[0] == 'T' || decoded_word[0] == '?')) ||
         has_bad_qmark(decoded_word) || is_sidelobe_dit_chatter(decoded_word)) {
         st->viterbi_len = 0;
         return;

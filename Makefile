@@ -30,7 +30,8 @@ NN_OBJS  := correlator.o correlator_probe.o fft.o morse_table.o tracker.o
 TESTS    := gen_test1 gen_test2 gen_test3 gen_test4 gen_test5 gen_test6
 WAVS     := $(TESTS:gen_test%=test_track%.wav)
 TOOL_C   := gen_nn_data.c train_nn_morse.c $(TESTS:=.c)
-DEPS     := $(OBJS:.o=.d) $(TOOL_C:.c=.d)
+DEP_C    := train_nn_morse.c $(TESTS:=.c)
+DEPS     := $(OBJS:.o=.d) $(DEP_C:.c=.d)
 OWN_SRC  := $(APP_C) $(APP_H) $(TOOL_C)
 
 TARGET = skimmer
@@ -47,21 +48,22 @@ test_track%.wav: gen_test%
 	./$<
 
 gen_nn_data: gen_nn_data.c nn_morse.c $(NN_OBJS)
-	$(CC) $(BASE_CFLAGS) -o $@ gen_nn_data.c nn_morse.c $(NN_OBJS) $(LDFLAGS)
+	@rm -f gen_nn_data.d
+	$(CC) $(filter-out -MMD -MP,$(BASE_CFLAGS)) -o $@ gen_nn_data.c nn_morse.c $(NN_OBJS) $(LDFLAGS)
 
 train_nn_morse: train_nn_morse.c nn_morse.h
 	$(CC) $(BASE_CFLAGS) -o $@ train_nn_morse.c $(LDFLAGS)
 
 nn_train_data.bin: | gen_nn_data
-	./gen_nn_data 96000 nn_train_data.bin
+	./gen_nn_data 96000 $@.tmp && mv -f $@.tmp $@
 
 nn_weights.h: | train_nn_morse nn_train_data.bin
-	./train_nn_morse nn_train_data.bin 24
+	rm -f $@ && ./train_nn_morse nn_train_data.bin 24
 
 nn_morse.o: nn_weights.h
 
 train:
-	rm -f nn_train_data.bin nn_weights.h *.d
+	rm -f nn_train_data.bin nn_weights.h *.tmp *.d
 	$(MAKE) nn_weights.h
 	$(MAKE) $(TARGET)
 
@@ -89,7 +91,7 @@ format:
 	@$(MAKE) check-lines
 
 clean:
-	rm -f $(OBJS) $(DEPS) $(TARGET) $(TESTS) gen_nn_data train_nn_morse *.wav *.bin *~
+	rm -f $(OBJS) $(DEPS) gen_nn_data.d $(TARGET) $(TESTS) gen_nn_data train_nn_morse *.wav *.bin *.tmp *~
 
 check-lines:
 	@awk 'ENDFILE { if (FNR > 200) { printf "%s: %d lines (MAX 200)\n", FILENAME, FNR; err=1 } } END { exit err }' $(OWN_SRC)
