@@ -7,9 +7,6 @@
 #if !defined(NN_WEIGHTS_VERSION) || NN_WEIGHTS_VERSION != 3
 #error "nn_weights.h is out of date — run 'make train' before 'make'"
 #endif
-#if !defined(NN_WEIGHTS_VERSION) || NN_WEIGHTS_VERSION != 3
-#error "nn_weights.h is out of date — run 'make train' before 'make'"
-#endif
 #else
 static const int NN_HAS_WEIGHTS = 0;
 static const float W_C1[NN_C1_CH][5][NN_FEAT_DIM] = {{{0}}};
