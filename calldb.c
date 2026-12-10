@@ -148,6 +148,28 @@ int calldb_exists(const char *callsign) {
     return 0;
 }
 
+static int try_split_digit_delete(const char *cand, size_t len, char *out_call, size_t cap) {
+    int hits = 0;
+    char best[MAX_CALL_LEN] = {0}, del[MAX_CALL_LEN];
+    for (size_t pos = 1; pos + 1 < len; pos++) {
+        if (!isdigit((unsigned char)cand[pos])) continue;
+        if (!isdigit((unsigned char)cand[pos - 1]) && !isdigit((unsigned char)cand[pos + 1])) continue;
+        memcpy(del, cand, pos);
+        memcpy(del + pos, cand + pos + 1, len - pos);
+        if (bsearch(del, db_calls, (size_t)db_count, MAX_CALL_LEN, cmp_calls) != NULL) {
+            if (++hits == 1)
+                memcpy(best, del, MAX_CALL_LEN);
+            else if (strcmp(best, del) != 0)
+                return 0;
+        }
+    }
+    if (hits == 1) {
+        snprintf(out_call, cap, "%s", best);
+        return 1;
+    }
+    return 0;
+}
+
 int calldb_suggest_1char(const char *call, char *out_call, size_t cap) {
     if (!db_calls || db_count <= 0 || !call || !out_call || cap < MAX_CALL_LEN) return 0;
     char cand[MAX_CALL_LEN];
@@ -178,7 +200,7 @@ int calldb_suggest_1char(const char *call, char *out_call, size_t cap) {
         snprintf(out_call, cap, "%s", best);
         return 1;
     }
-    return 0;
+    return try_split_digit_delete(cand, len, out_call, cap);
 }
 
 int calldb_suggest_morse(const char *call, char *out_call, size_t cap) {

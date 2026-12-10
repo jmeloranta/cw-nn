@@ -123,14 +123,65 @@ static int resolve_repeat_callsign(const StationTracker *st, const char *w, char
     return 0;
 }
 
+static void retro_replace_tail(StationTracker *st, int span_len, const char *good) {
+    int glen = (int)strlen(good);
+    if (st->log_idx >= span_len + 1 && st->log_buf[st->log_idx - 1] == ' ') {
+        int base = st->log_idx - 1 - span_len;
+        if (base + glen + 1 < (int)sizeof(st->log_buf)) {
+            memcpy(st->log_buf + base, good, (size_t)glen);
+            st->log_buf[base + glen] = ' ';
+            st->log_buf[base + glen + 1] = '\0';
+            st->log_idx = base + glen + 1;
+        }
+    }
+    if (st->text_len >= span_len + 1 && st->rolling_text[st->text_len - 1] == ' ') {
+        int base = st->text_len - 1 - span_len;
+        if (base + glen + 1 <= TEXT_VIEW_LEN) {
+            memcpy(st->rolling_text + base, good, (size_t)glen);
+            st->rolling_text[base + glen] = ' ';
+            st->rolling_text[base + glen + 1] = '\0';
+            st->text_len = base + glen + 1;
+        }
+    }
+}
+
+static void retro_fix_prev_callsign(StationTracker *st, const char *good) {
+    if (!st || !good || st->log_idx < 4 || st->log_buf[st->log_idx - 1] != ' ') return;
+    int e1 = st->log_idx - 1, s1 = e1;
+    while (s1 > 0 && st->log_buf[s1 - 1] != ' ') s1--;
+    int l1 = e1 - s1;
+    if (l1 >= 3 && l1 < 15) {
+        char t1[16];
+        memcpy(t1, st->log_buf + s1, (size_t)l1);
+        t1[l1] = '\0';
+        if (strcmp(t1, good) != 0 && !is_valid_cw_abbrev(t1) && !calldb_exists(t1) && word_morse_dist(t1, good) <= 3) {
+            retro_replace_tail(st, l1, good);
+            return;
+        }
+    }
+    if (s1 >= 3 && st->log_buf[s1 - 1] == ' ') {
+        int e2 = s1 - 1, s2 = e2;
+        while (s2 > 0 && st->log_buf[s2 - 1] != ' ') s2--;
+        int l2 = e2 - s2;
+        if (l1 >= 1 && l2 >= 1 && l1 + l2 == (int)strlen(good) && l1 + l2 < 15) {
+            char comb[16], t1[16], t2[16];
+            memcpy(t2, st->log_buf + s2, (size_t)l2); t2[l2] = '\0';
+            memcpy(t1, st->log_buf + s1, (size_t)l1); t1[l1] = '\0';
+            if (!is_valid_cw_abbrev(t2) && !is_valid_cw_abbrev(t1)) {
+                snprintf(comb, sizeof(comb), "%s%s", t2, t1);
+                if (strcmp(comb, good) != 0 && word_morse_dist(comb, good) <= 4)
+                    retro_replace_tail(st, e1 - s2, good);
+            }
+        }
+    }
+}
+
 static int rolling_ends_with_call_context(const StationTracker *st) {
     if (!st || st->text_len < 2) return 0;
     int end = st->text_len;
-    while (end > 0 && st->rolling_text[end - 1] == ' ')
-        end--;
+    while (end > 0 && st->rolling_text[end - 1] == ' ') end--;
     int start = end;
-    while (start > 0 && st->rolling_text[start - 1] != ' ')
-        start--;
+    while (start > 0 && st->rolling_text[start - 1] != ' ') start--;
     int len = end - start;
     if (len < 2 || len >= 16) return 0;
     char prev[16];
@@ -145,6 +196,7 @@ void update_last_callsign(StationTracker *st, const char *w) {
     if (calldb_count() > 0 && !calldb_exists(w) && st->last_callsign[0] != '\0' && calldb_exists(st->last_callsign))
         return;
     snprintf(st->last_callsign, sizeof(st->last_callsign), "%s", w);
+    if (calldb_count() > 0 && calldb_exists(w)) retro_fix_prev_callsign(st, w);
 }
 
 void correct_callsign_with_db(StationTracker *st, const char *in_word, char *out_word, size_t out_cap) {
