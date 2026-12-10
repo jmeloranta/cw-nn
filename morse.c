@@ -6,227 +6,275 @@
 #define HANN_STRETCH_LONG_MS 10.0
 
 static double interpolate_edge_fraction(const StationTracker *st, int rising) {
-    double denom = rising ? (st->p_tone - st->prev_p_tone) : (st->prev_p_tone - st->p_tone);
-    double frac = (denom > 1e-4) ? (rising ? ((st->p_tone - 0.50) / denom) : ((st->prev_p_tone - 0.50) / denom)) : 0.5;
-    if (frac < 0.15) frac = 0.15;
-    if (frac > 0.85) frac = 0.85;
-    if (st->verified && st->sub_edge_frac > 0.0 && st->sub_edge_frac != 0.5) {
-        frac = 0.65 * st->sub_edge_frac + 0.35 * frac;
-    }
-    return frac;
+  double denom =
+      rising ? (st->p_tone - st->prev_p_tone) : (st->prev_p_tone - st->p_tone);
+  double frac = (denom > 1e-4) ? (rising ? ((st->p_tone - 0.50) / denom)
+                                         : ((st->prev_p_tone - 0.50) / denom))
+                               : 0.5;
+  if (frac < 0.15)
+    frac = 0.15;
+  if (frac > 0.85)
+    frac = 0.85;
+  if (st->verified && st->sub_edge_frac > 0.0 && st->sub_edge_frac != 0.5) {
+    frac = 0.65 * st->sub_edge_frac + 0.35 * frac;
+  }
+  return frac;
 }
 
 static void update_farnsworth_char_gap(StationTracker *st, double gap_ms) {
-    if (!st || st->est_dot_ms <= 1.0) return;
-    double max_gate = (st->est_dot_ms >= 42.0) ? 3.85 : 3.65;
-    double max_med = (st->est_dot_ms >= 42.0) ? 3.35 : 3.25;
-    if (gap_ms < st->est_dot_ms * 2.2 || gap_ms > st->est_dot_ms * max_gate) return;
+  if (!st || st->est_dot_ms <= 1.0)
+    return;
+  double max_gate = (st->est_dot_ms >= 42.0) ? 3.85 : 3.65;
+  double max_med = (st->est_dot_ms >= 42.0) ? 3.35 : 3.25;
+  if (gap_ms < st->est_dot_ms * 2.2 || gap_ms > st->est_dot_ms * max_gate)
+    return;
 
-    st->gap_hist[st->gap_hist_idx] = gap_ms;
-    st->gap_hist_idx = (st->gap_hist_idx + 1) % ELEM_HIST_LEN;
-    if (st->gap_hist_count < ELEM_HIST_LEN) st->gap_hist_count++;
+  st->gap_hist[st->gap_hist_idx] = gap_ms;
+  st->gap_hist_idx = (st->gap_hist_idx + 1) % ELEM_HIST_LEN;
+  if (st->gap_hist_count < ELEM_HIST_LEN)
+    st->gap_hist_count++;
 
-    if (st->gap_hist_count >= 3) {
-        double sorted[ELEM_HIST_LEN];
-        for (int k = 0; k < st->gap_hist_count; k++)
-            sorted[k] = st->gap_hist[k];
-        qsort(sorted, st->gap_hist_count, sizeof(double), compare_doubles);
-        double med = sorted[st->gap_hist_count / 2];
-        if (med < st->est_dot_ms * 3.0) med = st->est_dot_ms * 3.0;
-        if (med > st->est_dot_ms * max_med) med = st->est_dot_ms * max_med;
-        st->est_char_gap_ms = 0.75 * st->est_char_gap_ms + 0.25 * med;
-    }
+  if (st->gap_hist_count >= 3) {
+    double sorted[ELEM_HIST_LEN];
+    for (int k = 0; k < st->gap_hist_count; k++)
+      sorted[k] = st->gap_hist[k];
+    qsort(sorted, st->gap_hist_count, sizeof(double), compare_doubles);
+    double med = sorted[st->gap_hist_count / 2];
+    if (med < st->est_dot_ms * 3.0)
+      med = st->est_dot_ms * 3.0;
+    if (med > st->est_dot_ms * max_med)
+      med = st->est_dot_ms * max_med;
+    st->est_char_gap_ms = 0.75 * st->est_char_gap_ms + 0.25 * med;
+  }
 }
 
 static double get_word_gap_threshold(const StationTracker *st) {
-    double contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 10.0;
-    double base_mult = (st->est_dot_ms >= 68.0) ? 3.45 : ((contrast < 5.2) ? 5.15 : 4.85);
-    double std_thresh = st->est_dot_ms * base_mult;
-    double farn_thresh = st->est_char_gap_ms * ((st->est_dot_ms >= 68.0) ? 1.18 : 1.45);
-    double thresh = (farn_thresh > std_thresh) ? farn_thresh : std_thresh;
-    if (st->est_dot_ms >= 68.0 && thresh > 285.0) thresh = 285.0;
-    return thresh;
+  double contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 10.0;
+  double base_mult =
+      (st->est_dot_ms >= 68.0) ? 3.45 : ((contrast < 5.2) ? 5.15 : 4.85);
+  double std_thresh = st->est_dot_ms * base_mult;
+  double farn_thresh =
+      st->est_char_gap_ms * ((st->est_dot_ms >= 68.0) ? 1.18 : 1.45);
+  double thresh = (farn_thresh > std_thresh) ? farn_thresh : std_thresh;
+  if (st->est_dot_ms >= 68.0 && thresh > 285.0)
+    thresh = 285.0;
+  return thresh;
 }
 
-static void handle_tone_onset(DecoderState *state, StationTracker *st, double step_ms) {
-    double on_ms = step_ms * interpolate_edge_fraction(st, 1);
-    double micro_gap = st->silence_ms + (step_ms - on_ms);
-    if (st->active_ms > 0.0 && micro_gap < st->est_dot_ms * 0.38 && micro_gap <= 18.0) {
-        st->is_tone_active = 1;
-        st->active_ms += micro_gap + on_ms;
-        st->silence_ms = 0.0;
-        return;
-    }
-    int prev_slot = st->early_redecoded ? (st->viterbi_len - 1) : (st->early_buf_len - 1);
-    if (prev_slot >= 0) nn_morse_on_tone_onset(&st->nn, prev_slot);
-
+static void handle_tone_onset(DecoderState *state, StationTracker *st,
+                              double step_ms) {
+  double on_ms = step_ms * interpolate_edge_fraction(st, 1);
+  double micro_gap = st->silence_ms + (step_ms - on_ms);
+  if (st->active_ms > 0.0 && micro_gap < st->est_dot_ms * 0.38 &&
+      micro_gap <= 18.0) {
     st->is_tone_active = 1;
-    st->pending_gap_ms = micro_gap;
+    st->active_ms += micro_gap + on_ms;
     st->silence_ms = 0.0;
-    st->active_ms = on_ms;
+    return;
+  }
+  int prev_slot =
+      st->early_redecoded ? (st->viterbi_len - 1) : (st->early_buf_len - 1);
+  if (prev_slot >= 0)
+    nn_morse_on_tone_onset(&st->nn, prev_slot);
 
-    if (st->verified && st->pending_gap_ms >= 600.0) {
-        st->env_high *= (st->pending_gap_ms >= 900.0) ? 0.40 : 0.55;
-        st->env_hold_frames = 25;
-        st->nn.prev_f0 = 0.0f;
-        memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
+  st->is_tone_active = 1;
+  st->pending_gap_ms = micro_gap;
+  st->silence_ms = 0.0;
+  st->active_ms = on_ms;
+
+  if (st->verified && st->pending_gap_ms >= 600.0) {
+    st->env_high *= (st->pending_gap_ms >= 900.0) ? 0.40 : 0.55;
+    st->env_hold_frames = 25;
+    st->nn.prev_f0 = 0.0f;
+    memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
+  }
+  if (st->verified && st->early_redecoded && st->pending_gap_ms >= 1400.0) {
+    if (st->viterbi_len > 0)
+      flush_viterbi_window(state, st, 1);
+    if (st->pending_gap_ms >= 8000.0) {
+      st->last_callsign[0] = '\0';
+      st->early_redecoded = 0;
+      st->early_buf_len = 0;
+      st->locked_dot_ms = 0.0;
+      st->dot_hist_count = st->dot_hist_idx = 0;
+      st->gap_hist_count = st->gap_hist_idx = 0;
     }
-    if (st->verified && st->early_redecoded && st->pending_gap_ms >= 1400.0) {
-        if (st->viterbi_len > 0) flush_viterbi_window(state, st, 1);
-        if (st->pending_gap_ms >= 8000.0) {
-            st->last_callsign[0] = '\0';
-            st->early_redecoded = 0;
-            st->early_buf_len = 0;
-            st->locked_dot_ms = 0.0;
-            st->dot_hist_count = st->dot_hist_idx = 0;
-            st->gap_hist_count = st->gap_hist_idx = 0;
-        }
-    }
-    if (st->pending_gap_ms >= st->est_dot_ms * 2.0) {
-        st->sym_idx = 0;
-        st->current_symbol[0] = '\0';
-    }
+  }
+  if (st->pending_gap_ms >= st->est_dot_ms * 2.0) {
+    st->sym_idx = 0;
+    st->current_symbol[0] = '\0';
+  }
 }
 
-static void handle_element_end(DecoderState *state, StationTracker *st, double raw_dur, double gap) {
-    double contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
-    int is_weak_sig = (contrast < 4.5 && st->est_dot_ms >= 58.0);
-    int use_long_win = (st->verified && st->early_redecoded &&
-                        (st->est_dot_ms >= 75.0 || is_weak_sig || (st->qrm_collision && st->est_dot_ms >= 58.0)));
-    double base_stretch = use_long_win ? HANN_STRETCH_LONG_MS : HANN_STRETCH_SHORT_MS;
-    double stretch = (base_stretch < st->est_dot_ms * 0.14) ? base_stretch : (st->est_dot_ms * 0.14);
+static void handle_element_end(DecoderState *state, StationTracker *st,
+                               double raw_dur, double gap) {
+  double contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
+  int is_weak_sig = (contrast < 4.5 && st->est_dot_ms >= 58.0);
+  int use_long_win = (st->verified && st->early_redecoded &&
+                      (st->est_dot_ms >= 75.0 || is_weak_sig ||
+                       (st->qrm_collision && st->est_dot_ms >= 58.0)));
+  double base_stretch =
+      use_long_win ? HANN_STRETCH_LONG_MS : HANN_STRETCH_SHORT_MS;
+  double stretch = (base_stretch < st->est_dot_ms * 0.14)
+                       ? base_stretch
+                       : (st->est_dot_ms * 0.14);
 
-    double snr_scale = (contrast - 2.8) / 3.5;
-    if (snr_scale < 0.0) snr_scale = 0.0;
-    if (snr_scale > 1.0) snr_scale = 1.0;
-    stretch *= snr_scale;
+  double snr_scale = (contrast - 2.8) / 3.5;
+  if (snr_scale < 0.0)
+    snr_scale = 0.0;
+  if (snr_scale > 1.0)
+    snr_scale = 1.0;
+  stretch *= snr_scale;
 
-    double dur = raw_dur - stretch;
-    if (st->verified && gap >= 380.0) {
-        dur += (st->est_dot_ms * 0.14 < 4.5) ? (st->est_dot_ms * 0.14) : 4.5;
+  double dur = raw_dur - stretch;
+  if (st->verified && gap >= 380.0) {
+    dur += (st->est_dot_ms * 0.14 < 4.5) ? (st->est_dot_ms * 0.14) : 4.5;
+  }
+  if (dur < 14.0)
+    dur = 14.0;
+
+  if (st->sym_idx < (int)sizeof(st->current_symbol) - 1) {
+    st->current_symbol[st->sym_idx++] = bayesian_classify_element(st, dur);
+    st->current_symbol[st->sym_idx] = '\0';
+  }
+  if (st->early_buf_len < 32) {
+    st->early_elem_durs[st->early_buf_len] = dur;
+    st->early_elem_gaps[st->early_buf_len] = gap;
+    if (!st->early_redecoded)
+      nn_morse_on_element_end(&st->nn, st->early_buf_len, st->early_elem_durs,
+                              st->early_elem_gaps, st->est_dot_ms);
+    st->early_buf_len++;
+  }
+
+  int just_redecoded = 0;
+  if (!st->early_redecoded) {
+    if ((st->early_buf_len >= 9 && gap >= st->est_dot_ms * 2.6) ||
+        st->early_buf_len >= 20) {
+      redecode_early_characters(state, st);
+      just_redecoded = 1;
     }
-    if (dur < 14.0) dur = 14.0;
+  } else {
+    double speed_dur = dur + 0.65 * stretch;
+    double dah_ref = (st->est_dah_ms > st->est_dot_ms * 2.0)
+                         ? st->est_dah_ms
+                         : (st->est_dot_ms * 3.0);
+    if (dur >= st->est_dot_ms * 0.72 && dur <= st->est_dot_ms * 1.38)
+      update_median_speed(st, speed_dur);
+    else if (dur >= dah_ref * 0.78 && dur <= dah_ref * 1.28)
+      update_median_speed(st, speed_dur * (st->est_dot_ms / dah_ref));
+    update_farnsworth_char_gap(st, gap);
+  }
 
-    if (st->sym_idx < (int)sizeof(st->current_symbol) - 1) {
-        st->current_symbol[st->sym_idx++] = bayesian_classify_element(st, dur);
-        st->current_symbol[st->sym_idx] = '\0';
-    }
-    if (st->early_buf_len < 32) {
-        st->early_elem_durs[st->early_buf_len] = dur;
-        st->early_elem_gaps[st->early_buf_len] = gap;
-        if (!st->early_redecoded)
-            nn_morse_on_element_end(&st->nn, st->early_buf_len, st->early_elem_durs, st->early_elem_gaps,
-                                    st->est_dot_ms);
-        st->early_buf_len++;
-    }
-
-    int just_redecoded = 0;
-    if (!st->early_redecoded) {
-        if ((st->early_buf_len >= 9 && gap >= st->est_dot_ms * 2.6) || st->early_buf_len >= 20) {
-            redecode_early_characters(state, st);
-            just_redecoded = 1;
-        }
-    } else {
-        double speed_dur = dur + 0.65 * stretch;
-        double dah_ref = (st->est_dah_ms > st->est_dot_ms * 2.0) ? st->est_dah_ms : (st->est_dot_ms * 3.0);
-        if (dur >= st->est_dot_ms * 0.72 && dur <= st->est_dot_ms * 1.38)
-            update_median_speed(st, speed_dur);
-        else if (dur >= dah_ref * 0.78 && dur <= dah_ref * 1.28)
-            update_median_speed(st, speed_dur * (st->est_dot_ms / dah_ref));
-        update_farnsworth_char_gap(st, gap);
+  if (!just_redecoded) {
+    double word_gap_thresh = get_word_gap_threshold(st);
+    int hold_2word =
+        (st->verified && st->viterbi_len <= 15 && gap < word_gap_thresh * 1.55);
+    if (st->viterbi_len > 0 && gap >= word_gap_thresh && !hold_2word) {
+      flush_viterbi_window(state, st, 1);
+      memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
+    } else if (st->viterbi_len >= 24 && gap >= st->est_dot_ms * 2.25) {
+      flush_viterbi_window(state, st, 0);
+      memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
+    } else if (st->viterbi_len >= 31) {
+      flush_viterbi_window(state, st, 0);
+      memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
     }
 
-    if (!just_redecoded) {
-        double word_gap_thresh = get_word_gap_threshold(st);
-        int hold_2word = (st->verified && st->viterbi_len <= 15 && gap < word_gap_thresh * 1.55);
-        if (st->viterbi_len > 0 && gap >= word_gap_thresh && !hold_2word) {
-            flush_viterbi_window(state, st, 1);
-            memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
-        } else if (st->viterbi_len >= 24 && gap >= st->est_dot_ms * 2.25) {
-            flush_viterbi_window(state, st, 0);
-            memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
-        } else if (st->viterbi_len >= 31) {
-            flush_viterbi_window(state, st, 0);
-            memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
-        }
-
-        if (st->viterbi_len == 0) st->viterbi_lead_gap_ms = gap;
-        if (st->viterbi_len < 32) {
-            st->viterbi_durs[st->viterbi_len] = dur;
-            st->viterbi_gaps[st->viterbi_len] = gap;
-            nn_morse_on_element_end(&st->nn, st->viterbi_len, st->viterbi_durs, st->viterbi_gaps, st->est_dot_ms);
-            st->viterbi_len++;
-        }
+    if (st->viterbi_len == 0)
+      st->viterbi_lead_gap_ms = gap;
+    if (st->viterbi_len < 32) {
+      st->viterbi_durs[st->viterbi_len] = dur;
+      st->viterbi_gaps[st->viterbi_len] = gap;
+      nn_morse_on_element_end(&st->nn, st->viterbi_len, st->viterbi_durs,
+                              st->viterbi_gaps, st->est_dot_ms);
+      st->viterbi_len++;
     }
+  }
 }
 
-void process_station_morse(DecoderState *state, StationTracker *st, int tone_detected, double step_ms) {
-    if (!st || !st->active) return;
+void process_station_morse(DecoderState *state, StationTracker *st,
+                           int tone_detected, double step_ms) {
+  if (!st || !st->active)
+    return;
 
-    if (tone_detected) {
-        if (!st->is_tone_active)
-            handle_tone_onset(state, st, step_ms);
-        else
-            st->active_ms += step_ms;
-        st->time_since_last_tone = 0.0;
-        if (!st->verified && st->active_ms > 1200.0) st->active = 0;
-        return;
+  if (tone_detected) {
+    if (!st->is_tone_active)
+      handle_tone_onset(state, st, step_ms);
+    else
+      st->active_ms += step_ms;
+    st->time_since_last_tone = 0.0;
+    if (!st->verified && st->active_ms > 1200.0)
+      st->active = 0;
+    return;
+  }
+
+  if (st->is_tone_active) {
+    double on_ms = step_ms * interpolate_edge_fraction(st, 0);
+    st->is_tone_active = 0;
+    double raw_dur = st->active_ms + on_ms;
+    double gap = st->pending_gap_ms;
+    st->silence_ms = step_ms - on_ms;
+    st->active_ms = 0.0;
+
+    double min_valid_dur = st->early_redecoded
+                               ? (st->est_dot_ms * 0.62)
+                               : ((st->early_buf_len == 0) ? 20.0 : 15.0);
+    if (min_valid_dur < 15.0)
+      min_valid_dur = 15.0;
+    if (raw_dur >= min_valid_dur) {
+      handle_element_end(state, st, raw_dur, gap);
     }
+  } else {
+    st->silence_ms += step_ms;
+    st->time_since_last_tone += step_ms;
 
-    if (st->is_tone_active) {
-        double on_ms = step_ms * interpolate_edge_fraction(st, 0);
-        st->is_tone_active = 0;
-        double raw_dur = st->active_ms + on_ms;
-        double gap = st->pending_gap_ms;
-        st->silence_ms = step_ms - on_ms;
-        st->active_ms = 0.0;
-
-        double min_valid_dur = st->early_redecoded ? (st->est_dot_ms * 0.62) : ((st->early_buf_len == 0) ? 20.0 : 15.0);
-        if (min_valid_dur < 15.0) min_valid_dur = 15.0;
-        if (raw_dur >= min_valid_dur) {
-            handle_element_end(state, st, raw_dur, gap);
-        }
-    } else {
-        st->silence_ms += step_ms;
-        st->time_since_last_tone += step_ms;
-
-        if (st->sym_idx > 0 && st->silence_ms >= st->est_dot_ms * 2.3) {
-            st->sym_idx = 0;
-            st->current_symbol[0] = '\0';
-        }
-        if (!st->early_redecoded && st->early_buf_len >= 8 && st->silence_ms >= st->est_dot_ms * 3.1) {
-            redecode_early_characters(state, st);
-        }
-        double silence_flush_thresh = get_word_gap_threshold(st) + (st->est_dot_ms * 0.25);
-        if (st->viterbi_len > 0 && st->silence_ms >= silence_flush_thresh) {
-            if (st->verified && st->viterbi_len >= 3 && st->viterbi_durs[st->viterbi_len - 1] < st->est_dot_ms * 0.72) {
-                st->viterbi_len--;
-            }
-            if (st->verified && st->viterbi_len >= 3 && st->viterbi_durs[0] < st->est_dot_ms * 0.72) {
-                size_t rem = (size_t)(st->viterbi_len - 1);
-                st->viterbi_lead_gap_ms += st->viterbi_durs[0] + st->viterbi_gaps[1];
-                memmove(st->viterbi_durs, st->viterbi_durs + 1, rem * sizeof(double));
-                memmove(st->viterbi_gaps, st->viterbi_gaps + 1, rem * sizeof(double));
-                memmove(st->nn.elem_logp, st->nn.elem_logp + 1, rem * sizeof(st->nn.elem_logp[0]));
-                memmove(st->nn.elem_wgap_prob, st->nn.elem_wgap_prob + 1, rem * sizeof(float));
-                memmove(st->nn.elem_valid, st->nn.elem_valid + 1, rem * sizeof(int));
-                st->nn.elem_valid[rem] = 0;
-                st->viterbi_len--;
-            }
-            if (st->viterbi_len > 1 ||
-                (st->verified && st->viterbi_len == 1 && st->viterbi_durs[0] >= st->est_dot_ms * 0.65))
-                flush_viterbi_window(state, st, 1);
-            else
-                st->viterbi_len = 0;
-            memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
-        }
-        if (st->verified && st->log_idx >= 4 && st->silence_ms >= 2200.0) flush_station_log(state, st);
+    if (st->sym_idx > 0 && st->silence_ms >= st->est_dot_ms * 2.3) {
+      st->sym_idx = 0;
+      st->current_symbol[0] = '\0';
     }
-    double timeout_ms =
-        st->verified ? TRACKER_TIMEOUT_MS
-                     : ((st->early_buf_len == 0) ? 220.0 : ((st->early_buf_len >= 4) ? 2800.0 : CANDIDATE_TIMEOUT_MS));
-    if (st->time_since_last_tone >= timeout_ms) {
-        flush_station_log(state, st);
-        st->active = 0;
+    if (!st->early_redecoded && st->early_buf_len >= 8 &&
+        st->silence_ms >= st->est_dot_ms * 3.1) {
+      redecode_early_characters(state, st);
     }
+    double silence_flush_thresh =
+        get_word_gap_threshold(st) + (st->est_dot_ms * 0.25);
+    if (st->viterbi_len > 0 && st->silence_ms >= silence_flush_thresh) {
+      if (st->verified && st->viterbi_len >= 3 &&
+          st->viterbi_durs[st->viterbi_len - 1] < st->est_dot_ms * 0.72) {
+        st->viterbi_len--;
+      }
+      if (st->verified && st->viterbi_len >= 3 &&
+          st->viterbi_durs[0] < st->est_dot_ms * 0.72) {
+        size_t rem = (size_t)(st->viterbi_len - 1);
+        st->viterbi_lead_gap_ms += st->viterbi_durs[0] + st->viterbi_gaps[1];
+        memmove(st->viterbi_durs, st->viterbi_durs + 1, rem * sizeof(double));
+        memmove(st->viterbi_gaps, st->viterbi_gaps + 1, rem * sizeof(double));
+        memmove(st->nn.elem_logp, st->nn.elem_logp + 1,
+                rem * sizeof(st->nn.elem_logp[0]));
+        memmove(st->nn.elem_wgap_prob, st->nn.elem_wgap_prob + 1,
+                rem * sizeof(float));
+        memmove(st->nn.elem_valid, st->nn.elem_valid + 1, rem * sizeof(int));
+        st->nn.elem_valid[rem] = 0;
+        st->viterbi_len--;
+      }
+      if (st->viterbi_len > 1 || (st->verified && st->viterbi_len == 1 &&
+                                  st->viterbi_durs[0] >= st->est_dot_ms * 0.65))
+        flush_viterbi_window(state, st, 1);
+      else
+        st->viterbi_len = 0;
+      memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
+    }
+    if (st->verified && st->log_idx >= 4 && st->silence_ms >= 2200.0)
+      flush_station_log(state, st);
+  }
+  double timeout_ms =
+      st->verified
+          ? TRACKER_TIMEOUT_MS
+          : ((st->early_buf_len == 0)
+                 ? 220.0
+                 : ((st->early_buf_len >= 4) ? 2800.0 : CANDIDATE_TIMEOUT_MS));
+  if (st->time_since_last_tone >= timeout_ms) {
+    flush_station_log(state, st);
+    st->active = 0;
+  }
 }

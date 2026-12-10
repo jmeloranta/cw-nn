@@ -30,161 +30,173 @@ static double g_agc = 0.02;
 static int g_cnt = 0;
 
 unsigned int mon_out_buffered(void) {
-    if (!atomic_load_explicit(&g_open, memory_order_acquire)) return 0;
-    unsigned int h = atomic_load_explicit(&g_head, memory_order_acquire);
-    unsigned int t = atomic_load_explicit(&g_tail, memory_order_acquire);
-    return h - t;
+  if (!atomic_load_explicit(&g_open, memory_order_acquire))
+    return 0;
+  unsigned int h = atomic_load_explicit(&g_head, memory_order_acquire);
+  unsigned int t = atomic_load_explicit(&g_tail, memory_order_acquire);
+  return h - t;
 }
 
-static void mon_cb(ma_device *dev, void *pOut, const void *pIn, ma_uint32 frameCount) {
-    (void)dev;
-    (void)pIn;
-    float *out = (float *)pOut;
-    if (!atomic_load_explicit(&g_open, memory_order_acquire)) {
-        memset(out, 0, frameCount * sizeof(float));
-        return;
-    }
-    unsigned int h = atomic_load_explicit(&g_head, memory_order_acquire);
-    unsigned int t = atomic_load_explicit(&g_tail, memory_order_relaxed);
-    unsigned int avail = h - t;
+static void mon_cb(ma_device *dev, void *pOut, const void *pIn,
+                   ma_uint32 frameCount) {
+  (void)dev;
+  (void)pIn;
+  float *out = (float *)pOut;
+  if (!atomic_load_explicit(&g_open, memory_order_acquire)) {
+    memset(out, 0, frameCount * sizeof(float));
+    return;
+  }
+  unsigned int h = atomic_load_explicit(&g_head, memory_order_acquire);
+  unsigned int t = atomic_load_explicit(&g_tail, memory_order_relaxed);
+  unsigned int avail = h - t;
 
-    if (!atomic_load_explicit(&g_started, memory_order_relaxed)) {
-        if (avail < 16384) {
-            memset(out, 0, frameCount * sizeof(float));
-            return;
-        }
-        atomic_store_explicit(&g_started, 1, memory_order_relaxed);
+  if (!atomic_load_explicit(&g_started, memory_order_relaxed)) {
+    if (avail < 16384) {
+      memset(out, 0, frameCount * sizeof(float));
+      return;
     }
+    atomic_store_explicit(&g_started, 1, memory_order_relaxed);
+  }
 
-    if (avail < frameCount) {
-        for (ma_uint32 i = 0; i < avail; i++) {
-            g_last_sample = g_ring[(t + i) & MON_MASK];
-            out[i] = g_last_sample;
-        }
-        for (ma_uint32 i = avail; i < frameCount; i++) {
-            g_last_sample *= 0.96f;
-            out[i] = g_last_sample;
-        }
-        atomic_store_explicit(&g_tail, t + avail, memory_order_release);
-        atomic_store_explicit(&g_started, 0, memory_order_relaxed);
-        return;
+  if (avail < frameCount) {
+    for (ma_uint32 i = 0; i < avail; i++) {
+      g_last_sample = g_ring[(t + i) & MON_MASK];
+      out[i] = g_last_sample;
     }
+    for (ma_uint32 i = avail; i < frameCount; i++) {
+      g_last_sample *= 0.96f;
+      out[i] = g_last_sample;
+    }
+    atomic_store_explicit(&g_tail, t + avail, memory_order_release);
+    atomic_store_explicit(&g_started, 0, memory_order_relaxed);
+    return;
+  }
 
-    for (ma_uint32 i = 0; i < frameCount; i++) {
-        out[i] = g_ring[(t + i) & MON_MASK];
-    }
-    g_last_sample = out[frameCount - 1];
-    atomic_store_explicit(&g_tail, t + frameCount, memory_order_release);
+  for (ma_uint32 i = 0; i < frameCount; i++) {
+    out[i] = g_ring[(t + i) & MON_MASK];
+  }
+  g_last_sample = out[frameCount - 1];
+  atomic_store_explicit(&g_tail, t + frameCount, memory_order_release);
 }
 
-void mon_out_push(const DecoderState *state, const float *samples, ma_uint32 frame_count) {
-    if (!state || !state->monitor_audio || !samples) return;
-    if (!atomic_load_explicit(&g_open, memory_order_acquire)) {
-        if (!g_init_failed) mon_out_start((DecoderState *)state);
-        if (!atomic_load_explicit(&g_open, memory_order_acquire)) return;
+void mon_out_push(const DecoderState *state, const float *samples,
+                  ma_uint32 frame_count) {
+  if (!state || !state->monitor_audio || !samples)
+    return;
+  if (!atomic_load_explicit(&g_open, memory_order_acquire)) {
+    if (!g_init_failed)
+      mon_out_start((DecoderState *)state);
+    if (!atomic_load_explicit(&g_open, memory_order_acquire))
+      return;
+  }
+  unsigned int h = atomic_load_explicit(&g_head, memory_order_relaxed);
+  unsigned int t = atomic_load_explicit(&g_tail, memory_order_acquire);
+
+  double mon_hz = (state->monitor_hz >= 150.0 && state->monitor_hz <= 85000.0)
+                      ? state->monitor_hz
+                      : 1500.0;
+  double dphi = (2.0 * M_PI * mon_hz) / SAMPLE_RATE;
+  double step_r = cos(dphi), step_i = sin(dphi);
+  double wr = cos(g_lo_phase), wi = sin(g_lo_phase);
+
+  const double bfo_dphi = (2.0 * M_PI * MON_PITCH_HZ) / MON_RATE;
+  double bfo_sr = cos(bfo_dphi), bfo_si = sin(bfo_dphi);
+  double br = cos(g_bfo_phase), bi = sin(g_bfo_phase);
+  const double alpha = 0.0072;
+
+  for (ma_uint32 i = 0; i < frame_count; i++) {
+    double x = (double)samples[i];
+    double mix_i = x * wr;
+    double mix_q = -x * wi;
+
+    double nwr = wr * step_r - wi * step_i;
+    wi = wr * step_i + wi * step_r;
+    wr = nwr;
+
+    g_lpf1_i += alpha * (mix_i - g_lpf1_i);
+    g_lpf1_q += alpha * (mix_q - g_lpf1_q);
+    g_lpf2_i += alpha * (g_lpf1_i - g_lpf2_i);
+    g_lpf2_q += alpha * (g_lpf1_q - g_lpf2_q);
+
+    g_acc_i += g_lpf2_i;
+    g_acc_q += g_lpf2_q;
+    if (++g_cnt == MON_DECIM) {
+      double fi = g_acc_i * (1.0 / MON_DECIM);
+      double fq = g_acc_q * (1.0 / MON_DECIM);
+      double audio = (fi * br - fq * bi) * 2.0;
+
+      double nbr = br * bfo_sr - bi * bfo_si;
+      bi = br * bfo_si + bi * bfo_sr;
+      br = nbr;
+
+      double aa = fabs(audio);
+      if (aa > g_agc)
+        g_agc = 0.992 * g_agc + 0.008 * aa;
+      else
+        g_agc *= 0.99992;
+      if (g_agc < 0.005)
+        g_agc = 0.005;
+
+      float s = (float)(audio * (0.28 / g_agc));
+      if (s > 0.85f || s < -0.85f)
+        s = tanhf(s);
+      if ((h - t) < MON_RING) {
+        g_ring[h & MON_MASK] = s;
+        h++;
+      }
+      g_acc_i = 0.0;
+      g_acc_q = 0.0;
+      g_cnt = 0;
     }
-    unsigned int h = atomic_load_explicit(&g_head, memory_order_relaxed);
-    unsigned int t = atomic_load_explicit(&g_tail, memory_order_acquire);
-
-    double mon_hz = (state->monitor_hz >= 150.0 && state->monitor_hz <= 85000.0) ? state->monitor_hz : 1500.0;
-    double dphi = (2.0 * M_PI * mon_hz) / SAMPLE_RATE;
-    double step_r = cos(dphi), step_i = sin(dphi);
-    double wr = cos(g_lo_phase), wi = sin(g_lo_phase);
-
-    const double bfo_dphi = (2.0 * M_PI * MON_PITCH_HZ) / MON_RATE;
-    double bfo_sr = cos(bfo_dphi), bfo_si = sin(bfo_dphi);
-    double br = cos(g_bfo_phase), bi = sin(g_bfo_phase);
-    const double alpha = 0.0072;
-
-    for (ma_uint32 i = 0; i < frame_count; i++) {
-        double x = (double)samples[i];
-        double mix_i = x * wr;
-        double mix_q = -x * wi;
-
-        double nwr = wr * step_r - wi * step_i;
-        wi = wr * step_i + wi * step_r;
-        wr = nwr;
-
-        g_lpf1_i += alpha * (mix_i - g_lpf1_i);
-        g_lpf1_q += alpha * (mix_q - g_lpf1_q);
-        g_lpf2_i += alpha * (g_lpf1_i - g_lpf2_i);
-        g_lpf2_q += alpha * (g_lpf1_q - g_lpf2_q);
-
-        g_acc_i += g_lpf2_i;
-        g_acc_q += g_lpf2_q;
-        if (++g_cnt == MON_DECIM) {
-            double fi = g_acc_i * (1.0 / MON_DECIM);
-            double fq = g_acc_q * (1.0 / MON_DECIM);
-            double audio = (fi * br - fq * bi) * 2.0;
-
-            double nbr = br * bfo_sr - bi * bfo_si;
-            bi = br * bfo_si + bi * bfo_sr;
-            br = nbr;
-
-            double aa = fabs(audio);
-            if (aa > g_agc)
-                g_agc = 0.992 * g_agc + 0.008 * aa;
-            else
-                g_agc *= 0.99992;
-            if (g_agc < 0.005) g_agc = 0.005;
-
-            float s = (float)(audio * (0.28 / g_agc));
-            if (s > 0.85f || s < -0.85f) s = tanhf(s);
-            if ((h - t) < MON_RING) {
-                g_ring[h & MON_MASK] = s;
-                h++;
-            }
-            g_acc_i = 0.0;
-            g_acc_q = 0.0;
-            g_cnt = 0;
-        }
-    }
-    g_lo_phase = fmod(g_lo_phase + dphi * frame_count, 2.0 * M_PI);
-    g_bfo_phase = atan2(bi, br);
-    atomic_store_explicit(&g_head, h, memory_order_release);
+  }
+  g_lo_phase = fmod(g_lo_phase + dphi * frame_count, 2.0 * M_PI);
+  g_bfo_phase = atan2(bi, br);
+  atomic_store_explicit(&g_head, h, memory_order_release);
 }
 
 void mon_out_start(DecoderState *state) {
-    if (atomic_load(&g_open) || !state || !state->monitor_audio) return;
-    atomic_store(&g_head, 0);
-    atomic_store(&g_tail, 0);
-    atomic_store(&g_started, 0);
-    g_last_sample = 0.0f;
-    g_lo_phase = 0.0;
-    g_bfo_phase = 0.0;
-    g_lpf1_i = 0.0;
-    g_lpf1_q = 0.0;
-    g_lpf2_i = 0.0;
-    g_lpf2_q = 0.0;
-    g_acc_i = 0.0;
-    g_acc_q = 0.0;
-    g_agc = 0.02;
-    g_cnt = 0;
+  if (atomic_load(&g_open) || !state || !state->monitor_audio)
+    return;
+  atomic_store(&g_head, 0);
+  atomic_store(&g_tail, 0);
+  atomic_store(&g_started, 0);
+  g_last_sample = 0.0f;
+  g_lo_phase = 0.0;
+  g_bfo_phase = 0.0;
+  g_lpf1_i = 0.0;
+  g_lpf1_q = 0.0;
+  g_lpf2_i = 0.0;
+  g_lpf2_q = 0.0;
+  g_acc_i = 0.0;
+  g_acc_q = 0.0;
+  g_agc = 0.02;
+  g_cnt = 0;
 
-    ma_device_config cfg = ma_device_config_init(ma_device_type_playback);
-    cfg.playback.format = ma_format_f32;
-    cfg.playback.channels = 1;
-    cfg.sampleRate = MON_RATE;
-    cfg.periodSizeInMilliseconds = 25;
-    cfg.dataCallback = mon_cb;
+  ma_device_config cfg = ma_device_config_init(ma_device_type_playback);
+  cfg.playback.format = ma_format_f32;
+  cfg.playback.channels = 1;
+  cfg.sampleRate = MON_RATE;
+  cfg.periodSizeInMilliseconds = 25;
+  cfg.dataCallback = mon_cb;
 
-    if (ma_device_init(NULL, &cfg, &g_dev) != MA_SUCCESS) {
-        g_init_failed = 1;
-        fprintf(stderr, "[MON] Failed to init audio playback device.\n");
-        return;
-    }
-    g_init_failed = 0;
-    atomic_store_explicit(&g_open, 1, memory_order_release);
-    if (ma_device_start(&g_dev) != MA_SUCCESS) {
-        atomic_store_explicit(&g_open, 0, memory_order_release);
-        g_init_failed = 1;
-        fprintf(stderr, "[MON] Failed to start audio playback device.\n");
-        ma_device_uninit(&g_dev);
-    }
+  if (ma_device_init(NULL, &cfg, &g_dev) != MA_SUCCESS) {
+    g_init_failed = 1;
+    fprintf(stderr, "[MON] Failed to init audio playback device.\n");
+    return;
+  }
+  g_init_failed = 0;
+  atomic_store_explicit(&g_open, 1, memory_order_release);
+  if (ma_device_start(&g_dev) != MA_SUCCESS) {
+    atomic_store_explicit(&g_open, 0, memory_order_release);
+    g_init_failed = 1;
+    fprintf(stderr, "[MON] Failed to start audio playback device.\n");
+    ma_device_uninit(&g_dev);
+  }
 }
 
 void mon_out_stop(void) {
-    g_init_failed = 0;
-    if (!atomic_exchange_explicit(&g_open, 0, memory_order_acq_rel)) return;
-    ma_device_uninit(&g_dev);
+  g_init_failed = 0;
+  if (!atomic_exchange_explicit(&g_open, 0, memory_order_acq_rel))
+    return;
+  ma_device_uninit(&g_dev);
 }

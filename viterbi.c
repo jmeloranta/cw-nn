@@ -3,169 +3,207 @@
 #include <string.h>
 
 static int is_rst_token(const char *w) {
-    return (strcmp(w, "5NN") == 0 || strcmp(w, "599") == 0 || strcmp(w, "579") == 0 || strcmp(w, "559") == 0);
+  return (strcmp(w, "5NN") == 0 || strcmp(w, "599") == 0 ||
+          strcmp(w, "579") == 0 || strcmp(w, "559") == 0);
 }
 
-static int next_is_slash_elem(const double *durs, int start, int n, double dot_ms, double dah_ms) {
-    if (start + 5 > n) return 0;
-    double thresh = (dot_ms + dah_ms) * 0.48;
-    return (durs[start] >= thresh && durs[start + 1] < thresh && durs[start + 2] < thresh &&
-            durs[start + 3] >= thresh && durs[start + 4] < thresh);
+static int next_is_slash_elem(const double *durs, int start, int n,
+                              double dot_ms, double dah_ms) {
+  if (start + 5 > n)
+    return 0;
+  double thresh = (dot_ms + dah_ms) * 0.48;
+  return (durs[start] >= thresh && durs[start + 1] < thresh &&
+          durs[start + 2] < thresh && durs[start + 3] >= thresh &&
+          durs[start + 4] < thresh);
 }
 
 static void init_grid(ViterbiGrid *g, int n) {
-    memset(g, 0, sizeof(*g));
-    for (int i = 0; i <= n; i++) {
-        for (int s = 0; s < 4; s++) {
-            g->dp[i][s] = 1e9;
-            g->parent[i][s] = -1;
-        }
+  memset(g, 0, sizeof(*g));
+  for (int i = 0; i <= n; i++) {
+    for (int s = 0; s < 4; s++) {
+      g->dp[i][s] = 1e9;
+      g->parent[i][s] = -1;
     }
-    g->dp[0][0] = 0.0;
+  }
+  g->dp[0][0] = 0.0;
 }
 
-static double compute_end_bonus(const ViterbiGrid *g, int i, int s, int sp_mode, char ch, int next_cs) {
-    char trail_word[36];
-    if (sp_mode == 1) {
-        trail_word[0] = ch;
-        trail_word[1] = '\0';
-    } else {
-        char base_w[36];
-        extract_active_word(g->parent, g->parent_cs, g->chosen_ch, g->insert_space, i, s, base_w, sizeof(base_w));
-        size_t bl = strlen(base_w);
-        if (bl + 1 >= sizeof(trail_word)) return 0.0;
-        memcpy(trail_word, base_w, bl);
-        trail_word[bl] = ch;
-        trail_word[bl + 1] = '\0';
-    }
-    size_t tlen = strlen(trail_word);
-    if (strchr(trail_word, '/') != NULL && tlen >= 5) return -3.25;
-    if (is_known_token(trail_word)) return (tlen >= 5) ? -0.90 : -0.65;
-    if (next_cs == 3 && tlen >= 4) return -0.35;
-    return 0.0;
+static double compute_end_bonus(const ViterbiGrid *g, int i, int s, int sp_mode,
+                                char ch, int next_cs) {
+  char trail_word[36];
+  if (sp_mode == 1) {
+    trail_word[0] = ch;
+    trail_word[1] = '\0';
+  } else {
+    char base_w[36];
+    extract_active_word(g->parent, g->parent_cs, g->chosen_ch, g->insert_space,
+                        i, s, base_w, sizeof(base_w));
+    size_t bl = strlen(base_w);
+    if (bl + 1 >= sizeof(trail_word))
+      return 0.0;
+    memcpy(trail_word, base_w, bl);
+    trail_word[bl] = ch;
+    trail_word[bl + 1] = '\0';
+  }
+  size_t tlen = strlen(trail_word);
+  if (strchr(trail_word, '/') != NULL && tlen >= 5)
+    return -3.25;
+  if (is_known_token(trail_word))
+    return (tlen >= 5) ? -0.90 : -0.65;
+  if (next_cs == 3 && tlen >= 4)
+    return -0.35;
+  return 0.0;
 }
 
-double viterbi_segment_elements(const double *durs, const double *gaps, int n, double dot_ms, double dah_ms,
-                                double char_gap_ms, double lead_gap_ms, char *out_buf, size_t out_cap) {
-    if (n <= 0 || out_cap == 0) {
-        if (out_cap > 0) out_buf[0] = '\0';
-        return 1e9;
-    }
-    if (n > 32) n = 32;
-    if (dah_ms < dot_ms * 2.2) dah_ms = dot_ms * 3.0;
-    if (char_gap_ms < dot_ms * 2.8) char_gap_ms = dot_ms * 3.0;
+double viterbi_segment_elements(const double *durs, const double *gaps, int n,
+                                double dot_ms, double dah_ms,
+                                double char_gap_ms, double lead_gap_ms,
+                                char *out_buf, size_t out_cap) {
+  if (n <= 0 || out_cap == 0) {
+    if (out_cap > 0)
+      out_buf[0] = '\0';
+    return 1e9;
+  }
+  if (n > 32)
+    n = 32;
+  if (dah_ms < dot_ms * 2.2)
+    dah_ms = dot_ms * 3.0;
+  if (char_gap_ms < dot_ms * 2.8)
+    char_gap_ms = dot_ms * 3.0;
 
-    ViterbiGrid g;
-    init_grid(&g, n);
-    double word_ref_ms = (char_gap_ms * 1.25 > dot_ms * 4.05) ? (char_gap_ms * 1.25) : (dot_ms * 4.05);
-    if (word_ref_ms < 165.0) word_ref_ms = 165.0;
+  ViterbiGrid g;
+  init_grid(&g, n);
+  double word_ref_ms = (char_gap_ms * 1.25 > dot_ms * 4.05)
+                           ? (char_gap_ms * 1.25)
+                           : (dot_ms * 4.05);
+  if (word_ref_ms < 165.0)
+    word_ref_ms = 165.0;
 
-    for (int i = 0; i < n; i++) {
-        double boundary_gap_ms = (i == 0) ? lead_gap_ms : gaps[i];
-        double nn_wgap_bonus = (i > 0) ? nn_morse_viterbi_word_bonus(i) : 0.0;
-        for (int s = 0; s < 4; s++) {
-            if (g.dp[i][s] >= 1e8) continue;
+  for (int i = 0; i < n; i++) {
+    double boundary_gap_ms = (i == 0) ? lead_gap_ms : gaps[i];
+    double nn_wgap_bonus = (i > 0) ? nn_morse_viterbi_word_bonus(i) : 0.0;
+    for (int s = 0; s < 4; s++) {
+      if (g.dp[i][s] >= 1e8)
+        continue;
 
-            int in_call_core = (s == 1 || s == 2);
-            int full_call = (s == 3 && g.suffix_len[i][s] >= 2);
-            char prev_word[36] = {0};
-            int prev_known = 0, prev_is_rst = 0;
-            if (i > 0 && boundary_gap_ms >= dot_ms * 2.65) {
-                extract_active_word(g.parent, g.parent_cs, g.chosen_ch, g.insert_space, i, s, prev_word,
-                                    sizeof(prev_word));
-                prev_known = is_known_token(prev_word);
-                prev_is_rst = is_rst_token(prev_word);
-            }
-            double min_non_call_gap = (char_gap_ms * 1.22 > dot_ms * 3.85) ? (char_gap_ms * 1.22) : (dot_ms * 3.85);
-            double req_gap_ms =
-                (full_call && prev_known)
-                    ? (dot_ms * 2.95)
-                    : ((s == 3) ? (word_ref_ms * 0.86) : (in_call_core ? (word_ref_ms * 0.94) : min_non_call_gap));
-            if (nn_wgap_bonus < -0.25 && req_gap_ms > dot_ms * 2.75) req_gap_ms = dot_ms * 2.75;
-            int max_mode = (i > 0 && boundary_gap_ms >= req_gap_ms) ? 1 : 0;
+      int in_call_core = (s == 1 || s == 2);
+      int full_call = (s == 3 && g.suffix_len[i][s] >= 2);
+      char prev_word[36] = {0};
+      int prev_known = 0, prev_is_rst = 0;
+      if (i > 0 && boundary_gap_ms >= dot_ms * 2.65) {
+        extract_active_word(g.parent, g.parent_cs, g.chosen_ch, g.insert_space,
+                            i, s, prev_word, sizeof(prev_word));
+        prev_known = is_known_token(prev_word);
+        prev_is_rst = is_rst_token(prev_word);
+      }
+      double min_non_call_gap = (char_gap_ms * 1.22 > dot_ms * 3.85)
+                                    ? (char_gap_ms * 1.22)
+                                    : (dot_ms * 3.85);
+      double req_gap_ms = (full_call && prev_known)
+                              ? (dot_ms * 2.95)
+                              : ((s == 3) ? (word_ref_ms * 0.86)
+                                          : (in_call_core ? (word_ref_ms * 0.94)
+                                                          : min_non_call_gap));
+      if (nn_wgap_bonus < -0.25 && req_gap_ms > dot_ms * 2.75)
+        req_gap_ms = dot_ms * 2.75;
+      int max_mode = (i > 0 && boundary_gap_ms >= req_gap_ms) ? 1 : 0;
 
-            double prev_word_bonus = 0.0;
-            if (max_mode == 1) {
-                if (prev_known && (s != 3 || g.suffix_len[i][s] >= 2)) {
-                    prev_word_bonus = (s == 3 && g.suffix_len[i][s] < 3) ? -1.05 : -2.15;
-                } else if (full_call) {
-                    prev_word_bonus = -0.65;
-                } else if (strlen(prev_word) == 1 && prev_word[0] != 'R' && prev_word[0] != 'K') {
-                    prev_word_bonus = 1.25;
-                }
-            }
-
-            for (int sp_mode = 0; sp_mode <= max_mode; sp_mode++) {
-                double gap_cost = 0.0;
-                int eff_cs = sp_mode ? 0 : s;
-                int eff_slash = sp_mode ? 0 : g.slash_state[i][s];
-                int eff_plen = sp_mode ? 0 : g.prefix_len[i][s];
-                int eff_slen = sp_mode ? 0 : g.suffix_len[i][s];
-                int eff_apunct = sp_mode ? 0 : g.after_punct[i][s];
-                int eff_rst = sp_mode ? prev_is_rst : g.post_rst[i][s];
-
-                if (i > 0) {
-                    if (sp_mode == 0) {
-                        double c_ratio = boundary_gap_ms / char_gap_ms;
-                        if (c_ratio < 0.45)
-                            gap_cost += 3.1;
-                        else if (c_ratio < 0.72) {
-                            double d = (0.72 - c_ratio) / 0.22;
-                            gap_cost += 0.5 * d * d;
-                        }
-                    } else {
-                        double ref = (full_call && prev_known) ? (char_gap_ms * 1.05) : word_ref_ms;
-                        double sp_pen = (boundary_gap_ms < ref) ? (((ref - boundary_gap_ms) / dot_ms) * 0.85) : 0.10;
-                        gap_cost += sp_pen + prev_word_bonus + nn_wgap_bonus;
-                    }
-                }
-
-                for (int len = 1; len <= 6 && (i + len) <= n; len++) {
-                    char ch = '\0';
-                    double c_cost = score_viterbi_char(durs, gaps, i, len, dot_ms, dah_ms, char_gap_ms, eff_cs,
-                                                       eff_slash, eff_plen, eff_slen, eff_apunct, eff_rst, &ch);
-                    if (c_cost >= 1e8) {
-                        if (len <= 5) {
-                            ch = '?';
-                            c_cost = 7.5 + (len * 0.8);
-                        } else
-                            continue;
-                    }
-                    int trail_slash = (s == 3 && next_is_slash_elem(durs, i + len, n, dot_ms, dah_ms));
-                    double slash_sp_pen = (sp_mode == 1 && (ch == '/' || trail_slash)) ? 5.0 : 0.0;
-                    int next_cs, next_slash, next_pre, next_suf, next_punct;
-                    advance_callsign_state(ch, eff_cs, eff_slash, eff_plen, eff_slen, &next_cs, &next_slash, &next_pre,
-                                           &next_suf, &next_punct);
-                    double end_bonus = (i + len == n) ? compute_end_bonus(&g, i, s, sp_mode, ch, next_cs) : 0.0;
-                    double total = g.dp[i][s] + gap_cost + slash_sp_pen + c_cost + end_bonus;
-                    viterbi_relax(&g, i + len, next_cs, i, s, ch, sp_mode, next_slash, next_pre, next_suf, next_punct,
-                                  eff_rst, total);
-                }
-
-                if (sp_mode == 0) {
-                    viterbi_try_repairs(&g, durs, gaps, n, i, s, sp_mode, eff_cs, eff_slash, eff_plen, eff_slen,
-                                        eff_apunct, dot_ms, dah_ms, char_gap_ms, gap_cost, eff_rst);
-                }
-            }
+      double prev_word_bonus = 0.0;
+      if (max_mode == 1) {
+        if (prev_known && (s != 3 || g.suffix_len[i][s] >= 2)) {
+          prev_word_bonus = (s == 3 && g.suffix_len[i][s] < 3) ? -1.05 : -2.15;
+        } else if (full_call) {
+          prev_word_bonus = -0.65;
+        } else if (strlen(prev_word) == 1 && prev_word[0] != 'R' &&
+                   prev_word[0] != 'K') {
+          prev_word_bonus = 1.25;
         }
-    }
+      }
 
-    int best_s = 0;
-    for (int s = 1; s < 4; s++) {
-        if (g.dp[n][s] < g.dp[n][best_s]) best_s = s;
+      for (int sp_mode = 0; sp_mode <= max_mode; sp_mode++) {
+        double gap_cost = 0.0;
+        int eff_cs = sp_mode ? 0 : s;
+        int eff_slash = sp_mode ? 0 : g.slash_state[i][s];
+        int eff_plen = sp_mode ? 0 : g.prefix_len[i][s];
+        int eff_slen = sp_mode ? 0 : g.suffix_len[i][s];
+        int eff_apunct = sp_mode ? 0 : g.after_punct[i][s];
+        int eff_rst = sp_mode ? prev_is_rst : g.post_rst[i][s];
+
+        if (i > 0) {
+          if (sp_mode == 0) {
+            double c_ratio = boundary_gap_ms / char_gap_ms;
+            if (c_ratio < 0.45)
+              gap_cost += 3.1;
+            else if (c_ratio < 0.72) {
+              double d = (0.72 - c_ratio) / 0.22;
+              gap_cost += 0.5 * d * d;
+            }
+          } else {
+            double ref =
+                (full_call && prev_known) ? (char_gap_ms * 1.05) : word_ref_ms;
+            double sp_pen = (boundary_gap_ms < ref)
+                                ? (((ref - boundary_gap_ms) / dot_ms) * 0.85)
+                                : 0.10;
+            gap_cost += sp_pen + prev_word_bonus + nn_wgap_bonus;
+          }
+        }
+
+        for (int len = 1; len <= 6 && (i + len) <= n; len++) {
+          char ch = '\0';
+          double c_cost = score_viterbi_char(
+              durs, gaps, i, len, dot_ms, dah_ms, char_gap_ms, eff_cs,
+              eff_slash, eff_plen, eff_slen, eff_apunct, eff_rst, &ch);
+          if (c_cost >= 1e8) {
+            if (len <= 5) {
+              ch = '?';
+              c_cost = 7.5 + (len * 0.8);
+            } else
+              continue;
+          }
+          int trail_slash =
+              (s == 3 && next_is_slash_elem(durs, i + len, n, dot_ms, dah_ms));
+          double slash_sp_pen =
+              (sp_mode == 1 && (ch == '/' || trail_slash)) ? 5.0 : 0.0;
+          int next_cs, next_slash, next_pre, next_suf, next_punct;
+          advance_callsign_state(ch, eff_cs, eff_slash, eff_plen, eff_slen,
+                                 &next_cs, &next_slash, &next_pre, &next_suf,
+                                 &next_punct);
+          double end_bonus =
+              (i + len == n) ? compute_end_bonus(&g, i, s, sp_mode, ch, next_cs)
+                             : 0.0;
+          double total =
+              g.dp[i][s] + gap_cost + slash_sp_pen + c_cost + end_bonus;
+          viterbi_relax(&g, i + len, next_cs, i, s, ch, sp_mode, next_slash,
+                        next_pre, next_suf, next_punct, eff_rst, total);
+        }
+
+        if (sp_mode == 0) {
+          viterbi_try_repairs(&g, durs, gaps, n, i, s, sp_mode, eff_cs,
+                              eff_slash, eff_plen, eff_slen, eff_apunct, dot_ms,
+                              dah_ms, char_gap_ms, gap_cost, eff_rst);
+        }
+      }
     }
-    char rev[72];
-    int rlen = 0, cur = n, cur_s = best_s;
-    while (cur > 0 && g.parent[cur][cur_s] >= 0 && rlen < 70) {
-        rev[rlen++] = g.chosen_ch[cur][cur_s];
-        if (g.insert_space[cur][cur_s]) rev[rlen++] = ' ';
-        int pi = g.parent[cur][cur_s];
-        cur_s = g.parent_cs[cur][cur_s];
-        cur = pi;
-    }
-    size_t pos = 0;
-    for (int i = rlen - 1; i >= 0 && pos + 1 < out_cap; i--)
-        out_buf[pos++] = rev[i];
-    out_buf[pos] = '\0';
-    return g.dp[n][best_s];
+  }
+
+  int best_s = 0;
+  for (int s = 1; s < 4; s++) {
+    if (g.dp[n][s] < g.dp[n][best_s])
+      best_s = s;
+  }
+  char rev[72];
+  int rlen = 0, cur = n, cur_s = best_s;
+  while (cur > 0 && g.parent[cur][cur_s] >= 0 && rlen < 70) {
+    rev[rlen++] = g.chosen_ch[cur][cur_s];
+    if (g.insert_space[cur][cur_s])
+      rev[rlen++] = ' ';
+    int pi = g.parent[cur][cur_s];
+    cur_s = g.parent_cs[cur][cur_s];
+    cur = pi;
+  }
+  size_t pos = 0;
+  for (int i = rlen - 1; i >= 0 && pos + 1 < out_cap; i--)
+    out_buf[pos++] = rev[i];
+  out_buf[pos] = '\0';
+  return g.dp[n][best_s];
 }

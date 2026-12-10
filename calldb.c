@@ -13,241 +13,280 @@ static int db_count = 0;
 static int db_cap = 0;
 
 static int cmp_calls(const void *a, const void *b) {
-    return strcmp((const char *)a, (const char *)b);
+  return strcmp((const char *)a, (const char *)b);
 }
 
 static void normalize_call(const char *src, char *dst, size_t cap) {
-    size_t j = 0;
-    for (size_t i = 0; src[i] != '\0' && j + 1 < cap; i++) {
-        unsigned char c = (unsigned char)src[i];
-        if (isalnum(c) || c == '/') dst[j++] = (char)toupper(c);
-    }
-    dst[j] = '\0';
+  size_t j = 0;
+  for (size_t i = 0; src[i] != '\0' && j + 1 < cap; i++) {
+    unsigned char c = (unsigned char)src[i];
+    if (isalnum(c) || c == '/')
+      dst[j++] = (char)toupper(c);
+  }
+  dst[j] = '\0';
 }
 
 static void extract_base_call(const char *norm, char *base, size_t cap) {
-    const char *slash = strchr(norm, '/');
-    if (!slash) {
-        snprintf(base, cap, "%s", norm);
-        return;
-    }
-    size_t left_len = (size_t)(slash - norm);
-    const char *right = slash + 1;
-    size_t right_len = strlen(right);
-    if (right_len > left_len && right_len >= 3)
-        snprintf(base, cap, "%s", right);
-    else {
-        if (left_len >= cap) left_len = cap - 1;
-        memcpy(base, norm, left_len);
-        base[left_len] = '\0';
-    }
+  const char *slash = strchr(norm, '/');
+  if (!slash) {
+    snprintf(base, cap, "%s", norm);
+    return;
+  }
+  size_t left_len = (size_t)(slash - norm);
+  const char *right = slash + 1;
+  size_t right_len = strlen(right);
+  if (right_len > left_len && right_len >= 3)
+    snprintf(base, cap, "%s", right);
+  else {
+    if (left_len >= cap)
+      left_len = cap - 1;
+    memcpy(base, norm, left_len);
+    base[left_len] = '\0';
+  }
 }
 
 static int encode_morse_seq(const char *w, char *out, size_t cap) {
-    size_t p = 0;
-    for (size_t i = 0; w[i] != '\0'; i++) {
-        const char *s = encode_symbol(w[i]);
-        if (!s) return 0;
-        size_t sl = strlen(s);
-        if (p + sl >= cap) return 0;
-        memcpy(out + p, s, sl);
-        p += sl;
-    }
-    out[p] = '\0';
-    return (int)p;
+  size_t p = 0;
+  for (size_t i = 0; w[i] != '\0'; i++) {
+    const char *s = encode_symbol(w[i]);
+    if (!s)
+      return 0;
+    size_t sl = strlen(s);
+    if (p + sl >= cap)
+      return 0;
+    memcpy(out + p, s, sl);
+    p += sl;
+  }
+  out[p] = '\0';
+  return (int)p;
 }
 
-static int edit_dist_bounded(const char *a, int la, const char *b, int lb, int max_d) {
-    if (la - lb > max_d || lb - la > max_d) return max_d + 1;
-    int dp[48];
-    if (lb >= 48) return max_d + 1;
-    for (int j = 0; j <= lb; j++)
-        dp[j] = j;
-    for (int i = 1; i <= la; i++) {
-        int prev = dp[0], row_min = i;
-        dp[0] = i;
-        for (int j = 1; j <= lb; j++) {
-            int tmp = dp[j];
-            int cost = (a[i - 1] == b[j - 1]) ? 0 : 1;
-            int v = prev + cost;
-            if (dp[j] + 1 < v) v = dp[j] + 1;
-            if (dp[j - 1] + 1 < v) v = dp[j - 1] + 1;
-            dp[j] = v;
-            prev = tmp;
-            if (v < row_min) row_min = v;
-        }
-        if (row_min > max_d) return max_d + 1;
+static int edit_dist_bounded(const char *a, int la, const char *b, int lb,
+                             int max_d) {
+  if (la - lb > max_d || lb - la > max_d)
+    return max_d + 1;
+  int dp[48];
+  if (lb >= 48)
+    return max_d + 1;
+  for (int j = 0; j <= lb; j++)
+    dp[j] = j;
+  for (int i = 1; i <= la; i++) {
+    int prev = dp[0], row_min = i;
+    dp[0] = i;
+    for (int j = 1; j <= lb; j++) {
+      int tmp = dp[j];
+      int cost = (a[i - 1] == b[j - 1]) ? 0 : 1;
+      int v = prev + cost;
+      if (dp[j] + 1 < v)
+        v = dp[j] + 1;
+      if (dp[j - 1] + 1 < v)
+        v = dp[j - 1] + 1;
+      dp[j] = v;
+      prev = tmp;
+      if (v < row_min)
+        row_min = v;
     }
-    return dp[lb];
+    if (row_min > max_d)
+      return max_d + 1;
+  }
+  return dp[lb];
 }
 
 int calldb_load(const char *path) {
-    calldb_free();
-    if (!path || path[0] == '\0') return -1;
-    FILE *fp = fopen(path, "r");
-    if (!fp && strcmp(path, "MASTER.SCP") == 0) {
-        const char *fallbacks[] = {"master.scp", "../MASTER.SCP", "../master.scp", "data/MASTER.SCP"};
-        for (size_t k = 0; k < 4 && !fp; k++)
-            fp = fopen(fallbacks[k], "r");
-    }
-    if (!fp) return -1;
+  calldb_free();
+  if (!path || path[0] == '\0')
+    return -1;
+  FILE *fp = fopen(path, "r");
+  if (!fp && strcmp(path, "MASTER.SCP") == 0) {
+    const char *fallbacks[] = {"master.scp", "../MASTER.SCP", "../master.scp",
+                               "data/MASTER.SCP"};
+    for (size_t k = 0; k < 4 && !fp; k++)
+      fp = fopen(fallbacks[k], "r");
+  }
+  if (!fp)
+    return -1;
 
-    db_cap = 65536;
-    db_calls = malloc((size_t)db_cap * MAX_CALL_LEN);
-    if (!db_calls) {
-        fclose(fp);
-        db_cap = 0;
-        return -1;
-    }
-
-    char line[128];
-    while (fgets(line, sizeof(line), fp)) {
-        char *p = line;
-        while (*p == ' ' || *p == '\t')
-            p++;
-        if (*p == '#' || *p == ';' || *p == '\r' || *p == '\n' || *p == '\0') continue;
-        char norm[MAX_CALL_LEN];
-        normalize_call(p, norm, sizeof(norm));
-        if (strlen(norm) < 3) continue;
-        if (db_count >= db_cap) {
-            int new_cap = db_cap * 2;
-            char (*tmp)[MAX_CALL_LEN] = realloc(db_calls, (size_t)new_cap * MAX_CALL_LEN);
-            if (!tmp) break;
-            db_calls = tmp;
-            db_cap = new_cap;
-        }
-        memcpy(db_calls[db_count++], norm, MAX_CALL_LEN);
-    }
+  db_cap = 65536;
+  db_calls = malloc((size_t)db_cap * MAX_CALL_LEN);
+  if (!db_calls) {
     fclose(fp);
+    db_cap = 0;
+    return -1;
+  }
 
-    if (db_count > 1) {
-        qsort(db_calls, (size_t)db_count, MAX_CALL_LEN, cmp_calls);
-        int unique = 1;
-        for (int i = 1; i < db_count; i++) {
-            if (strcmp(db_calls[i], db_calls[unique - 1]) != 0) {
-                if (unique != i) memcpy(db_calls[unique], db_calls[i], MAX_CALL_LEN);
-                unique++;
-            }
-        }
-        db_count = unique;
+  char line[128];
+  while (fgets(line, sizeof(line), fp)) {
+    char *p = line;
+    while (*p == ' ' || *p == '\t')
+      p++;
+    if (*p == '#' || *p == ';' || *p == '\r' || *p == '\n' || *p == '\0')
+      continue;
+    char norm[MAX_CALL_LEN];
+    normalize_call(p, norm, sizeof(norm));
+    if (strlen(norm) < 3)
+      continue;
+    if (db_count >= db_cap) {
+      int new_cap = db_cap * 2;
+      char (*tmp)[MAX_CALL_LEN] =
+          realloc(db_calls, (size_t)new_cap * MAX_CALL_LEN);
+      if (!tmp)
+        break;
+      db_calls = tmp;
+      db_cap = new_cap;
     }
-    return db_count;
+    memcpy(db_calls[db_count++], norm, MAX_CALL_LEN);
+  }
+  fclose(fp);
+
+  if (db_count > 1) {
+    qsort(db_calls, (size_t)db_count, MAX_CALL_LEN, cmp_calls);
+    int unique = 1;
+    for (int i = 1; i < db_count; i++) {
+      if (strcmp(db_calls[i], db_calls[unique - 1]) != 0) {
+        if (unique != i)
+          memcpy(db_calls[unique], db_calls[i], MAX_CALL_LEN);
+        unique++;
+      }
+    }
+    db_count = unique;
+  }
+  return db_count;
 }
 
 int calldb_exists(const char *callsign) {
-    if (!db_calls || db_count <= 0 || !callsign) return 0;
-    char norm[MAX_CALL_LEN];
-    normalize_call(callsign, norm, sizeof(norm));
-    if (strlen(norm) < 3) return 0;
-    if (bsearch(norm, db_calls, (size_t)db_count, MAX_CALL_LEN, cmp_calls) != NULL) return 1;
-    if (strchr(norm, '/') != NULL) {
-        char base[MAX_CALL_LEN];
-        extract_base_call(norm, base, sizeof(base));
-        if (strlen(base) >= 3 && bsearch(base, db_calls, (size_t)db_count, MAX_CALL_LEN, cmp_calls) != NULL) return 1;
-    }
+  if (!db_calls || db_count <= 0 || !callsign)
     return 0;
+  char norm[MAX_CALL_LEN];
+  normalize_call(callsign, norm, sizeof(norm));
+  if (strlen(norm) < 3)
+    return 0;
+  if (bsearch(norm, db_calls, (size_t)db_count, MAX_CALL_LEN, cmp_calls) !=
+      NULL)
+    return 1;
+  if (strchr(norm, '/') != NULL) {
+    char base[MAX_CALL_LEN];
+    extract_base_call(norm, base, sizeof(base));
+    if (strlen(base) >= 3 && bsearch(base, db_calls, (size_t)db_count,
+                                     MAX_CALL_LEN, cmp_calls) != NULL)
+      return 1;
+  }
+  return 0;
 }
 
-static int try_split_digit_delete(const char *cand, size_t len, char *out_call, size_t cap) {
-    int hits = 0;
-    char best[MAX_CALL_LEN] = {0}, del[MAX_CALL_LEN];
-    for (size_t pos = 1; pos + 1 < len; pos++) {
-        if (!isdigit((unsigned char)cand[pos])) continue;
-        if (!isdigit((unsigned char)cand[pos - 1]) && !isdigit((unsigned char)cand[pos + 1])) continue;
-        memcpy(del, cand, pos);
-        memcpy(del + pos, cand + pos + 1, len - pos);
-        if (bsearch(del, db_calls, (size_t)db_count, MAX_CALL_LEN, cmp_calls) != NULL) {
-            if (++hits == 1)
-                memcpy(best, del, MAX_CALL_LEN);
-            else if (strcmp(best, del) != 0)
-                return 0;
-        }
+static int try_split_digit_delete(const char *cand, size_t len, char *out_call,
+                                  size_t cap) {
+  int hits = 0;
+  char best[MAX_CALL_LEN] = {0}, del[MAX_CALL_LEN];
+  for (size_t pos = 1; pos + 1 < len; pos++) {
+    if (!isdigit((unsigned char)cand[pos]))
+      continue;
+    if (!isdigit((unsigned char)cand[pos - 1]) &&
+        !isdigit((unsigned char)cand[pos + 1]))
+      continue;
+    memcpy(del, cand, pos);
+    memcpy(del + pos, cand + pos + 1, len - pos);
+    if (bsearch(del, db_calls, (size_t)db_count, MAX_CALL_LEN, cmp_calls) !=
+        NULL) {
+      if (++hits == 1)
+        memcpy(best, del, MAX_CALL_LEN);
+      else if (strcmp(best, del) != 0)
+        return 0;
     }
-    if (hits == 1) {
-        snprintf(out_call, cap, "%s", best);
-        return 1;
-    }
-    return 0;
+  }
+  if (hits == 1) {
+    snprintf(out_call, cap, "%s", best);
+    return 1;
+  }
+  return 0;
 }
 
 int calldb_suggest_1char(const char *call, char *out_call, size_t cap) {
-    if (!db_calls || db_count <= 0 || !call || !out_call || cap < MAX_CALL_LEN) return 0;
-    char cand[MAX_CALL_LEN];
-    normalize_call(call, cand, sizeof(cand));
-    size_t len = strlen(cand);
-    if (len < 4 || len > 7 || strchr(cand, '/') != NULL) return 0;
+  if (!db_calls || db_count <= 0 || !call || !out_call || cap < MAX_CALL_LEN)
+    return 0;
+  char cand[MAX_CALL_LEN];
+  normalize_call(call, cand, sizeof(cand));
+  size_t len = strlen(cand);
+  if (len < 4 || len > 7 || strchr(cand, '/') != NULL)
+    return 0;
 
-    int hits = 0;
-    char best[MAX_CALL_LEN] = {0};
-    for (size_t pos = 0; pos < len; pos++) {
-        char orig = cand[pos];
-        const char *pool = isdigit((unsigned char)orig) ? "0123456789" : "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-        for (const char *p = pool; *p != '\0'; p++) {
-            if (*p == orig) continue;
-            cand[pos] = *p;
-            if (bsearch(cand, db_calls, (size_t)db_count, MAX_CALL_LEN, cmp_calls) != NULL) {
-                if (++hits == 1)
-                    memcpy(best, cand, MAX_CALL_LEN);
-                else {
-                    cand[pos] = orig;
-                    return 0;
-                }
-            }
+  int hits = 0;
+  char best[MAX_CALL_LEN] = {0};
+  for (size_t pos = 0; pos < len; pos++) {
+    char orig = cand[pos];
+    const char *pool = isdigit((unsigned char)orig)
+                           ? "0123456789"
+                           : "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    for (const char *p = pool; *p != '\0'; p++) {
+      if (*p == orig)
+        continue;
+      cand[pos] = *p;
+      if (bsearch(cand, db_calls, (size_t)db_count, MAX_CALL_LEN, cmp_calls) !=
+          NULL) {
+        if (++hits == 1)
+          memcpy(best, cand, MAX_CALL_LEN);
+        else {
+          cand[pos] = orig;
+          return 0;
         }
-        cand[pos] = orig;
+      }
     }
-    if (hits == 1) {
-        snprintf(out_call, cap, "%s", best);
-        return 1;
-    }
-    return try_split_digit_delete(cand, len, out_call, cap);
+    cand[pos] = orig;
+  }
+  if (hits == 1) {
+    snprintf(out_call, cap, "%s", best);
+    return 1;
+  }
+  return try_split_digit_delete(cand, len, out_call, cap);
 }
 
 int calldb_suggest_morse(const char *call, char *out_call, size_t cap) {
-    if (!db_calls || db_count <= 0 || !call || !out_call || cap < MAX_CALL_LEN) return 0;
-    char cand[MAX_CALL_LEN], m_in[48], m_db[48], best[MAX_CALL_LEN] = {0};
-    normalize_call(call, cand, sizeof(cand));
-    size_t clen = strlen(cand);
-    if (clen < 4 || clen > 8 || strchr(cand, '/') != NULL) return 0;
-    int l_in = encode_morse_seq(cand, m_in, sizeof(m_in));
-    if (l_in < 10) return 0;
-
-    int lo = 0, hi = db_count;
-    while (lo < hi) {
-        int mid = lo + (hi - lo) / 2;
-        if (strncmp(db_calls[mid], cand, 2) < 0)
-            lo = mid + 1;
-        else
-            hi = mid;
-    }
-    int best_d = 3, hits = 0;
-    for (int i = lo; i < db_count && strncmp(db_calls[i], cand, 2) == 0; i++) {
-        size_t dlen = strlen(db_calls[i]);
-        if (dlen < 4 || dlen > 7 || strchr(db_calls[i], '/') != NULL) continue;
-        int l_db = encode_morse_seq(db_calls[i], m_db, sizeof(m_db));
-        if (l_db < 10) continue;
-        int d = edit_dist_bounded(m_in, l_in, m_db, l_db, best_d);
-        if (d < best_d) {
-            best_d = d;
-            memcpy(best, db_calls[i], MAX_CALL_LEN);
-            hits = 1;
-        } else if (d == best_d)
-            hits++;
-    }
-    if (hits == 1 && best[0] != '\0') {
-        snprintf(out_call, cap, "%s", best);
-        return 1;
-    }
+  if (!db_calls || db_count <= 0 || !call || !out_call || cap < MAX_CALL_LEN)
     return 0;
+  char cand[MAX_CALL_LEN], m_in[48], m_db[48], best[MAX_CALL_LEN] = {0};
+  normalize_call(call, cand, sizeof(cand));
+  size_t clen = strlen(cand);
+  if (clen < 4 || clen > 8 || strchr(cand, '/') != NULL)
+    return 0;
+  int l_in = encode_morse_seq(cand, m_in, sizeof(m_in));
+  if (l_in < 10)
+    return 0;
+
+  int lo = 0, hi = db_count;
+  while (lo < hi) {
+    int mid = lo + (hi - lo) / 2;
+    if (strncmp(db_calls[mid], cand, 2) < 0)
+      lo = mid + 1;
+    else
+      hi = mid;
+  }
+  int best_d = 3, hits = 0;
+  for (int i = lo; i < db_count && strncmp(db_calls[i], cand, 2) == 0; i++) {
+    size_t dlen = strlen(db_calls[i]);
+    if (dlen < 4 || dlen > 7 || strchr(db_calls[i], '/') != NULL)
+      continue;
+    int l_db = encode_morse_seq(db_calls[i], m_db, sizeof(m_db));
+    if (l_db < 10)
+      continue;
+    int d = edit_dist_bounded(m_in, l_in, m_db, l_db, best_d);
+    if (d < best_d) {
+      best_d = d;
+      memcpy(best, db_calls[i], MAX_CALL_LEN);
+      hits = 1;
+    } else if (d == best_d)
+      hits++;
+  }
+  if (hits == 1 && best[0] != '\0') {
+    snprintf(out_call, cap, "%s", best);
+    return 1;
+  }
+  return 0;
 }
 
-int calldb_count(void) {
-    return db_count;
-}
+int calldb_count(void) { return db_count; }
 
 void calldb_free(void) {
-    free(db_calls);
-    db_calls = NULL;
-    db_count = 0;
-    db_cap = 0;
+  free(db_calls);
+  db_calls = NULL;
+  db_count = 0;
+  db_cap = 0;
 }

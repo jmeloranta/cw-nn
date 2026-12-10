@@ -12,6 +12,7 @@ void append_decoded_char(DecoderState *state, StationTracker *st, char c);
 
 void update_median_speed(StationTracker *st, double implied_dot);
 char bayesian_classify_element(StationTracker *st, double duration_ms);
-void process_station_morse(DecoderState *state, StationTracker *st, int tone_detected, double step_ms);
+void process_station_morse(DecoderState *state, StationTracker *st,
+                           int tone_detected, double step_ms);
 
 #endif // MORSE_H

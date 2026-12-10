@@ -1,153 +1,180 @@
 #include "correlator_internal.h"
 #include <math.h>
 
-static void update_envelope_slicer(StationTracker *st, double mag, double band_noise_floor, double dt_s) {
-    if (st->env_low <= 1e-6) st->env_low = band_noise_floor;
-    if (!st->is_tone_active) {
-        if (mag < band_noise_floor * 1.6) {
-            st->env_low = 0.94 * st->env_low + 0.06 * mag;
-        } else if (st->silence_ms >= st->est_dot_ms * 2.5 && mag < band_noise_floor * 2.4) {
-            st->env_low = 0.88 * st->env_low + 0.12 * mag;
-        }
+static void update_envelope_slicer(StationTracker *st, double mag,
+                                   double band_noise_floor, double dt_s) {
+  if (st->env_low <= 1e-6)
+    st->env_low = band_noise_floor;
+  if (!st->is_tone_active) {
+    if (mag < band_noise_floor * 1.6) {
+      st->env_low = 0.94 * st->env_low + 0.06 * mag;
+    } else if (st->silence_ms >= st->est_dot_ms * 2.5 &&
+               mag < band_noise_floor * 2.4) {
+      st->env_low = 0.88 * st->env_low + 0.12 * mag;
     }
-    if (st->env_low < band_noise_floor * 0.92) st->env_low = band_noise_floor * 0.92;
-    if (st->env_low > band_noise_floor * 2.35) st->env_low = band_noise_floor * 2.35;
+  }
+  if (st->env_low < band_noise_floor * 0.92)
+    st->env_low = band_noise_floor * 0.92;
+  if (st->env_low > band_noise_floor * 2.35)
+    st->env_low = band_noise_floor * 2.35;
 
-    int hold_target = (int)(st->est_dot_ms * 10.0 / (dt_s * 1000.0));
-    if (hold_target < 48) hold_target = 48;
+  int hold_target = (int)(st->est_dot_ms * 10.0 / (dt_s * 1000.0));
+  if (hold_target < 48)
+    hold_target = 48;
 
-    double word_sil_gate =
-        (st->est_char_gap_ms * 1.25 > st->est_dot_ms * 4.5) ? (st->est_char_gap_ms * 1.25) : (st->est_dot_ms * 4.5);
-    if (!st->is_tone_active && st->verified && st->silence_ms >= word_sil_gate && mag > band_noise_floor * 3.2 &&
-        mag < st->env_high * 0.65) {
-        st->env_high = 0.40 * st->env_high + 0.60 * mag;
-        st->env_hold_frames = hold_target;
-    } else if (st->env_high <= 1e-6) {
-        st->env_high = mag;
-        st->env_hold_frames = hold_target;
-    } else if (mag > st->env_high) {
-        st->env_high = 0.45 * st->env_high + 0.55 * mag;
-        st->env_hold_frames = hold_target;
-    } else if (st->is_tone_active && mag > st->env_low * 2.1) {
-        st->env_high = 0.90 * st->env_high + 0.10 * mag;
-        st->env_hold_frames = hold_target;
-    } else if (st->env_hold_frames > 0) {
-        st->env_hold_frames--;
-        st->env_high *= 0.9975;
-    } else {
-        st->env_high *= 0.990;
-    }
-    if (st->env_high < st->env_low * 2.45) st->env_high = st->env_low * 2.45;
+  double word_sil_gate = (st->est_char_gap_ms * 1.25 > st->est_dot_ms * 4.5)
+                             ? (st->est_char_gap_ms * 1.25)
+                             : (st->est_dot_ms * 4.5);
+  if (!st->is_tone_active && st->verified && st->silence_ms >= word_sil_gate &&
+      mag > band_noise_floor * 3.2 && mag < st->env_high * 0.65) {
+    st->env_high = 0.40 * st->env_high + 0.60 * mag;
+    st->env_hold_frames = hold_target;
+  } else if (st->env_high <= 1e-6) {
+    st->env_high = mag;
+    st->env_hold_frames = hold_target;
+  } else if (mag > st->env_high) {
+    st->env_high = 0.45 * st->env_high + 0.55 * mag;
+    st->env_hold_frames = hold_target;
+  } else if (st->is_tone_active && mag > st->env_low * 2.1) {
+    st->env_high = 0.90 * st->env_high + 0.10 * mag;
+    st->env_hold_frames = hold_target;
+  } else if (st->env_hold_frames > 0) {
+    st->env_hold_frames--;
+    st->env_high *= 0.9975;
+  } else {
+    st->env_high *= 0.990;
+  }
+  if (st->env_high < st->env_low * 2.45)
+    st->env_high = st->env_low * 2.45;
 }
 
-double eval_station_correlator_snr(const DecoderState *state, StationTracker *st, double dt_s) {
-    double dphi = (2.0 * M_PI * st->kf_freq_hz) / SAMPLE_RATE;
-    st->iq_phase = fmod(st->iq_phase + dphi * HOP_SIZE, 2.0 * M_PI);
-    if (st->iq_phase < 0.0) st->iq_phase += 2.0 * M_PI;
+double eval_station_correlator_snr(const DecoderState *state,
+                                   StationTracker *st, double dt_s) {
+  double dphi = (2.0 * M_PI * st->kf_freq_hz) / SAMPLE_RATE;
+  st->iq_phase = fmod(st->iq_phase + dphi * HOP_SIZE, 2.0 * M_PI);
+  if (st->iq_phase < 0.0)
+    st->iq_phase += 2.0 * M_PI;
 
-    int b_idx = (st->tracked_bin < 0) ? 0 : ((st->tracked_bin >= NUM_BINS) ? NUM_BINS - 1 : st->tracked_bin);
-    double band_noise_floor = state->local_noise_floor[b_idx];
-    if (band_noise_floor < 1e-4) band_noise_floor = state->avg_noise_floor;
+  int b_idx =
+      (st->tracked_bin < 0)
+          ? 0
+          : ((st->tracked_bin >= NUM_BINS) ? NUM_BINS - 1 : st->tracked_bin);
+  double band_noise_floor = state->local_noise_floor[b_idx];
+  if (band_noise_floor < 1e-4)
+    band_noise_floor = state->avg_noise_floor;
 
-    int close_qrm = st->qrm_collision;
-    if (!close_qrm && st->verified && st->early_redecoded) {
-        for (int d = -10; d <= 10; d++) {
-            int nb = b_idx + d;
-            if ((d < -2 || d > 2) && nb >= 0 && nb < NUM_BINS && state->display_spectrum[nb] > band_noise_floor * 4.5 &&
-                state->display_spectrum[nb] > st->env_high * 0.50) {
-                close_qrm = 1;
-                break;
-            }
-        }
+  int close_qrm = st->qrm_collision;
+  if (!close_qrm && st->verified && st->early_redecoded) {
+    for (int d = -10; d <= 10; d++) {
+      int nb = b_idx + d;
+      if ((d < -2 || d > 2) && nb >= 0 && nb < NUM_BINS &&
+          state->display_spectrum[nb] > band_noise_floor * 4.5 &&
+          state->display_spectrum[nb] > st->env_high * 0.50) {
+        close_qrm = 1;
+        break;
+      }
     }
-    if (close_qrm) st->qrm_collision = 1;
+  }
+  if (close_qrm)
+    st->qrm_collision = 1;
 
-    double est_contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
-    int is_weak_sig = (est_contrast < 4.8 && st->est_dot_ms >= 42.0);
-    int use_long_win = (st->verified && st->early_redecoded &&
-                        (st->est_dot_ms >= 75.0 || is_weak_sig || (close_qrm && st->est_dot_ms >= 36.0)));
-    if (use_long_win != st->prev_long_win) {
-        st->has_prev_iq = 0;
-        st->prev_long_win = use_long_win;
+  double est_contrast =
+      (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
+  int is_weak_sig = (est_contrast < 4.8 && st->est_dot_ms >= 42.0);
+  int use_long_win = (st->verified && st->early_redecoded &&
+                      (st->est_dot_ms >= 75.0 || is_weak_sig ||
+                       (close_qrm && st->est_dot_ms >= 36.0)));
+  if (use_long_win != st->prev_long_win) {
+    st->has_prev_iq = 0;
+    st->prev_long_win = use_long_win;
+  }
+
+  double sum_i = 0.0, sum_q = 0.0, mag_l = 0.0, mag_c = 0.0, mag_r = 0.0;
+  double mag = correlator_eval_3probe(state, st, use_long_win, close_qrm,
+                                      &sum_i, &sum_q, &mag_l, &mag_c, &mag_r);
+  st->last_corr_mag = mag;
+  st->last_neighbor_mag = (mag_l > mag_r) ? mag_l : mag_r;
+
+  update_envelope_slicer(st, mag, band_noise_floor, dt_s);
+
+  double det_mag = mag, coh = 0.0;
+  if (st->has_prev_iq && mag > 1e-6) {
+    double prev_mag = hypot(st->prev_iq_i, st->prev_iq_q);
+    if (prev_mag > 1e-6) {
+      coh = (sum_i * st->prev_iq_i + sum_q * st->prev_iq_q) / (mag * prev_mag);
+      if (st->is_tone_active && st->verified)
+        det_mag *= (0.85 + 0.15 * coh);
     }
+  }
+  nn_morse_set_phase_coh(&st->nn, coh);
+  nn_morse_set_qrm(&st->nn, st->qrm_collision);
 
-    double sum_i = 0.0, sum_q = 0.0, mag_l = 0.0, mag_c = 0.0, mag_r = 0.0;
-    double mag = correlator_eval_3probe(state, st, use_long_win, close_qrm, &sum_i, &sum_q, &mag_l, &mag_c, &mag_r);
-    st->last_corr_mag = mag;
-    st->last_neighbor_mag = (mag_l > mag_r) ? mag_l : mag_r;
+  double min_mag_gate = band_noise_floor * 0.35;
+  double local_snr = (det_mag > min_mag_gate) ? (det_mag / st->env_low) : 0.0;
 
-    update_envelope_slicer(st, mag, band_noise_floor, dt_s);
+  if (st->verified && (mag / st->env_low) > 2.4) {
+    if ((mag / st->env_low) > 3.6)
+      correlator_pull_afc(st, close_qrm, mag_l, mag_c, mag_r, sum_i, sum_q,
+                          dt_s);
+    st->prev_iq_i = sum_i;
+    st->prev_iq_q = sum_q;
+    st->has_prev_iq = 1;
+  } else {
+    st->has_prev_iq = 0;
+  }
 
-    double det_mag = mag, coh = 0.0;
-    if (st->has_prev_iq && mag > 1e-6) {
-        double prev_mag = hypot(st->prev_iq_i, st->prev_iq_q);
-        if (prev_mag > 1e-6) {
-            coh = (sum_i * st->prev_iq_i + sum_q * st->prev_iq_q) / (mag * prev_mag);
-            if (st->is_tone_active && st->verified) det_mag *= (0.85 + 0.15 * coh);
-        }
-    }
-    nn_morse_set_phase_coh(&st->nn, coh);
-    nn_morse_set_qrm(&st->nn, st->qrm_collision);
-
-    double min_mag_gate = band_noise_floor * 0.35;
-    double local_snr = (det_mag > min_mag_gate) ? (det_mag / st->env_low) : 0.0;
-
-    if (st->verified && (mag / st->env_low) > 2.4) {
-        if ((mag / st->env_low) > 3.6) correlator_pull_afc(st, close_qrm, mag_l, mag_c, mag_r, sum_i, sum_q, dt_s);
-        st->prev_iq_i = sum_i;
-        st->prev_iq_q = sum_q;
-        st->has_prev_iq = 1;
-    } else {
-        st->has_prev_iq = 0;
-    }
-
-    double contrast = st->env_high / st->env_low;
-    if (contrast > 4.6 && det_mag > min_mag_gate) {
-        double alpha_hi = 0.36 + ((contrast - 4.6) / 14.0) * 0.06;
-        if (alpha_hi > 0.42) alpha_hi = 0.42;
-        double slicer = alpha_hi * st->env_high + (1.0 - alpha_hi) * st->env_low;
-        double sliced_snr = (det_mag / slicer) * 3.8;
-        double blend = (contrast >= 5.2) ? 1.0 : ((contrast - 4.6) / 0.6);
-        return (1.0 - blend) * local_snr + blend * sliced_snr;
-    }
-    return local_snr;
+  double contrast = st->env_high / st->env_low;
+  if (contrast > 4.6 && det_mag > min_mag_gate) {
+    double alpha_hi = 0.36 + ((contrast - 4.6) / 14.0) * 0.06;
+    if (alpha_hi > 0.42)
+      alpha_hi = 0.42;
+    double slicer = alpha_hi * st->env_high + (1.0 - alpha_hi) * st->env_low;
+    double sliced_snr = (det_mag / slicer) * 3.8;
+    double blend = (contrast >= 5.2) ? 1.0 : ((contrast - 4.6) / 0.6);
+    return (1.0 - blend) * local_snr + blend * sliced_snr;
+  }
+  return local_snr;
 }
 
 int bayesian_tone_detect(StationTracker *st, double snr, double squelch_snr) {
-    st->prev_p_tone = st->p_tone;
-    int nn_active = (st->verified && st->nn.enabled && st->nn.has_key_prob);
-    if (!st->is_tone_active && snr < squelch_snr * 0.35 && st->p_tone < 0.01 &&
-        (!nn_active || st->nn.p_key_down < 0.55)) {
-        st->p_tone *= 0.25;
-        for (int h = 0; h < 4; h++)
-            st->tone_hist[h] = st->tone_hist[h + 1];
-        st->tone_hist[4] = 0;
-        return (st->tone_hist[2] + st->tone_hist[3] + st->tone_hist[4]) >= 2;
-    }
-
-    double contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
-    double eff_squelch =
-        st->qrm_collision ? (squelch_snr * 1.08) : ((contrast < 4.8) ? (squelch_snr * 0.74) : squelch_snr);
-    if (!st->qrm_collision && st->verified && st->early_redecoded && st->est_dot_ms >= 68.0) {
-        eff_squelch *= 0.88;
-    }
-
-    double prior_on = (st->p_tone * 0.72) + ((1.0 - st->p_tone) * 0.28);
-    if (nn_active) {
-        double nn_w = st->qrm_collision ? 0.48 : ((contrast < 4.8) ? 0.34 : 0.30);
-        prior_on = ((1.0 - nn_w) * prior_on) + (nn_w * (double)st->nn.p_key_down);
-    }
-    double thresh = st->is_tone_active ? (eff_squelch * 0.80) : eff_squelch;
-
-    double likelihood_on = 1.0 / (1.0 + exp(-(snr - thresh) * 2.2));
-    double likelihood_off = 1.0 / (1.0 + exp((snr - (thresh - 0.35)) * 2.2));
-
-    double num = likelihood_on * prior_on;
-    st->p_tone = num / (num + (likelihood_off * (1.0 - prior_on)));
-
-    int raw_decision = st->is_tone_active ? (st->p_tone > 0.40) : (st->p_tone > 0.56);
+  st->prev_p_tone = st->p_tone;
+  int nn_active = (st->verified && st->nn.enabled && st->nn.has_key_prob);
+  if (!st->is_tone_active && snr < squelch_snr * 0.35 && st->p_tone < 0.01 &&
+      (!nn_active || st->nn.p_key_down < 0.55)) {
+    st->p_tone *= 0.25;
     for (int h = 0; h < 4; h++)
-        st->tone_hist[h] = st->tone_hist[h + 1];
-    st->tone_hist[4] = raw_decision;
+      st->tone_hist[h] = st->tone_hist[h + 1];
+    st->tone_hist[4] = 0;
     return (st->tone_hist[2] + st->tone_hist[3] + st->tone_hist[4]) >= 2;
+  }
+
+  double contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
+  double eff_squelch =
+      st->qrm_collision
+          ? (squelch_snr * 1.08)
+          : ((contrast < 4.8) ? (squelch_snr * 0.74) : squelch_snr);
+  if (!st->qrm_collision && st->verified && st->early_redecoded &&
+      st->est_dot_ms >= 68.0) {
+    eff_squelch *= 0.88;
+  }
+
+  double prior_on = (st->p_tone * 0.72) + ((1.0 - st->p_tone) * 0.28);
+  if (nn_active) {
+    double nn_w = st->qrm_collision ? 0.48 : ((contrast < 4.8) ? 0.34 : 0.30);
+    prior_on = ((1.0 - nn_w) * prior_on) + (nn_w * (double)st->nn.p_key_down);
+  }
+  double thresh = st->is_tone_active ? (eff_squelch * 0.80) : eff_squelch;
+
+  double likelihood_on = 1.0 / (1.0 + exp(-(snr - thresh) * 2.2));
+  double likelihood_off = 1.0 / (1.0 + exp((snr - (thresh - 0.35)) * 2.2));
+
+  double num = likelihood_on * prior_on;
+  st->p_tone = num / (num + (likelihood_off * (1.0 - prior_on)));
+
+  int raw_decision =
+      st->is_tone_active ? (st->p_tone > 0.40) : (st->p_tone > 0.56);
+  for (int h = 0; h < 4; h++)
+    st->tone_hist[h] = st->tone_hist[h + 1];
+  st->tone_hist[4] = raw_decision;
+  return (st->tone_hist[2] + st->tone_hist[3] + st->tone_hist[4]) >= 2;
 }
