@@ -1,7 +1,7 @@
 CC = gcc
 CFLAGS = -O3 -march=native -Wall -Wextra -std=c11 -fopenmp $(shell pkg-config --cflags gtk4)
 LDFLAGS = -lm -lpthread -ldl -fopenmp $(shell pkg-config --libs gtk4)
-NOISE_WAV ?= Winrad_20090913_202519Z_7020kHz.wav
+NOISE_WAV := Winrad_20090913_202519Z_7020kHz.wav
 
 ifeq ($(shell pkg-config --exists librtlsdr && echo 1),1)
     CFLAGS += -DHAVE_LIBRTLSDR $(shell pkg-config --cflags librtlsdr)
