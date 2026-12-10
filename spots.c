@@ -188,12 +188,12 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st) {
                 continue;
             }
             if (in_db && next_done && i <= 1 && strcmp(tokens[i + 1], tokens[i]) == 0 &&
-                (i == 0 || strcmp(tokens[i - 1], "DE") != 0) && !has_nearby_spot(state, st->kf_freq_hz, 60.0)) {
+                (i == 0 || strcmp(tokens[i - 1], "DE") != 0) && !has_nearby_spot(state, st->kf_freq_hz, 32.0)) {
                 record_spot(state, st, tokens[i], "TEST", 1);
                 continue;
             }
             if (in_db && hits >= 2 && (i == 0 || strcmp(tokens[i - 1], "DE") != 0) &&
-                !has_nearby_spot(state, st->kf_freq_hz, 60.0)) {
+                !has_nearby_spot(state, st->kf_freq_hz, 32.0)) {
                 record_spot(state, st, tokens[i], "QSO", 1);
                 continue;
             }
@@ -211,17 +211,9 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st) {
             record_spot(state, st, tokens[i + 1], xtag, 1);
             continue;
         }
-        if (i > 0 && next_done && strcmp(tokens[i], "DE") == 0 && spot_is_valid_callsign(tokens[i - 1]) &&
-            spot_is_valid_callsign(tokens[i + 1]) && call_in_db_or_base(tokens[i + 1])) {
-            char xtag[16];
-            parse_contest_exchange(tokens, n_tok, i + 1, xtag);
-            record_spot(state, st, tokens[i + 1], xtag, 1);
-            continue;
-        }
-
         int is_cq = (strcmp(tokens[i], "CQ") == 0 || strcmp(tokens[i], "TEST") == 0 || strcmp(tokens[i], "QRZ?") == 0);
         if (!is_cq) continue;
-        if (strcmp(tokens[i], "TEST") == 0 && i > 0 && has_nearby_spot(state, st->kf_freq_hz, 60.0)) continue;
+        if (strcmp(tokens[i], "TEST") == 0 && i > 0 && has_nearby_spot(state, st->kf_freq_hz, 32.0)) continue;
 
         int cand_idx = i + 1, skipped = 0, has_de = 0;
         const char *tag = (strcmp(tokens[i], "TEST") == 0) ? "TEST" : "CQ";
