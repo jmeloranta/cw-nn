@@ -36,7 +36,7 @@ static int estimate_bimodal_dot_speed(const DecoderState *state,
   }
   double nn_dot = 0.0, nn_dah = 0.0;
   const double *gaps = st->early_elem_gaps + (st->early_buf_len - count);
-  if (state->use_nn_wpm && count >= 7 && !st->qrm_collision &&
+  if (state->use_nn_wpm && count >= 5 && !st->qrm_collision &&
       !has_qrm_chatter(durs, count) &&
       nn_wpm_estimate(durs, gaps, count, &nn_dot, &nn_dah)) {
     st->est_dot_ms = nn_dot;
@@ -236,7 +236,7 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
                                st->viterbi_len, word_dot, word_dah, word_cgap,
                                st->viterbi_lead_gap_ms, decoded_word,
                                sizeof(decoded_word), &win_dot, &win_dah);
-  if (state->use_nn_wpm && st->viterbi_len >= 6 && !st->qrm_collision &&
+  if (state->use_nn_wpm && st->viterbi_len >= 4 && !st->qrm_collision &&
       !has_qrm_chatter(st->viterbi_durs, st->viterbi_len)) {
     double nn_dot = 0.0, nn_dah = 0.0;
     double lo_lim = (is_turnover || soft_lock) ? 24.0 : (st->est_dot_ms * 0.78);
