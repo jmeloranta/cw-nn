@@ -200,7 +200,6 @@ static void on_draw_spectrum(GtkDrawingArea *area, cairo_t *cr, int width, int h
 
 static void on_click_spectrum(GtkGestureClick *g, int n_press, double x, double y, gpointer user_data) {
     (void)g;
-    (void)n_press;
     (void)y;
     UiSpectrum *sp = (UiSpectrum *)user_data;
     int w = gtk_widget_get_width(sp->area);
@@ -210,6 +209,7 @@ static void on_click_spectrum(GtkGestureClick *g, int n_press, double x, double 
     if (hz < 200.0) hz = 200.0;
     ma_mutex_lock(&sp->state->state_mutex);
     sp->state->monitor_hz = hz;
+    if (n_press >= 2) dsp_lock_station_hz(sp->state, hz);
     ma_mutex_unlock(&sp->state->state_mutex);
     gtk_widget_queue_draw(sp->area);
 }

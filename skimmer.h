@@ -38,30 +38,28 @@
 
 typedef struct {
     char callsign[16];
-    char mode_tag[12];
+    char mode_tag[16];
     char time_str[16];
     double freq_hz;
     int wpm;
     int snr_db;
-    int in_db; // 1 if matched in MASTER.SCP
+    int in_db;
 } DxSpot;
 
 typedef struct {
     int active;
-    int verified; // 1 once >= 3 valid elements confirmed
+    int verified;
     int valid_elements;
-    int track_id; // Persistent track ID for logging
+    int track_id;
 
-    int anchor_bin;               // Initial bin center (+/- 4 bin lock window)
-    int tracked_bin;              // Current MAP bin
-    double freq_belief[NUM_BINS]; // 1D Bayesian grid within channel window
+    int anchor_bin;
+    int tracked_bin;
+    double freq_belief[NUM_BINS];
 
-    // 2-State Kalman Filter (Frequency + Drift Velocity)
     double kf_freq_hz;
     double kf_drift_hz_s;
     double kf_p00, kf_p01, kf_p10, kf_p11;
 
-    // Coherent Complex Correlator Phase & AFC History
     double iq_phase;
     double prev_iq_i;
     double prev_iq_q;
@@ -71,19 +69,16 @@ typedef struct {
     double last_neighbor_mag;
     double sub_edge_frac;
 
-    // Dual-Envelope QSB Slicer + QRM Collision Guard
-    double env_high;     // Key-down peak envelope (rides down QSB fades)
-    double env_low;      // Key-up local noise floor inside channel
-    int env_hold_frames; // Key-down hang timer to prevent collapse across char gaps
-    int tone_hist[5];    // Adaptive 3/5-frame median debouncer against QSB dips & clicks
-    int qrm_collision;   // 1 when adjacent verified QRM detected within +/- 200 Hz
+    double env_high;
+    double env_low;
+    int env_hold_frames;
+    int tone_hist[5];
+    int qrm_collision;
 
-    // Recursive Bayesian Tone Detector
     double p_tone;
     double prev_p_tone;
     int is_tone_active;
 
-    // Adaptive WPM & Farnsworth Timing
     double est_dot_ms;
     double est_dah_ms;
     double locked_dot_ms;
@@ -109,7 +104,6 @@ typedef struct {
     int log_idx;
     char last_callsign[16];
 
-    // Viterbi Sequence Segmenter & Bimodal Speed-Lock Buffer
     double viterbi_durs[32];
     double viterbi_gaps[32];
     int viterbi_len;
@@ -130,52 +124,53 @@ typedef struct {
     ma_mutex state_mutex;
     StationTracker stations[MAX_STATIONS];
     int next_track_id;
-    int active_bins; // Active passband bins (default 413 = 5.0 kHz, up to NUM_BINS = 85.0 kHz)
+    int active_bins;
     double avg_noise_floor;
     double local_noise_floor[NUM_BINS];
     double display_spectrum[NUM_BINS];
 
     double squelch_snr;
-    double dyn_squelch_offset; // Dynamic offset added when auto_squelch is enabled
-    int auto_squelch;          // 1 = automatically raise squelch during high band QRN
-    double dial_khz;           // Optional USB VFO dial frequency in kHz (0.0 = audio Hz mode)
-    int quiet_mode;            // 1 = headless mode (no ANSI TUI output)
-    int monitor_audio;         // 1 = play demodulated IF passband to default speakers
-    double monitor_hz;         // IF monitor frequency in Hz (click waterfall to tune)
-    int debug_elements;        // 1 = print early element timings on speed lock
-    int strict_db;             // 1 = only emit DX spots present in MASTER.SCP
-    int use_nn_decoder;        // 1 = run hybrid pure-C neural CTC sequence decoder
-    int iq_mode;               // 1 = treat stereo WAV input as quadrature I/Q (+1500 Hz IF shift)
-    double iq_offset_khz;      // Optional baseband offset in kHz for --iq mode (-40.0..+40.0)
-    int rtlsdr_mode;           // 1 = capture quadrature I/Q from RTL-SDR dongle
-    int rtltcp_mode;           // 1 = capture quadrature I/Q from remote rtl_tcp server
-    char rtltcp_host[128];     // Remote rtl_tcp host[:port] (default port 1234)
-    int kiwisdr_mode;          // 1 = capture quadrature I/Q from public KiwiSDR server
-    char kiwisdr_host[128];    // Remote KiwiSDR host[:port] (default port 8073)
-    char kiwisdr_pwd[64];      // Optional KiwiSDR channel password
-    int rtlsdr_dev_index;      // RTL-SDR device index (default: 0)
-    int rtlsdr_gain_tenths;    // Tuner gain in 0.1 dB steps (-1 = auto gain)
-    int rtlsdr_direct;         // 0 = quadrature, 1 = I-ADC, 2 = Q-ADC (V3/V4 HF)
-    int rtlsdr_ppm;            // Crystal frequency correction in PPM
-    int rtlsdr_bw_khz;         // Analog tuner IF bandwidth in kHz (0 = auto)
-    double upconverter_khz;    // Optional HF upconverter LO offset in kHz (e.g., 125000.0)
+    double dyn_squelch_offset;
+    int auto_squelch;
+    double dial_khz;
+    int quiet_mode;
+    int monitor_audio;
+    double monitor_hz;
+    int debug_elements;
+    int strict_db;
+    int telnet_port;
+    int use_nn_decoder;
+    int iq_mode;
+    double iq_offset_khz;
+    int rtlsdr_mode;
+    int rtltcp_mode;
+    char rtltcp_host[128];
+    int kiwisdr_mode;
+    char kiwisdr_host[128];
+    char kiwisdr_pwd[64];
+    int rtlsdr_dev_index;
+    int rtlsdr_gain_tenths;
+    int rtlsdr_direct;
+    int rtlsdr_ppm;
+    int rtlsdr_bw_khz;
+    double upconverter_khz;
     char db_path[256];
     char log_path[256];
     char csv_path[256];
 
     double running_rms;
-    double peak_dbfs;     // Smoothed peak audio input level in dBFS
-    int clip_hold_frames; // Hold timer for CLIP indicator when |sample| >= 0.985
+    double peak_dbfs;
+    int clip_hold_frames;
     unsigned long nb_blanked_frames;
     int consecutive_blanked;
-    int qrn_hold_frames; // Hold timer for QRN status indicator after static bursts
+    int qrn_hold_frames;
 
     float sample_ring[WIN_SIZE];
     int ring_fill;
     double hann_window[WIN_SIZE];
 
     float corr_ring[PRETRIG_RING_SIZE];
-    int corr_head; // Circular write index into corr_ring
+    int corr_head;
     double corr_hann_window[CORR_WIN_SIZE];
 
     char source_name[128];
@@ -186,7 +181,7 @@ typedef struct {
     DxSpot spots[MAX_SPOTS];
     int spot_count;
     char last_spot_banner[96];
-    double acq_accum[NUM_BINS]; // Temporal SNR integrator for weak DX stations
+    double acq_accum[NUM_BINS];
     unsigned long frame_count;
     int bin_cooldown[NUM_BINS];
     uint8_t fail_count[NUM_BINS];

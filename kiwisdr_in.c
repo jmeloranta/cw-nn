@@ -525,7 +525,7 @@ KiwiSdrSession *kiwisdr_in_start(DecoderState *state) {
     k->wf_fd = -1;
     k->fs_hz = 12000.0;
     k->agc_peak = 0.05;
-    snprintf(state->source_name, sizeof(state->source_name), "KiwiSDR %s:%s", k->host, k->port);
+    snprintf(state->source_name, sizeof(state->source_name), "KiwiSDR %.100s:%.15s", k->host, k->port);
     if (pthread_create(&k->tx_thread, NULL, kiwisdr_playout, k) != 0) {
         kiwisdr_in_stop(k);
         return NULL;

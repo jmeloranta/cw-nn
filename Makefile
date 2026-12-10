@@ -12,7 +12,7 @@ APP_C = audio.c audio_wav.c calldb.c correlator.c correlator_probe.c \
         dsp.c dsp_acq.c fft.c kiwisdr_in.c main.c mon_out.c \
         morse.c morse_callcorr.c morse_emit.c morse_table.c morse_tokens.c \
         nn_morse.c rtlsdr_in.c rtltcp_in.c speed_hyp.c speed_lock.c \
-        spot_validate.c spots.c tracker.c \
+        spot_validate.c spots.c telnet_spot.c tracker.c \
         ui.c ui_channels.c ui_export.c ui_markup.c ui_spectrum.c ui_toolbar.c ui_waterfall.c \
         viterbi.c viterbi_helper.c viterbi_repair.c viterbi_score.c
 
@@ -20,7 +20,7 @@ APP_H = audio.h audio_internal.h calldb.h correlator_internal.h \
         dsp.h dsp_internal.h kiwisdr_in.h mon_out.h \
         morse.h morse_emit_internal.h morse_internal.h nn_morse.h \
         rtlsdr_in.h rtltcp_in.h skimmer.h speed_lock_internal.h \
-        spotter.h spotter_internal.h \
+        spotter.h spotter_internal.h telnet_spot.h \
         ui.h ui_channels.h ui_export.h ui_markup.h \
         ui_spectrum.h ui_spectrum_internal.h ui_toolbar.h \
         viterbi_grid.h viterbi_internal.h
@@ -59,7 +59,7 @@ nn_weights.h: train_nn_morse nn_train_data.bin
 	./train_nn_morse nn_train_data.bin 24
 
 train:
-	rm -f nn_train_data.bin nn_weights.h
+	rm -f nn_train_data.bin nn_weights.h *.d
 	$(MAKE) nn_weights.h
 	$(MAKE) $(TARGET)
 

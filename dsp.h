@@ -19,5 +19,6 @@ double eval_station_correlator_snr(const DecoderState *state, StationTracker *st
 int bayesian_tone_detect(StationTracker *st, double snr, double squelch_snr);
 
 void process_fft_frame(DecoderState *state, double step_ms);
+void dsp_lock_station_hz(DecoderState *state, double freq_hz);
 
 #endif // DSP_H
