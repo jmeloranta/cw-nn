@@ -19,32 +19,32 @@ static int has_qrm_chatter(const double *durs, int count) {
   return (tiny * 4 > count);
 }
 
-static int estimate_bimodal_dot_speed(const DecoderState *state,
-                                      StationTracker *st, const double *durs,
-                                      int count) {
+static void estimate_bimodal_dot_speed(const DecoderState *state,
+                                       StationTracker *st, const double *durs,
+                                       int count) {
   if (count >= 6) {
     durs++;
     count--;
   }
   if (count < 4)
-    return 0;
+    return;
   double dah_est = 0.0;
   double best = find_bimodal_timing(durs, count, 24.0, 130.0, -1.0, &dah_est);
   if (best > 0.0) {
     st->est_dot_ms = best;
     st->est_dah_ms = dah_est;
     st->est_char_gap_ms = best * 3.0;
-    return 1;
+    return;
   }
   double nn_dot = 0.0, nn_dah = 0.0;
   const double *gaps = st->early_elem_gaps + (st->early_buf_len - count);
-  if (state->use_nn_wpm && !st->qrm_collision &&
+  if (state->use_nn_wpm && count >= 7 && !st->qrm_collision &&
       !has_qrm_chatter(durs, count) &&
       nn_wpm_estimate(durs, gaps, count, &nn_dot, &nn_dah)) {
     st->est_dot_ms = nn_dot;
     st->est_dah_ms = nn_dah;
     st->est_char_gap_ms = nn_dot * 3.0;
-    return 0;
+    return;
   }
   double sorted[32];
   int n = 0;
@@ -60,7 +60,6 @@ static int estimate_bimodal_dot_speed(const DecoderState *state,
       st->est_char_gap_ms = q25 * 3.0;
     }
   }
-  return 0;
 }
 
 static void estimate_early_char_gap(StationTracker *st) {
@@ -93,11 +92,9 @@ static void estimate_early_char_gap(StationTracker *st) {
 void redecode_early_characters(DecoderState *state, StationTracker *st) {
   if (!st || st->early_redecoded || st->early_buf_len < 6)
     return;
-  int firm = estimate_bimodal_dot_speed(state, st, st->early_elem_durs,
-                                        st->early_buf_len);
+  estimate_bimodal_dot_speed(state, st, st->early_elem_durs, st->early_buf_len);
   estimate_early_char_gap(st);
-  if (firm)
-    st->locked_dot_ms = st->est_dot_ms;
+  st->locked_dot_ms = st->est_dot_ms;
   if (!st->verified) {
     st->text_len = 0;
     st->rolling_text[0] = '\0';
@@ -122,16 +119,6 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
         local_dot = find_bimodal_timing(word_durs, wlen, st->est_dot_ms * 0.72,
                                         st->est_dot_ms * 1.32, st->est_dot_ms,
                                         &local_dah);
-      }
-      if (local_dot == st->est_dot_ms && state->use_nn_wpm && wlen >= 4 &&
-          !st->qrm_collision && !has_qrm_chatter(word_durs, wlen)) {
-        double nn_dot = 0.0, nn_dah = 0.0;
-        if (nn_wpm_estimate(word_durs, word_gaps, wlen, &nn_dot, &nn_dah) &&
-            nn_dot >= st->est_dot_ms * 0.85 &&
-            nn_dot <= st->est_dot_ms * 1.18) {
-          local_dot = nn_dot;
-          local_dah = nn_dah;
-        }
       }
       double local_cgap = (st->est_char_gap_ms > local_dot * 3.4)
                               ? st->est_char_gap_ms
@@ -221,15 +208,14 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
   }
   int is_turnover = (st->verified && !st->qrm_collision &&
                      st->viterbi_lead_gap_ms >= 520.0 && st->viterbi_len >= 5);
-  int unlocked = (st->locked_dot_ms <= 1.0);
   double word_dot = st->est_dot_ms, word_cgap = st->est_char_gap_ms;
   double word_dah = (st->est_dah_ms > st->est_dot_ms * 2.0)
                         ? st->est_dah_ms
                         : (st->est_dot_ms * 3.0);
-  if (st->viterbi_len >= 6 || is_turnover || unlocked) {
+  if (st->viterbi_len >= 6 || is_turnover) {
     double cand_dah = word_dah;
-    double min_d = (is_turnover || unlocked) ? 24.0 : (st->est_dot_ms * 0.80);
-    double max_d = (is_turnover || unlocked) ? 120.0 : (st->est_dot_ms * 1.18);
+    double min_d = is_turnover ? 24.0 : (st->est_dot_ms * 0.80);
+    double max_d = is_turnover ? 120.0 : (st->est_dot_ms * 1.18);
     double cand = find_bimodal_timing(st->viterbi_durs, st->viterbi_len, min_d,
                                       max_d, st->est_dot_ms, &cand_dah);
     if (cand != st->est_dot_ms) {
@@ -237,42 +223,52 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
       word_dah = cand_dah;
       word_cgap = (st->est_char_gap_ms > cand * 3.4) ? st->est_char_gap_ms
                                                      : (cand * 3.0);
-      if (unlocked)
-        st->locked_dot_ms = cand;
     }
   }
-  if (word_dot == st->est_dot_ms && state->use_nn_wpm && st->viterbi_len >= 4 &&
-      !st->qrm_collision &&
-      !has_qrm_chatter(st->viterbi_durs, st->viterbi_len)) {
-    double nn_dot = 0.0, nn_dah = 0.0;
-    double lo_lim = is_turnover ? 24.0 : (st->est_dot_ms * 0.85);
-    double hi_lim = is_turnover ? 120.0 : (st->est_dot_ms * 1.18);
-    if (nn_wpm_estimate(st->viterbi_durs, st->viterbi_gaps, st->viterbi_len,
-                        &nn_dot, &nn_dah) &&
-        nn_dot >= lo_lim && nn_dot <= hi_lim) {
-      word_dot = nn_dot;
-      word_dah = nn_dah;
-      word_cgap = (st->est_char_gap_ms > nn_dot * 3.4) ? st->est_char_gap_ms
-                                                       : (nn_dot * 3.0);
-    }
-  }
+  char decoded_word[64];
+  double win_dot = word_dot, win_dah = word_dah;
   int speed_shifted = (fabs(word_dot - st->est_dot_ms) > st->est_dot_ms * 0.12);
   int use_nn = (state->use_nn_decoder && nn_morse_weights_loaded() &&
                 st->early_redecoded && !speed_shifted);
   nn_morse_bind_viterbi(use_nn ? &st->nn : NULL);
-  char decoded_word[64];
-  double win_dot = word_dot, win_dah = word_dah;
   decode_with_speed_hypotheses(st->viterbi_durs, st->viterbi_gaps,
                                st->viterbi_len, word_dot, word_dah, word_cgap,
                                st->viterbi_lead_gap_ms, decoded_word,
                                sizeof(decoded_word), &win_dot, &win_dah);
+  if (state->use_nn_wpm && st->viterbi_len >= 6 && !st->qrm_collision &&
+      !has_qrm_chatter(st->viterbi_durs, st->viterbi_len)) {
+    double nn_dot = 0.0, nn_dah = 0.0;
+    double lo_lim = is_turnover ? 24.0 : (st->est_dot_ms * 0.78);
+    double hi_lim = is_turnover ? 120.0 : (st->est_dot_ms * 1.25);
+    if (nn_wpm_estimate(st->viterbi_durs, st->viterbi_gaps, st->viterbi_len,
+                        &nn_dot, &nn_dah) &&
+        nn_dot >= lo_lim && nn_dot <= hi_lim &&
+        fabs(nn_dot - win_dot) > win_dot * 0.06) {
+      char nn_word[64];
+      double nn_cg = (st->est_char_gap_ms > nn_dot * 3.4) ? st->est_char_gap_ms
+                                                          : (nn_dot * 3.0);
+      double base_c = viterbi_segment_elements(
+          st->viterbi_durs, st->viterbi_gaps, st->viterbi_len, win_dot, win_dah,
+          word_cgap, st->viterbi_lead_gap_ms, decoded_word,
+          sizeof(decoded_word));
+      double nn_c = viterbi_segment_elements(
+          st->viterbi_durs, st->viterbi_gaps, st->viterbi_len, nn_dot, nn_dah,
+          nn_cg, st->viterbi_lead_gap_ms, nn_word, sizeof(nn_word));
+      if (nn_c + 0.15 < base_c && nn_word[0] != '\0') {
+        snprintf(decoded_word, sizeof(decoded_word), "%s", nn_word);
+        win_dot = nn_dot;
+        win_dah = nn_dah;
+        word_cgap = nn_cg;
+      }
+    }
+  }
   nn_morse_bind_viterbi(NULL);
   if (st->viterbi_len >= 4) {
     double ref_dot =
         (st->locked_dot_ms > 1.0) ? st->locked_dot_ms : st->est_dot_ms;
     double lo_g = st->qrm_collision ? 0.85 : 0.80,
            hi_g = st->qrm_collision ? 1.14 : 1.20;
-    if ((is_turnover || unlocked) && win_dot >= 24.0 && win_dot <= 120.0) {
+    if (is_turnover && win_dot >= 24.0 && win_dot <= 120.0) {
       st->est_dot_ms = 0.45 * st->est_dot_ms + 0.55 * win_dot;
       st->est_dah_ms = 0.45 * st->est_dah_ms + 0.55 * win_dah;
       st->locked_dot_ms = st->est_dot_ms;
