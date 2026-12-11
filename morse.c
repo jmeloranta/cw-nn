@@ -106,7 +106,6 @@ static void handle_tone_onset(DecoderState *state, StationTracker *st,
     st->current_symbol[0] = '\0';
   }
 }
-
 static void handle_element_end(DecoderState *state, StationTracker *st,
                                double raw_dur, double gap) {
   double contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
@@ -142,7 +141,7 @@ static void handle_element_end(DecoderState *state, StationTracker *st,
     st->early_elem_durs[st->early_buf_len] = dur;
     st->early_elem_gaps[st->early_buf_len] = gap;
     st->early_buf_len++;
-    if (!st->early_redecoded && state->use_nn_wpm && st->early_buf_len >= 4) {
+    if (!st->early_redecoded && state->use_nn_wpm && st->early_buf_len >= 6) {
       double nn_dot = 0.0, nn_dah = 0.0;
       if (nn_wpm_estimate(st->early_elem_durs, st->early_elem_gaps,
                           st->early_buf_len, &nn_dot, &nn_dah)) {
