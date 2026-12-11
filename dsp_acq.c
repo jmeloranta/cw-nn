@@ -160,13 +160,13 @@ static int find_best_peak_bin(const DecoderState *state,
       continue;
 
     int far_ok = 1;
-    if (b >= 12 && residual_mags[b] < residual_mags[b - 12] * 14.0)
+    if (b >= 12 && residual_mags[b] < residual_mags[b - 12] * 8.5)
       far_ok = 0;
-    if (b + 12 < nbins && residual_mags[b] < residual_mags[b + 12] * 14.0)
+    if (b + 12 < nbins && residual_mags[b] < residual_mags[b + 12] * 8.5)
       far_ok = 0;
-    if (b >= 14 && residual_mags[b] < residual_mags[b - 14] * 11.0)
+    if (b >= 14 && residual_mags[b] < residual_mags[b - 14] * 7.0)
       far_ok = 0;
-    if (b + 14 < nbins && residual_mags[b] < residual_mags[b + 14] * 11.0)
+    if (b + 14 < nbins && residual_mags[b] < residual_mags[b + 14] * 7.0)
       far_ok = 0;
     if (far_ok && residual_mags[b] > rel_floor && inst_snr > best_score &&
         residual_mags[b] > residual_mags[b - 5] * 1.25 &&

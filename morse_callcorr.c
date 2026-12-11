@@ -121,12 +121,17 @@ static int morse_elem_count(const char *w) {
 
 static int resolve_repeat_callsign(const StationTracker *st, const char *w,
                                    char *out, size_t cap) {
-  if (!st || st->text_len < 4)
+  if (!st || (st->text_len < 4 && st->log_idx < 4))
     return 0;
   int w_elems = morse_elem_count(w);
-  char buf[TEXT_VIEW_LEN + 1];
-  memcpy(buf, st->rolling_text, (size_t)st->text_len);
-  buf[st->text_len] = '\0';
+  char buf[sizeof(st->log_buf)];
+  if (st->log_idx >= 4) {
+    memcpy(buf, st->log_buf, (size_t)st->log_idx);
+    buf[st->log_idx] = '\0';
+  } else {
+    memcpy(buf, st->rolling_text, (size_t)st->text_len);
+    buf[st->text_len] = '\0';
+  }
 
   char *saveptr = NULL, *tok = strtok_r(buf, " ", &saveptr);
   while (tok) {
@@ -188,7 +193,7 @@ static void retro_fix_prev_callsign(StationTracker *st, const char *good) {
         !calldb_exists(t1) &&
         (good_in_db || !has_callsign_shape(t1) ||
          morse_elem_count(good) > morse_elem_count(t1) ||
-         word_morse_dist(t1, good) == 1) &&
+         word_morse_dist(t1, good) <= 2) &&
         word_morse_dist(t1, good) <= 3) {
       retro_replace_tail(st, l1, good);
       return;
