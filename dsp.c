@@ -89,9 +89,8 @@ static void step_station_group(DecoderState *state, const double *raw_mags,
     if (detect_adjacent_station_qrm(state, i))
       st->qrm_collision = 1;
     double corr_snr = eval_station_correlator_snr(state, st, dt_s);
-    if (nn_active &&
-        (st->nn.enabled || ((st->verified || st->early_buf_len >= 2) &&
-                            st->env_high > st->env_low * 2.6))) {
+    if (nn_active && (st->nn.enabled ||
+                      (st->verified && st->env_high > st->env_low * 2.6))) {
       if (!st->nn.enabled)
         nn_morse_init(&st->nn);
       int b0 = st->tracked_bin - 2;
@@ -272,6 +271,6 @@ void process_fft_frame(DecoderState *state, double step_ms) {
 
   if (state->frame_count >= 20 && state->avg_noise_floor >= 0.03) {
     acquire_new_stations(state, residual_mags, state->bin_cooldown,
-band_max_mag, effective_sql, step_ms);
-}
+                         band_max_mag, effective_sql, step_ms);
+  }
 }

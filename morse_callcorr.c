@@ -317,12 +317,12 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
   if (valid_shape && !weak_or_qrm) {
     update_last_callsign(st, cand);
     return;
-}
-if (calldb_suggest_1char(cand, best, sizeof(best)) ||
-(in_ctx && (calldb_suggest_morse(cand, best, sizeof(best)) ||
-(st && st->qrm_collision &&
-try_morse_2char_db_rescue(cand, best, sizeof(best)))))) {
-snprintf(out_word, out_cap, "%s", best);
-update_last_callsign(st, out_word);
-}
+  }
+  if (calldb_suggest_1char(cand, best, sizeof(best)) ||
+      (in_ctx && (calldb_suggest_morse(cand, best, sizeof(best)) ||
+                  (st && st->qrm_collision &&
+                   try_morse_2char_db_rescue(cand, best, sizeof(best)))))) {
+    snprintf(out_word, out_cap, "%s", best);
+    update_last_callsign(st, out_word);
+  }
 }

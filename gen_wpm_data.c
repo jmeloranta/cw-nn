@@ -61,7 +61,8 @@ int main(int argc, char **argv) {
       const char *pat = encode_symbol(ALPHA[rng_next(&rng) % 38u]);
       for (int k = 0; pat[k] && cnt < NN_WPM_WIN; k++) {
         double base = (pat[k] == '-') ? (dot * dah_r) : dot;
-        double d = base * kwt * rand_range(&rng, 1.0 - jit, 1.0 + jit) + stretch;
+        double d =
+            base * kwt * rand_range(&rng, 1.0 - jit, 1.0 + jit) + stretch;
         if (word_start && k == 0 && hard && rand_u(&rng) < 0.35)
           d -= rand_range(&rng, 6.0, 15.0);
         if (d < 15.0)
@@ -75,9 +76,8 @@ int main(int argc, char **argv) {
         double eg = dot * (2.0 - (dah_r / 3.0));
         if (eg < dot * 0.65)
           eg = dot * 0.65;
-        cur_gap = pat[k + 1]
-                      ? (eg * rand_range(&rng, 0.85, 1.18))
-                      : (dot * rand_range(&rng, 2.75, 3.65) * farn);
+        cur_gap = pat[k + 1] ? (eg * rand_range(&rng, 0.85, 1.18))
+                             : (dot * rand_range(&rng, 2.75, 3.65) * farn);
       }
     }
     int use_n = (int)rand_range(&rng, 6.0, (double)NN_WPM_WIN + 0.99);
