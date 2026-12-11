@@ -90,7 +90,6 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
   memcpy(nn->ring[nn->ring_head], feat, sizeof(float) * NN_FEAT_DIM);
   nn->ring_head = (nn->ring_head + 1) % NN_WIN_TICKS;
 }
-
 static void softmax_logp(const float *logits, int n, float *out_lp) {
   float mx = logits[0], sum_e = 0.0f;
   for (int i = 1; i < n; i++)
@@ -217,8 +216,6 @@ double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
 }
 
 double nn_morse_viterbi_word_bonus(int elem_idx) {
-
- (void)elem_idx;
- return 0.0;
+  (void)elem_idx;
+  return 0.0;
 }
-
