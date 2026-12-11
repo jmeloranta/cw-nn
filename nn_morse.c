@@ -4,7 +4,7 @@
 
 #if defined(USE_NN_WEIGHTS) || __has_include("nn_weights.h")
 #include "nn_weights.h"
-#if !defined(NN_WEIGHTS_VERSION) || NN_WEIGHTS_VERSION != 6
+#if !defined(NN_WEIGHTS_VERSION) || NN_WEIGHTS_VERSION != 7
 #error "nn_weights.h is out of date — run 'make train' before 'make'"
 #endif
 #else
@@ -39,6 +39,14 @@ void nn_morse_set_phase_coh(NNMorseState *nn, double coh) {
 void nn_morse_set_qrm(NNMorseState *nn, int qrm) {
   if (nn)
     nn->qrm_collision = qrm ? 1 : 0;
+}
+void nn_morse_set_probes(NNMorseState *nn, double mag_l, double mag_c,
+                         double mag_r) {
+  if (!nn)
+    return;
+  nn->probe_l = (float)mag_l;
+  nn->probe_c = (float)mag_c;
+  nn->probe_r = (float)mag_r;
 }
 
 void nn_morse_reset(NNMorseState *nn) {
@@ -102,16 +110,23 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
   if (nh < nl * 2.1f)
     nh = nl * 2.1f;
   float span = nh - nl, f0 = clampf((cur_m - nl) / span, 0.0f, 1.35f);
+  float pc = (nn->probe_c > 1e-5f) ? nn->probe_c : cur_m;
+  float pl = (nn->probe_c > 1e-5f) ? nn->probe_l : (cur_m * 0.65f);
+  float pr = (nn->probe_c > 1e-5f) ? nn->probe_r : (cur_m * 0.65f);
   const float inv_ln = 1.0f / 1.6094379f;
-  float feat[NN_FEAT_DIM] = {f0,
-                             f0 - nn->prev_f0,
-                             nn->cur_coh,
-                             tanhf(logf((nh / nl) + 1e-4f) * 0.50f),
-                             0,
-                             0,
-                             0,
-                             0,
-                             0};
+  float feat[NN_FEAT_DIM] = {
+      f0,
+      f0 - nn->prev_f0,
+      nn->cur_coh,
+      tanhf(logf((nh / nl) + 1e-4f) * 0.50f),
+      0,
+      0,
+      0,
+      0,
+      0,
+      tanhf(((pc - pl) / (pc + pl + 1e-4f)) * 2.5f),
+      tanhf(((pc - pr) / (pc + pr + 1e-4f)) * 2.5f),
+      clampf((pc / (0.5f * (pl + pr) + 1e-4f)) - 1.0f, -1.0f, 1.5f)};
   for (int b = 0; b < 5; b++) {
     float bm = bins5 ? (float)bins5[b] : nl,
           rel = (bm > nl) ? ((bm - nl) / span) : 0.0f;

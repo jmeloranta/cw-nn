@@ -108,6 +108,7 @@ double eval_station_correlator_snr(const DecoderState *state,
   }
   nn_morse_set_phase_coh(&st->nn, coh);
   nn_morse_set_qrm(&st->nn, st->qrm_collision);
+  nn_morse_set_probes(&st->nn, mag_l, mag_c, mag_r);
 
   double min_mag_gate = band_noise_floor * 0.35;
   double local_snr = (det_mag > min_mag_gate) ? (det_mag / st->env_low) : 0.0;

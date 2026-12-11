@@ -85,6 +85,30 @@ static void load_real_noise_wav(const char *path) {
   }
 }
 
+static double probe_mag_at(const DecoderState *dec, int ws, double freq_hz,
+                           double phase, double *oi, double *oq) {
+  double dphi = (2.0 * M_PI * freq_hz) / SAMPLE_RATE, sp = dphi * SIM_STRIDE;
+  double wsr = cos(sp), wsi = -sin(sp), wr = cos(phase), wi = sin(phase);
+  double ci = 0.0, cq = 0.0;
+  int pos = ws;
+  for (int n = 0; n < WIN_SIZE; n += SIM_STRIDE) {
+    double x = (double)dec->corr_ring[pos] * dec->hann_window[n];
+    ci += x * wr;
+    cq += x * wi;
+    double nr = wr * wsr - wi * wsi;
+    wi = wr * wsi + wi * wsr;
+    wr = nr;
+    pos += SIM_STRIDE;
+    if (pos >= PRETRIG_RING_SIZE)
+      pos -= PRETRIG_RING_SIZE;
+  }
+  if (oi)
+    *oi = ci * SIM_STRIDE;
+  if (oq)
+    *oq = cq * SIM_STRIDE;
+  return hypot(ci * SIM_STRIDE, cq * SIM_STRIDE);
+}
+
 static void step_sim_frame(DecoderState *dec, StationTracker *st,
                            double step_ms) {
   int ws = (dec->corr_head + PRETRIG_RING_SIZE - WIN_SIZE) % PRETRIG_RING_SIZE,
@@ -107,23 +131,10 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
     bins5[k] = hypot(s1 - s2 * g_gz_cos[idx], s2 * g_gz_sin[idx]) * SIM_STRIDE;
   }
   st->iq_phase = fmod(st->iq_phase + dphi * HOP_SIZE, 2.0 * M_PI);
-  double sp = dphi * SIM_STRIDE, wsr = cos(sp), wsi = -sin(sp),
-         wr = cos(st->iq_phase), wi = sin(st->iq_phase);
-  int pos = ws;
-  for (int n = 0; n < WIN_SIZE; n += SIM_STRIDE) {
-    double x = (double)dec->corr_ring[pos] * dec->hann_window[n];
-    ci += x * wr;
-    cq += x * wi;
-    double nr = wr * wsr - wi * wsi;
-    wi = wr * wsi + wi * wsr;
-    wr = nr;
-    pos += SIM_STRIDE;
-    if (pos >= PRETRIG_RING_SIZE)
-      pos -= PRETRIG_RING_SIZE;
-  }
-  ci *= SIM_STRIDE;
-  cq *= SIM_STRIDE;
-  double mag = hypot(ci, cq), nf = 2.5;
+  double mag_c = probe_mag_at(dec, ws, st->kf_freq_hz, st->iq_phase, &ci, &cq);
+  double mag_l = probe_mag_at(dec, ws, st->kf_freq_hz - 28.0, 0.0, NULL, NULL);
+  double mag_r = probe_mag_at(dec, ws, st->kf_freq_hz + 28.0, 0.0, NULL, NULL);
+  double mag = mag_c, nf = 2.5;
   if (st->env_low <= 1e-6)
     st->env_low = nf;
   if (!st->is_tone_active && mag < nf * 1.6)
@@ -148,6 +159,7 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
   st->prev_iq_q = cq;
   st->has_prev_iq = (mag / st->env_low > 2.4);
   nn_morse_set_phase_coh(&st->nn, coh);
+  nn_morse_set_probes(&st->nn, mag_l, mag_c, mag_r);
   nn_morse_push_frame(&st->nn, mag, st->env_low, st->env_high, bins5, step_ms,
                       st->est_dot_ms);
 }
@@ -173,11 +185,12 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
   for (int i = 0; i < nsamp; i += SIM_STRIDE) {
     double sig = 0.0, qrm = 0.0;
     if (down) {
-      double e = (i < ramp) ? (0.5 * (1.0 - cos(M_PI * i / (double)ramp)))
-                            : ((i >= nsamp - ramp)
-                                   ? (0.5 * (1.0 - cos(M_PI * (nsamp - 1 - i) /
-                                                       (double)ramp)))
-                                   : 1.0);
+      double e =
+          (i < ramp) ? (0.5 * (1.0 - cos(M_PI * i / (double)ramp)))
+                     : ((i >= nsamp - ramp)
+                            ? (0.5 * (1.0 - cos(M_PI * (nsamp - 1 - i) /
+                                                (double)ramp)))
+                            : 1.0);
       sig = sc->sig_amp * sc->fade_gain * e * sp_i;
       double nr = sp_r * ss_r - sp_i * ss_i;
       sp_i = sp_r * ss_i + sp_i * ss_r;
@@ -210,10 +223,11 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
       step_sim_frame(dec, st, step_ms);
     }
   }
-  sc->phase =
-      down ? atan2(sp_i, sp_r)
-           : fmod(sc->phase + (2.0 * M_PI * sc->freq_hz / SAMPLE_RATE) * nsamp,
-                  2.0 * M_PI);
+  sc->phase = down
+                  ? atan2(sp_i, sp_r)
+                  : fmod(sc->phase + (2.0 * M_PI * sc->freq_hz / SAMPLE_RATE) *
+                                         nsamp,
+                         2.0 * M_PI);
   sc->qrm_phase = atan2(qp_i, qp_r);
 }
 
@@ -247,7 +261,8 @@ int main(int argc, char **argv) {
     float *ntbl = malloc(NOISE_TBL_SIZE * sizeof(float));
     uint32_t ir = 0x517CC1B7u ^ (uint32_t)(uintptr_t)&dec;
     for (int i = 0; i < NOISE_TBL_SIZE; i++)
-      ntbl[i] = (float)(rand_u(&ir) + rand_u(&ir) + rand_u(&ir) - 1.5) * 2.0f;
+      ntbl[i] =
+          (float)(rand_u(&ir) + rand_u(&ir) + rand_u(&ir) - 1.5) * 2.0f;
     for (int i = 0; i < WIN_SIZE; i++)
       dec->hann_window[i] =
           0.5 * (1.0 - cos((2.0 * M_PI * i) / (WIN_SIZE - 1)));
@@ -261,10 +276,12 @@ int main(int argc, char **argv) {
       double fhz = rand_range(&rng, 240.0, 4600.0),
              snr = rand_range(&rng, 2.0, 34.0);
       int use_real = (g_real_buf != NULL && rand_u(&rng) < 0.65);
+      double qrm_off = (tgt_m == 2 && rand_u(&rng) < 0.55)
+                           ? rand_range(&rng, 22.0, 68.0)
+                           : rand_range(&rng, 22.0, 140.0);
       SimChan sc = {
           .freq_hz = fhz,
-          .qrm_hz = fhz + ((rand_u(&rng) < 0.5) ? -1.0 : 1.0) *
-                              rand_range(&rng, 25.0, 145.0),
+          .qrm_hz = fhz + ((rand_u(&rng) < 0.5) ? -1.0 : 1.0) * qrm_off,
           .qrm_ratio = rand_range(&rng, 0.5, 1.8),
           .sig_amp = 0.04 * pow(10.0, snr / 20.0) * 0.25,
           .phase = rand_range(&rng, 0.0, 6.28),
@@ -308,9 +325,10 @@ int main(int argc, char **argv) {
                    ((int)((ng / 1000.0) * SAMPLE_RATE)) & ~3);
         }
       }
-      double gm = (tgt_g == 0) ? (rand_range(&rng, 0.75, 1.45) * (2.0 - kwt))
-                               : ((tgt_g == 1) ? rand_range(&rng, 2.55, 3.65)
-                                               : rand_range(&rng, 5.2, 8.5));
+      double gm = (tgt_g == 0)
+                      ? (rand_range(&rng, 0.75, 1.45) * (2.0 - kwt))
+                      : ((tgt_g == 1) ? rand_range(&rng, 2.55, 3.65)
+                                      : rand_range(&rng, 5.2, 8.5));
       double fg = dot * gm;
       feed_seg(dec, &st, &rng, ntbl, &sc, 0,
                ((int)((fg / 1000.0) * SAMPLE_RATE)) & ~3);
@@ -324,9 +342,10 @@ int main(int argc, char **argv) {
       recs[n].tf_gap[0] = logf((float)st.est_dot_ms) - 3.9f;
       recs[n].tf_gap[1] = st.qrm_collision ? 1.0f : 0.0f;
       recs[n].tf_gap[3] = fminf(1.8f, (float)fg * inv_d * 0.20f);
-      double fd = (tgt_m == 2) ? rand_range(&rng, 16.0, 32.0)
-                               : ((tgt_m == 1 ? dot * 3.0 : dot) * kwt *
-                                  rand_range(&rng, 1.0 - jit, 1.0 + jit));
+      double fd = (tgt_m == 2)
+                      ? rand_range(&rng, 16.0, 32.0)
+                      : ((tgt_m == 1 ? dot * 3.0 : dot) * kwt *
+                         rand_range(&rng, 1.0 - jit, 1.0 + jit));
       if (tgt_m == 2) {
         sc.sig_amp = 0.0;
         sc.qrm_on = 1;
@@ -373,7 +392,7 @@ int main(int argc, char **argv) {
   fclose(fp);
   free(recs);
   free(g_real_buf);
-  printf("[GEN-NN] Wrote %d tone+onset+element windows to %s\n", total,
+  printf("[GEN-NN] Wrote %d 3-probe+tone+onset windows to %s\n", total,
          out_path);
   return 0;
 }

@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 #define NN_WIN_TICKS 32
-#define NN_FEAT_DIM 9
+#define NN_FEAT_DIM 12
 #define NN_C1_CH 20
 #define NN_C2_CH 28
 #define NN_TIMING_DIM 14
@@ -20,6 +20,9 @@ typedef struct {
   int enabled;
   int qrm_collision;
   float cur_coh;
+  float probe_l;
+  float probe_c;
+  float probe_r;
   float prev_f0;
   float ring[NN_WIN_TICKS][NN_FEAT_DIM];
   int ring_head;
@@ -40,6 +43,8 @@ void nn_morse_reset(NNMorseState *nn);
 int nn_morse_weights_loaded(void);
 void nn_morse_set_phase_coh(NNMorseState *nn, double coh);
 void nn_morse_set_qrm(NNMorseState *nn, int qrm);
+void nn_morse_set_probes(NNMorseState *nn, double mag_l, double mag_c,
+                         double mag_r);
 
 void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
                          double env_high, const double bins5[5], double step_ms,

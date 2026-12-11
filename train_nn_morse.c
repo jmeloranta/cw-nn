@@ -280,7 +280,7 @@ static void export_header(const Net *m, const char *path) {
     return;
   char d[128];
   fprintf(fp, "#ifndef NN_WEIGHTS_H\n#define NN_WEIGHTS_H\n#define "
-              "NN_WEIGHTS_VERSION 6\n#pragma GCC diagnostic push\n#pragma GCC "
+              "NN_WEIGHTS_VERSION 7\n#pragma GCC diagnostic push\n#pragma GCC "
               "diagnostic ignored \"-Wmissing-braces\"\n\nstatic const int "
               "NN_HAS_WEIGHTS = 1;\n");
   snprintf(d, sizeof(d), "static const float W_C1[%d][3][%d]", NN_C1_CH,
