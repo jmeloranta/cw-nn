@@ -5,6 +5,10 @@
 #include <stdlib.h>
 
 const char *encode_symbol(char c);
+int compare_doubles(const void *a, const void *b) {
+  double da = *(const double *)a, db = *(const double *)b;
+  return (da > db) - (da < db);
+}
 static const char ALPHA[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/?";
 
 static inline uint32_t rng_next(uint32_t *s) {
