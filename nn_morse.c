@@ -355,5 +355,5 @@ double nn_morse_viterbi_word_bonus(int elem_idx) {
     return 0.0;
   const float *glp = g_bound_nn->elem_gap_logp[elem_idx];
   float adv = glp[2] - glp[1];
-  return (double)clampf(-0.28f * adv, -0.65f, 0.35f);
+  return (double)clampf(-0.28f * adv, -0.25f, 0.35f);
 }
