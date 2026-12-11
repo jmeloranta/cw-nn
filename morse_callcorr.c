@@ -147,7 +147,6 @@ static int resolve_repeat_callsign(const StationTracker *st, const char *w,
   }
   return 0;
 }
-
 static void retro_replace_tail(StationTracker *st, int span_len,
                                const char *good) {
   int glen = (int)strlen(good);
@@ -319,18 +318,18 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
     update_last_callsign(st, out_word);
     return;
   }
+  int weak_or_qrm = (!st || st->qrm_collision || st->env_low <= 1e-6 ||
+                     (st->env_high / st->env_low) < 4.5);
+  if (valid_shape && !weak_or_qrm) {
+    update_last_callsign(st, cand);
+    return;
+  }
   int in_ctx = rolling_ends_with_call_context(st);
   char best[16];
   if (in_ctx && calldb_suggest_1char(cand, best, sizeof(best)) &&
       has_callsign_shape(best)) {
     snprintf(out_word, out_cap, "%s", best);
     update_last_callsign(st, out_word);
-    return;
-  }
-  int weak_or_qrm = (!st || st->qrm_collision || st->env_low <= 1e-6 ||
-                     (st->env_high / st->env_low) < 4.5);
-  if (valid_shape && !weak_or_qrm) {
-    update_last_callsign(st, cand);
     return;
   }
   if (calldb_suggest_1char(cand, best, sizeof(best)) ||
