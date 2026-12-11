@@ -38,7 +38,7 @@ static int estimate_bimodal_dot_speed(const DecoderState *state,
   double nn_dot = 0.0, nn_dah = 0.0;
   const double *gaps = st->early_elem_gaps + (st->early_buf_len - count);
   if (st->verified && state->use_nn_wpm && count >= 5 && !st->qrm_collision &&
-      !has_qrm_chatter(durs, count) &&
+      st->est_dot_ms < 68.0 && !has_qrm_chatter(durs, count) &&
       nn_wpm_estimate(durs, gaps, count, &nn_dot, &nn_dah)) {
     st->est_dot_ms = nn_dot;
     st->est_dah_ms = nn_dah;

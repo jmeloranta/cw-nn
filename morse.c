@@ -145,7 +145,8 @@ static void handle_element_end(DecoderState *state, StationTracker *st,
     st->early_elem_durs[st->early_buf_len] = dur;
     st->early_elem_gaps[st->early_buf_len] = gap;
     st->early_buf_len++;
-    if (!st->early_redecoded && state->use_nn_wpm && st->early_buf_len >= 10) {
+    if (!st->early_redecoded && state->use_nn_wpm && st->early_buf_len >= 10 &&
+        st->est_dot_ms < 68.0) {
       double max_d = 0.0, nn_dot = 0.0, nn_dah = 0.0;
       for (int k = 0; k < st->early_buf_len; k++)
         if (st->early_elem_durs[k] > max_d)
@@ -240,9 +241,8 @@ void process_station_morse(DecoderState *state, StationTracker *st,
     double min_valid_dur = st->early_redecoded
                                ? (st->est_dot_ms * 0.62)
                                : ((st->early_buf_len == 0) ? 20.0 : 15.0);
-    double min_floor = st->verified ? 18.0 : 15.0;
-    if (min_valid_dur < min_floor)
-      min_valid_dur = min_floor;
+    if (min_valid_dur < 15.0)
+      min_valid_dur = 15.0;
     if (raw_dur >= min_valid_dur)
       handle_element_end(state, st, raw_dur, gap);
   } else {
