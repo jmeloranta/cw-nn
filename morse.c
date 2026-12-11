@@ -184,8 +184,10 @@ static void handle_element_end(DecoderState *state, StationTracker *st,
 
   if (!just_redecoded) {
     double word_gap_thresh = get_word_gap_threshold(st);
-    int hold_2word =
-        (st->verified && st->viterbi_len <= 22 && gap < word_gap_thresh * 1.45);
+    int is_farnsworth = (st->est_char_gap_ms > st->est_dot_ms * 3.35);
+    int hold_lim = is_farnsworth ? 22 : 13;
+    int hold_2word = (st->verified && st->viterbi_len <= hold_lim &&
+                      gap < word_gap_thresh * 1.45);
     if (st->viterbi_len > 0 && gap >= word_gap_thresh && !hold_2word) {
       flush_viterbi_window(state, st, 1);
       memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
@@ -255,8 +257,9 @@ void process_station_morse(DecoderState *state, StationTracker *st,
       redecode_early_characters(state, st);
     }
     double w_thresh = get_word_gap_threshold(st);
+    int is_farn_sil = (st->est_char_gap_ms > st->est_dot_ms * 3.35);
     double silence_flush_thresh =
-        (st->verified && st->viterbi_len <= 22)
+        (st->verified && st->viterbi_len <= (is_farn_sil ? 22 : 13))
             ? (w_thresh * 1.35)
             : (w_thresh + st->est_dot_ms * 0.25);
     if (st->viterbi_len > 0 && st->silence_ms >= silence_flush_thresh) {

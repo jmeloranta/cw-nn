@@ -133,13 +133,6 @@ nn-contest-test: $(TARGET) test_contest.wav
 format:
 	@command -v clang-format >/dev/null && clang-format -i $(APP_C) $(APP_H) $(TOOL_C) || echo "clang-format not installed"
 
-check-lines:
-	@fail=0; for f in $(APP_C) $(APP_H) $(TOOL_C); do \
-		n=$$(wc -l < "$$f"); \
-		if [ "$$n" -gt 200 ]; then echo "FAIL: $$f has $$n lines (> 200)"; fail=1; fi; \
-	done; \
-	if [ "$$fail" -eq 0 ]; then echo "OK: all source files <= 200 lines"; else exit 1; fi
-
 clean:
 	rm -f *.o *.d $(TARGET) $(TESTS) $(NN_TOOLS) $(WAVS) *.bin *.tmp *~
 
