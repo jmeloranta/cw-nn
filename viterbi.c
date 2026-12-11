@@ -19,6 +19,16 @@ static int next_is_slash_elem(const double *durs, int start, int n,
           durs[start + 4] < thresh);
 }
 
+static int slash_within_one_char(const double *durs, int pos, int n,
+                                 double dot_ms, double dah_ms) {
+  if (next_is_slash_elem(durs, pos, n, dot_ms, dah_ms))
+    return 1;
+  for (int skip = 1; skip <= 4; skip++)
+    if (next_is_slash_elem(durs, pos + skip, n, dot_ms, dah_ms))
+      return 1;
+  return 0;
+}
+
 static void init_grid(ViterbiGrid *g, int n) {
   memset(g, 0, sizeof(*g));
   for (int i = 0; i <= n; i++) {
@@ -126,9 +136,13 @@ double viterbi_segment_elements(const double *durs, const double *gaps, int n,
                               : ((s == 3) ? (word_ref_ms * 0.86)
                                           : (in_call_core ? (word_ref_ms * 0.94)
                                                           : min_non_call_gap));
-      if (nn_wgap_bonus < -0.35 && req_gap_ms > dot_ms * 2.15)
-        req_gap_ms = dot_ms * 2.15;
-      else if (nn_wgap_bonus < -0.20 && req_gap_ms > dot_ms * 2.75)
+      double nn_floor_ms = (char_gap_ms * 1.18 > dot_ms * 2.15)
+                               ? (char_gap_ms * 1.18)
+                               : (dot_ms * 2.15);
+      if (nn_wgap_bonus < -0.35 && req_gap_ms > nn_floor_ms)
+        req_gap_ms = nn_floor_ms;
+      else if (nn_wgap_bonus < -0.20 && req_gap_ms > dot_ms * 2.75 &&
+               char_gap_ms <= dot_ms * 3.35)
         req_gap_ms = dot_ms * 2.75;
       int max_mode = (i > 0 && boundary_gap_ms >= req_gap_ms) ? 1 : 0;
       double prev_word_bonus = 0.0;
@@ -161,7 +175,7 @@ double viterbi_segment_elements(const double *durs, const double *gaps, int n,
               double d = (0.72 - c_ratio) / 0.22;
               gap_cost += 0.5 * d * d;
             }
-            if (nn_wgap_bonus < -0.25)
+            if (nn_wgap_bonus < -0.25 && boundary_gap_ms >= char_gap_ms * 1.15)
               gap_cost += -0.45 * nn_wgap_bonus;
           } else {
             double ref =
@@ -186,7 +200,8 @@ double viterbi_segment_elements(const double *durs, const double *gaps, int n,
               continue;
           }
           int trail_slash =
-              (s == 3 && next_is_slash_elem(durs, i + len, n, dot_ms, dah_ms));
+              (s >= 2 &&
+               slash_within_one_char(durs, i + len, n, dot_ms, dah_ms));
           double slash_sp_pen =
               (sp_mode == 1 && (ch == '/' || trail_slash)) ? 5.0 : 0.0;
           int next_cs, next_slash, next_pre, next_suf, next_punct;

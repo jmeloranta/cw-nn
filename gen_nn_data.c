@@ -282,6 +282,9 @@ int main(int argc, char **argv) {
       int tgt_m = (n % 5 == 4) ? 2 : (n & 1), tgt_g = n % NN_GAP_CLASSES;
       int hard_contest = (n % 3 == 0);
       double wpm = rand_range(&rng, 11.0, 48.0), dot = 1200.0 / wpm;
+      double farn_mult =
+          (n % 4 == 1 && wpm >= 16.0) ? rand_range(&rng, 1.18, 1.72) : 1.0;
+      double space_dot = dot * farn_mult;
       double kwt = rand_range(&rng, 0.85, 1.25);
       double dah_ratio = hard_contest ? rand_range(&rng, 2.7, 4.3)
                                       : rand_range(&rng, 2.8, 3.3);
@@ -324,8 +327,8 @@ int main(int argc, char **argv) {
       st.est_dot_ms = dot * rand_range(&rng, 0.90, 1.12);
       st.qrm_collision = (fabs(sc.qrm_hz - fhz) < 135.0 && sc.has_qrm);
       feed_seg(dec, &st, &rng, ntbl, &sc, 0,
-               ((int)((dot * 5.0 / 1000.0) * SAMPLE_RATE)) & ~3);
-      double durs[16], gaps[16], ng = dot * 3.0;
+               ((int)((space_dot * 5.0 / 1000.0) * SAMPLE_RATE)) & ~3);
+      double durs[16], gaps[16], ng = space_dot * 3.0;
       double eg = dot * (2.0 - (dah_ratio / 3.0));
       if (eg < dot * 0.65)
         eg = dot * 0.65;
@@ -344,15 +347,16 @@ int main(int argc, char **argv) {
                    ((int)((d / 1000.0) * SAMPLE_RATE)) & ~3);
           durs[cnt] = d;
           gaps[cnt++] = ng;
-          ng = pat[k + 1] ? eg : (dot * rand_range(&rng, 2.8, 3.5));
+          ng = pat[k + 1] ? eg : (space_dot * rand_range(&rng, 2.8, 3.4));
           feed_seg(dec, &st, &rng, ntbl, &sc, 0,
                    ((int)((ng / 1000.0) * SAMPLE_RATE)) & ~3);
         }
       }
-      double gm = (tgt_g == 0) ? (eg / dot * rand_range(&rng, 0.85, 1.25))
-                               : ((tgt_g == 1) ? rand_range(&rng, 2.65, 3.65)
-                                               : rand_range(&rng, 5.2, 8.5));
-      double fg = dot * gm;
+      double fg =
+          (tgt_g == 0)
+              ? (eg * rand_range(&rng, 0.85, 1.25))
+              : ((tgt_g == 1) ? (space_dot * rand_range(&rng, 2.75, 3.55))
+                              : (space_dot * rand_range(&rng, 5.4, 8.5)));
       int fg_s = ((int)((fg / 1000.0) * SAMPLE_RATE)) & ~3;
       if ((n & 1) == 0 && fg_s > HOP_SIZE * 2 && rand_u(&rng) < 0.25) {
         int pre_s = fg_s - HOP_SIZE;
@@ -390,61 +394,61 @@ int main(int argc, char **argv) {
           fd -= clip;
       }
       int glitch_mode = (tgt_m == 2) ? (n % 3) : -1;
-if (glitch_mode == 0) {
-sc.sig_amp = 0.0;
-sc.qrm_on = 1;
-sc.qrm_rem = SAMPLE_RATE;
-} else if (glitch_mode == 1) {
-sc.sig_amp = 0.0;
-sc.qrn_imp_amp = rand_range(&rng, 0.45, 0.95);
-sc.qrn_imp_rem = SAMPLE_RATE;
-} else if (glitch_mode == 2) {
-sc.fade_gain = rand_range(&rng, 0.30, 0.55);
-}
-int rem_s = (((int)((fd / 1000.0) * SAMPLE_RATE)) & ~3) - HOP_SIZE;
-if (rem_s > 0) {
-if (tgt_m == 1 && rand_u(&rng) < 0.35 && rem_s > HOP_SIZE * 4) {
-int h1 = rem_s / 3;
-feed_seg(dec, &st, &rng, ntbl, &sc, 1, h1);
-sc.fade_gain = rand_range(&rng, 0.32, 0.58);
-feed_seg(dec, &st, &rng, ntbl, &sc, 1, HOP_SIZE * 2);
-sc.fade_gain = 1.0;
-feed_seg(dec, &st, &rng, ntbl, &sc, 1, rem_s - h1 - HOP_SIZE * 2);
-} else {
-feed_seg(dec, &st, &rng, ntbl, &sc, 1, rem_s);
-}
-}
-sc.qrn_imp_rem = 0;
-sc.fade_gain = 1.0;
-if ((n & 1) == 1) {
-nn_morse_export_tone_win(&st.nn, recs[n].x_tone);
-recs[n].tone_y = (tgt_m == 2) ? 0 : 1;
-}
-feed_seg(dec, &st, &rng, ntbl, &sc, 0, HOP_SIZE);
-durs[cnt] = fd;
-gaps[cnt++] = fg;
-recs[n].mark_y = tgt_m;
-recs[n].gap_y = tgt_g;
-nn_morse_export_window(&st.nn, recs[n].x_mark);
-recs[n].tf_mark[0] = logf((float)st.est_dot_ms) - 3.9f;
-recs[n].tf_mark[1] = st.qrm_collision ? 1.0f : 0.0f;
-for (int k = 0; k < 6 && cnt - 1 - k >= 0; k++) {
-recs[n].tf_mark[2 + 2 * k] =
-fminf(1.8f, (float)durs[cnt - 1 - k] * inv_d * 0.33f);
-recs[n].tf_mark[2 + 2 * k + 1] =
-fminf(1.8f, (float)gaps[cnt - 1 - k] * inv_d * 0.20f);
-}
-}
-free(ntbl);
-free(dec);
-}
-uint32_t hdr[3] = {(uint32_t)total, NN_WIN_TICKS, NN_FEAT_DIM};
-fwrite(hdr, sizeof(uint32_t), 3, fp);
-fwrite(recs, sizeof(ElemRec), (size_t)total, fp);
-fclose(fp);
-free(recs);
-free(g_real_buf);
-printf("[GEN-NN] Wrote %d 3-probe+tone+onset windows to %s\n", total,
-out_path);
-return 0;
+      if (glitch_mode == 0) {
+        sc.sig_amp = 0.0;
+        sc.qrm_on = 1;
+        sc.qrm_rem = SAMPLE_RATE;
+      } else if (glitch_mode == 1) {
+        sc.sig_amp = 0.0;
+        sc.qrn_imp_amp = rand_range(&rng, 0.45, 0.95);
+        sc.qrn_imp_rem = SAMPLE_RATE;
+      } else if (glitch_mode == 2) {
+        sc.fade_gain = rand_range(&rng, 0.30, 0.55);
+      }
+      int rem_s = (((int)((fd / 1000.0) * SAMPLE_RATE)) & ~3) - HOP_SIZE;
+      if (rem_s > 0) {
+        if (tgt_m == 1 && rand_u(&rng) < 0.35 && rem_s > HOP_SIZE * 4) {
+          int h1 = rem_s / 3;
+          feed_seg(dec, &st, &rng, ntbl, &sc, 1, h1);
+          sc.fade_gain = rand_range(&rng, 0.32, 0.58);
+          feed_seg(dec, &st, &rng, ntbl, &sc, 1, HOP_SIZE * 2);
+          sc.fade_gain = 1.0;
+          feed_seg(dec, &st, &rng, ntbl, &sc, 1, rem_s - h1 - HOP_SIZE * 2);
+        } else {
+          feed_seg(dec, &st, &rng, ntbl, &sc, 1, rem_s);
+        }
+      }
+      sc.qrn_imp_rem = 0;
+      sc.fade_gain = 1.0;
+      if ((n & 1) == 1) {
+        nn_morse_export_tone_win(&st.nn, recs[n].x_tone);
+        recs[n].tone_y = (tgt_m == 2) ? 0 : 1;
+      }
+      feed_seg(dec, &st, &rng, ntbl, &sc, 0, HOP_SIZE);
+      durs[cnt] = fd;
+      gaps[cnt++] = fg;
+      recs[n].mark_y = tgt_m;
+      recs[n].gap_y = tgt_g;
+      nn_morse_export_window(&st.nn, recs[n].x_mark);
+      recs[n].tf_mark[0] = logf((float)st.est_dot_ms) - 3.9f;
+      recs[n].tf_mark[1] = st.qrm_collision ? 1.0f : 0.0f;
+      for (int k = 0; k < 6 && cnt - 1 - k >= 0; k++) {
+        recs[n].tf_mark[2 + 2 * k] =
+            fminf(1.8f, (float)durs[cnt - 1 - k] * inv_d * 0.33f);
+        recs[n].tf_mark[2 + 2 * k + 1] =
+            fminf(1.8f, (float)gaps[cnt - 1 - k] * inv_d * 0.20f);
+      }
+    }
+    free(ntbl);
+    free(dec);
+  }
+  uint32_t hdr[3] = {(uint32_t)total, NN_WIN_TICKS, NN_FEAT_DIM};
+  fwrite(hdr, sizeof(uint32_t), 3, fp);
+  fwrite(recs, sizeof(ElemRec), (size_t)total, fp);
+  fclose(fp);
+  free(recs);
+  free(g_real_buf);
+  printf("[GEN-NN] Wrote %d 3-probe+tone+onset windows to %s\n", total,
+         out_path);
+  return 0;
 }
