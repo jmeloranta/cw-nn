@@ -110,7 +110,6 @@ static void handle_tone_onset(DecoderState *state, StationTracker *st,
     st->current_symbol[0] = '\0';
   }
 }
-
 static void handle_element_end(DecoderState *state, StationTracker *st,
                                double raw_dur, double gap) {
   double contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
@@ -239,10 +238,11 @@ void process_station_morse(DecoderState *state, StationTracker *st,
     st->active_ms = 0.0;
 
     double min_valid_dur = st->early_redecoded
-                               ? (st->est_dot_ms * 0.62)
+                               ? (st->est_dot_ms * 0.48)
                                : ((st->early_buf_len == 0) ? 20.0 : 15.0);
-    if (min_valid_dur < 15.0)
-      min_valid_dur = 15.0;
+    double min_floor = st->verified ? 18.0 : 15.0;
+    if (min_valid_dur < min_floor)
+      min_valid_dur = min_floor;
     if (raw_dur >= min_valid_dur)
       handle_element_end(state, st, raw_dur, gap);
   } else {
@@ -303,4 +303,3 @@ void process_station_morse(DecoderState *state, StationTracker *st,
     st->active = 0;
   }
 }
-
