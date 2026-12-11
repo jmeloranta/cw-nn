@@ -185,7 +185,7 @@ static void handle_element_end(DecoderState *state, StationTracker *st,
   if (!just_redecoded) {
     double word_gap_thresh = get_word_gap_threshold(st);
     int hold_2word =
-        (st->verified && st->viterbi_len <= 15 && gap < word_gap_thresh * 1.55);
+        (st->verified && st->viterbi_len <= 22 && gap < word_gap_thresh * 1.45);
     if (st->viterbi_len > 0 && gap >= word_gap_thresh && !hold_2word) {
       flush_viterbi_window(state, st, 1);
       memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
