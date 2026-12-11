@@ -5,20 +5,7 @@
 #include <stdlib.h>
 
 const char *encode_symbol(char c);
-int compare_doubles(const void *a, const void *b) {
-  double da = *(const double *)a, db = *(const double *)b;
-  return (da > db) - (da < db);
-}
-
 static const char ALPHA[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/?";
-static const char *PROSIGNS[] = {"CQ", "TEST", "5NN", "599", "TU",  "DE",
-                                 "73", "QRZ?", "AGN", "NR",  "RST", "QSL"};
-
-typedef struct {
-  float log_dot;
-  float dah_ratio;
-  float x[NN_WPM_WIN][NN_WPM_FEAT];
-} WpmRec;
 
 static inline uint32_t rng_next(uint32_t *s) {
   uint32_t x = *s;
@@ -34,105 +21,73 @@ static inline double rand_range(uint32_t *s, double lo, double hi) {
   return lo + rand_u(s) * (hi - lo);
 }
 
-static void gen_text(uint32_t *rng, char *buf, int cap) {
-  double r = rand_u(rng);
-  if (r < 0.14) {
-    const char *mon = (rand_u(rng) < 0.5) ? "EISH5" : "TMO0";
-    int n = 3 + (int)(rand_u(rng) * 5.0);
-    for (int i = 0; i < n && i + 1 < cap; i++)
-      buf[i] = mon[rng_next(rng) % (mon[0] == 'E' ? 5u : 4u)];
-    buf[n] = '\0';
-    return;
-  }
-  int p = 0;
-  while (p + 6 < cap) {
-    if (p > 0)
-      buf[p++] = ' ';
-    if (rand_u(rng) < 0.5) {
-      const char *w = PROSIGNS[rng_next(rng) % 12u];
-      for (int i = 0; w[i] && p + 1 < cap; i++)
-        buf[p++] = w[i];
-    } else {
-      int len = 3 + (int)(rand_u(rng) * 4.0);
-      for (int i = 0; i < len && p + 1 < cap; i++)
-        buf[p++] = ALPHA[rng_next(rng) % 38u];
-    }
-  }
-  buf[p] = '\0';
-}
+typedef struct {
+  float tgt_log_dot, tgt_log_dah;
+  float feat[NN_WPM_IN_DIM];
+} WpmRec;
 
 int main(int argc, char **argv) {
   int total = (argc > 1) ? atoi(argv[1]) : 120000;
+  if (total < 100)
+    total = 100;
   const char *out_path = (argc > 2) ? argv[2] : "nn_wpm_data.bin";
   WpmRec *recs = calloc((size_t)total, sizeof(WpmRec));
   FILE *fp = fopen(out_path, "wb");
   if (!recs || !fp)
     return 1;
 
-#pragma omp parallel for schedule(static, 256)
   for (int n = 0; n < total; n++) {
-    uint32_t rng = 0x85EBCA6Bu ^ (uint32_t)(n * 2246822519u);
-    double wpm = (rand_u(&rng) < 0.70) ? rand_range(&rng, 18.0, 48.0)
-                                       : rand_range(&rng, 9.0, 56.0);
-    double dot = 1200.0 / wpm;
-    double key_wt = rand_range(&rng, 0.82, 1.32);
-    double jitter = rand_range(&rng, 0.0, 0.14);
-    double cgap_mult = (rand_u(&rng) < 0.25) ? rand_range(&rng, 3.0, 4.8)
-                                             : rand_range(&rng, 2.6, 3.4);
-    double wgap_mult = rand_range(&rng, 5.5, 8.5);
-    double edge_bias = rand_range(&rng, -4.5, 1.5);
-    double durs[64], gaps[64];
-    int cnt = 0;
-    char text[24];
-    gen_text(&rng, text, sizeof(text));
-    double next_gap = dot * rand_range(&rng, 3.0, 8.0);
-    for (int i = 0; text[i] && cnt < 60; i++) {
-      if (text[i] == ' ') {
-        next_gap = dot * wgap_mult * rand_range(&rng, 0.88, 1.12);
-        continue;
+    uint32_t rng = 0xA5A51234u ^ (uint32_t)(n * 2654435761u);
+    int hard = (n % 3 == 0);
+    double wpm = rand_range(&rng, 10.0, 50.0), dot = 1200.0 / wpm;
+    double dah_r =
+        hard ? rand_range(&rng, 2.55, 4.30) : rand_range(&rng, 2.75, 3.35);
+    double kwt = rand_range(&rng, 0.85, 1.22),
+           jit = rand_range(&rng, 0.01, hard ? 0.17 : 0.11);
+    double farn = (rand_u(&rng) < 0.30) ? rand_range(&rng, 1.15, 1.85) : 1.0;
+    double stretch = rand_range(&rng, -3.5, 4.5);
+    double durs[NN_WPM_MAX_ELEMS], gaps[NN_WPM_MAX_ELEMS];
+    int cnt = 0, word_start = 1;
+    double cur_gap = dot * rand_range(&rng, 4.5, 9.0) * farn;
+    while (cnt < NN_WPM_MAX_ELEMS) {
+      if (cnt > 4 && rand_u(&rng) < 0.18) {
+        cur_gap = dot * rand_range(&rng, 5.2, 10.0) * farn;
+        word_start = 1;
       }
-      const char *pat = encode_symbol(text[i]);
-      for (int k = 0; pat[k] && cnt < 60; k++) {
-        double base = (pat[k] == '-') ? (dot * 3.0) : dot;
-        double d =
-            base * key_wt * rand_range(&rng, 1.0 - jitter, 1.0 + jitter) +
-            edge_bias;
-        d = fmax(15.0, round(d / 2.5) * 2.5);
-        double g = fmax(15.0, round((next_gap - edge_bias) / 2.5) * 2.5);
-        if (pat[k] == '-' && rand_u(&rng) < 0.025 && cnt + 1 < 60) {
-          double f = rand_range(&rng, 0.35, 0.65);
-          durs[cnt] = d * f;
-          gaps[cnt++] = g;
-          durs[cnt] = d * (1.0 - f);
-          gaps[cnt++] = rand_range(&rng, 8.0, 18.0);
-        } else {
-          durs[cnt] = d;
-          gaps[cnt++] = g;
-        }
-        next_gap = pat[k + 1]
-                       ? (dot * (2.0 - key_wt) *
-                          rand_range(&rng, 1.0 - jitter, 1.0 + jitter))
-                       : (dot * cgap_mult * rand_range(&rng, 0.90, 1.12));
+      const char *pat = encode_symbol(ALPHA[rng_next(&rng) % 38u]);
+      for (int k = 0; pat[k] && cnt < NN_WPM_MAX_ELEMS; k++) {
+        double base = (pat[k] == '-') ? (dot * dah_r) : dot;
+        double d = base * kwt * rand_range(&rng, 1.0 - jit, 1.0 + jit) + stretch;
+        if (word_start && k == 0 && hard && rand_u(&rng) < 0.35)
+          d -= rand_range(&rng, 6.0, 15.0);
+        if (d < 15.0)
+          d = 15.0;
+        if (cnt > 0 && rand_u(&rng) < 0.04)
+          d *= rand_range(&rng, 0.45, 0.70);
+        durs[cnt] = d;
+        gaps[cnt] = cur_gap;
+        cnt++;
+        word_start = 0;
+        double eg = dot * (2.0 - (dah_r / 3.0));
+        if (eg < dot * 0.65)
+          eg = dot * 0.65;
+        cur_gap = pat[k + 1]
+                      ? (eg * rand_range(&rng, 0.85, 1.18))
+                      : (dot * rand_range(&rng, 2.75, 3.65) * farn);
       }
     }
-    int use_n = 4 + (int)(rand_u(&rng) * (double)(cnt - 3));
-    if (use_n > NN_WPM_WIN)
-      use_n = NN_WPM_WIN;
-    int off =
-        (cnt > use_n) ? (int)(rand_u(&rng) * (double)(cnt - use_n + 1)) : 0;
-    recs[n].log_dot = (float)log(dot);
-    double eff_ratio = (3.0 * key_wt < 2.25)
-                           ? 2.25
-                           : ((3.0 * key_wt > 3.85) ? 3.85 : (3.0 * key_wt));
-    recs[n].dah_ratio = (float)eff_ratio;
-    nn_wpm_build_input(durs + off, gaps + off, use_n, recs[n].x);
+    int use_n = (int)rand_range(&rng, 6.0, (double)NN_WPM_MAX_ELEMS + 0.99);
+    if (use_n > NN_WPM_MAX_ELEMS)
+      use_n = NN_WPM_MAX_ELEMS;
+    recs[n].tgt_log_dot = logf((float)dot);
+    recs[n].tgt_log_dah = logf((float)(dot * dah_r));
+    nn_wpm_extract_features(durs, gaps, use_n, recs[n].feat);
   }
-
-  uint32_t hdr[3] = {(uint32_t)total, NN_WPM_WIN, NN_WPM_FEAT};
-  fwrite(hdr, sizeof(uint32_t), 3, fp);
+  uint32_t hdr[2] = {(uint32_t)total, NN_WPM_IN_DIM};
+  fwrite(hdr, sizeof(uint32_t), 2, fp);
   fwrite(recs, sizeof(WpmRec), (size_t)total, fp);
   fclose(fp);
   free(recs);
-  printf("[GEN-WPM] Wrote %d timing windows to %s\n", total, out_path);
+  printf("[GEN-WPM] Wrote %d WPM windows to %s\n", total, out_path);
   return 0;
 }

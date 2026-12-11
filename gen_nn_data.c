@@ -170,7 +170,7 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
 
 typedef struct {
   double freq_hz, qrm_hz, qrm_ratio, sig_amp, phase, qrm_phase, real_gain,
-      fade_gain, qrn_imp_amp;
+      fade_gain, qrn_imp_amp, qsb_hz, qsb_depth, qsb_t;
   int has_qrm, qrm_on, qrm_rem, use_real, qrn_imp_rem;
   size_t real_pos;
 } SimChan;
@@ -189,13 +189,16 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
   st->is_tone_active = down;
   for (int i = 0; i < nsamp; i += SIM_STRIDE) {
     double sig = 0.0, qrm = 0.0;
+    sc->qsb_t += dt;
     if (down) {
       double e = (i < ramp) ? (0.5 * (1.0 - cos(M_PI * i / (double)ramp)))
                             : ((i >= nsamp - ramp)
                                    ? (0.5 * (1.0 - cos(M_PI * (nsamp - 1 - i) /
                                                        (double)ramp)))
                                    : 1.0);
-      sig = sc->sig_amp * sc->fade_gain * e * sp_i;
+      double qsb = 1.0 - sc->qsb_depth * 0.5 *
+                             (1.0 - cos(2.0 * M_PI * sc->qsb_hz * sc->qsb_t));
+      sig = sc->sig_amp * sc->fade_gain * qsb * e * sp_i;
       double nr = sp_r * ss_r - sp_i * ss_i;
       sp_i = sp_r * ss_i + sp_i * ss_r;
       sp_r = nr;
@@ -267,147 +270,166 @@ int main(int argc, char **argv) {
 #pragma omp parallel
   {
     DecoderState *dec = calloc(1, sizeof(DecoderState));
-    float *ntbl = malloc(NOISE_TBL_SIZE * sizeof(float));
-    uint32_t ir = 0x517CC1B7u ^ (uint32_t)(uintptr_t)&dec;
-    for (int i = 0; i < NOISE_TBL_SIZE; i++)
-      ntbl[i] = (float)(rand_u(&ir) + rand_u(&ir) + rand_u(&ir) - 1.5) * 2.0f;
-    for (int i = 0; i < WIN_SIZE; i++)
-      dec->hann_window[i] =
-          0.5 * (1.0 - cos((2.0 * M_PI * i) / (WIN_SIZE - 1)));
+float *ntbl = malloc(NOISE_TBL_SIZE * sizeof(float));
+uint32_t ir = 0x517CC1B7u ^ (uint32_t)(uintptr_t)&dec;
+for (int i = 0; i < NOISE_TBL_SIZE; i++)
+ntbl[i] = (float)(rand_u(&ir) + rand_u(&ir) + rand_u(&ir) - 1.5) * 2.0f;
+for (int i = 0; i < WIN_SIZE; i++)
+dec->hann_window[i] =
+0.5 * (1.0 - cos((2.0 * M_PI * i) / (WIN_SIZE - 1)));
 #pragma omp for schedule(static, 64)
-    for (int n = 0; n < total; n++) {
-      uint32_t rng = 0x9E3779B9u ^ (uint32_t)(n * 2654435761u);
-      int tgt_m = (n % 5 == 4) ? 2 : (n & 1), tgt_g = n % NN_GAP_CLASSES;
-      double wpm = rand_range(&rng, 11.0, 48.0), dot = 1200.0 / wpm;
-      double kwt = rand_range(&rng, 0.80, 1.35),
-             jit = rand_range(&rng, 0.0, 0.16);
-      double fhz = rand_range(&rng, 240.0, 4600.0),
-             snr = rand_range(&rng, 2.0, 34.0);
-      int use_real = (g_real_buf != NULL && rand_u(&rng) < 0.65);
-      double qrm_off = (tgt_m == 2 && rand_u(&rng) < 0.55)
-                           ? rand_range(&rng, 22.0, 68.0)
-                           : rand_range(&rng, 22.0, 140.0);
-      SimChan sc = {
-          .freq_hz = fhz,
-          .qrm_hz = fhz + ((rand_u(&rng) < 0.5) ? -1.0 : 1.0) * qrm_off,
-          .qrm_ratio = rand_range(&rng, 0.5, 1.8),
-          .sig_amp = 0.04 * pow(10.0, snr / 20.0) * 0.25,
-          .phase = rand_range(&rng, 0.0, 6.28),
-          .qrm_phase = rand_range(&rng, 0.0, 6.28),
-          .real_gain = rand_range(&rng, 0.6, 1.5),
-          .fade_gain = 1.0,
-          .has_qrm = (tgt_m == 2 || rand_u(&rng) < 0.45),
-          .qrm_on = (tgt_m == 2),
-          .qrm_rem = (int)(0.04 * SAMPLE_RATE),
-          .use_real = use_real,
-          .real_pos =
-              use_real
-                  ? ((size_t)(rand_u(&rng) * (double)(g_real_len - 1)) & ~3u)
-                  : 0};
-      int bin = (int)llround((fhz / BIN_HZ) - MIN_BIN);
-      bin = (bin < 5) ? 5 : ((bin >= NUM_BINS - 5) ? NUM_BINS - 6 : bin);
-      dec->ring_fill = dec->corr_head = 0;
-      memset(dec->corr_ring, 0, sizeof(dec->corr_ring));
-      StationTracker st;
-      init_tracker(&st, 1, bin, dummy);
-      st.kf_freq_hz = fhz;
-      st.verified = st.early_redecoded = st.nn.enabled = 1;
-      st.est_dot_ms = dot * rand_range(&rng, 0.90, 1.12);
-      st.qrm_collision = (fabs(sc.qrm_hz - fhz) < 135.0 && sc.has_qrm);
-      feed_seg(dec, &st, &rng, ntbl, &sc, 0,
-               ((int)((dot * 5.0 / 1000.0) * SAMPLE_RATE)) & ~3);
-      double durs[16], gaps[16], ng = dot * 3.0;
-      int cnt = 0;
-      for (int w = 0; w < 2 && cnt < 10; w++) {
-        const char *pat = encode_symbol(ALPHA[rng_next(&rng) % 38u]);
-        for (int k = 0; pat[k] && cnt < 10; k++) {
-          double d = (pat[k] == '-' ? dot * 3.0 : dot) * kwt *
-                     rand_range(&rng, 1.0 - jit, 1.0 + jit);
-          feed_seg(dec, &st, &rng, ntbl, &sc, 1,
-                   ((int)((d / 1000.0) * SAMPLE_RATE)) & ~3);
-          durs[cnt] = d;
-          gaps[cnt++] = ng;
-          ng = pat[k + 1] ? (dot * (2.0 - kwt))
-                          : (dot * rand_range(&rng, 2.7, 3.5));
-          feed_seg(dec, &st, &rng, ntbl, &sc, 0,
-                   ((int)((ng / 1000.0) * SAMPLE_RATE)) & ~3);
-        }
-      }
-      double gm = (tgt_g == 0) ? (rand_range(&rng, 0.75, 1.45) * (2.0 - kwt))
-                               : ((tgt_g == 1) ? rand_range(&rng, 2.55, 3.65)
-                                               : rand_range(&rng, 5.2, 8.5));
-      double fg = dot * gm;
-      int fg_s = ((int)((fg / 1000.0) * SAMPLE_RATE)) & ~3;
-      if ((n & 1) == 0 && fg_s > HOP_SIZE * 2 && rand_u(&rng) < 0.25) {
-        int pre_s = fg_s - HOP_SIZE;
-        feed_seg(dec, &st, &rng, ntbl, &sc, 0, pre_s);
-        sc.qrn_imp_amp = rand_range(&rng, 0.35, 0.75);
-        sc.qrn_imp_rem = (int)(rand_range(&rng, 0.001, 0.003) * SAMPLE_RATE);
-        feed_seg(dec, &st, &rng, ntbl, &sc, 0, HOP_SIZE);
-        sc.qrn_imp_rem = 0;
-      } else {
-        feed_seg(dec, &st, &rng, ntbl, &sc, 0, fg_s);
-      }
-      if ((n & 1) == 0) {
-        nn_morse_export_tone_win(&st.nn, recs[n].x_tone);
-        recs[n].tone_y = 0;
-      }
-      feed_seg(dec, &st, &rng, ntbl, &sc, 1, HOP_SIZE);
-      float inv_d = 1.0f / (float)st.est_dot_ms;
-      nn_morse_export_window(&st.nn, recs[n].x_gap);
-      recs[n].tf_gap[0] = logf((float)st.est_dot_ms) - 3.9f;
-      recs[n].tf_gap[1] = st.qrm_collision ? 1.0f : 0.0f;
-      recs[n].tf_gap[3] = fminf(1.8f, (float)fg * inv_d * 0.20f);
-      double fd = (tgt_m == 2) ? rand_range(&rng, 16.0, 32.0)
-                               : ((tgt_m == 1 ? dot * 3.0 : dot) * kwt *
-                                  rand_range(&rng, 1.0 - jit, 1.0 + jit));
-      if (tgt_m == 2) {
-        sc.sig_amp = 0.0;
-        sc.qrm_on = 1;
-        sc.qrm_rem = SAMPLE_RATE;
-      }
-      int rem_s = (((int)((fd / 1000.0) * SAMPLE_RATE)) & ~3) - HOP_SIZE;
-      if (rem_s > 0) {
-        if (tgt_m == 1 && rand_u(&rng) < 0.35 && rem_s > HOP_SIZE * 4) {
-          int h1 = rem_s / 3;
-          feed_seg(dec, &st, &rng, ntbl, &sc, 1, h1);
-          sc.fade_gain = rand_range(&rng, 0.32, 0.58);
-          feed_seg(dec, &st, &rng, ntbl, &sc, 1, HOP_SIZE * 2);
-          sc.fade_gain = 1.0;
-          feed_seg(dec, &st, &rng, ntbl, &sc, 1, rem_s - h1 - HOP_SIZE * 2);
-        } else {
-          feed_seg(dec, &st, &rng, ntbl, &sc, 1, rem_s);
-        }
-      }
-      if ((n & 1) == 1) {
-        nn_morse_export_tone_win(&st.nn, recs[n].x_tone);
-        recs[n].tone_y = (tgt_m == 2) ? 0 : 1;
-      }
-      feed_seg(dec, &st, &rng, ntbl, &sc, 0, HOP_SIZE);
-      durs[cnt] = fd;
-      gaps[cnt++] = fg;
-      recs[n].mark_y = tgt_m;
-      recs[n].gap_y = tgt_g;
-      nn_morse_export_window(&st.nn, recs[n].x_mark);
-      recs[n].tf_mark[0] = logf((float)st.est_dot_ms) - 3.9f;
-      recs[n].tf_mark[1] = st.qrm_collision ? 1.0f : 0.0f;
-      for (int k = 0; k < 6 && cnt - 1 - k >= 0; k++) {
-        recs[n].tf_mark[2 + 2 * k] =
-            fminf(1.8f, (float)durs[cnt - 1 - k] * inv_d * 0.33f);
-        recs[n].tf_mark[2 + 2 * k + 1] =
-            fminf(1.8f, (float)gaps[cnt - 1 - k] * inv_d * 0.20f);
-      }
-    }
-    free(ntbl);
-    free(dec);
-  }
-  uint32_t hdr[3] = {(uint32_t)total, NN_WIN_TICKS, NN_FEAT_DIM};
-  fwrite(hdr, sizeof(uint32_t), 3, fp);
-  fwrite(recs, sizeof(ElemRec), (size_t)total, fp);
-  fclose(fp);
-  free(recs);
-  free(g_real_buf);
-  printf("[GEN-NN] Wrote %d 3-probe+tone+onset windows to %s\n", total,
-         out_path);
-  return 0;
+for (int n = 0; n < total; n++) {
+uint32_t rng = 0x9E3779B9u ^ (uint32_t)(n * 2654435761u);
+int tgt_m = (n % 5 == 4) ? 2 : (n & 1), tgt_g = n % NN_GAP_CLASSES;
+int hard_contest = (n % 3 == 0);
+double wpm = rand_range(&rng, 11.0, 48.0), dot = 1200.0 / wpm;
+double kwt = rand_range(&rng, 0.85, 1.25);
+double dah_ratio =
+hard_contest ? rand_range(&rng, 2.7, 4.3) : rand_range(&rng, 2.8, 3.3);
+double jit = rand_range(&rng, 0.0, hard_contest ? 0.16 : 0.10);
+double fhz = rand_range(&rng, 240.0, 4600.0),
+snr = rand_range(&rng, 2.0, 34.0);
+int use_real = (g_real_buf != NULL && rand_u(&rng) < 0.65);
+double qrm_off = (tgt_m == 2 && rand_u(&rng) < 0.55)
+? rand_range(&rng, 22.0, 68.0)
+: rand_range(&rng, 22.0, 140.0);
+int has_flutter = (hard_contest && rand_u(&rng) < 0.45);
+SimChan sc = {
+.freq_hz = fhz,
+.qrm_hz = fhz + ((rand_u(&rng) < 0.5) ? -1.0 : 1.0) * qrm_off,
+.qrm_ratio = rand_range(&rng, 0.5, hard_contest ? 2.6 : 1.8),
+.sig_amp = 0.04 * pow(10.0, snr / 20.0) * 0.25,
+.phase = rand_range(&rng, 0.0, 6.28),
+.qrm_phase = rand_range(&rng, 0.0, 6.28),
+.real_gain = rand_range(&rng, 0.6, 1.5),
+.fade_gain = 1.0,
+.qsb_hz = has_flutter ? rand_range(&rng, 2.5, 4.5) : 0.2,
+.qsb_depth = has_flutter ? rand_range(&rng, 0.35, 0.60) : 0.0,
+.qsb_t = rand_range(&rng, 0.0, 6.28),
+.has_qrm = (tgt_m == 2 || rand_u(&rng) < 0.45),
+.qrm_on = (tgt_m == 2),
+.qrm_rem = (int)(0.04 * SAMPLE_RATE),
+.use_real = use_real,
+.real_pos =
+use_real
+? ((size_t)(rand_u(&rng) * (double)(g_real_len - 1)) & ~3u)
+: 0};
+int bin = (int)llround((fhz / BIN_HZ) - MIN_BIN);
+bin = (bin < 5) ? 5 : ((bin >= NUM_BINS - 5) ? NUM_BINS - 6 : bin);
+dec->ring_fill = dec->corr_head = 0;
+memset(dec->corr_ring, 0, sizeof(dec->corr_ring));
+StationTracker st;
+init_tracker(&st, 1, bin, dummy);
+st.kf_freq_hz = fhz;
+st.verified = st.early_redecoded = st.nn.enabled = 1;
+st.est_dot_ms = dot * rand_range(&rng, 0.90, 1.12);
+st.qrm_collision = (fabs(sc.qrm_hz - fhz) < 135.0 && sc.has_qrm);
+feed_seg(dec, &st, &rng, ntbl, &sc, 0,
+((int)((dot * 5.0 / 1000.0) * SAMPLE_RATE)) & ~3);
+double durs[16], gaps[16], ng = dot * 3.0;
+double eg = dot * (2.0 - (dah_ratio / 3.0));
+if (eg < dot * 0.65)
+eg = dot * 0.65;
+int cnt = 0;
+for (int w = 0; w < 2 && cnt < 10; w++) {
+const char *pat = encode_symbol(ALPHA[rng_next(&rng) % 38u]);
+for (int k = 0; pat[k] && cnt < 10; k++) {
+double d = (pat[k] == '-' ? dot * dah_ratio : dot) * kwt *
+rand_range(&rng, 1.0 - jit, 1.0 + jit);
+if (w == 0 && k == 0 && hard_contest && rand_u(&rng) < 0.35) {
+double clip = rand_range(&rng, 6.0, 15.0);
+if (d - clip >= 16.0)
+d -= clip;
+}
+feed_seg(dec, &st, &rng, ntbl, &sc, 1,
+((int)((d / 1000.0) * SAMPLE_RATE)) & ~3);
+durs[cnt] = d;
+gaps[cnt++] = ng;
+ng = pat[k + 1] ? eg : (dot * rand_range(&rng, 2.8, 3.5));
+feed_seg(dec, &st, &rng, ntbl, &sc, 0,
+((int)((ng / 1000.0) * SAMPLE_RATE)) & ~3);
+}
+}
+double gm = (tgt_g == 0) ? (eg / dot * rand_range(&rng, 0.85, 1.25))
+: ((tgt_g == 1) ? rand_range(&rng, 2.65, 3.65)
+: rand_range(&rng, 5.2, 8.5));
+double fg = dot * gm;
+int fg_s = ((int)((fg / 1000.0) * SAMPLE_RATE)) & ~3;
+if ((n & 1) == 0 && fg_s > HOP_SIZE * 2 && rand_u(&rng) < 0.25) {
+int pre_s = fg_s - HOP_SIZE;
+feed_seg(dec, &st, &rng, ntbl, &sc, 0, pre_s);
+sc.qrn_imp_amp = rand_range(&rng, 0.35, 0.75);
+sc.qrn_imp_rem = (int)(rand_range(&rng, 0.001, 0.003) * SAMPLE_RATE);
+feed_seg(dec, &st, &rng, ntbl, &sc, 0, HOP_SIZE);
+sc.qrn_imp_rem = 0;
+} else {
+feed_seg(dec, &st, &rng, ntbl, &sc, 0, fg_s);
+}
+if ((n & 1) == 0) {
+nn_morse_export_tone_win(&st.nn, recs[n].x_tone);
+recs[n].tone_y = 0;
+}
+feed_seg(dec, &st, &rng, ntbl, &sc, 1, HOP_SIZE);
+float inv_d = 1.0f / (float)st.est_dot_ms;
+nn_morse_export_window(&st.nn, recs[n].x_gap);
+recs[n].tf_gap[0] = logf((float)st.est_dot_ms) - 3.9f;
+recs[n].tf_gap[1] = st.qrm_collision ? 1.0f : 0.0f;
+recs[n].tf_gap[3] = fminf(1.8f, (float)fg * inv_d * 0.20f);
+double fd = (tgt_m == 2) ? rand_range(&rng, 16.0, 32.0)
+: ((tgt_m == 1 ? dot * dah_ratio : dot) * kwt *
+rand_range(&rng, 1.0 - jit, 1.0 + jit));
+if (tgt_m != 2 && tgt_g == 2 && hard_contest && rand_u(&rng) < 0.30) {
+double clip = rand_range(&rng, 6.0, 15.0);
+if (fd - clip >= 16.0)
+fd -= clip;
+}
+if (tgt_m == 2) {
+sc.sig_amp = 0.0;
+sc.qrm_on = 1;
+sc.qrm_rem = SAMPLE_RATE;
+}
+int rem_s = (((int)((fd / 1000.0) * SAMPLE_RATE)) & ~3) - HOP_SIZE;
+if (rem_s > 0) {
+if (tgt_m == 1 && rand_u(&rng) < 0.35 && rem_s > HOP_SIZE * 4) {
+int h1 = rem_s / 3;
+feed_seg(dec, &st, &rng, ntbl, &sc, 1, h1);
+sc.fade_gain = rand_range(&rng, 0.32, 0.58);
+feed_seg(dec, &st, &rng, ntbl, &sc, 1, HOP_SIZE * 2);
+sc.fade_gain = 1.0;
+feed_seg(dec, &st, &rng, ntbl, &sc, 1, rem_s - h1 - HOP_SIZE * 2);
+} else {
+feed_seg(dec, &st, &rng, ntbl, &sc, 1, rem_s);
+}
+}
+if ((n & 1) == 1) {
+nn_morse_export_tone_win(&st.nn, recs[n].x_tone);
+recs[n].tone_y = (tgt_m == 2) ? 0 : 1;
+}
+feed_seg(dec, &st, &rng, ntbl, &sc, 0, HOP_SIZE);
+durs[cnt] = fd;
+gaps[cnt++] = fg;
+recs[n].mark_y = tgt_m;
+recs[n].gap_y = tgt_g;
+nn_morse_export_window(&st.nn, recs[n].x_mark);
+recs[n].tf_mark[0] = logf((float)st.est_dot_ms) - 3.9f;
+recs[n].tf_mark[1] = st.qrm_collision ? 1.0f : 0.0f;
+for (int k = 0; k < 6 && cnt - 1 - k >= 0; k++) {
+recs[n].tf_mark[2 + 2 * k] =
+fminf(1.8f, (float)durs[cnt - 1 - k] * inv_d * 0.33f);
+recs[n].tf_mark[2 + 2 * k + 1] =
+fminf(1.8f, (float)gaps[cnt - 1 - k] * inv_d * 0.20f);
+}
+}
+free(ntbl);
+free(dec);
+}
+uint32_t hdr[3] = {(uint32_t)total, NN_WIN_TICKS, NN_FEAT_DIM};
+fwrite(hdr, sizeof(uint32_t), 3, fp);
+fwrite(recs, sizeof(ElemRec), (size_t)total, fp);
+fclose(fp);
+free(recs);
+free(g_real_buf);
+printf("[GEN-NN] Wrote %d 3-probe+tone+onset windows to %s\n", total,
+out_path);
+return 0;
 }
