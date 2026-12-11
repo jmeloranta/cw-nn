@@ -254,8 +254,11 @@ void process_station_morse(DecoderState *state, StationTracker *st,
         st->silence_ms >= st->est_dot_ms * 3.1) {
       redecode_early_characters(state, st);
     }
+    double w_thresh = get_word_gap_threshold(st);
     double silence_flush_thresh =
-        get_word_gap_threshold(st) + (st->est_dot_ms * 0.25);
+        (st->verified && st->viterbi_len <= 22)
+            ? (w_thresh * 1.35)
+            : (w_thresh + st->est_dot_ms * 0.25);
     if (st->viterbi_len > 0 && st->silence_ms >= silence_flush_thresh) {
       if (st->verified && st->viterbi_len >= 3 &&
           st->viterbi_durs[st->viterbi_len - 1] < st->est_dot_ms * 0.72) {
