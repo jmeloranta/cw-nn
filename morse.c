@@ -238,7 +238,7 @@ void process_station_morse(DecoderState *state, StationTracker *st,
     st->active_ms = 0.0;
 
     double min_valid_dur = st->early_redecoded
-                               ? (st->est_dot_ms * 0.56)
+                               ? (st->est_dot_ms * 0.62)
                                : ((st->early_buf_len == 0) ? 20.0 : 15.0);
     double min_floor = st->verified ? 18.0 : 15.0;
     if (min_valid_dur < min_floor)
