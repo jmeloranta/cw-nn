@@ -145,7 +145,9 @@ static int find_best_peak_bin(const DecoderState *state,
                         state->acq_accum[b] >= (3.80 * sql_scale));
     int weak_sustained = (inst_snr >= (4.50 * sql_scale) &&
                           state->acq_accum[b] >= (4.20 * sql_scale));
-    if (!strong_onset && !weak_sustained)
+    int deep_dx = (state->qrn_hold_frames == 0 && inst_snr >= 3.85 &&
+                   state->acq_accum[b] >= 3.65);
+    if (!strong_onset && !weak_sustained && !deep_dx)
       continue;
 
     int is_peak = 1;

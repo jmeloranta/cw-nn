@@ -132,19 +132,18 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
                   ? (float)(est_dot_ms / step_ms)
                   : 8.0f;
   const float inv_ln = 1.0f / 1.6094379f;
-  float feat[NN_FEAT_DIM] = {
-      f0,
-      f0 - nn->prev_f0,
-      nn->cur_coh,
-      tanhf(logf((nh / nl) + 1e-4f) * 0.50f),
-      0,
-      0,
-      0,
-      0,
-      0,
-      tanhf(((pc - pl) / (pc + pl + 1e-4f)) * 2.5f),
-      tanhf(((pc - pr) / (pc + pr + 1e-4f)) * 2.5f),
-      clampf((logf(tpd) - 2.1f) * 0.8f, -1.2f, 1.5f)};
+  float feat[NN_FEAT_DIM] = {f0,
+                             f0 - nn->prev_f0,
+                             nn->cur_coh,
+                             tanhf(logf((nh / nl) + 1e-4f) * 0.50f),
+                             0,
+                             0,
+                             0,
+                             0,
+                             0,
+                             tanhf(((pc - pl) / (pc + pl + 1e-4f)) * 2.5f),
+                             tanhf(((pc - pr) / (pc + pr + 1e-4f)) * 2.5f),
+                             clampf((logf(tpd) - 2.1f) * 0.8f, -1.2f, 1.5f)};
   for (int b = 0; b < 5; b++) {
     float bm = bins5 ? (float)bins5[b] : nl,
           rel = (bm > nl) ? ((bm - nl) / span) : 0.0f;
@@ -177,8 +176,7 @@ static void eval_backbone_hid(const NNMorseState *nn,
                               const float tf[NN_TIMING_DIM],
                               float hid[NN_HID_DIM]) {
   float seq[NN_WIN_TICKS][NN_FEAT_DIM], c1[NN_WIN_TICKS][NN_C1_CH],
-      c2[NN_WIN_TICKS][NN_C2_CH], c3[NN_WIN_TICKS][NN_C3_CH],
-      pool[NN_POOL_DIM];
+      c2[NN_WIN_TICKS][NN_C2_CH], c3[NN_WIN_TICKS][NN_C3_CH], pool[NN_POOL_DIM];
   nn_morse_export_window(nn, seq);
   for (int t = 0; t < NN_WIN_TICKS; t++)
     for (int o = 0; o < NN_C1_CH; o++) {

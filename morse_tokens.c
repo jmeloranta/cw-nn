@@ -135,6 +135,23 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
       return;
     }
   }
+  if (len >= 7 && isdigit((unsigned char)in_word[0]) &&
+      isdigit((unsigned char)in_word[1]) &&
+      strncmp(in_word + 2, "TU", 2) == 0) {
+    const char *rest = strip_stray_call_prefix(in_word + 4);
+    snprintf(out_word, out_cap, "%.2s TU %s", in_word, rest);
+    return;
+  }
+  if (calldb_count() > 0 && len == 4 && isalpha((unsigned char)in_word[0]) &&
+      in_word[1] == 'A' && in_word[2] == 'A' &&
+      isalpha((unsigned char)in_word[3])) {
+    char fix1[8];
+    snprintf(fix1, sizeof(fix1), "%c1%c", in_word[0], in_word[3]);
+    if (calldb_exists(fix1)) {
+      snprintf(out_word, out_cap, "%s", fix1);
+      return;
+    }
+  }
   if (strncmp(in_word, "NN", 2) == 0 && len >= 4 && len <= 5 &&
       isdigit((unsigned char)in_word[2])) {
     snprintf(out_word, out_cap, "5NN %s", in_word + 2);

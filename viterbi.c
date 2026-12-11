@@ -196,9 +196,8 @@ double viterbi_segment_elements(const double *durs, const double *gaps, int n,
             } else
               continue;
           }
-          int trail_slash =
-              (s >= 2 &&
-               slash_within_one_char(durs, i + len, n, dot_ms, dah_ms));
+          int trail_slash = (s >= 2 && slash_within_one_char(durs, i + len, n,
+                                                             dot_ms, dah_ms));
           double slash_sp_pen =
               (sp_mode == 1 && (ch == '/' || trail_slash)) ? 5.0 : 0.0;
           int next_cs, next_slash, next_pre, next_suf, next_punct;

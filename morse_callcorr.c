@@ -147,6 +147,7 @@ static int resolve_repeat_callsign(const StationTracker *st, const char *w,
   }
   return 0;
 }
+
 static void retro_replace_tail(StationTracker *st, int span_len,
                                const char *good) {
   int glen = (int)strlen(good);
@@ -186,7 +187,8 @@ static void retro_fix_prev_callsign(StationTracker *st, const char *good) {
     if (strcmp(t1, good) != 0 && !is_valid_cw_abbrev(t1) &&
         !calldb_exists(t1) &&
         (good_in_db || !has_callsign_shape(t1) ||
-         morse_elem_count(good) > morse_elem_count(t1)) &&
+         morse_elem_count(good) > morse_elem_count(t1) ||
+         word_morse_dist(t1, good) == 1) &&
         word_morse_dist(t1, good) <= 3) {
       retro_replace_tail(st, l1, good);
       return;
@@ -323,10 +325,9 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
   int in_ctx = rolling_ends_with_call_context(st);
   int weak_or_qrm = (!st || st->qrm_collision || st->env_low <= 1e-6 ||
                      (st->env_high / st->env_low) < 4.5);
-  int repeat_confirmed =
-      (st && st->last_callsign[0] != '\0' &&
-       strcmp(st->last_callsign, cand) != 0 &&
-       word_morse_dist(st->last_callsign, cand) <= 2);
+  int repeat_confirmed = (st && st->last_callsign[0] != '\0' &&
+                          strcmp(st->last_callsign, cand) != 0 &&
+                          word_morse_dist(st->last_callsign, cand) <= 2);
   if (valid_shape && !weak_or_qrm && repeat_confirmed) {
     update_last_callsign(st, cand);
     return;
