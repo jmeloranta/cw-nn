@@ -3,6 +3,11 @@
 #include <math.h>
 #include <stdio.h>
 
+static inline int wrap_ring_idx(int idx, int cap) {
+  int r = idx % cap;
+  return (r < 0) ? (r + cap) : r;
+}
+
 static double eval_ring_hop_mag(const DecoderState *state, int start_idx,
                                 double dphi, double phase) {
   const int stride = 4;
@@ -10,7 +15,7 @@ static double eval_ring_hop_mag(const DecoderState *state, int start_idx,
   double w_step_r = cos(step_phi), w_step_i = -sin(step_phi);
   double w_r = cos(phase), w_i = sin(phase);
   double sum_i = 0.0, sum_q = 0.0;
-  int idx = start_idx;
+  int idx = wrap_ring_idx(start_idx, PRETRIG_RING_SIZE);
   for (int n = 0; n < WIN_SIZE; n += stride) {
     double x = (double)state->corr_ring[idx] * state->hann_window[n];
     sum_i += x * w_r;
@@ -34,9 +39,8 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
     double f = st->kf_freq_hz + (double)df;
     double dp = (2.0 * M_PI * f) / SAMPLE_RATE, m_sum = 0.0;
     for (int h = 0; h < 3; h++) {
-      int idx =
-          (state->corr_head + PRETRIG_RING_SIZE - WIN_SIZE - h * HOP_SIZE) %
-          PRETRIG_RING_SIZE;
+      int idx = wrap_ring_idx(state->corr_head - WIN_SIZE - h * HOP_SIZE,
+                              PRETRIG_RING_SIZE);
       m_sum += eval_ring_hop_mag(state, idx, dp, 0.0);
     }
     if (m_sum > best_m) {
@@ -45,6 +49,12 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
     }
   }
   st->kf_freq_hz = best_f;
+  int refined_bin = (int)round(best_f / BIN_HZ) - MIN_BIN;
+  if (refined_bin < 0)
+    refined_bin = 0;
+  if (refined_bin >= NUM_BINS)
+    refined_bin = NUM_BINS - 1;
+  st->tracked_bin = refined_bin;
 
   for (int j = 0; j < MAX_STATIONS; j++) {
     const StationTracker *other = &state->stations[j];
@@ -73,12 +83,11 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
   for (int h = 0; h < 5; h++)
     st->tone_hist[h] = 0;
 
-  int oldest_start = (state->corr_head + PRETRIG_RING_SIZE - WIN_SIZE -
-                      (max_rewind * HOP_SIZE)) %
-                     PRETRIG_RING_SIZE;
+  int oldest_start = wrap_ring_idx(
+      state->corr_head - WIN_SIZE - (max_rewind * HOP_SIZE), PRETRIG_RING_SIZE);
   double mags[421];
   for (int r = 0; r <= max_rewind; r++) {
-    int s_idx = (oldest_start + r * HOP_SIZE) % PRETRIG_RING_SIZE;
+    int s_idx = wrap_ring_idx(oldest_start + r * HOP_SIZE, PRETRIG_RING_SIZE);
     mags[r] = eval_ring_hop_mag(state, s_idx, dphi, dphi * (r * HOP_SIZE));
   }
 
@@ -106,7 +115,16 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
     if (mag > st->env_high) {
       st->env_high = mag;
       st->env_hold_frames = 60;
+    } else if (mag > st->env_low * 2.6 && mag < st->env_high * 0.70) {
+      st->env_high = 0.88 * st->env_high + 0.12 * mag;
+    } else if (st->env_hold_frames > 0) {
+      st->env_hold_frames--;
+    } else {
+      st->env_high *= 0.992;
     }
+    if (st->env_high < st->env_low * 2.45)
+      st->env_high = st->env_low * 2.45;
+
     double snr = mag / st->env_low;
     if (st->env_high / st->env_low > 5.0 && mag > band_noise_floor * 0.35) {
       double slicer = 0.36 * st->env_high + 0.64 * st->env_low;
@@ -255,14 +273,12 @@ void acquire_new_stations(DecoderState *state, double *residual_mags,
   int nbins = (state->active_bins >= 160 && state->active_bins <= NUM_BINS)
                   ? state->active_bins
                   : 413;
-
   for (int attempt = 0; attempt < MAX_STATIONS; attempt++) {
     double best_score = 0.0;
     int peak_bin = find_best_peak_bin(state, residual_mags, bin_cooldown, nbins,
                                       rel_floor, sql_scale, &best_score);
     if (peak_bin < 0 || residual_mags[peak_bin] <= (MIN_ABS_MAG * 0.20))
       break;
-
     int slot = alloc_station_slot(state, bin_cooldown, bin_to_hz(peak_bin),
                                   best_score, 0);
     if (slot >= 0) {

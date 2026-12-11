@@ -113,6 +113,7 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
   if (use_nn) {
     st->nn.prev_f0 = 0.0f;
     memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
+    memset(st->nn.gap_valid, 0, sizeof(st->nn.gap_valid));
     for (int i = 0; i < st->early_buf_len; i++)
       nn_morse_on_element_end(&st->nn, i, st->early_elem_durs,
                               st->early_elem_gaps, st->est_dot_ms);
@@ -160,11 +161,16 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
              sizeof(st->nn.elem_logp[0]));
       st->nn.elem_wgap_prob[i] = st->nn.elem_wgap_prob[wstart + i];
       st->nn.elem_valid[i] = st->nn.elem_valid[wstart + i];
-    } else if (wstart > 0)
+      st->nn.gap_valid[i] = st->nn.gap_valid[wstart + i];
+    } else if (wstart > 0) {
       st->nn.elem_valid[i] = 0;
+      st->nn.gap_valid[i] = 0;
+    }
   }
-  for (int i = wlen; i < 32; i++)
+  for (int i = wlen; i < 32; i++) {
     st->nn.elem_valid[i] = 0;
+    st->nn.gap_valid[i] = 0;
+  }
   st->viterbi_lead_gap_ms = lead_gap;
   st->early_redecoded = 1;
 }

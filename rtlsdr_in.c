@@ -30,7 +30,7 @@ uint32_t rtlsdr_in_get_rate_hz(int rate_index) {
                                                          : rate_index];
 }
 
-#ifdef HAVE_RTLSDR
+#if defined(HAVE_RTLSDR) || defined(HAVE_LIBRTLSDR)
 #include <rtl-sdr.h>
 
 struct RtlSdrSession {

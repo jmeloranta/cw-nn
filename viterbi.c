@@ -86,6 +86,8 @@ double viterbi_segment_elements(const double *durs, const double *gaps, int n,
   }
   if (n > 32)
     n = 32;
+  if (dot_ms < 1.0)
+    dot_ms = 60.0;
   if (dah_ms < dot_ms * 2.2)
     dah_ms = dot_ms * 3.0;
   if (char_gap_ms < dot_ms * 2.8)
@@ -218,7 +220,7 @@ double viterbi_segment_elements(const double *durs, const double *gaps, int n,
     backtrack_state(&g, n, best_s, cands[0], sizeof(cands[0]));
     costs[0] = g.dp[n][best_s];
     n_cands = 1;
-    for (int s = 0; s < 4; s++) {
+    for (int s = 0; s < 4 && n_cands < 4; s++) {
       if (s == best_s || g.dp[n][s] > g.dp[n][best_s] + 1.85)
         continue;
       backtrack_state(&g, n, s, cands[n_cands], sizeof(cands[n_cands]));

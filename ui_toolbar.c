@@ -60,7 +60,10 @@ static void sync_width_options(UiToolbar *tb, int rate_idx) {
   if (!tb || !tb->width_dropdown || !tb->state)
     return;
   guint max_opts = (rate_idx == 0) ? 4 : 6;
-  double cur_w = ((tb->state->active_bins + MIN_BIN - 1) * BIN_HZ) / 1000.0;
+  ma_mutex_lock(&tb->state->state_mutex);
+  int active_bins = tb->state->active_bins;
+  ma_mutex_unlock(&tb->state->state_mutex);
+  double cur_w = ((active_bins + MIN_BIN - 1) * BIN_HZ) / 1000.0;
   guint sel = 0;
   for (guint w = 0; w < max_opts; w++)
     if (cur_w >= k_width_khz[w] - 2.5)
@@ -152,6 +155,7 @@ static void on_auto_toggled(GtkToggleButton *btn, gpointer user_data) {
     ma_mutex_unlock(&tb->state->state_mutex);
   }
 }
+
 static void on_nn_toggled(GtkToggleButton *btn, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
   if (!tb || tb->updating || !tb->state)
@@ -264,20 +268,17 @@ UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
     g_signal_connect(tb->freq_spin, "value-changed",
                      G_CALLBACK(on_freq_changed), tb);
     gtk_box_append(GTK_BOX(bar), tb->freq_spin);
-
     tb->gain_dropdown = gtk_drop_down_new(NULL, NULL);
     sync_gain_options(tb);
     g_signal_connect(tb->gain_dropdown, "notify::selected",
                      G_CALLBACK(on_gain_changed), tb);
     gtk_box_append(GTK_BOX(bar), tb->gain_dropdown);
-
     tb->width_dropdown = gtk_drop_down_new(NULL, NULL);
     sync_width_options(tb, default_dev);
     g_signal_connect(tb->width_dropdown, "notify::selected",
                      G_CALLBACK(on_width_changed), tb);
     gtk_box_append(GTK_BOX(bar), tb->width_dropdown);
   }
-
   tb->level_bar = gtk_level_bar_new_for_interval(0.0, 1.0);
   gtk_widget_set_size_request(tb->level_bar, 80, 14);
   gtk_widget_set_valign(tb->level_bar, GTK_ALIGN_CENTER);
@@ -330,7 +331,6 @@ UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
   gtk_box_append(GTK_BOX(bar), export_btn);
   return tb;
 }
-
 void ui_toolbar_update(UiToolbar *tb) {
   if (!tb || !tb->state)
     return;
@@ -359,5 +359,5 @@ void ui_toolbar_update(UiToolbar *tb) {
     snprintf(db_buf, sizeof(db_buf), "LOW (%.0f dB)", lvl_db);
   else
     snprintf(db_buf, sizeof(db_buf), "%.0f dBFS", lvl_db);
-  gtk_label_set_markup(GTK_LABEL(tb->level_label), db_buf);
+  gtk_label_set_text(GTK_LABEL(tb->level_label), db_buf);
 }

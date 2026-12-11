@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "telnet_spot.h"
 #include <arpa/inet.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <stdio.h>
@@ -70,7 +71,11 @@ void telnet_spot_poll(void) {
   }
   char drain[64];
   for (int i = 0; i < MAX_TELNET_CLIENTS; i++) {
-    if (g_clients[i] >= 0 && recv(g_clients[i], drain, sizeof(drain), 0) == 0) {
+    if (g_clients[i] < 0)
+      continue;
+    ssize_t r = recv(g_clients[i], drain, sizeof(drain), 0);
+    if (r == 0 ||
+        (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
       close(g_clients[i]);
       g_clients[i] = -1;
     }
@@ -100,7 +105,8 @@ void telnet_spot_broadcast(const DecoderState *state, const DxSpot *sp) {
 
   for (int i = 0; i < MAX_TELNET_CLIENTS; i++) {
     if (g_clients[i] >= 0) {
-      if (send(g_clients[i], line, (size_t)len, MSG_NOSIGNAL) < 0) {
+      if (send(g_clients[i], line, (size_t)len, MSG_NOSIGNAL) < 0 &&
+          errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
         close(g_clients[i]);
         g_clients[i] = -1;
       }

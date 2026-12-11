@@ -105,6 +105,7 @@ static void handle_tone_onset(DecoderState *state, StationTracker *st,
     st->current_symbol[0] = '\0';
   }
 }
+
 static void handle_element_end(DecoderState *state, StationTracker *st,
                                double raw_dur, double gap) {
   double contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
@@ -249,8 +250,11 @@ void process_station_morse(DecoderState *state, StationTracker *st,
         get_word_gap_threshold(st) + (st->est_dot_ms * 0.25);
     if (st->viterbi_len > 0 && st->silence_ms >= silence_flush_thresh) {
       if (st->verified && st->viterbi_len >= 3 &&
-          st->viterbi_durs[st->viterbi_len - 1] < st->est_dot_ms * 0.72)
+          st->viterbi_durs[st->viterbi_len - 1] < st->est_dot_ms * 0.72) {
         st->viterbi_len--;
+        st->nn.elem_valid[st->viterbi_len] = 0;
+        st->nn.gap_valid[st->viterbi_len] = 0;
+      }
       if (st->verified && st->viterbi_len >= 3 &&
           st->viterbi_durs[0] < st->est_dot_ms * 0.72) {
         size_t rem = (size_t)(st->viterbi_len - 1);

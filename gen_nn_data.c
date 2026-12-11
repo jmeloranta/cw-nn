@@ -52,6 +52,10 @@ static void load_real_noise_wav(const char *path) {
   if (ma_decoder_init_file(path, &cfg, &dec) != MA_SUCCESS)
     return;
   g_real_buf = malloc((size_t)MAX_REAL_SAMPLES * sizeof(float));
+  if (!g_real_buf) {
+    ma_decoder_uninit(&dec);
+    return;
+  }
   float raw[4096];
   double dphi = (2.0 * M_PI * 1500.0) / SAMPLE_RATE, sr = cos(dphi),
          si = sin(dphi), wr = 1.0, wi = 0.0, sum_sq = 0.0;
@@ -145,9 +149,11 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
   if (st->env_high <= 1e-6 || mag > st->env_high)
     st->env_high =
         (st->env_high <= 1e-6) ? mag : (0.45 * st->env_high + 0.55 * mag);
-  else if (st->is_tone_active && mag > st->env_low * 2.1)
-    st->env_high = 0.90 * st->env_high + 0.10 * mag;
-  else
+  else if (st->is_tone_active && mag > st->env_low * 2.1) {
+    double a_dn =
+        (mag > st->env_low * 2.6 && mag < st->env_high * 0.70) ? 0.18 : 0.10;
+    st->env_high = (1.0 - a_dn) * st->env_high + a_dn * mag;
+  } else
     st->env_high *= 0.996;
   if (st->env_high < st->env_low * 2.45)
     st->env_high = st->env_low * 2.45;
@@ -163,10 +169,11 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
   nn_morse_push_frame(&st->nn, mag, st->env_low, st->env_high, bins5, step_ms,
                       st->est_dot_ms);
 }
+
 typedef struct {
   double freq_hz, qrm_hz, qrm_ratio, sig_amp, phase, qrm_phase, real_gain,
-      fade_gain;
-  int has_qrm, qrm_on, qrm_rem, use_real;
+      fade_gain, qrn_imp_amp;
+  int has_qrm, qrm_on, qrm_rem, use_real, qrn_imp_rem;
   size_t real_pos;
 } SimChan;
 
@@ -185,12 +192,11 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
   for (int i = 0; i < nsamp; i += SIM_STRIDE) {
     double sig = 0.0, qrm = 0.0;
     if (down) {
-      double e =
-          (i < ramp) ? (0.5 * (1.0 - cos(M_PI * i / (double)ramp)))
-                     : ((i >= nsamp - ramp)
-                            ? (0.5 * (1.0 - cos(M_PI * (nsamp - 1 - i) /
-                                                (double)ramp)))
-                            : 1.0);
+      double e = (i < ramp) ? (0.5 * (1.0 - cos(M_PI * i / (double)ramp)))
+                            : ((i >= nsamp - ramp)
+                                   ? (0.5 * (1.0 - cos(M_PI * (nsamp - 1 - i) /
+                                                       (double)ramp)))
+                                   : 1.0);
       sig = sc->sig_amp * sc->fade_gain * e * sp_i;
       double nr = sp_r * ss_r - sp_i * ss_i;
       sp_i = sp_r * ss_i + sp_i * ss_r;
@@ -211,6 +217,10 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
     double bg = (sc->use_real && g_real_buf)
                     ? (sc->real_gain * (double)g_real_buf[sc->real_pos])
                     : (0.04 * (double)ntbl[ni]);
+    if (sc->qrn_imp_rem > 0) {
+      bg += sc->qrn_imp_amp * (double)ntbl[(ni + 317u) & NOISE_TBL_MASK];
+      sc->qrn_imp_rem -= SIM_STRIDE;
+    }
     if (sc->use_real && g_real_len > 0 &&
         (sc->real_pos += SIM_STRIDE) >= g_real_len)
       sc->real_pos -= g_real_len;
@@ -223,11 +233,10 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
       step_sim_frame(dec, st, step_ms);
     }
   }
-  sc->phase = down
-                  ? atan2(sp_i, sp_r)
-                  : fmod(sc->phase + (2.0 * M_PI * sc->freq_hz / SAMPLE_RATE) *
-                                         nsamp,
-                         2.0 * M_PI);
+  sc->phase =
+      down ? atan2(sp_i, sp_r)
+           : fmod(sc->phase + (2.0 * M_PI * sc->freq_hz / SAMPLE_RATE) * nsamp,
+                  2.0 * M_PI);
   sc->qrm_phase = atan2(qp_i, qp_r);
 }
 
@@ -240,6 +249,8 @@ typedef struct {
 
 int main(int argc, char **argv) {
   int total = (argc > 1) ? atoi(argv[1]) : 120000;
+  if (total < 100)
+    total = 100;
   const char *out_path = (argc > 2) ? argv[2] : "nn_train_data.bin";
   if (argc > 3)
     load_real_noise_wav(argv[3]);
@@ -261,8 +272,7 @@ int main(int argc, char **argv) {
     float *ntbl = malloc(NOISE_TBL_SIZE * sizeof(float));
     uint32_t ir = 0x517CC1B7u ^ (uint32_t)(uintptr_t)&dec;
     for (int i = 0; i < NOISE_TBL_SIZE; i++)
-      ntbl[i] =
-          (float)(rand_u(&ir) + rand_u(&ir) + rand_u(&ir) - 1.5) * 2.0f;
+      ntbl[i] = (float)(rand_u(&ir) + rand_u(&ir) + rand_u(&ir) - 1.5) * 2.0f;
     for (int i = 0; i < WIN_SIZE; i++)
       dec->hann_window[i] =
           0.5 * (1.0 - cos((2.0 * M_PI * i) / (WIN_SIZE - 1)));
@@ -325,13 +335,21 @@ int main(int argc, char **argv) {
                    ((int)((ng / 1000.0) * SAMPLE_RATE)) & ~3);
         }
       }
-      double gm = (tgt_g == 0)
-                      ? (rand_range(&rng, 0.75, 1.45) * (2.0 - kwt))
-                      : ((tgt_g == 1) ? rand_range(&rng, 2.55, 3.65)
-                                      : rand_range(&rng, 5.2, 8.5));
+      double gm = (tgt_g == 0) ? (rand_range(&rng, 0.75, 1.45) * (2.0 - kwt))
+                               : ((tgt_g == 1) ? rand_range(&rng, 2.55, 3.65)
+                                               : rand_range(&rng, 5.2, 8.5));
       double fg = dot * gm;
-      feed_seg(dec, &st, &rng, ntbl, &sc, 0,
-               ((int)((fg / 1000.0) * SAMPLE_RATE)) & ~3);
+      int fg_s = ((int)((fg / 1000.0) * SAMPLE_RATE)) & ~3;
+      if ((n & 1) == 0 && fg_s > HOP_SIZE * 2 && rand_u(&rng) < 0.25) {
+        int pre_s = fg_s - HOP_SIZE;
+        feed_seg(dec, &st, &rng, ntbl, &sc, 0, pre_s);
+        sc.qrn_imp_amp = rand_range(&rng, 0.35, 0.75);
+        sc.qrn_imp_rem = (int)(rand_range(&rng, 0.001, 0.003) * SAMPLE_RATE);
+        feed_seg(dec, &st, &rng, ntbl, &sc, 0, HOP_SIZE);
+        sc.qrn_imp_rem = 0;
+      } else {
+        feed_seg(dec, &st, &rng, ntbl, &sc, 0, fg_s);
+      }
       if ((n & 1) == 0) {
         nn_morse_export_tone_win(&st.nn, recs[n].x_tone);
         recs[n].tone_y = 0;
@@ -342,10 +360,9 @@ int main(int argc, char **argv) {
       recs[n].tf_gap[0] = logf((float)st.est_dot_ms) - 3.9f;
       recs[n].tf_gap[1] = st.qrm_collision ? 1.0f : 0.0f;
       recs[n].tf_gap[3] = fminf(1.8f, (float)fg * inv_d * 0.20f);
-      double fd = (tgt_m == 2)
-                      ? rand_range(&rng, 16.0, 32.0)
-                      : ((tgt_m == 1 ? dot * 3.0 : dot) * kwt *
-                         rand_range(&rng, 1.0 - jit, 1.0 + jit));
+      double fd = (tgt_m == 2) ? rand_range(&rng, 16.0, 32.0)
+                               : ((tgt_m == 1 ? dot * 3.0 : dot) * kwt *
+                                  rand_range(&rng, 1.0 - jit, 1.0 + jit));
       if (tgt_m == 2) {
         sc.sig_amp = 0.0;
         sc.qrm_on = 1;

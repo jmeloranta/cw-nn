@@ -11,6 +11,7 @@
 #include "telnet_spot.h"
 #include "ui.h"
 #include <ctype.h>
+#include <errno.h>
 #include <math.h>
 #include <signal.h>
 #include <stdio.h>
@@ -30,71 +31,72 @@ int compare_doubles(const void *a, const void *b) {
   return (da > db) - (da < db);
 }
 
+static int parse_double_arg(const char *s, double *out) {
+  char *end = NULL;
+  errno = 0;
+  double v = strtod(s, &end);
+  if (errno != 0 || end == s || *end != '\0' || !isfinite(v))
+    return 0;
+  *out = v;
+  return 1;
+}
+
+static int parse_int_arg(const char *s, int *out) {
+  char *end = NULL;
+  errno = 0;
+  long v = strtol(s, &end, 10);
+  if (errno != 0 || end == s || *end != '\0')
+    return 0;
+  *out = (int)v;
+  return 1;
+}
+
 static void print_usage(const char *prog) {
   printf("Usage: %s [options] [input.wav]\n", prog);
-  printf(
-      "  -s, --squelch          Base detection SNR threshold (default: 3.8)\n");
-  printf("      --no-auto          Disable dynamic auto-squelch on startup\n");
-  printf("  -f, --freq             USB VFO / I/Q center frequency in kHz "
-         "(e.g., 7020.0)\n");
-  printf("  -w, --width            Decoder passband width in kHz (2.0..85.0, "
-         "default: 5.0)\n");
-  printf("  -d, --db               Callsign database path (default: "
-         "MASTER.SCP)\n");
-  printf("      --strict-db        Only emit DX spots found in callsign "
-         "database\n");
-  printf("      --telnet [port]    Start RBN/Telnet DX cluster server "
-         "(default: 7300)\n");
-  printf("      --nn / --no-nn     Enable/disable neural decoder + WPM "
-         "estimator\n");
-  printf("      --nn-wpm / --no-nn-wpm  Enable/disable neural WPM estimator "
-         "independently\n");
-  printf("      --iq               Decode stereo I/Q WAV (+1500 Hz IF shift + "
-         "AGC)\n");
-  printf("      --iq-offset        Pan I/Q baseband offset in kHz (e.g., -5.0 "
-         "or +5.0)\n");
-  printf("      --rtlsdr [idx]     Capture live I/Q from RTL-SDR device "
-         "(default idx: 0)\n");
-  printf("      --rtltcp <h[:p]>   Capture live I/Q from remote rtl_tcp server "
-         "(port 1234)\n");
-  printf("      --kiwisdr <h[:p]> [pw] Capture live HF I/Q from KiwiSDR "
-         "(default port 8073)\n");
-  printf("      --rtlsdr-gain      Set RTL-SDR/Kiwi manual gain in dB "
-         "(default: auto)\n");
-  printf("      --rtlsdr-direct    Direct sampling mode: 0=off, 1=I-ADC, "
-         "2=Q-ADC (HF)\n");
-  printf("      --tuner-bw         Analog tuner IF filter width in kHz (e.g., "
-         "300, 0=auto)\n");
-  printf("      --ppm              RTL-SDR crystal frequency error in PPM "
-         "(default: 0)\n");
-  printf("      --upconverter      HF upconverter LO frequency in kHz (e.g., "
-         "125000.0)\n");
-  printf(
-      "      --monitor / --no-monitor  Enable/disable speaker monitor audio\n");
-  printf("  -l, --log              Decoded text log file (default: "
-         "cw_skimmer_log.txt)\n");
-  printf("  -c, --csv              DX spot CSV log file (default: "
-         "cw_spots.csv)\n");
-  printf("  -q, --quiet            Headless mode (no GUI, print spots/decodes "
-         "to stdout)\n");
-  printf("      --debug-elements   Print element timings on speed lock to log "
-         "& stderr\n");
-  printf("  -h, --help             Show this help message\n");
+  printf("  -s, --squelch <snr>      Base SNR threshold (default: 3.8)\n");
+  printf("      --no-auto            Disable auto-squelch on startup\n");
+  printf("  -f, --freq <khz>         VFO / I/Q center freq in kHz\n");
+  printf("  -w, --width <khz>        Passband width in kHz (2.0..85.0)\n");
+  printf("  -d, --db <path>          Callsign DB (default: MASTER.SCP)\n");
+  printf("      --strict-db          Only spot calls in callsign DB\n");
+  printf("      --telnet [port]      Start Telnet DX server (default: 7300)\n");
+  printf("      --nn / --no-nn       Enable/disable neural decoder + WPM\n");
+  printf("      --nn-wpm / --no-nn-wpm  Toggle neural WPM independently\n");
+  printf("      --iq                 Stereo I/Q WAV (+1500 Hz IF + AGC)\n");
+  printf("      --iq-offset <khz>    Pan I/Q baseband offset in kHz\n");
+  printf("      --rtlsdr [idx]       Capture live I/Q from RTL-SDR\n");
+  printf("      --rtltcp <h[:p]>     Capture live I/Q from rtl_tcp\n");
+  printf("      --kiwisdr <h[:p]> [pw] Capture live HF I/Q from KiwiSDR\n");
+  printf("      --rtlsdr-gain <db>   Manual gain in dB (default: auto)\n");
+  printf("      --rtlsdr-direct <m>  Direct sampling: 0=off, 1=I, 2=Q\n");
+  printf("      --tuner-bw <khz>     Tuner IF filter width in kHz\n");
+  printf("      --ppm <ppm>          Crystal error in PPM (default: 0)\n");
+  printf("      --upconverter <khz>  HF upconverter LO freq in kHz\n");
+  printf("      --monitor / --no-monitor  Toggle speaker monitor audio\n");
+  printf("  -l, --log <path>         Decoded text log file\n");
+  printf("  -c, --csv <path>         DX spot CSV log file\n");
+  printf("  -q, --quiet              Headless mode (no GUI)\n");
+  printf("      --debug-elements     Print element timings on speed lock\n");
+  printf("  -h, --help               Show this help message\n");
 }
 
 static int parse_args(int argc, char **argv, DecoderState *state,
                       const char **wav_path) {
   for (int i = 1; i < argc; i++) {
     const char *a = argv[i];
-    int has_val = (i + 1 < argc);
-    if ((strcmp(a, "-s") == 0 || strcmp(a, "--squelch") == 0) && has_val) {
-      state->squelch_snr = fmax(2.0, atof(argv[++i]));
+    int has_val = (i + 1 < argc), iv = 0;
+    double dv = 0.0;
+    if ((strcmp(a, "-s") == 0 || strcmp(a, "--squelch") == 0) && has_val &&
+        parse_double_arg(argv[++i], &dv)) {
+      state->squelch_snr = fmax(2.0, dv);
     } else if (strcmp(a, "--no-auto") == 0) {
       state->auto_squelch = 0;
-    } else if ((strcmp(a, "-f") == 0 || strcmp(a, "--freq") == 0) && has_val) {
-      state->dial_khz = atof(argv[++i]);
-    } else if ((strcmp(a, "-w") == 0 || strcmp(a, "--width") == 0) && has_val) {
-      double w_khz = fmin(85.0, fmax(2.0, atof(argv[++i])));
+    } else if ((strcmp(a, "-f") == 0 || strcmp(a, "--freq") == 0) && has_val &&
+               parse_double_arg(argv[++i], &dv)) {
+      state->dial_khz = dv;
+    } else if ((strcmp(a, "-w") == 0 || strcmp(a, "--width") == 0) && has_val &&
+               parse_double_arg(argv[++i], &dv)) {
+      double w_khz = fmin(85.0, fmax(2.0, dv));
       int bins = (int)llround((w_khz * 1000.0) / BIN_HZ) - MIN_BIN + 1;
       state->active_bins =
           (bins < 160) ? 160 : ((bins > NUM_BINS) ? NUM_BINS : bins);
@@ -103,9 +105,13 @@ static int parse_args(int argc, char **argv, DecoderState *state,
     } else if (strcmp(a, "--strict-db") == 0) {
       state->strict_db = 1;
     } else if (strcmp(a, "--telnet") == 0) {
-      state->telnet_port = (has_val && isdigit((unsigned char)argv[i + 1][0]))
-                               ? atoi(argv[++i])
-                               : 7300;
+      if (has_val && isdigit((unsigned char)argv[i + 1][0])) {
+        if (!parse_int_arg(argv[++i], &iv) || iv <= 0 || iv > 65535)
+          return -1;
+        state->telnet_port = iv;
+      } else {
+        state->telnet_port = 7300;
+      }
     } else if (strcmp(a, "--nn") == 0) {
       state->use_nn_decoder = 1;
       state->use_nn_wpm = 1;
@@ -119,13 +125,17 @@ static int parse_args(int argc, char **argv, DecoderState *state,
     } else if (strcmp(a, "--iq") == 0) {
       state->iq_mode = 1;
       state->monitor_audio = 1;
-    } else if (strcmp(a, "--iq-offset") == 0 && has_val) {
-      state->iq_offset_khz = atof(argv[++i]);
+    } else if (strcmp(a, "--iq-offset") == 0 && has_val &&
+               parse_double_arg(argv[++i], &dv)) {
+      state->iq_offset_khz = dv;
     } else if (strcmp(a, "--rtlsdr") == 0) {
       state->rtlsdr_mode = 1;
       state->iq_mode = 1;
-      if (has_val && isdigit((unsigned char)argv[i + 1][0]))
-        state->rtlsdr_dev_index = atoi(argv[++i]);
+      if (has_val && isdigit((unsigned char)argv[i + 1][0])) {
+        if (!parse_int_arg(argv[++i], &iv) || iv < 0)
+          return -1;
+        state->rtlsdr_dev_index = iv;
+      }
     } else if (strcmp(a, "--rtltcp") == 0 && has_val) {
       state->rtltcp_mode = 1;
       state->rtlsdr_mode = 1;
@@ -141,16 +151,21 @@ static int parse_args(int argc, char **argv, DecoderState *state,
       if (i + 1 < argc && argv[i + 1][0] != '-')
         snprintf(state->kiwisdr_pwd, sizeof(state->kiwisdr_pwd), "%s",
                  argv[++i]);
-    } else if (strcmp(a, "--rtlsdr-gain") == 0 && has_val) {
-      state->rtlsdr_gain_tenths = (int)llround(atof(argv[++i]) * 10.0);
-    } else if (strcmp(a, "--rtlsdr-direct") == 0 && has_val) {
-      state->rtlsdr_direct = atoi(argv[++i]);
-    } else if (strcmp(a, "--tuner-bw") == 0 && has_val) {
-      state->rtlsdr_bw_khz = atoi(argv[++i]);
-    } else if (strcmp(a, "--ppm") == 0 && has_val) {
-      state->rtlsdr_ppm = atoi(argv[++i]);
-    } else if (strcmp(a, "--upconverter") == 0 && has_val) {
-      state->upconverter_khz = atof(argv[++i]);
+    } else if (strcmp(a, "--rtlsdr-gain") == 0 && has_val &&
+               parse_double_arg(argv[++i], &dv)) {
+      state->rtlsdr_gain_tenths = (int)llround(dv * 10.0);
+    } else if (strcmp(a, "--rtlsdr-direct") == 0 && has_val &&
+               parse_int_arg(argv[++i], &iv)) {
+      state->rtlsdr_direct = iv;
+    } else if (strcmp(a, "--tuner-bw") == 0 && has_val &&
+               parse_int_arg(argv[++i], &iv)) {
+      state->rtlsdr_bw_khz = iv;
+    } else if (strcmp(a, "--ppm") == 0 && has_val &&
+               parse_int_arg(argv[++i], &iv)) {
+      state->rtlsdr_ppm = iv;
+    } else if (strcmp(a, "--upconverter") == 0 && has_val &&
+               parse_double_arg(argv[++i], &dv)) {
+      state->upconverter_khz = dv;
     } else if (strcmp(a, "--monitor") == 0) {
       state->monitor_audio = 1;
     } else if (strcmp(a, "--no-monitor") == 0) {
@@ -166,14 +181,14 @@ static int parse_args(int argc, char **argv, DecoderState *state,
     } else if (strcmp(a, "-h") == 0 || strcmp(a, "--help") == 0) {
       print_usage(argv[0]);
       return 1;
-    } else if (a[0] != '-') {
+    } else if (a[0] != '-' && !state->rtlsdr_mode) {
       if (*wav_path) {
         fprintf(stderr, "Error: Unexpected extra argument '%s'\n", a);
         return -1;
       }
       *wav_path = a;
     } else {
-      fprintf(stderr, "Error: Unknown option or missing value for '%s'\n", a);
+      fprintf(stderr, "Error: Invalid or unexpected option '%s'\n", a);
       print_usage(argv[0]);
       return -1;
     }
@@ -182,8 +197,12 @@ static int parse_args(int argc, char **argv, DecoderState *state,
 }
 
 int main(int argc, char **argv) {
-  signal(SIGINT, handle_sigint);
-  signal(SIGTERM, handle_sigint);
+  struct sigaction sa;
+  memset(&sa, 0, sizeof(sa));
+  sa.sa_handler = handle_sigint;
+  sigaction(SIGINT, &sa, NULL);
+  sigaction(SIGTERM, &sa, NULL);
+
   DecoderState *state = calloc(1, sizeof(DecoderState));
   if (!state)
     return 1;
@@ -210,12 +229,9 @@ int main(int argc, char **argv) {
   if (state->iq_mode && state->dial_khz > 1.5)
     state->dial_khz += state->iq_offset_khz - 1.5;
   if (state->use_nn_decoder && !nn_morse_weights_loaded())
-    fprintf(stderr,
-            "[NN] Warning: nn_weights.h not compiled in; run make train.\n");
+    fprintf(stderr, "[NN] Warning: nn_weights.h not compiled in.\n");
   if (state->use_nn_wpm && !nn_wpm_weights_loaded())
-    fprintf(
-        stderr,
-        "[NN] Warning: nn_wpm_weights.h not compiled in; run make train.\n");
+    fprintf(stderr, "[NN] Warning: nn_wpm_weights.h not compiled in.\n");
   int loaded_calls = calldb_load(state->db_path);
   if (loaded_calls > 0 && state->quiet_mode)
     fprintf(stderr, "[CALLDB] Loaded %d callsigns from %s\n", loaded_calls,

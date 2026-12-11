@@ -36,7 +36,9 @@ static void update_envelope_slicer(StationTracker *st, double mag,
     st->env_high = 0.45 * st->env_high + 0.55 * mag;
     st->env_hold_frames = hold_target;
   } else if (st->is_tone_active && mag > st->env_low * 2.1) {
-    st->env_high = 0.90 * st->env_high + 0.10 * mag;
+    double a_dn =
+        (mag > st->env_low * 2.6 && mag < st->env_high * 0.70) ? 0.18 : 0.10;
+    st->env_high = (1.0 - a_dn) * st->env_high + a_dn * mag;
     st->env_hold_frames = hold_target;
   } else if (st->env_hold_frames > 0) {
     st->env_hold_frames--;
@@ -126,9 +128,9 @@ double eval_station_correlator_snr(const DecoderState *state,
 
   double contrast = st->env_high / st->env_low;
   if (contrast > 4.6 && det_mag > min_mag_gate) {
-    double alpha_hi = 0.36 + ((contrast - 4.6) / 14.0) * 0.06;
-    if (alpha_hi > 0.42)
-      alpha_hi = 0.42;
+    double alpha_hi = 0.34 + ((contrast - 4.6) / 16.0) * 0.035;
+    if (alpha_hi > 0.375)
+      alpha_hi = 0.375;
     double slicer = alpha_hi * st->env_high + (1.0 - alpha_hi) * st->env_low;
     double sliced_snr = (det_mag / slicer) * 3.8;
     double blend = (contrast >= 5.2) ? 1.0 : ((contrast - 4.6) / 0.6);

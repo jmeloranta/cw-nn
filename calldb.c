@@ -121,7 +121,7 @@ int calldb_load(const char *path) {
       p++;
     if (*p == '#' || *p == ';' || *p == '\r' || *p == '\n' || *p == '\0')
       continue;
-    char norm[MAX_CALL_LEN];
+    char norm[MAX_CALL_LEN] = {0};
     normalize_call(p, norm, sizeof(norm));
     if (strlen(norm) < 3)
       continue;
@@ -156,7 +156,7 @@ int calldb_load(const char *path) {
 int calldb_exists(const char *callsign) {
   if (!db_calls || db_count <= 0 || !callsign)
     return 0;
-  char norm[MAX_CALL_LEN];
+  char norm[MAX_CALL_LEN] = {0};
   normalize_call(callsign, norm, sizeof(norm));
   if (strlen(norm) < 3)
     return 0;
@@ -164,7 +164,7 @@ int calldb_exists(const char *callsign) {
       NULL)
     return 1;
   if (strchr(norm, '/') != NULL) {
-    char base[MAX_CALL_LEN];
+    char base[MAX_CALL_LEN] = {0};
     extract_base_call(norm, base, sizeof(base));
     if (strlen(base) >= 3 && bsearch(base, db_calls, (size_t)db_count,
                                      MAX_CALL_LEN, cmp_calls) != NULL)
@@ -176,13 +176,14 @@ int calldb_exists(const char *callsign) {
 static int try_split_digit_delete(const char *cand, size_t len, char *out_call,
                                   size_t cap) {
   int hits = 0;
-  char best[MAX_CALL_LEN] = {0}, del[MAX_CALL_LEN];
+  char best[MAX_CALL_LEN] = {0}, del[MAX_CALL_LEN] = {0};
   for (size_t pos = 1; pos + 1 < len; pos++) {
     if (!isdigit((unsigned char)cand[pos]))
       continue;
     if (!isdigit((unsigned char)cand[pos - 1]) &&
         !isdigit((unsigned char)cand[pos + 1]))
       continue;
+    memset(del, 0, sizeof(del));
     memcpy(del, cand, pos);
     memcpy(del + pos, cand + pos + 1, len - pos);
     if (bsearch(del, db_calls, (size_t)db_count, MAX_CALL_LEN, cmp_calls) !=
@@ -203,7 +204,7 @@ static int try_split_digit_delete(const char *cand, size_t len, char *out_call,
 int calldb_suggest_1char(const char *call, char *out_call, size_t cap) {
   if (!db_calls || db_count <= 0 || !call || !out_call || cap < MAX_CALL_LEN)
     return 0;
-  char cand[MAX_CALL_LEN];
+  char cand[MAX_CALL_LEN] = {0};
   normalize_call(call, cand, sizeof(cand));
   size_t len = strlen(cand);
   if (len < 4 || len > 7 || strchr(cand, '/') != NULL)
@@ -242,7 +243,7 @@ int calldb_suggest_1char(const char *call, char *out_call, size_t cap) {
 int calldb_suggest_morse(const char *call, char *out_call, size_t cap) {
   if (!db_calls || db_count <= 0 || !call || !out_call || cap < MAX_CALL_LEN)
     return 0;
-  char cand[MAX_CALL_LEN], m_in[48], m_db[48], best[MAX_CALL_LEN] = {0};
+  char cand[MAX_CALL_LEN] = {0}, m_in[48], m_db[48], best[MAX_CALL_LEN] = {0};
   normalize_call(call, cand, sizeof(cand));
   size_t clen = strlen(cand);
   if (clen < 4 || clen > 8 || strchr(cand, '/') != NULL)

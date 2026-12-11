@@ -62,7 +62,6 @@ typedef struct {
 
   int anchor_bin;
   int tracked_bin;
-  double freq_belief[NUM_BINS];
 
   double kf_freq_hz;
   double kf_drift_hz_s;

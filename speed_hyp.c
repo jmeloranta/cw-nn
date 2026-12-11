@@ -106,8 +106,9 @@ void decode_with_speed_hypotheses(const double *durs, const double *gaps, int n,
       continue;
     if (a < d * 2.2)
       a = d * ratio;
-    double cg =
-        (base_cgap > base_dot * 3.1) ? (base_cgap * (d / base_dot)) : (d * 3.0);
+    double cg = (base_dot > 1.0 && base_cgap > base_dot * 3.1)
+                    ? (base_cgap * (d / base_dot))
+                    : (d * 3.0);
 
     double c = viterbi_segment_elements(durs, gaps, n, d, a, cg, lead_gap,
                                         cand_buf, sizeof(cand_buf));

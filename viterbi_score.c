@@ -46,6 +46,8 @@ double score_viterbi_char(const double *durs, const double *gaps, int start,
                           int post_rst, char *out_ch) {
   if (len < 1 || len > 6)
     return 1e9;
+  if (dot_ms < 1.0)
+    dot_ms = 60.0;
   if (dah_ms < dot_ms * 2.2)
     dah_ms = dot_ms * 3.0;
 

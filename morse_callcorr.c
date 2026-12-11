@@ -160,6 +160,7 @@ static void retro_replace_tail(StationTracker *st, int span_len,
 static void retro_fix_prev_callsign(StationTracker *st, const char *good) {
   if (!st || !good || st->log_idx < 4 || st->log_buf[st->log_idx - 1] != ' ')
     return;
+  int good_in_db = (calldb_count() > 0 && calldb_exists(good));
   int e1 = st->log_idx - 1, s1 = e1;
   while (s1 > 0 && st->log_buf[s1 - 1] != ' ')
     s1--;
@@ -168,8 +169,10 @@ static void retro_fix_prev_callsign(StationTracker *st, const char *good) {
     char t1[16];
     memcpy(t1, st->log_buf + s1, (size_t)l1);
     t1[l1] = '\0';
+    int max_d = good_in_db ? 3 : 2;
     if (strcmp(t1, good) != 0 && !is_valid_cw_abbrev(t1) &&
-        !calldb_exists(t1) && word_morse_dist(t1, good) <= 3) {
+        !calldb_exists(t1) && (good_in_db || !has_callsign_shape(t1)) &&
+        word_morse_dist(t1, good) <= max_d) {
       retro_replace_tail(st, l1, good);
       return;
     }
@@ -269,7 +272,7 @@ void update_last_callsign(StationTracker *st, const char *w) {
       calldb_exists(st->last_callsign))
     return;
   snprintf(st->last_callsign, sizeof(st->last_callsign), "%s", w);
-  if (calldb_count() > 0 && calldb_exists(w))
+  if ((calldb_count() > 0 && calldb_exists(w)) || strlen(w) >= 5)
     retro_fix_prev_callsign(st, w);
 }
 

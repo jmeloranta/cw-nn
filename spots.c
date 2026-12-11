@@ -106,7 +106,7 @@ static void record_spot(DecoderState *state, const StationTracker *st,
   }
 
   double freq_hz = st->kf_freq_hz;
-  int wpm = (int)(1200.0 / st->est_dot_ms + 0.5);
+  int wpm = (st->est_dot_ms > 1.0) ? (int)(1200.0 / st->est_dot_ms + 0.5) : 20;
   int b_idx = (st->tracked_bin >= 0 && st->tracked_bin < NUM_BINS)
                   ? st->tracked_bin
                   : 0;
@@ -188,7 +188,12 @@ static void record_spot(DecoderState *state, const StationTracker *st,
     fflush(state->log_file);
   }
   if (state->spot_file) {
-    fprintf(state->spot_file, "%s\n", state->last_spot_banner);
+    if (ftell(state->spot_file) == 0)
+      fprintf(state->spot_file, "time,callsign,khz,wpm,snr_db,mode,in_db\n");
+    double khz = (state->dial_khz > 0.0) ? (state->dial_khz + freq_hz / 1000.0)
+                                         : (freq_hz / 1000.0);
+    fprintf(state->spot_file, "%s,%s,%.2f,%d,%d,%s,%d\n", ts, call, khz, wpm,
+            snr_db, mode_tag, in_db);
     fflush(state->spot_file);
   }
 }

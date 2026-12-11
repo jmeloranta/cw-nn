@@ -19,18 +19,16 @@ typedef struct {
 _Static_assert(sizeof(Net) == N_PARAMS * sizeof(float), "Net padding");
 
 static const char *PRE[] = {
-    "K",   "W",   "N",   "AA",  "AB",  "AC",  "AD",  "DL",  "DK",  "DJ",
-    "DF",  "DM",  "G",   "M",   "GM",  "GW",  "F",   "TM",  "I",   "IK",
-    "IZ",  "IU",  "EA",  "EB",  "EC",  "CR",  "CT",  "OK",  "OL",  "OM",
-    "SP",  "SN",  "SQ",  "HA",  "HG",  "YO",  "YP",  "LZ",  "YU",  "YT",
-    "9A",  "S5",  "OE",  "HB",  "PA",  "PD",  "PE",  "ON",  "OR",  "OZ",
-    "OU",  "SM",  "SK",  "LA",  "LB",  "OH",  "OG",  "YL",  "ES",  "LY",
-    "UR",  "UT",  "UW",  "UX",  "UA",  "RA",  "RK",  "RU",  "RW",  "JA",
-    "JH",  "JR",  "VK",  "ZL",  "VE",  "VA",  "PY",  "LU",  "CE",  "EI"};
-static const char *EXCH[] = {"CQ",   "TEST", "DE",  "TU",  "5NN", "599",
-                             "579",  "QRZ?", "AGN", "NR",  "73",  "R",
-                             "QSL",  "K",    "BK",  "SRI", "FB",  "OM",
-                             "5NNA", "5NN28"};
+    "K",  "W",  "N",  "AA", "AB", "AC", "AD", "DL", "DK", "DJ", "DF", "DM",
+    "G",  "M",  "GM", "GW", "F",  "TM", "I",  "IK", "IZ", "IU", "EA", "EB",
+    "EC", "CR", "CT", "OK", "OL", "OM", "SP", "SN", "SQ", "HA", "HG", "YO",
+    "YP", "LZ", "YU", "YT", "9A", "S5", "OE", "HB", "PA", "PD", "PE", "ON",
+    "OR", "OZ", "OU", "SM", "SK", "LA", "LB", "OH", "OG", "YL", "ES", "LY",
+    "UR", "UT", "UW", "UX", "UA", "RA", "RK", "RU", "RW", "JA", "JH", "JR",
+    "VK", "ZL", "VE", "VA", "PY", "LU", "CE", "EI"};
+static const char *EXCH[] = {"CQ",   "TEST", "DE", "TU", "5NN",  "599",  "579",
+                             "QRZ?", "AGN",  "NR", "73", "R",    "QSL",  "K",
+                             "BK",   "SRI",  "FB", "OM", "5NNA", "5NN28"};
 
 static inline uint32_t rng_next(uint32_t *s) {
   uint32_t x = *s;
@@ -72,11 +70,11 @@ static void gen_call(uint32_t *rng, char out[24]) {
     char suf[5] = {0};
     for (int i = 0; i < slen; i++)
       suf[i] = (char)('A' + (rng_next(rng) % 26u));
-    const char *port = (rand_u(rng) < 0.12f)
-                           ? ((rand_u(rng) < 0.45f)
-                                  ? "/P"
-                                  : ((rand_u(rng) < 0.6f) ? "/QRP" : "/M"))
-                           : "";
+    const char *port =
+        (rand_u(rng) < 0.12f)
+            ? ((rand_u(rng) < 0.45f) ? "/P"
+                                     : ((rand_u(rng) < 0.6f) ? "/QRP" : "/M"))
+            : "";
     snprintf(out, 24, "%s%c%s%s", p, area, suf, port);
   }
 }
@@ -111,7 +109,8 @@ static float train_seq(const Net *m, Net *g, const char *seq, float inv_bs) {
   for (int t = 0; t + 1 < len; t++) {
     int i0 = (t >= 2) ? ids[t - 2] : 0, i1 = (t >= 1) ? ids[t - 1] : 0,
         i2 = ids[t], tgt = ids[t + 1];
-    float h[NNR_HID], logits[NNR_VOCAB], probs[NNR_VOCAB], mx = -1e9f, se = 0.0f;
+    float h[NNR_HID], logits[NNR_VOCAB], probs[NNR_VOCAB], mx = -1e9f,
+                                                           se = 0.0f;
     for (int o = 0; o < NNR_HID; o++) {
       float a = m->bconv[o];
       for (int c = 0; c < NNR_EMB; c++)
@@ -238,4 +237,3 @@ int main(void) {
   free(m2);
   return 0;
 }
-

@@ -17,21 +17,21 @@ static void init_twiddles(void) {
 }
 
 static double select_kth(double *arr, int n, int k) {
-  for (int i = 0; i <= k; i++) {
-    int min_idx = i;
-    for (int j = i + 1; j < n; j++) {
-      if (arr[j] < arr[min_idx])
-        min_idx = j;
+  for (int i = 1; i < n; i++) {
+    double key = arr[i];
+    int j = i - 1;
+    while (j >= 0 && arr[j] > key) {
+      arr[j + 1] = arr[j];
+      j--;
     }
-    double tmp = arr[i];
-    arr[i] = arr[min_idx];
-    arr[min_idx] = tmp;
+    arr[j + 1] = key;
   }
   return arr[k];
 }
 
 void fft_radix2(double *real, double *imag, int n) {
-  if (n == FFT_SIZE)
+  int use_table = (n == FFT_SIZE);
+  if (use_table)
     pthread_once(&g_tw_once, init_twiddles);
 
   int j = 0;
@@ -53,17 +53,31 @@ void fft_radix2(double *real, double *imag, int n) {
   }
 
   for (int step = 1; step < n; step <<= 1) {
-    for (int k = 0; k < n; k += (step << 1)) {
+    if (use_table) {
+      for (int k = 0; k < n; k += (step << 1)) {
+        for (int m = 0; m < step; m++) {
+          double wr = g_tw_r[step + m], wi = g_tw_i[step + m];
+          int i1 = k + m, i2 = i1 + step;
+          double tr = wr * real[i2] - wi * imag[i2];
+          double ti = wr * imag[i2] + wi * real[i2];
+          real[i2] = real[i1] - tr;
+          imag[i2] = imag[i1] - ti;
+          real[i1] += tr;
+          imag[i1] += ti;
+        }
+      }
+    } else {
       for (int m = 0; m < step; m++) {
-        double wr = (n == FFT_SIZE) ? g_tw_r[step + m] : cos(-M_PI * m / step);
-        double wi = (n == FFT_SIZE) ? g_tw_i[step + m] : sin(-M_PI * m / step);
-        int i1 = k + m, i2 = i1 + step;
-        double tr = wr * real[i2] - wi * imag[i2];
-        double ti = wr * imag[i2] + wi * real[i2];
-        real[i2] = real[i1] - tr;
-        imag[i2] = imag[i1] - ti;
-        real[i1] += tr;
-        imag[i1] += ti;
+        double wr = cos(-M_PI * m / step), wi = sin(-M_PI * m / step);
+        for (int k = 0; k < n; k += (step << 1)) {
+          int i1 = k + m, i2 = i1 + step;
+          double tr = wr * real[i2] - wi * imag[i2];
+          double ti = wr * imag[i2] + wi * real[i2];
+          real[i2] = real[i1] - tr;
+          imag[i2] = imag[i1] - ti;
+          real[i1] += tr;
+          imag[i1] += ti;
+        }
       }
     }
   }
