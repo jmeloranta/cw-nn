@@ -77,20 +77,6 @@ double eval_station_correlator_snr(const DecoderState *state,
     if (hot_nb >= 1 && hot_nb <= 5)
       close_qrm = 1;
   }
-  int close_qrm = st->qrm_collision;
-  if (!close_qrm && st->verified && st->early_redecoded) {
-    int hot_nb = 0;
-    for (int d = -10; d <= 10; d++) {
-      int nb = b_idx + d;
-      if ((d < -2 || d > 2) && nb >= 0 && nb < NUM_BINS &&
-          state->display_spectrum[nb] > band_noise_floor * 4.5 &&
-          state->display_spectrum[nb] > st->env_high * 0.50) {
-        hot_nb++;
-      }
-    }
-    if (hot_nb >= 1 && hot_nb <= 5)
-      close_qrm = 1;
-  }
   if (close_qrm)
     st->qrm_collision = 1;
 
@@ -105,6 +91,7 @@ double eval_station_correlator_snr(const DecoderState *state,
     st->has_prev_iq = 0;
     st->prev_long_win = use_long_win;
   }
+
   double sum_i = 0.0, sum_q = 0.0, mag_l = 0.0, mag_c = 0.0, mag_r = 0.0;
   double mag = correlator_eval_3probe(state, st, use_long_win, close_qrm,
                                       &sum_i, &sum_q, &mag_l, &mag_c, &mag_r);
