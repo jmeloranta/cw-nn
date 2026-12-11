@@ -26,8 +26,8 @@ APP_H = skimmer.h dsp.h dsp_internal.h correlator_internal.h morse.h morse_inter
 OBJS = $(APP_C:.c=.o)
 DEPS = $(OBJS:.o=.d)
 
-TESTS = gen_test1 gen_test2 gen_test3 gen_test4 gen_test5 gen_test6
-WAVS = test_track1.wav test_track2.wav test_track3.wav test_track4.wav test_track5.wav test_track6.wav
+TESTS = gen_test1 gen_test2 gen_test3 gen_test4 gen_test5 gen_test6 gen_contest_test
+WAVS = test_track1.wav test_track2.wav test_track3.wav test_track4.wav test_track5.wav test_track6.wav test_contest.wav
 NN_TOOLS = gen_nn_data train_nn_morse gen_wpm_data train_nn_wpm train_nn_rerank
 NN_HEADERS = nn_weights.h nn_wpm_weights.h nn_rerank_weights.h
 TOOL_C = $(addsuffix .c,$(NN_TOOLS) $(TESTS))
@@ -52,6 +52,12 @@ gen_test%: gen_test%.c
 	$(CC) -O2 -Wall -Wextra -std=c11 -o $@ $< -lm
 
 test_track%.wav: gen_test%
+	./$<
+
+gen_contest_test: gen_contest_test.c
+	$(CC) -O2 -Wall -Wextra -std=c11 -o $@ $< -lm
+
+test_contest.wav: gen_contest_test
 	./$<
 
 # --- Neural Network Data & Training ---
@@ -116,6 +122,14 @@ nn-tests: $(TARGET) $(WAVS)
 		./$(TARGET) -q --nn test_track$$i.wav; \
 	done
 
+contest-test: $(TARGET) test_contest.wav
+	@echo "=== test_contest.wav (Viterbi) ==="
+	./$(TARGET) -q --no-nn test_contest.wav
+
+nn-contest-test: $(TARGET) test_contest.wav
+	@echo "=== test_contest.wav (NN) ==="
+	./$(TARGET) -q --nn test_contest.wav
+
 format:
 	@command -v clang-format >/dev/null && clang-format -i $(APP_C) $(APP_H) $(TOOL_C) || echo "clang-format not installed"
 
@@ -131,4 +145,4 @@ clean:
 
 distclean: clean clean-weights
 
-.PHONY: all clean distclean clean-weights tests nn-tests format check-lines train
+.PHONY: all clean distclean clean-weights tests nn-tests contest-test nn-contest-test format check-lines train
