@@ -116,7 +116,7 @@ double eval_station_correlator_snr(const DecoderState *state,
   double min_mag_gate = band_noise_floor * 0.35;
   double local_snr = (det_mag > min_mag_gate) ? (det_mag / st->env_low) : 0.0;
 
-  if (st->verified && (mag / st->env_low) > 2.4) {
+  if ((st->verified || st->early_buf_len >= 4) && (mag / st->env_low) > 2.4) {
     if ((mag / st->env_low) > 3.6)
       correlator_pull_afc(st, close_qrm, mag_l, mag_c, mag_r, sum_i, sum_q,
                           dt_s);
