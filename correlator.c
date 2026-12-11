@@ -163,7 +163,7 @@ int bayesian_tone_detect(StationTracker *st, double snr, double squelch_snr) {
   if (nn_active) {
     int heavy_bug =
         (st->est_dot_ms > 1.0 && st->est_dah_ms > st->est_dot_ms * 3.55);
-    int band_edge = (st->tracked_bin <= 2 || st->tracked_bin >= NUM_BINS - 3);
+    int band_edge = (st->tracked_bin < 5 || st->tracked_bin >= NUM_BINS - 5);
     double nn_w =
         (heavy_bug || band_edge)
             ? 0.12
