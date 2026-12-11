@@ -232,9 +232,13 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
   int heavy_bug_w =
       (st->est_dot_ms > 1.0 && st->est_dah_ms > st->est_dot_ms * 3.55);
   int speed_shifted = (fabs(word_dot - st->est_dot_ms) > st->est_dot_ms * 0.12);
+  int needs_nn_viterbi =
+      (st->qrm_collision || st->env_high < st->env_low * 8.5 ||
+       st->est_dot_ms < 42.0);
   int use_nn =
       (st->verified && state->use_nn_decoder && nn_morse_weights_loaded() &&
-       st->early_redecoded && !speed_shifted && !heavy_bug_w);
+       st->early_redecoded && !speed_shifted && !heavy_bug_w &&
+       needs_nn_viterbi);
   nn_morse_bind_viterbi(use_nn ? &st->nn : NULL);
   decode_with_speed_hypotheses(st->viterbi_durs, st->viterbi_gaps,
                                st->viterbi_len, word_dot, word_dah, word_cgap,
