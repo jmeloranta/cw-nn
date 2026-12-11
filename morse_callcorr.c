@@ -123,7 +123,7 @@ static int resolve_repeat_callsign(const StationTracker *st, const char *w,
                                    char *out, size_t cap) {
   if (!st || (st->text_len < 4 && st->log_idx < 4))
     return 0;
-  int w_elems = morse_elem_count(w);
+  int w_elems = morse_elem_count(w), w_in_db = calldb_exists(w);
   char buf[sizeof(st->log_buf)];
   if (st->log_idx >= 4) {
     memcpy(buf, st->log_buf, (size_t)st->log_idx);
@@ -135,9 +135,11 @@ static int resolve_repeat_callsign(const StationTracker *st, const char *w,
 
   char *saveptr = NULL, *tok = strtok_r(buf, " ", &saveptr);
   while (tok) {
+    int tok_in_db = calldb_exists(tok);
+    int max_d = (tok_in_db && !w_in_db) ? 4 : 3;
     if (strcmp(tok, w) != 0 && has_callsign_shape(tok) &&
-        (calldb_exists(tok) || morse_elem_count(tok) >= w_elems) &&
-        word_morse_dist(tok, w) <= 3) {
+        (tok_in_db || morse_elem_count(tok) >= w_elems) &&
+        word_morse_dist(tok, w) <= max_d) {
       snprintf(out, cap, "%s", tok);
       return 1;
     }
@@ -315,13 +317,18 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
       !is_call_candidate_loose(cand))
     return;
 
+  char consensus[16];
+  int after_tu = (st && st->log_idx >= 3 &&
+                  strcmp(st->log_buf + st->log_idx - 3, "TU ") == 0);
   int valid_shape = has_callsign_shape(cand);
   if (valid_shape && calldb_exists(cand)) {
-    update_last_callsign(st, cand);
+    if (after_tu && resolve_repeat_callsign(st, cand, consensus, sizeof(consensus))) {
+      snprintf(out_word, out_cap, "%s", consensus);
+    }
+    update_last_callsign(st, out_word);
     return;
   }
 
-  char consensus[16];
   if (resolve_repeat_callsign(st, cand, consensus, sizeof(consensus))) {
     snprintf(out_word, out_cap, "%s", consensus);
     update_last_callsign(st, out_word);
@@ -330,9 +337,10 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
   int in_ctx = rolling_ends_with_call_context(st);
   int weak_or_qrm = (!st || st->qrm_collision || st->env_low <= 1e-6 ||
                      (st->env_high / st->env_low) < 4.5);
-  int repeat_confirmed = (st && st->last_callsign[0] != '\0' &&
-                          strcmp(st->last_callsign, cand) != 0 &&
-                          word_morse_dist(st->last_callsign, cand) <= 2);
+  int repeat_confirmed =
+      (st && st->last_callsign[0] != '\0' &&
+       strcmp(st->last_callsign, cand) != 0 &&
+       word_morse_dist(st->last_callsign, cand) <= 2);
   if (valid_shape && !weak_or_qrm && repeat_confirmed) {
     update_last_callsign(st, cand);
     return;
