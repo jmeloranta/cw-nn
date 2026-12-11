@@ -23,7 +23,7 @@ static inline double rand_range(uint32_t *s, double lo, double hi) {
 
 typedef struct {
   float tgt_log_dot, tgt_log_dah;
-  float feat[NN_WPM_IN_DIM];
+  float x[NN_WPM_WIN][NN_WPM_FEAT];
 } WpmRec;
 
 int main(int argc, char **argv) {
@@ -46,16 +46,16 @@ int main(int argc, char **argv) {
            jit = rand_range(&rng, 0.01, hard ? 0.17 : 0.11);
     double farn = (rand_u(&rng) < 0.30) ? rand_range(&rng, 1.15, 1.85) : 1.0;
     double stretch = rand_range(&rng, -3.5, 4.5);
-    double durs[NN_WPM_MAX_ELEMS], gaps[NN_WPM_MAX_ELEMS];
+    double durs[NN_WPM_WIN], gaps[NN_WPM_WIN];
     int cnt = 0, word_start = 1;
     double cur_gap = dot * rand_range(&rng, 4.5, 9.0) * farn;
-    while (cnt < NN_WPM_MAX_ELEMS) {
+    while (cnt < NN_WPM_WIN) {
       if (cnt > 4 && rand_u(&rng) < 0.18) {
         cur_gap = dot * rand_range(&rng, 5.2, 10.0) * farn;
         word_start = 1;
       }
       const char *pat = encode_symbol(ALPHA[rng_next(&rng) % 38u]);
-      for (int k = 0; pat[k] && cnt < NN_WPM_MAX_ELEMS; k++) {
+      for (int k = 0; pat[k] && cnt < NN_WPM_WIN; k++) {
         double base = (pat[k] == '-') ? (dot * dah_r) : dot;
         double d = base * kwt * rand_range(&rng, 1.0 - jit, 1.0 + jit) + stretch;
         if (word_start && k == 0 && hard && rand_u(&rng) < 0.35)
@@ -76,15 +76,15 @@ int main(int argc, char **argv) {
                       : (dot * rand_range(&rng, 2.75, 3.65) * farn);
       }
     }
-    int use_n = (int)rand_range(&rng, 6.0, (double)NN_WPM_MAX_ELEMS + 0.99);
-    if (use_n > NN_WPM_MAX_ELEMS)
-      use_n = NN_WPM_MAX_ELEMS;
+    int use_n = (int)rand_range(&rng, 6.0, (double)NN_WPM_WIN + 0.99);
+    if (use_n > NN_WPM_WIN)
+      use_n = NN_WPM_WIN;
     recs[n].tgt_log_dot = logf((float)dot);
     recs[n].tgt_log_dah = logf((float)(dot * dah_r));
-    nn_wpm_extract_features(durs, gaps, use_n, recs[n].feat);
+    nn_wpm_build_input(durs, gaps, use_n, recs[n].x);
   }
-  uint32_t hdr[2] = {(uint32_t)total, NN_WPM_IN_DIM};
-  fwrite(hdr, sizeof(uint32_t), 2, fp);
+  uint32_t hdr[3] = {(uint32_t)total, NN_WPM_WIN, NN_WPM_FEAT};
+  fwrite(hdr, sizeof(uint32_t), 3, fp);
   fwrite(recs, sizeof(WpmRec), (size_t)total, fp);
   fclose(fp);
   free(recs);
