@@ -145,8 +145,8 @@ static void handle_element_end(DecoderState *state, StationTracker *st,
     st->early_elem_durs[st->early_buf_len] = dur;
     st->early_elem_gaps[st->early_buf_len] = gap;
     st->early_buf_len++;
-    if (!st->early_redecoded && state->use_nn_wpm && st->early_buf_len >= 10 &&
-        st->est_dot_ms < 68.0) {
+    if (!st->early_redecoded && st->verified && state->use_nn_wpm &&
+        st->early_buf_len >= 10 && st->est_dot_ms < 68.0) {
       double max_d = 0.0, nn_dot = 0.0, nn_dah = 0.0;
       for (int k = 0; k < st->early_buf_len; k++)
         if (st->early_elem_durs[k] > max_d)

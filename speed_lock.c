@@ -233,7 +233,7 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
       (st->est_dot_ms > 1.0 && st->est_dah_ms > st->est_dot_ms * 3.55);
   int speed_shifted = (fabs(word_dot - st->est_dot_ms) > st->est_dot_ms * 0.12);
   int needs_nn_viterbi =
-      (st->qrm_collision || st->env_high < st->env_low * 8.5 ||
+      (st->qrm_collision || st->env_high < st->env_low * 4.6 ||
        st->est_dot_ms < 42.0);
   int use_nn =
       (st->verified && state->use_nn_decoder && nn_morse_weights_loaded() &&
