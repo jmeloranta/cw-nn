@@ -344,8 +344,8 @@ double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
       best_lp = lp[c];
   double scale = g_bound_nn->qrm_collision ? 0.36 : 0.26;
   double rel = (double)(best_lp - lp[cls]);
-  double delta = (rel - 0.55) * scale;
-  return (delta < -0.55) ? -0.55 : ((delta > 0.65) ? 0.65 : delta);
+  double delta = (rel - 0.35) * scale;
+  return (delta < -0.60) ? -0.60 : ((delta > 0.0) ? 0.0 : delta);
 }
 
 double nn_morse_viterbi_word_bonus(int elem_idx) {
