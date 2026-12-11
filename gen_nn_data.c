@@ -100,8 +100,8 @@ static void load_real_noise_wav(const char *path) {
   }
 }
 
-static int gen_random_cw_word(uint32_t *rng, char out[10]) {
-  if (rand_u(rng) < 0.45) {
+static int gen_balanced_cw_word(uint32_t *rng, char target_ch, char out[10]) {
+  if (rand_u(rng) < 0.22) {
     snprintf(out, 10, "%s", CW_PROSIGNS[(int)(rand_u(rng) * 12) % 12]);
     return (int)strlen(out);
   }
@@ -112,9 +112,13 @@ static int gen_random_cw_word(uint32_t *rng, char out[10]) {
   out[p++] = (char)('0' + (xorshift32(rng) % 10u));
   for (int i = 0; i < n_suf; i++)
     out[p++] = (char)('A' + (xorshift32(rng) % 26u));
-  if (rand_u(rng) < 0.12) {
+  if (target_ch == '/' && p + 2 < 10) {
     out[p++] = '/';
     out[p++] = (rand_u(rng) < 0.7) ? 'P' : 'M';
+  } else if (target_ch == '?' && p + 1 < 10) {
+    out[p++] = '?';
+  } else {
+    out[p - 1] = target_ch;
   }
   out[p] = '\0';
   return p;
@@ -202,7 +206,7 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
 
 typedef struct {
   double freq_hz, drift_hz_s, qrm_hz, qrm_ratio, sig_amp, noise_sigma, qsb_rate,
-      qsb_depth, phase, qrm_phase, t_sec, real_gain;
+      qsb_depth, phase, qrm_phase, t_sec, real_gain, click_boost;
   int has_qrm, qrm_state, qrm_rem, use_real;
   size_t real_pos;
 } SimChan;
@@ -236,8 +240,11 @@ static void feed_audio_segment(DecoderState *st_dec, StationTracker *st,
                             ? (0.5 * (1.0 - cos(M_PI * (num_samples - 1 - i) /
                                                 (double)ramp)))
                             : 1.0);
-      sig = sc->sig_amp * edge * (1.0 - sc->qsb_depth * 0.5 * (1.0 - qsb_r)) *
-            sp_i;
+      double click = (i < ramp && sc->click_boost > 0.0)
+                         ? (sc->click_boost * sin(M_PI * i / (double)ramp))
+                         : 0.0;
+      sig = sc->sig_amp * (edge + click) *
+            (1.0 - sc->qsb_depth * 0.5 * (1.0 - qsb_r)) * sp_i;
       double qnr = qsb_r * qsb_sr - qsb_i * qsb_si;
       qsb_i = qsb_r * qsb_si + qsb_i * qsb_sr;
       qsb_r = qnr;
@@ -286,7 +293,6 @@ static void feed_audio_segment(DecoderState *st_dec, StationTracker *st,
   sc->qrm_phase = atan2(qp_i, qp_r);
   sc->t_sec = t;
 }
-
 typedef struct {
   int32_t y, key_state, ctc_len, y_ctc[NN_CTC_MAX_LEN];
   float tfeat[NN_TIMING_DIM], x[NN_WIN_TICKS][NN_FEAT_DIM],
@@ -342,8 +348,8 @@ int main(int argc, char **argv) {
           .drift_hz_s =
               (rand_u(&rng) < 0.4) ? rand_range(&rng, -4.0, 4.0) : 0.0,
           .qrm_hz = freq_hz + ((rand_u(&rng) < 0.5) ? -1.0 : 1.0) *
-                                  rand_range(&rng, 15.0, 110.0),
-          .qrm_ratio = rand_range(&rng, 0.4, 1.5),
+                                  rand_range(&rng, 20.0, 140.0),
+          .qrm_ratio = rand_range(&rng, 0.4, 1.6),
           .sig_amp = 0.04 * pow(10.0, snr_db / 20.0) * 0.25,
           .noise_sigma = 0.04,
           .qsb_rate = rand_range(&rng, 0.3, 5.0),
@@ -351,7 +357,9 @@ int main(int argc, char **argv) {
           .phase = rand_range(&rng, 0.0, 2.0 * M_PI),
           .qrm_phase = rand_range(&rng, 0.0, 2.0 * M_PI),
           .real_gain = rand_range(&rng, 0.6, 1.5),
-          .has_qrm = (!use_real && (is_contest || rand_u(&rng) < 0.5)),
+          .click_boost =
+              (rand_u(&rng) < 0.30) ? rand_range(&rng, 0.15, 0.45) : 0.0,
+          .has_qrm = (rand_u(&rng) < (use_real ? 0.40 : 0.65)),
           .qrm_state = (rand_u(&rng) < 0.5),
           .qrm_rem = (int)(0.05 * SAMPLE_RATE),
           .use_real = use_real,
@@ -369,11 +377,12 @@ int main(int argc, char **argv) {
           freq_hz +
           ((rand_u(&rng) < 0.5) ? rand_range(&rng, -14.0, 14.0) : 0.0);
       st.verified = st.early_redecoded = st.nn.enabled = 1;
-      st.est_dot_ms = dot_ms * rand_range(&rng, 0.82, 1.20);
+      st.est_dot_ms = dot_ms * rand_range(&rng, 0.88, 1.14);
       feed_audio_segment(dec, &st, &rng, noise_tbl, &sc, 0,
                          ((int)((dot_ms * 7.0 / 1000.0) * SAMPLE_RATE)) & ~3);
       char cw[10];
-      int cw_len = gen_random_cw_word(&rng, cw), use_cw = (rand_u(&rng) < 0.70),
+      int cw_len = gen_balanced_cw_word(&rng, ALPHABET[cls], cw),
+          use_cw = (rand_u(&rng) < 0.78),
           n_prev = use_cw ? (cw_len - 1) : (1 + (int)(rand_u(&rng) * 3.0));
       if (!use_cw) {
         for (int p = 0; p < n_prev; p++)
@@ -434,7 +443,7 @@ int main(int argc, char **argv) {
                          (HOP_SIZE + (int)(rand_u(&rng) * HOP_SIZE)) & ~3);
       recs[n].y = cls;
       nn_morse_export_window(&st.nn, recs[n].x);
-      if (rand_u(&rng) < 0.50) {
+      if (rand_u(&rng) < 0.85) {
         float inv_d = 1.0f / (float)st.est_dot_ms;
         for (int k = 0; k < 6 && st.viterbi_len - 1 - k >= 0; k++) {
           int idx = st.viterbi_len - 1 - k;
