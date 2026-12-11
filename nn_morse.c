@@ -4,7 +4,7 @@
 
 #if defined(USE_NN_WEIGHTS) || __has_include("nn_weights.h")
 #include "nn_weights.h"
-#if !defined(NN_WEIGHTS_VERSION) || NN_WEIGHTS_VERSION != 4
+#if !defined(NN_WEIGHTS_VERSION) || NN_WEIGHTS_VERSION != 5
 #error "nn_weights.h is out of date — run 'make train' before 'make'"
 #endif
 #else
@@ -102,14 +102,11 @@ static void softmax_logp(const float *logits, int n, float *out_lp) {
     out_lp[i] = logits[i] - lz;
 }
 
-void nn_morse_on_element_end(NNMorseState *nn, int viterbi_slot,
-                             const double *durs, const double *gaps,
-                             double est_dot_ms) {
-  if (!nn || !nn->enabled || !NN_HAS_WEIGHTS || viterbi_slot < 0 ||
-      viterbi_slot >= 32 || !durs || !gaps)
-    return;
+static void eval_backbone_hid(const NNMorseState *nn,
+                              const float tf[NN_TIMING_DIM],
+                              float hid[NN_HID_DIM]) {
   float seq[NN_WIN_TICKS][NN_FEAT_DIM], c1[NN_WIN_TICKS][NN_C1_CH],
-      c2[NN_WIN_TICKS][NN_C2_CH], pool[NN_POOL_DIM], hid[NN_HID_DIM];
+      c2[NN_WIN_TICKS][NN_C2_CH], pool[NN_POOL_DIM];
   nn_morse_export_window(nn, seq);
   for (int t = 0; t < NN_WIN_TICKS; t++)
     for (int o = 0; o < NN_C1_CH; o++) {
@@ -140,10 +137,23 @@ void nn_morse_on_element_end(NNMorseState *nn, int viterbi_slot,
     pool[o] = avg;
     pool[NN_C2_CH + o] = mx;
   }
+  memcpy(pool + NN_C2_CH * 2, tf, sizeof(float) * NN_TIMING_DIM);
+  for (int h = 0; h < NN_HID_DIM; h++) {
+    float a = B_H[h];
+    for (int j = 0; j < NN_POOL_DIM; j++)
+      a += W_H[h][j] * pool[j];
+    hid[h] = lrelu(a);
+  }
+}
+
+void nn_morse_on_element_end(NNMorseState *nn, int viterbi_slot,
+                             const double *durs, const double *gaps,
+                             double est_dot_ms) {
+  if (!nn || !nn->enabled || !NN_HAS_WEIGHTS || viterbi_slot < 0 ||
+      viterbi_slot >= 32 || !durs || !gaps)
+    return;
   double dot = (est_dot_ms > 20.0) ? est_dot_ms : 50.0;
-  float inv_d = 1.0f / (float)dot;
-  float *tf = pool + NN_C2_CH * 2;
-  memset(tf, 0, sizeof(float) * NN_TIMING_DIM);
+  float inv_d = 1.0f / (float)dot, tf[NN_TIMING_DIM] = {0}, hid[NN_HID_DIM];
   tf[0] = logf((float)dot) - 3.9f;
   tf[1] = nn->qrm_collision ? 1.0f : 0.0f;
   for (int k = 0; k < 6 && viterbi_slot - k >= 0; k++) {
@@ -152,35 +162,42 @@ void nn_morse_on_element_end(NNMorseState *nn, int viterbi_slot,
     tf[2 + 2 * k + 1] =
         clampf((float)gaps[viterbi_slot - k] * inv_d * 0.20f, 0.0f, 1.8f);
   }
-  for (int h = 0; h < NN_HID_DIM; h++) {
-    float a = B_H[h];
-    for (int j = 0; j < NN_POOL_DIM; j++)
-      a += W_H[h][j] * pool[j];
-    hid[h] = lrelu(a);
-  }
-  float ml[NN_MARK_CLASSES], gl[NN_GAP_CLASSES];
+  eval_backbone_hid(nn, tf, hid);
+  float ml[NN_MARK_CLASSES];
   for (int c = 0; c < NN_MARK_CLASSES; c++) {
     float a = B_M[c];
     for (int h = 0; h < NN_HID_DIM; h++)
       a += W_M[c][h] * hid[h];
     ml[c] = a;
   }
+  softmax_logp(ml, NN_MARK_CLASSES, nn->elem_mark_logp[viterbi_slot]);
+  nn->elem_valid[viterbi_slot] = 1;
+}
+
+void nn_morse_on_tone_onset(NNMorseState *nn, int next_viterbi_slot,
+                            double gap_ms, double est_dot_ms) {
+  if (!nn || !nn->enabled || !NN_HAS_WEIGHTS || next_viterbi_slot < 0 ||
+      next_viterbi_slot >= 32)
+    return;
+  double dot = (est_dot_ms > 20.0) ? est_dot_ms : 50.0;
+  float inv_d = 1.0f / (float)dot, tf[NN_TIMING_DIM] = {0}, hid[NN_HID_DIM];
+  tf[0] = logf((float)dot) - 3.9f;
+  tf[1] = nn->qrm_collision ? 1.0f : 0.0f;
+  tf[3] = clampf((float)gap_ms * inv_d * 0.20f, 0.0f, 1.8f);
+  eval_backbone_hid(nn, tf, hid);
+  float gl[NN_GAP_CLASSES];
   for (int c = 0; c < NN_GAP_CLASSES; c++) {
     float a = B_G[c];
     for (int h = 0; h < NN_HID_DIM; h++)
       a += W_G[c][h] * hid[h];
     gl[c] = a;
   }
-  softmax_logp(ml, NN_MARK_CLASSES, nn->elem_mark_logp[viterbi_slot]);
-  softmax_logp(gl, NN_GAP_CLASSES, nn->elem_gap_logp[viterbi_slot]);
-  nn->elem_wgap_prob[viterbi_slot] = expf(nn->elem_gap_logp[viterbi_slot][2]);
-  nn->elem_valid[viterbi_slot] = 1;
+  softmax_logp(gl, NN_GAP_CLASSES, nn->elem_gap_logp[next_viterbi_slot]);
+  nn->elem_wgap_prob[next_viterbi_slot] =
+      expf(nn->elem_gap_logp[next_viterbi_slot][2]);
+  nn->gap_valid[next_viterbi_slot] = 1;
 }
 
-void nn_morse_on_tone_onset(NNMorseState *nn, int prev_viterbi_slot) {
-  (void)nn;
-  (void)prev_viterbi_slot;
-}
 int nn_morse_ctc_decode(const NNMorseState *nn, char *out_word,
                         size_t out_cap) {
   (void)nn;
@@ -216,6 +233,10 @@ double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
 }
 
 double nn_morse_viterbi_word_bonus(int elem_idx) {
-  (void)elem_idx;
-  return 0.0;
+  if (!g_bound_nn || elem_idx < 3 || elem_idx >= 32 ||
+      !g_bound_nn->gap_valid[elem_idx])
+    return 0.0;
+  const float *glp = g_bound_nn->elem_gap_logp[elem_idx];
+  double adv = (double)(glp[2] - glp[1]);
+  return (adv > 1.1) ? -0.45 : 0.0;
 }

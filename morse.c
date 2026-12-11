@@ -73,10 +73,8 @@ static void handle_tone_onset(DecoderState *state, StationTracker *st,
     st->silence_ms = 0.0;
     return;
   }
-  int prev_slot =
-      st->early_redecoded ? (st->viterbi_len - 1) : (st->early_buf_len - 1);
-  if (prev_slot >= 0)
-    nn_morse_on_tone_onset(&st->nn, prev_slot);
+  int next_slot = st->early_redecoded ? st->viterbi_len : st->early_buf_len;
+  nn_morse_on_tone_onset(&st->nn, next_slot, micro_gap, st->est_dot_ms);
 
   st->is_tone_active = 1;
   st->pending_gap_ms = micro_gap;
@@ -88,6 +86,7 @@ static void handle_tone_onset(DecoderState *state, StationTracker *st,
     st->env_hold_frames = 25;
     st->nn.prev_f0 = 0.0f;
     memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
+    memset(st->nn.gap_valid, 0, sizeof(st->nn.gap_valid));
   }
   if (st->verified && st->early_redecoded && st->pending_gap_ms >= 1400.0) {
     if (st->viterbi_len > 0)
@@ -181,12 +180,15 @@ static void handle_element_end(DecoderState *state, StationTracker *st,
     if (st->viterbi_len > 0 && gap >= word_gap_thresh && !hold_2word) {
       flush_viterbi_window(state, st, 1);
       memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
+      memset(st->nn.gap_valid, 0, sizeof(st->nn.gap_valid));
     } else if (st->viterbi_len >= 24 && gap >= st->est_dot_ms * 2.25) {
       flush_viterbi_window(state, st, 0);
       memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
+      memset(st->nn.gap_valid, 0, sizeof(st->nn.gap_valid));
     } else if (st->viterbi_len >= 31) {
       flush_viterbi_window(state, st, 0);
       memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
+      memset(st->nn.gap_valid, 0, sizeof(st->nn.gap_valid));
     }
     if (st->viterbi_len == 0)
       st->viterbi_lead_gap_ms = gap;
@@ -255,12 +257,9 @@ void process_station_morse(DecoderState *state, StationTracker *st,
         st->viterbi_lead_gap_ms += st->viterbi_durs[0] + st->viterbi_gaps[1];
         memmove(st->viterbi_durs, st->viterbi_durs + 1, rem * sizeof(double));
         memmove(st->viterbi_gaps, st->viterbi_gaps + 1, rem * sizeof(double));
-        memmove(st->nn.elem_logp, st->nn.elem_logp + 1,
-                rem * sizeof(st->nn.elem_logp[0]));
-        memmove(st->nn.elem_wgap_prob, st->nn.elem_wgap_prob + 1,
-                rem * sizeof(float));
         memmove(st->nn.elem_valid, st->nn.elem_valid + 1, rem * sizeof(int));
-        st->nn.elem_valid[rem] = 0;
+        memmove(st->nn.gap_valid, st->nn.gap_valid + 1, rem * sizeof(int));
+        st->nn.elem_valid[rem] = st->nn.gap_valid[rem] = 0;
         st->viterbi_len--;
       }
       if (st->viterbi_len > 1 || (st->verified && st->viterbi_len == 1 &&
@@ -269,6 +268,7 @@ void process_station_morse(DecoderState *state, StationTracker *st,
       else
         st->viterbi_len = 0;
       memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
+      memset(st->nn.gap_valid, 0, sizeof(st->nn.gap_valid));
     }
     if (st->verified && st->log_idx >= 4 && st->silence_ms >= 2200.0)
       flush_station_log(state, st);

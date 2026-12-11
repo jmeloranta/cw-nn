@@ -18,7 +18,8 @@
 
 typedef struct {
   int32_t mark_y, gap_y;
-  float tf[NN_TIMING_DIM], x[NN_WIN_TICKS][NN_FEAT_DIM];
+  float tf_mark[NN_TIMING_DIM], tf_gap[NN_TIMING_DIM];
+  float x_mark[NN_WIN_TICKS][NN_FEAT_DIM], x_gap[NN_WIN_TICKS][NN_FEAT_DIM];
 } ElemRec;
 
 typedef struct {
@@ -77,9 +78,9 @@ static void softmax_lp(float *lp, int n) {
     lp[i] -= lz;
 }
 
-static void fwd(const Net *m, const float x[NN_WIN_TICKS][NN_FEAT_DIM],
-                const float tf[NN_TIMING_DIM], Cache *ca,
-                float mlp[NN_MARK_CLASSES], float glp[NN_GAP_CLASSES]) {
+static void fwd_head(const Net *m, const float x[NN_WIN_TICKS][NN_FEAT_DIM],
+                     const float tf[NN_TIMING_DIM], const float *wh_cls,
+                     const float *bh_cls, int n_cls, Cache *ca, float *out_lp) {
   for (int t = 0; t < NN_WIN_TICKS; t++)
     for (int o = 0; o < NN_C1_CH; o++) {
       float a = m->b1[o];
@@ -119,58 +120,33 @@ static void fwd(const Net *m, const float x[NN_WIN_TICKS][NN_FEAT_DIM],
       a += m->wh[h][j] * ca->pool[j];
     ca->hid[h] = lrelu(a);
   }
-  for (int c = 0; c < NN_MARK_CLASSES; c++) {
-    float a = m->bm[c];
+  for (int c = 0; c < n_cls; c++) {
+    float a = bh_cls[c];
     for (int h = 0; h < NN_HID_DIM; h++)
-      a += m->wm[c][h] * ca->hid[h];
-    mlp[c] = a;
+      a += wh_cls[c * NN_HID_DIM + h] * ca->hid[h];
+    out_lp[c] = a;
   }
-  for (int c = 0; c < NN_GAP_CLASSES; c++) {
-    float a = m->bg[c];
-    for (int h = 0; h < NN_HID_DIM; h++)
-      a += m->wg[c][h] * ca->hid[h];
-    glp[c] = a;
-  }
-  softmax_lp(mlp, NN_MARK_CLASSES);
-  softmax_lp(glp, NN_GAP_CLASSES);
+  softmax_lp(out_lp, n_cls);
 }
 
-static float step_sample(const Net *m, Net *g, const ElemRec *r, uint32_t *rng,
-                         float inv_bs) {
-  float xj[NN_WIN_TICKS][NN_FEAT_DIM], tfj[NN_TIMING_DIM];
-  for (int t = 0; t < NN_WIN_TICKS; t++)
-    for (int c = 0; c < NN_FEAT_DIM; c++)
-      xj[t][c] = r->x[t][c] + rand_n(rng) * 0.015f;
-  for (int i = 0; i < NN_TIMING_DIM; i++)
-    tfj[i] = r->tf[i] + ((i >= 2) ? rand_n(rng) * 0.012f : 0.0f);
-  if (rand_u(rng) < 0.20f)
-    memset(tfj + 2, 0, sizeof(float) * (NN_TIMING_DIM - 2));
-  Cache ca;
-  float mlp[NN_MARK_CLASSES], glp[NN_GAP_CLASSES], dhid[NN_HID_DIM] = {0},
-                                                   dpool[NN_POOL_DIM] = {0};
-  fwd(m, xj, tfj, &ca, mlp, glp);
-  float loss = -(mlp[r->mark_y] + glp[r->gap_y]);
-  for (int c = 0; c < NN_MARK_CLASSES; c++) {
-    float dl = (expf(mlp[c]) - (c == r->mark_y ? 1.0f : 0.0f)) * inv_bs;
-    g->bm[c] += dl;
+static void bwd_head(const Net *m, Net *g,
+                     const float x[NN_WIN_TICKS][NN_FEAT_DIM], const Cache *ca,
+                     const float *lp, int tgt, float *w_cls, float *b_cls,
+                     int n_cls, float inv_bs) {
+  float dhid[NN_HID_DIM] = {0}, dpool[NN_POOL_DIM] = {0};
+  for (int c = 0; c < n_cls; c++) {
+    float dl = (expf(lp[c]) - (c == tgt ? 1.0f : 0.0f)) * inv_bs;
+    b_cls[c] += dl;
     for (int h = 0; h < NN_HID_DIM; h++) {
-      g->wm[c][h] += dl * ca.hid[h];
-      dhid[h] += dl * m->wm[c][h];
-    }
-  }
-  for (int c = 0; c < NN_GAP_CLASSES; c++) {
-    float dl = (expf(glp[c]) - (c == r->gap_y ? 1.0f : 0.0f)) * inv_bs;
-    g->bg[c] += dl;
-    for (int h = 0; h < NN_HID_DIM; h++) {
-      g->wg[c][h] += dl * ca.hid[h];
-      dhid[h] += dl * m->wg[c][h];
+      w_cls[c * NN_HID_DIM + h] += dl * ca->hid[h];
+      dhid[h] += dl * w_cls[c * NN_HID_DIM + h];
     }
   }
   for (int h = 0; h < NN_HID_DIM; h++) {
-    float dh = dhid[h] * dlrelu(ca.hid[h]);
+    float dh = dhid[h] * dlrelu(ca->hid[h]);
     g->bh[h] += dh;
     for (int j = 0; j < NN_POOL_DIM; j++) {
-      g->wh[h][j] += dh * ca.pool[j];
+      g->wh[h][j] += dh * ca->pool[j];
       dpool[j] += dh * m->wh[h][j];
     }
   }
@@ -178,33 +154,61 @@ static float step_sample(const Net *m, Net *g, const ElemRec *r, uint32_t *rng,
   for (int o = 0; o < NN_C2_CH; o++) {
     for (int t = 0; t < NN_WIN_TICKS; t++)
       dc2[t][o] += dpool[o] * (1.0f / NN_WIN_TICKS);
-    dc2[ca.mx_t[o]][o] += dpool[NN_C2_CH + o];
+    dc2[ca->mx_t[o]][o] += dpool[NN_C2_CH + o];
   }
   for (int t = 0; t < NN_WIN_TICKS; t++)
     for (int o = 0; o < NN_C2_CH; o++) {
-      float dh = dc2[t][o] * dlrelu(ca.c2[t][o]);
+      float dh = dc2[t][o] * dlrelu(ca->c2[t][o]);
       g->b2[o] += dh;
       for (int k = 0; k < 3; k++) {
         int ti = t + (k - 1) * 2;
         if ((unsigned)ti < NN_WIN_TICKS)
           for (int c = 0; c < NN_C1_CH; c++) {
-            g->w2[o][k][c] += dh * ca.c1[ti][c];
+            g->w2[o][k][c] += dh * ca->c1[ti][c];
             dc1[ti][c] += dh * m->w2[o][k][c];
           }
       }
     }
   for (int t = 0; t < NN_WIN_TICKS; t++)
     for (int o = 0; o < NN_C1_CH; o++) {
-      float dh = dc1[t][o] * dlrelu(ca.c1[t][o]);
+      float dh = dc1[t][o] * dlrelu(ca->c1[t][o]);
       g->b1[o] += dh;
       for (int k = 0; k < 3; k++) {
         int ti = t + k - 1;
         if ((unsigned)ti < NN_WIN_TICKS)
           for (int c = 0; c < NN_FEAT_DIM; c++)
-            g->w1[o][k][c] += dh * xj[ti][c];
+            g->w1[o][k][c] += dh * x[ti][c];
       }
     }
-  return loss;
+}
+
+static void step_sample(const Net *m, Net *g, const ElemRec *r, uint32_t *rng,
+                        float inv_bs) {
+  float xm[NN_WIN_TICKS][NN_FEAT_DIM], xg[NN_WIN_TICKS][NN_FEAT_DIM],
+      tfm[NN_TIMING_DIM], tfg[NN_TIMING_DIM];
+  for (int t = 0; t < NN_WIN_TICKS; t++)
+    for (int c = 0; c < NN_FEAT_DIM; c++) {
+      xm[t][c] = r->x_mark[t][c] + rand_n(rng) * 0.015f;
+      xg[t][c] = r->x_gap[t][c] + rand_n(rng) * 0.015f;
+    }
+  for (int i = 0; i < NN_TIMING_DIM; i++) {
+    tfm[i] = r->tf_mark[i] + ((i >= 2) ? rand_n(rng) * 0.012f : 0.0f);
+    tfg[i] = r->tf_gap[i] + ((i >= 2 && r->tf_gap[i] > 0.0f)
+                                 ? rand_n(rng) * 0.012f
+                                 : 0.0f);
+  }
+  if (rand_u(rng) < 0.20f)
+    memset(tfm + 2, 0, sizeof(float) * (NN_TIMING_DIM - 2));
+  if (rand_u(rng) < 0.20f)
+    memset(tfg + 2, 0, sizeof(float) * (NN_TIMING_DIM - 2));
+  Cache ca;
+  float mlp[NN_MARK_CLASSES], glp[NN_GAP_CLASSES];
+  fwd_head(m, xm, tfm, (const float *)m->wm, m->bm, NN_MARK_CLASSES, &ca, mlp);
+  bwd_head(m, g, xm, &ca, mlp, r->mark_y, (float *)g->wm, g->bm,
+           NN_MARK_CLASSES, inv_bs);
+  fwd_head(m, xg, tfg, (const float *)m->wg, m->bg, NN_GAP_CLASSES, &ca, glp);
+  bwd_head(m, g, xg, &ca, glp, r->gap_y, (float *)g->wg, g->bg, NN_GAP_CLASSES,
+           inv_bs);
 }
 
 static void export_arr(FILE *fp, const char *decl, const float *a, int n) {
@@ -220,7 +224,7 @@ static void export_header(const Net *m, const char *path) {
     return;
   char d[128];
   fprintf(fp, "#ifndef NN_WEIGHTS_H\n#define NN_WEIGHTS_H\n#define "
-              "NN_WEIGHTS_VERSION 4\n#pragma GCC diagnostic push\n#pragma GCC "
+              "NN_WEIGHTS_VERSION 5\n#pragma GCC diagnostic push\n#pragma GCC "
               "diagnostic ignored \"-Wmissing-braces\"\n\nstatic const int "
               "NN_HAS_WEIGHTS = 1;\n");
   snprintf(d, sizeof(d), "static const float W_C1[%d][3][%d]", NN_C1_CH,
@@ -250,7 +254,7 @@ static void export_header(const Net *m, const char *path) {
   export_arr(fp, d, m->bg, NN_GAP_CLASSES);
   fprintf(fp, "\n#pragma GCC diagnostic pop\n#endif\n");
   fclose(fp);
-  printf("[TRAIN] Exported element+gap posterior weights to %s\n", path);
+  printf("[TRAIN] Exported onset+element posterior weights to %s\n", path);
 }
 
 int main(int argc, char **argv) {
@@ -323,7 +327,10 @@ int main(int argc, char **argv) {
     for (int i = 0; i < n_val; i++) {
       Cache ca;
       float mlp[NN_MARK_CLASSES], glp[NN_GAP_CLASSES];
-      fwd(&net, recs[perm[i]].x, recs[perm[i]].tf, &ca, mlp, glp);
+      fwd_head(&net, recs[perm[i]].x_mark, recs[perm[i]].tf_mark,
+               (const float *)net.wm, net.bm, NN_MARK_CLASSES, &ca, mlp);
+      fwd_head(&net, recs[perm[i]].x_gap, recs[perm[i]].tf_gap,
+               (const float *)net.wg, net.bg, NN_GAP_CLASSES, &ca, glp);
       int bm = (mlp[1] > mlp[0]) ? 1 : 0;
       if (mlp[2] > mlp[bm])
         bm = 2;
@@ -350,4 +357,3 @@ int main(int argc, char **argv) {
   free(recs);
   return 0;
 }
-

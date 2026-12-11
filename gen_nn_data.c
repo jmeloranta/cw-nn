@@ -151,7 +151,6 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
   nn_morse_push_frame(&st->nn, mag, st->env_low, st->env_high, bins5, step_ms,
                       st->est_dot_ms);
 }
-
 typedef struct {
   double freq_hz, qrm_hz, qrm_ratio, sig_amp, phase, qrm_phase, real_gain;
   int has_qrm, qrm_on, qrm_rem, use_real;
@@ -221,7 +220,8 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
 
 typedef struct {
   int32_t mark_y, gap_y;
-  float tf[NN_TIMING_DIM], x[NN_WIN_TICKS][NN_FEAT_DIM];
+  float tf_mark[NN_TIMING_DIM], tf_gap[NN_TIMING_DIM];
+  float x_mark[NN_WIN_TICKS][NN_FEAT_DIM], x_gap[NN_WIN_TICKS][NN_FEAT_DIM];
 } ElemRec;
 
 int main(int argc, char **argv) {
@@ -315,6 +315,12 @@ int main(int argc, char **argv) {
       double fg = dot * gm;
       feed_seg(dec, &st, &rng, ntbl, &sc, 0,
                ((int)((fg / 1000.0) * SAMPLE_RATE)) & ~3);
+      feed_seg(dec, &st, &rng, ntbl, &sc, 1, HOP_SIZE);
+      float inv_d = 1.0f / (float)st.est_dot_ms;
+      nn_morse_export_window(&st.nn, recs[n].x_gap);
+      recs[n].tf_gap[0] = logf((float)st.est_dot_ms) - 3.9f;
+      recs[n].tf_gap[1] = st.qrm_collision ? 1.0f : 0.0f;
+      recs[n].tf_gap[3] = fminf(1.8f, (float)fg * inv_d * 0.20f);
       double fd = (tgt_m == 2)
                       ? rand_range(&rng, 16.0, 32.0)
                       : ((tgt_m == 1 ? dot * 3.0 : dot) * kwt *
@@ -324,21 +330,21 @@ int main(int argc, char **argv) {
         sc.qrm_on = 1;
         sc.qrm_rem = SAMPLE_RATE;
       }
-      feed_seg(dec, &st, &rng, ntbl, &sc, 1,
-               ((int)((fd / 1000.0) * SAMPLE_RATE)) & ~3);
+      int rem_s = (((int)((fd / 1000.0) * SAMPLE_RATE)) & ~3) - HOP_SIZE;
+      if (rem_s > 0)
+        feed_seg(dec, &st, &rng, ntbl, &sc, 1, rem_s);
       feed_seg(dec, &st, &rng, ntbl, &sc, 0, HOP_SIZE);
       durs[cnt] = fd;
       gaps[cnt++] = fg;
       recs[n].mark_y = tgt_m;
       recs[n].gap_y = tgt_g;
-      nn_morse_export_window(&st.nn, recs[n].x);
-      float inv_d = 1.0f / (float)st.est_dot_ms;
-      recs[n].tf[0] = logf((float)st.est_dot_ms) - 3.9f;
-      recs[n].tf[1] = st.qrm_collision ? 1.0f : 0.0f;
+      nn_morse_export_window(&st.nn, recs[n].x_mark);
+      recs[n].tf_mark[0] = logf((float)st.est_dot_ms) - 3.9f;
+      recs[n].tf_mark[1] = st.qrm_collision ? 1.0f : 0.0f;
       for (int k = 0; k < 6 && cnt - 1 - k >= 0; k++) {
-        recs[n].tf[2 + 2 * k] =
+        recs[n].tf_mark[2 + 2 * k] =
             fminf(1.8f, (float)durs[cnt - 1 - k] * inv_d * 0.33f);
-        recs[n].tf[2 + 2 * k + 1] =
+        recs[n].tf_mark[2 + 2 * k + 1] =
             fminf(1.8f, (float)gaps[cnt - 1 - k] * inv_d * 0.20f);
       }
     }
@@ -351,6 +357,6 @@ int main(int argc, char **argv) {
   fclose(fp);
   free(recs);
   free(g_real_buf);
-  printf("[GEN-NN] Wrote %d element+gap windows to %s\n", total, out_path);
+  printf("[GEN-NN] Wrote %d onset+element windows to %s\n", total, out_path);
   return 0;
 }

@@ -26,6 +26,7 @@ typedef struct {
   float elem_wgap_prob[32];
   float elem_logp[32][38];
   int elem_valid[32];
+  int gap_valid[32];
   float p_key_down;
   float p_char_gap;
   float p_word_gap;
@@ -44,7 +45,8 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
 void nn_morse_on_element_end(NNMorseState *nn, int viterbi_slot,
                              const double *durs, const double *gaps,
                              double est_dot_ms);
-void nn_morse_on_tone_onset(NNMorseState *nn, int prev_viterbi_slot);
+void nn_morse_on_tone_onset(NNMorseState *nn, int next_viterbi_slot,
+                            double gap_ms, double est_dot_ms);
 void nn_morse_export_window(const NNMorseState *nn,
                             float out_seq[NN_WIN_TICKS][NN_FEAT_DIM]);
 
