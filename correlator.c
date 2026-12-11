@@ -166,12 +166,13 @@ int bayesian_tone_detect(StationTracker *st, double snr, double squelch_snr) {
         (st->est_dot_ms > 1.0 && st->est_dah_ms > st->est_dot_ms * 3.55);
     double nn_w =
         heavy_bug
-            ? 0.05
+            ? 0.0
             : (st->qrm_collision
                    ? 0.52
                    : ((contrast < 5.5) ? 0.36
-                                       : ((contrast < 9.0) ? 0.24 : 0.05)));
-    prior_on = ((1.0 - nn_w) * prior_on) + (nn_w * (double)st->nn.p_key_down);
+                                       : ((contrast < 8.5) ? 0.24 : 0.0)));
+    if (nn_w > 0.0)
+      prior_on = ((1.0 - nn_w) * prior_on) + (nn_w * (double)st->nn.p_key_down);
   }
   double thresh = st->is_tone_active ? (eff_squelch * 0.80) : eff_squelch;
 
