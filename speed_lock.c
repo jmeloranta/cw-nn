@@ -205,7 +205,7 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
     }
   }
   int is_turnover = (st->verified && !st->qrm_collision &&
-                     st->viterbi_lead_gap_ms >= 520.0 && st->viterbi_len >= 5);
+                     st->viterbi_lead_gap_ms >= 350.0 && st->viterbi_len >= 4);
   int soft_lock = (state->use_nn_wpm && st->locked_dot_ms <= 1.0);
   double word_dot = st->est_dot_ms, word_cgap = st->est_char_gap_ms;
   double word_dah = (st->est_dah_ms > st->est_dot_ms * 2.0)
@@ -257,34 +257,34 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
       if (nn_c + 0.15 < base_c && nn_word[0] != '\0') {
         snprintf(decoded_word, sizeof(decoded_word), "%s", nn_word);
         win_dot = nn_dot;
-        win_dah = nn_dah;
-        word_cgap = nn_cg;
-      }
-    }
-  }
-  nn_morse_bind_viterbi(NULL);
-  if (st->viterbi_len >= 4) {
-    double ref_dot =
-        (st->locked_dot_ms > 1.0) ? st->locked_dot_ms : st->est_dot_ms;
-    double lo_g = st->qrm_collision ? 0.85 : 0.80,
-           hi_g = st->qrm_collision ? 1.14 : 1.20;
-    if ((is_turnover || soft_lock) && win_dot >= 24.0 && win_dot <= 120.0) {
-      st->est_dot_ms = 0.45 * st->est_dot_ms + 0.55 * win_dot;
-      st->est_dah_ms = 0.45 * st->est_dah_ms + 0.55 * win_dah;
-      st->locked_dot_ms = st->est_dot_ms;
-      st->est_char_gap_ms = st->est_dot_ms * 3.0;
-    } else if (win_dot >= ref_dot * lo_g && win_dot <= ref_dot * hi_g) {
-      st->est_dot_ms = 0.78 * st->est_dot_ms + 0.22 * win_dot;
-      st->est_dah_ms = 0.78 * st->est_dah_ms + 0.22 * win_dah;
-    }
-  }
-  if ((st->viterbi_len == 1 && !st->verified &&
-       (decoded_word[0] == 'E' || decoded_word[0] == 'T' ||
-        decoded_word[0] == '?')) ||
-      has_bad_qmark(decoded_word) || is_sidelobe_dit_chatter(decoded_word)) {
-    st->viterbi_len = 0;
-    return;
-  }
-  emit_word_and_space(state, st, decoded_word, add_word_space);
-  st->viterbi_len = 0;
+win_dah = nn_dah;
+word_cgap = nn_cg;
+}
+}
+}
+nn_morse_bind_viterbi(NULL);
+if (st->viterbi_len >= 4) {
+double ref_dot =
+(st->locked_dot_ms > 1.0) ? st->locked_dot_ms : st->est_dot_ms;
+double lo_g = st->qrm_collision ? 0.85 : 0.80,
+hi_g = st->qrm_collision ? 1.14 : 1.20;
+if ((is_turnover || soft_lock) && win_dot >= 24.0 && win_dot <= 120.0) {
+st->est_dot_ms = 0.45 * st->est_dot_ms + 0.55 * win_dot;
+st->est_dah_ms = 0.45 * st->est_dah_ms + 0.55 * win_dah;
+st->locked_dot_ms = st->est_dot_ms;
+st->est_char_gap_ms = st->est_dot_ms * 3.0;
+} else if (win_dot >= ref_dot * lo_g && win_dot <= ref_dot * hi_g) {
+st->est_dot_ms = 0.78 * st->est_dot_ms + 0.22 * win_dot;
+st->est_dah_ms = 0.78 * st->est_dah_ms + 0.22 * win_dah;
+}
+}
+if ((st->viterbi_len == 1 && !st->verified &&
+(decoded_word[0] == 'E' || decoded_word[0] == 'T' ||
+decoded_word[0] == '?')) ||
+has_bad_qmark(decoded_word) || is_sidelobe_dit_chatter(decoded_word)) {
+st->viterbi_len = 0;
+return;
+}
+emit_word_and_space(state, st, decoded_word, add_word_space);
+st->viterbi_len = 0;
 }

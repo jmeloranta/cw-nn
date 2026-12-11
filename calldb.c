@@ -16,6 +16,23 @@ static int cmp_calls(const void *a, const void *b) {
   return strcmp((const char *)a, (const char *)b);
 }
 
+static int morse_char_dist1(char a, char b) {
+  if (a == b)
+    return 0;
+  const char *ma = encode_symbol(a), *mb = encode_symbol(b);
+  if (!ma || !mb)
+    return 99;
+  int la = (int)strlen(ma), lb = (int)strlen(mb);
+  int diff = (la > lb) ? (la - lb) : (lb - la), m = (la < lb) ? la : lb;
+  int mismatch = 0;
+  for (int i = 0; i < m; i++)
+    if (ma[i] != mb[i]) {
+      diff++;
+      mismatch++;
+    }
+  return (mismatch == 0 && diff <= 2) ? (diff * 2 - 1) : (diff * 2);
+}
+
 static void normalize_call(const char *src, char *dst, size_t cap) {
   size_t j = 0;
   for (size_t i = 0; src[i] != '\0' && j + 1 < cap; i++) {
@@ -210,7 +227,7 @@ int calldb_suggest_1char(const char *call, char *out_call, size_t cap) {
   if (len < 4 || len > 7 || strchr(cand, '/') != NULL)
     return 0;
 
-  int hits = 0;
+  int hits = 0, best_dist = 5, best_pos = -1;
   char best[MAX_CALL_LEN] = {0};
   for (size_t pos = 0; pos < len; pos++) {
     char orig = cand[pos];
@@ -218,22 +235,25 @@ int calldb_suggest_1char(const char *call, char *out_call, size_t cap) {
                            ? "0123456789"
                            : "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     for (const char *p = pool; *p != '\0'; p++) {
-      if (*p == orig)
+      int d = morse_char_dist1(orig, *p);
+      if (*p == orig || d > best_dist)
         continue;
       cand[pos] = *p;
       if (bsearch(cand, db_calls, (size_t)db_count, MAX_CALL_LEN, cmp_calls) !=
           NULL) {
-        if (++hits == 1)
+        if (d < best_dist || (d == best_dist && pos >= 2 && best_pos < 2)) {
+          best_dist = d;
+          best_pos = (int)pos;
           memcpy(best, cand, MAX_CALL_LEN);
-        else {
-          cand[pos] = orig;
-          return 0;
+          hits = 1;
+        } else if (d == best_dist && ((pos >= 2) == (best_pos >= 2))) {
+          hits++;
         }
       }
     }
     cand[pos] = orig;
   }
-  if (hits == 1) {
+  if (hits == 1 && best[0] != '\0') {
     snprintf(out_call, cap, "%s", best);
     return 1;
   }

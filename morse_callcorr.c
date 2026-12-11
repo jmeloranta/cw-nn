@@ -119,14 +119,14 @@ static int resolve_repeat_callsign(const StationTracker *st, const char *w,
   char *saveptr = NULL, *tok = strtok_r(buf, " ", &saveptr);
   while (tok) {
     if (strcmp(tok, w) != 0 && has_callsign_shape(tok) &&
-        word_morse_dist(tok, w) <= 2) {
+        word_morse_dist(tok, w) <= 3) {
       snprintf(out, cap, "%s", tok);
       return 1;
     }
     tok = strtok_r(NULL, " ", &saveptr);
   }
   if (st->last_callsign[0] != '\0' && strcmp(st->last_callsign, w) != 0 &&
-      word_morse_dist(st->last_callsign, w) <= 2) {
+      word_morse_dist(st->last_callsign, w) <= 3) {
     snprintf(out, cap, "%s", st->last_callsign);
     return 1;
   }
@@ -169,10 +169,9 @@ static void retro_fix_prev_callsign(StationTracker *st, const char *good) {
     char t1[16];
     memcpy(t1, st->log_buf + s1, (size_t)l1);
     t1[l1] = '\0';
-    int max_d = good_in_db ? 3 : 2;
     if (strcmp(t1, good) != 0 && !is_valid_cw_abbrev(t1) &&
         !calldb_exists(t1) && (good_in_db || !has_callsign_shape(t1)) &&
-        word_morse_dist(t1, good) <= max_d) {
+        word_morse_dist(t1, good) <= 3) {
       retro_replace_tail(st, l1, good);
       return;
     }
@@ -306,18 +305,24 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
     return;
   }
   int in_ctx = rolling_ends_with_call_context(st);
+  char best[16];
+  if (in_ctx && calldb_suggest_1char(cand, best, sizeof(best)) &&
+      has_callsign_shape(best)) {
+    snprintf(out_word, out_cap, "%s", best);
+    update_last_callsign(st, out_word);
+    return;
+  }
   int weak_or_qrm = (!st || st->qrm_collision || st->env_low <= 1e-6 ||
                      (st->env_high / st->env_low) < 4.5);
   if (valid_shape && !weak_or_qrm) {
     update_last_callsign(st, cand);
     return;
-  }
-  char best[16];
-  if (calldb_suggest_1char(cand, best, sizeof(best)) ||
-      (in_ctx && (calldb_suggest_morse(cand, best, sizeof(best)) ||
-                  (st && st->qrm_collision &&
-                   try_morse_2char_db_rescue(cand, best, sizeof(best)))))) {
-    snprintf(out_word, out_cap, "%s", best);
-    update_last_callsign(st, out_word);
-  }
+}
+if (calldb_suggest_1char(cand, best, sizeof(best)) ||
+(in_ctx && (calldb_suggest_morse(cand, best, sizeof(best)) ||
+(st && st->qrm_collision &&
+try_morse_2char_db_rescue(cand, best, sizeof(best)))))) {
+snprintf(out_word, out_cap, "%s", best);
+update_last_callsign(st, out_word);
+}
 }

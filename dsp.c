@@ -207,7 +207,7 @@ void process_fft_frame(DecoderState *state, double step_ms) {
   int blank_thresh = (state->consecutive_blanked == 0) ? ((nbins * 13) / 20)
                                                        : ((nbins * 3) / 4);
   if (hot_bins > blank_thresh && state->avg_noise_floor > 0.1 &&
-      state->consecutive_blanked < 2) {
+      state->consecutive_blanked < 8) {
     state->nb_blanked_frames++;
     state->consecutive_blanked++;
     state->qrn_hold_frames = 120;
@@ -272,6 +272,6 @@ void process_fft_frame(DecoderState *state, double step_ms) {
 
   if (state->frame_count >= 20 && state->avg_noise_floor >= 0.03) {
     acquire_new_stations(state, residual_mags, state->bin_cooldown,
-                         band_max_mag, effective_sql, step_ms);
-  }
+band_max_mag, effective_sql, step_ms);
+}
 }

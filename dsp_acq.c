@@ -261,32 +261,31 @@ void acquire_new_stations(DecoderState *state, double *residual_mags,
                           int *bin_cooldown, double band_max_mag,
                           double effective_sql, double step_ms) {
   double rel_floor = band_max_mag * 0.015, sql_scale = effective_sql / 3.8;
-  int nbins = (state->active_bins >= 160 && state->active_bins <= NUM_BINS)
-                  ? state->active_bins
-                  : 413;
-
-  for (int attempt = 0; attempt < MAX_STATIONS; attempt++) {
-    double best_score = 0.0;
-    int peak_bin = find_best_peak_bin(state, residual_mags, bin_cooldown, nbins,
-                                      rel_floor, sql_scale, &best_score);
-    if (peak_bin < 0 || residual_mags[peak_bin] <= (MIN_ABS_MAG * 0.20))
-      break;
-    int slot = alloc_station_slot(state, bin_cooldown, bin_to_hz(peak_bin),
-                                  best_score, 0);
-    if (slot >= 0) {
-      StationTracker *st = &state->stations[slot];
-      double peak_mag = residual_mags[peak_bin];
-      init_tracker(st, state->next_track_id++, peak_bin, residual_mags);
-      st->last_frame_snr = best_score;
-      replay_pretrigger_history(state, st, peak_mag, step_ms, effective_sql);
-      if (!st->active) {
-        for (int d = -3; d <= 3; d++) {
-          int cb = peak_bin + d;
-          if (cb >= 0 && cb < NUM_BINS && bin_cooldown[cb] < 350)
-            bin_cooldown[cb] = 350;
-        }
-      }
-    }
-    mask_guard_band(residual_mags, peak_bin);
-  }
+int nbins = (state->active_bins >= 160 && state->active_bins <= NUM_BINS)
+? state->active_bins
+: 413;
+for (int attempt = 0; attempt < MAX_STATIONS; attempt++) {
+double best_score = 0.0;
+int peak_bin = find_best_peak_bin(state, residual_mags, bin_cooldown, nbins,
+rel_floor, sql_scale, &best_score);
+if (peak_bin < 0 || residual_mags[peak_bin] <= (MIN_ABS_MAG * 0.20))
+break;
+int slot = alloc_station_slot(state, bin_cooldown, bin_to_hz(peak_bin),
+best_score, 0);
+if (slot >= 0) {
+StationTracker *st = &state->stations[slot];
+double peak_mag = residual_mags[peak_bin];
+init_tracker(st, state->next_track_id++, peak_bin, residual_mags);
+st->last_frame_snr = best_score;
+replay_pretrigger_history(state, st, peak_mag, step_ms, effective_sql);
+if (!st->active) {
+for (int d = -3; d <= 3; d++) {
+int cb = peak_bin + d;
+if (cb >= 0 && cb < NUM_BINS && bin_cooldown[cb] < 350)
+bin_cooldown[cb] = 350;
+}
+}
+}
+mask_guard_band(residual_mags, peak_bin);
+}
 }
