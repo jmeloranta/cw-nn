@@ -97,12 +97,9 @@ static float eval_tone_slicer(const NNMorseState *nn) {
          W_TO[NN_TONE_CH + o] * h[NN_TONE_WIN - 2][o];
   return 1.0f / (1.0f + expf(-clampf(z, -16.0f, 16.0f)));
 }
-
 void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
                          double env_high, const double bins5[5], double step_ms,
                          double est_dot_ms) {
-  (void)step_ms;
-  (void)est_dot_ms;
   if (!nn || !nn->enabled)
     return;
   float nl = (env_low > 1e-6) ? (float)env_low : 1e-4f, cur_m = (float)mag;
@@ -113,6 +110,9 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
   float pc = (nn->probe_c > 1e-5f) ? nn->probe_c : cur_m;
   float pl = (nn->probe_c > 1e-5f) ? nn->probe_l : (cur_m * 0.65f);
   float pr = (nn->probe_c > 1e-5f) ? nn->probe_r : (cur_m * 0.65f);
+  float tpd = (step_ms > 0.1 && est_dot_ms > 5.0)
+                  ? (float)(est_dot_ms / step_ms)
+                  : 8.0f;
   const float inv_ln = 1.0f / 1.6094379f;
   float feat[NN_FEAT_DIM] = {
       f0,
@@ -126,7 +126,7 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
       0,
       tanhf(((pc - pl) / (pc + pl + 1e-4f)) * 2.5f),
       tanhf(((pc - pr) / (pc + pr + 1e-4f)) * 2.5f),
-      clampf((pc / (0.5f * (pl + pr) + 1e-4f)) - 1.0f, -1.0f, 1.5f)};
+      clampf((logf(tpd) - 2.1f) * 0.8f, -1.2f, 1.5f)};
   for (int b = 0; b < 5; b++) {
     float bm = bins5 ? (float)bins5[b] : nl,
           rel = (bm > nl) ? ((bm - nl) / span) : 0.0f;
@@ -142,6 +142,7 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
     nn->p_key_down = f0;
   }
 }
+
 static void softmax_logp(const float *logits, int n, float *out_lp) {
   float mx = logits[0], sum_e = 0.0f;
   for (int i = 1; i < n; i++)
@@ -182,7 +183,8 @@ static void eval_backbone_hid(const NNMorseState *nn,
             a += W_C2[o][k][c] * c1[ti][c];
       }
       c2[t][o] = lrelu(a);
-      avg += c2[t][o] * (1.0f / NN_WIN_TICKS);
+      if (t >= 24)
+        avg += c2[t][o] * 0.125f;
       if (t >= 16 && c2[t][o] > mx)
         mx = c2[t][o];
     }
@@ -260,7 +262,6 @@ int nn_morse_ctc_decode(const NNMorseState *nn, char *out_word,
 void nn_morse_bind_viterbi(const NNMorseState *nn) {
   g_bound_nn = (nn && nn->enabled && NN_HAS_WEIGHTS) ? nn : NULL;
 }
-
 int nn_morse_viterbi_active(void) { return g_bound_nn != NULL; }
 
 double nn_morse_viterbi_mark_cost(int elem_idx, int is_dah) {
@@ -268,8 +269,8 @@ double nn_morse_viterbi_mark_cost(int elem_idx, int is_dah) {
       !g_bound_nn->elem_valid[elem_idx])
     return 0.0;
   const float *lp = g_bound_nn->elem_mark_logp[elem_idx];
-  double adv = (double)(lp[is_dah ? 1 : 0] - lp[is_dah ? 0 : 1]);
-  return (adv > 1.2) ? -0.22 : 0.0;
+  float adv = lp[is_dah ? 1 : 0] - lp[is_dah ? 0 : 1];
+  return (double)clampf(-0.18f * adv, -0.45f, 0.35f);
 }
 
 double nn_morse_viterbi_glitch_cost(int elem_idx) {
@@ -291,6 +292,6 @@ double nn_morse_viterbi_word_bonus(int elem_idx) {
       !g_bound_nn->gap_valid[elem_idx])
     return 0.0;
   const float *glp = g_bound_nn->elem_gap_logp[elem_idx];
-  double adv = (double)(glp[2] - glp[1]);
-  return (adv > 1.1) ? -0.45 : 0.0;
+  float adv = glp[2] - glp[1];
+  return (double)clampf(-0.28f * adv, -0.65f, 0.35f);
 }

@@ -113,7 +113,8 @@ static void fwd_head(const Net *m, const float x[NN_WIN_TICKS][NN_FEAT_DIM],
             a += m->w2[o][k][c] * ca->c1[ti][c];
       }
       ca->c2[t][o] = lrelu(a);
-      avg += ca->c2[t][o] * (1.0f / NN_WIN_TICKS);
+      if (t >= 24)
+        avg += ca->c2[t][o] * 0.125f;
       if (t >= 16 && ca->c2[t][o] > mx) {
         mx = ca->c2[t][o];
         ca->mx_t[o] = t;
@@ -137,7 +138,6 @@ static void fwd_head(const Net *m, const float x[NN_WIN_TICKS][NN_FEAT_DIM],
   }
   softmax_lp(out_lp, n_cls);
 }
-
 static float fwd_tone(const Net *m, const float x[NN_TONE_WIN][NN_FEAT_DIM],
                       float th[NN_TONE_WIN][NN_TONE_CH]) {
   for (int t = 0; t < NN_TONE_WIN; t++)
@@ -186,8 +186,8 @@ static void bwd_head(const Net *m, Net *g,
   float dc2[NN_WIN_TICKS][NN_C2_CH] = {{0}},
         dc1[NN_WIN_TICKS][NN_C1_CH] = {{0}};
   for (int o = 0; o < NN_C2_CH; o++) {
-    for (int t = 0; t < NN_WIN_TICKS; t++)
-      dc2[t][o] += dpool[o] * (1.0f / NN_WIN_TICKS);
+    for (int t = 24; t < NN_WIN_TICKS; t++)
+      dc2[t][o] += dpool[o] * 0.125f;
     dc2[ca->mx_t[o]][o] += dpool[NN_C2_CH + o];
   }
   for (int t = 0; t < NN_WIN_TICKS; t++)
@@ -388,42 +388,42 @@ int main(int argc, char **argv) {
     }
     int m_ok = 0, g_ok = 0, t_ok = 0;
 #pragma omp parallel for reduction(+ : m_ok, g_ok, t_ok)
-    for (int i = 0; i < n_val; i++) {
-      Cache ca;
-      float mlp[NN_MARK_CLASSES], glp[NN_GAP_CLASSES],
-          th[NN_TONE_WIN][NN_TONE_CH];
-      fwd_head(&net, recs[perm[i]].x_mark, recs[perm[i]].tf_mark,
-               (const float *)net.wm, net.bm, NN_MARK_CLASSES, &ca, mlp);
-      fwd_head(&net, recs[perm[i]].x_gap, recs[perm[i]].tf_gap,
-               (const float *)net.wg, net.bg, NN_GAP_CLASSES, &ca, glp);
-      float pt = fwd_tone(&net, recs[perm[i]].x_tone, th);
-      int bm = (mlp[1] > mlp[0]) ? 1 : 0;
-      if (mlp[2] > mlp[bm])
-        bm = 2;
-      int bg = (glp[1] > glp[0]) ? 1 : 0;
-      if (glp[2] > glp[bg])
-        bg = 2;
-      if (bm == recs[perm[i]].mark_y)
-        m_ok++;
-      if (bg == recs[perm[i]].gap_y)
-        g_ok++;
-      if ((pt >= 0.5f ? 1 : 0) == recs[perm[i]].tone_y)
-        t_ok++;
-    }
-    float acc = (float)(m_ok + g_ok + t_ok);
-    if (acc > best_acc) {
-      best_acc = acc;
-      best_net = net;
-    }
-    printf("Epoch %2d/%d | tone_acc = %.2f%% | mark_acc = %.2f%% | gap_acc = "
-           "%.2f%%\n",
-           ep, epochs, 100.0 * t_ok / n_val, 100.0 * m_ok / n_val,
-           100.0 * g_ok / n_val);
-  }
-  export_header(&best_net, "nn_weights.h");
-  free(m1);
-  free(m2);
-  free(perm);
-  free(recs);
-  return 0;
+for (int i = 0; i < n_val; i++) {
+Cache ca;
+float mlp[NN_MARK_CLASSES], glp[NN_GAP_CLASSES],
+th[NN_TONE_WIN][NN_TONE_CH];
+fwd_head(&net, recs[perm[i]].x_mark, recs[perm[i]].tf_mark,
+(const float *)net.wm, net.bm, NN_MARK_CLASSES, &ca, mlp);
+fwd_head(&net, recs[perm[i]].x_gap, recs[perm[i]].tf_gap,
+(const float *)net.wg, net.bg, NN_GAP_CLASSES, &ca, glp);
+float pt = fwd_tone(&net, recs[perm[i]].x_tone, th);
+int bm = (mlp[1] > mlp[0]) ? 1 : 0;
+if (mlp[2] > mlp[bm])
+bm = 2;
+int bg = (glp[1] > glp[0]) ? 1 : 0;
+if (glp[2] > glp[bg])
+bg = 2;
+if (bm == recs[perm[i]].mark_y)
+m_ok++;
+if (bg == recs[perm[i]].gap_y)
+g_ok++;
+if ((pt >= 0.5f ? 1 : 0) == recs[perm[i]].tone_y)
+t_ok++;
+}
+float acc = (float)(m_ok + g_ok + t_ok);
+if (acc > best_acc) {
+best_acc = acc;
+best_net = net;
+}
+printf("Epoch %2d/%d | tone_acc = %.2f%% | mark_acc = %.2f%% | gap_acc = "
+"%.2f%%\n",
+ep, epochs, 100.0 * t_ok / n_val, 100.0 * m_ok / n_val,
+100.0 * g_ok / n_val);
+}
+export_header(&best_net, "nn_weights.h");
+free(m1);
+free(m2);
+free(perm);
+free(recs);
+return 0;
 }

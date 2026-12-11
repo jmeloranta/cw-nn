@@ -112,7 +112,7 @@ double viterbi_segment_elements(const double *durs, const double *gaps, int n,
       int full_call = (s == 3 && g.suffix_len[i][s] >= 2);
       char prev_word[36] = {0};
       int prev_known = 0, prev_is_rst = 0;
-      if (i > 0 && boundary_gap_ms >= dot_ms * 2.65) {
+      if (i > 0 && boundary_gap_ms >= dot_ms * 2.15) {
         extract_active_word(g.parent, g.parent_cs, g.chosen_ch, g.insert_space,
                             i, s, prev_word, sizeof(prev_word));
         prev_known = is_known_token(prev_word);
@@ -126,10 +126,11 @@ double viterbi_segment_elements(const double *durs, const double *gaps, int n,
                               : ((s == 3) ? (word_ref_ms * 0.86)
                                           : (in_call_core ? (word_ref_ms * 0.94)
                                                           : min_non_call_gap));
-      if (nn_wgap_bonus < -0.25 && req_gap_ms > dot_ms * 2.75)
+      if (nn_wgap_bonus < -0.35 && req_gap_ms > dot_ms * 2.15)
+        req_gap_ms = dot_ms * 2.15;
+      else if (nn_wgap_bonus < -0.20 && req_gap_ms > dot_ms * 2.75)
         req_gap_ms = dot_ms * 2.75;
       int max_mode = (i > 0 && boundary_gap_ms >= req_gap_ms) ? 1 : 0;
-
       double prev_word_bonus = 0.0;
       if (max_mode == 1) {
         if (prev_known && (s != 3 || g.suffix_len[i][s] >= 2)) {
@@ -160,6 +161,8 @@ double viterbi_segment_elements(const double *durs, const double *gaps, int n,
               double d = (0.72 - c_ratio) / 0.22;
               gap_cost += 0.5 * d * d;
             }
+            if (nn_wgap_bonus < -0.25)
+              gap_cost += -0.45 * nn_wgap_bonus;
           } else {
             double ref =
                 (full_call && prev_known) ? (char_gap_ms * 1.05) : word_ref_ms;
