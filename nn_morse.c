@@ -199,8 +199,8 @@ double nn_morse_viterbi_mark_cost(int elem_idx, int is_dah) {
     return 0.0;
   const float *lp = g_bound_nn->elem_mark_logp[elem_idx];
   float best = (lp[0] > lp[1]) ? lp[0] : lp[1];
-  double delta = (double)(best - lp[is_dah ? 1 : 0]) * 0.45;
-  return (delta > 1.2) ? 1.2 : delta;
+  double delta = (double)(best - lp[is_dah ? 1 : 0]) * 0.25;
+  return (delta > 0.35) ? 0.35 : delta;
 }
 
 double nn_morse_viterbi_glitch_cost(int elem_idx) {
@@ -223,5 +223,6 @@ double nn_morse_viterbi_word_bonus(int elem_idx) {
     return 0.0;
   const float *glp = g_bound_nn->elem_gap_logp[elem_idx];
   double diff = (double)(glp[1] - glp[2]) * 0.35;
-  return (diff < -0.55) ? -0.55 : ((diff > 0.35) ? 0.35 : diff);
+  return (diff < -0.55) ? -0.55 : 0.0;
 }
+
