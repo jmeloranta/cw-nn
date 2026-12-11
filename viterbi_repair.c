@@ -1,3 +1,4 @@
+#include "nn_morse.h"
 #include "viterbi_grid.h"
 
 static void try_blip_skip(ViterbiGrid *g, const double *durs,
@@ -8,7 +9,10 @@ static void try_blip_skip(ViterbiGrid *g, const double *durs,
   for (int len = 1; len <= 6 && (i + len + 1) <= n; len++) {
     for (int skip = 0; skip < len; skip++) {
       double blip_u = durs[i + skip] / dot_ms;
+      double g_bonus = nn_morse_viterbi_glitch_cost(i + skip);
       double max_blip = (skip == 0) ? 0.42 : ((len == 6) ? 1.60 : 0.78);
+      if (g_bonus < -0.25 && max_blip < 1.35)
+        max_blip = 1.35;
       if (blip_u >= max_blip)
         continue;
 
@@ -41,6 +45,9 @@ static void try_blip_skip(ViterbiGrid *g, const double *durs,
               ? (0.40 + blip_u * 0.20)
               : ((eff_cs == 3 && eff_slen == 1) ? (1.10 + blip_u * 0.20)
                                                 : (1.85 + blip_u * 0.35));
+      skip_pen += g_bonus;
+      if (skip_pen < 0.35)
+        skip_pen = 0.35;
       int next_cs, next_slash, next_pre, next_suf, next_punct;
       advance_callsign_state(ch, eff_cs, eff_slash, eff_plen, eff_slen,
                              &next_cs, &next_slash, &next_pre, &next_suf,
