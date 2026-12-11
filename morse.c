@@ -25,8 +25,8 @@ static double interpolate_edge_fraction(const StationTracker *st, int rising) {
 static void update_farnsworth_char_gap(StationTracker *st, double gap_ms) {
   if (!st || st->est_dot_ms <= 1.0)
     return;
-  double max_gate = (st->est_dot_ms >= 42.0) ? 3.85 : 3.65;
-  double max_med = (st->est_dot_ms >= 42.0) ? 3.35 : 3.25;
+  double max_gate = (st->est_dot_ms >= 42.0) ? 4.85 : 4.65;
+  double max_med = (st->est_dot_ms >= 42.0) ? 4.55 : 4.35;
   if (gap_ms < st->est_dot_ms * 2.2 || gap_ms > st->est_dot_ms * max_gate)
     return;
 
@@ -110,6 +110,7 @@ static void handle_tone_onset(DecoderState *state, StationTracker *st,
     st->current_symbol[0] = '\0';
   }
 }
+
 static void handle_element_end(DecoderState *state, StationTracker *st,
                                double raw_dur, double gap) {
   double contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
@@ -184,8 +185,8 @@ static void handle_element_end(DecoderState *state, StationTracker *st,
 
   if (!just_redecoded) {
     double word_gap_thresh = get_word_gap_threshold(st);
-    int is_farnsworth = (st->est_char_gap_ms > st->est_dot_ms * 3.35);
-    int hold_lim = is_farnsworth ? 22 : 13;
+    int is_farnsworth = (st->est_char_gap_ms > st->est_dot_ms * 3.55);
+    int hold_lim = is_farnsworth ? 22 : 12;
     int hold_2word = (st->verified && st->viterbi_len <= hold_lim &&
                       gap < word_gap_thresh * 1.45);
     if (st->viterbi_len > 0 && gap >= word_gap_thresh && !hold_2word) {
@@ -257,9 +258,9 @@ void process_station_morse(DecoderState *state, StationTracker *st,
       redecode_early_characters(state, st);
     }
     double w_thresh = get_word_gap_threshold(st);
-    int is_farn_sil = (st->est_char_gap_ms > st->est_dot_ms * 3.35);
+    int is_farn_sil = (st->est_char_gap_ms > st->est_dot_ms * 3.55);
     double silence_flush_thresh =
-        (st->verified && st->viterbi_len <= (is_farn_sil ? 22 : 13))
+        (st->verified && st->viterbi_len <= (is_farn_sil ? 22 : 12))
             ? (w_thresh * 1.35)
             : (w_thresh + st->est_dot_ms * 0.25);
     if (st->viterbi_len > 0 && st->silence_ms >= silence_flush_thresh) {
@@ -302,3 +303,4 @@ void process_station_morse(DecoderState *state, StationTracker *st,
     st->active = 0;
   }
 }
+

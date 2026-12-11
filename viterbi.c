@@ -122,7 +122,7 @@ double viterbi_segment_elements(const double *durs, const double *gaps, int n,
       int full_call = (s == 3 && g.suffix_len[i][s] >= 2);
       char prev_word[36] = {0};
       int prev_known = 0, prev_is_rst = 0;
-      if (i > 0 && boundary_gap_ms >= dot_ms * 2.15) {
+      if (i > 0 && boundary_gap_ms >= dot_ms * 2.65) {
         extract_active_word(g.parent, g.parent_cs, g.chosen_ch, g.insert_space,
                             i, s, prev_word, sizeof(prev_word));
         prev_known = is_known_token(prev_word);
@@ -136,14 +136,11 @@ double viterbi_segment_elements(const double *durs, const double *gaps, int n,
                               : ((s == 3) ? (word_ref_ms * 0.86)
                                           : (in_call_core ? (word_ref_ms * 0.94)
                                                           : min_non_call_gap));
-      double nn_floor_ms = (char_gap_ms * 1.18 > dot_ms * 2.15)
+      double nn_floor_ms = (char_gap_ms * 1.18 > dot_ms * 3.25)
                                ? (char_gap_ms * 1.18)
-                               : (dot_ms * 2.15);
+                               : (dot_ms * 3.25);
       if (nn_wgap_bonus < -0.35 && req_gap_ms > nn_floor_ms)
         req_gap_ms = nn_floor_ms;
-      else if (nn_wgap_bonus < -0.20 && req_gap_ms > dot_ms * 2.75 &&
-               char_gap_ms <= dot_ms * 3.35)
-        req_gap_ms = dot_ms * 2.75;
       int max_mode = (i > 0 && boundary_gap_ms >= req_gap_ms) ? 1 : 0;
       double prev_word_bonus = 0.0;
       if (max_mode == 1) {
