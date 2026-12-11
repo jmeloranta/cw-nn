@@ -340,12 +340,6 @@ double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
         cost += clampf(0.14f * (non_intra - glp[0]), -0.18f, 0.0f);
     }
   }
-  if (start > 0 && g_bound_nn->gap_valid[start]) {
-    const float *glp = g_bound_nn->elem_gap_logp[start];
-    float bnd = (glp[1] > glp[2]) ? glp[1] : glp[2];
-    if (bnd > glp[0])
-      cost += clampf(0.16f * (glp[0] - bnd), -0.22f, 0.0f);
-  }
   return (double)clampf(cost, -0.45f, 0.0f);
 }
 
