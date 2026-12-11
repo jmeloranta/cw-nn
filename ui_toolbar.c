@@ -1,5 +1,6 @@
 #include "ui_toolbar.h"
 #include "morse.h"
+#include "nn_wpm.h"
 #include "ui_export.h"
 #include <math.h>
 #include <stdio.h>
@@ -17,7 +18,7 @@ struct UiToolbar {
   GtkWidget *device_dropdown, *band_dropdown, *freq_spin, *gain_dropdown,
       *width_dropdown;
   GtkWidget *level_bar, *level_label, *sql_scale, *sql_value_label,
-      *auto_toggle, *nn_toggle;
+      *auto_toggle, *nn_toggle, *wpm_toggle;
   int updating, gains_synced;
 };
 
@@ -151,7 +152,6 @@ static void on_auto_toggled(GtkToggleButton *btn, gpointer user_data) {
     ma_mutex_unlock(&tb->state->state_mutex);
   }
 }
-
 static void on_nn_toggled(GtkToggleButton *btn, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
   if (!tb || tb->updating || !tb->state)
@@ -168,6 +168,17 @@ static void on_nn_toggled(GtkToggleButton *btn, gpointer user_data) {
     else
       tb->state->stations[i].nn.enabled = 0;
   }
+  ma_mutex_unlock(&tb->state->state_mutex);
+}
+
+static void on_wpm_toggled(GtkToggleButton *btn, gpointer user_data) {
+  UiToolbar *tb = (UiToolbar *)user_data;
+  if (!tb || tb->updating || !tb->state)
+    return;
+  int on = gtk_toggle_button_get_active(btn) ? 1 : 0;
+  gtk_button_set_label(GTK_BUTTON(btn), on ? "wpm+nn" : "wpm");
+  ma_mutex_lock(&tb->state->state_mutex);
+  tb->state->use_nn_wpm = on;
   ma_mutex_unlock(&tb->state->state_mutex);
 }
 
@@ -302,6 +313,15 @@ UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
   gtk_widget_set_sensitive(tb->nn_toggle, has_nn != 0);
   g_signal_connect(tb->nn_toggle, "toggled", G_CALLBACK(on_nn_toggled), tb);
   gtk_box_append(GTK_BOX(bar), tb->nn_toggle);
+  int has_wpm = nn_wpm_weights_loaded(),
+      wpm_on = (has_wpm && state->use_nn_wpm != 0);
+  tb->wpm_toggle = gtk_toggle_button_new_with_label(wpm_on ? "wpm+nn" : "wpm");
+  tb->updating = 1;
+  gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(tb->wpm_toggle), wpm_on);
+  tb->updating = 0;
+  gtk_widget_set_sensitive(tb->wpm_toggle, has_wpm != 0);
+  g_signal_connect(tb->wpm_toggle, "toggled", G_CALLBACK(on_wpm_toggled), tb);
+  gtk_box_append(GTK_BOX(bar), tb->wpm_toggle);
   GtkWidget *clear_btn = gtk_button_new_with_label("Clear");
   g_signal_connect(clear_btn, "clicked", G_CALLBACK(on_clear_clicked), tb);
   gtk_box_append(GTK_BOX(bar), clear_btn);
