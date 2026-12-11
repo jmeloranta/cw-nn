@@ -316,6 +316,7 @@ static void bwd_backbone(const Net *m, Net *g,
       }
     }
 }
+
 static float step_sample(const Net *m, Net *g, const TrainRec *r, uint32_t *rng,
                          float inv_bs) {
   float xj[NN_WIN_TICKS][NN_FEAT_DIM], xkj[NN_WIN_TICKS][NN_FEAT_DIM],
@@ -415,12 +416,14 @@ static float step_sample(const Net *m, Net *g, const TrainRec *r, uint32_t *rng,
   bwd_backbone(m, g, xkj, kc1, kc2, kc3, kdc3, kdc2, kdc1);
   return loss;
 }
+
 static void export_arr(FILE *fp, const char *decl, const float *a, int n) {
   fprintf(fp, "%s = {", decl);
   for (int i = 0; i < n; i++)
     fprintf(fp, "%.6ff%s", a[i], i + 1 < n ? "," : "");
   fprintf(fp, "};\n");
 }
+
 static void export_header(const Net *m, const char *path) {
   FILE *fp = fopen(path, "w");
   if (!fp)
@@ -428,10 +431,8 @@ static void export_header(const Net *m, const char *path) {
   char d[128];
   fprintf(fp, "#ifndef NN_WEIGHTS_H\n#define NN_WEIGHTS_H\n#define "
               "NN_WEIGHTS_VERSION 3\n#pragma GCC diagnostic push\n#pragma GCC "
-              "diagnostic ignored " -
-                  Wmissing -
-                  braces "\n\nstatic const int "
-                         "NN_HAS_WEIGHTS = 1;\n");
+              "diagnostic ignored \"-Wmissing-braces\"\n\nstatic const int "
+              "NN_HAS_WEIGHTS = 1;\n");
   snprintf(d, sizeof(d), "static const float W_C1[%d][5][%d]", NN_C1_CH,
            NN_FEAT_DIM);
   export_arr(fp, d, (const float *)m->w1, D_W1);
@@ -476,6 +477,7 @@ static void export_header(const Net *m, const char *path) {
   fclose(fp);
   printf("[TRAIN] Exported CTC + Multi-Scale SE-Dilated weights to %s\n", path);
 }
+
 int main(int argc, char **argv) {
   const char *data_path = (argc > 1) ? argv[1] : "nn_train_data.bin";
   int epochs = (argc > 2) ? atoi(argv[2]) : 24, bs = 128;

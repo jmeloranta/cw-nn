@@ -293,11 +293,13 @@ static void feed_audio_segment(DecoderState *st_dec, StationTracker *st,
   sc->qrm_phase = atan2(qp_i, qp_r);
   sc->t_sec = t;
 }
+
 typedef struct {
   int32_t y, key_state, ctc_len, y_ctc[NN_CTC_MAX_LEN];
   float tfeat[NN_TIMING_DIM], x[NN_WIN_TICKS][NN_FEAT_DIM],
       x_key[NN_WIN_TICKS][NN_FEAT_DIM];
 } TrainRec;
+
 int main(int argc, char **argv) {
   int total_samples = (argc > 1) ? atoi(argv[1]) : 96000;
   const char *out_path = (argc > 2) ? argv[2] : "nn_train_data.bin";

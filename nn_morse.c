@@ -196,7 +196,7 @@ static void nn_eval_logprobs(NNMorseState *nn, const float tfeat[NN_TIMING_DIM],
       pool[s * NN_C3_CH + o] = nn->c3_cache[start_t + s][o] * seg[o];
   for (int o = 0; o < NN_C3_CH; o++)
     pool[NN_POOL_SLOTS * NN_C3_CH + o] = mx3[o] * seg[o];
-  memcpy(pool + NN_POOL_SLOTS * NN_C3_CH + NN_C3_CH, tfeat,
+  memcpy(pool + NN_C3_CH * (NN_POOL_SLOTS + 1), tfeat,
          sizeof(float) * NN_TIMING_DIM);
   float logits[NN_NUM_CLASSES], max_l = -1e9f, sum_exp = 0.0f;
   for (int c = 0; c < NN_NUM_CLASSES; c++) {
@@ -297,6 +297,7 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
     nn->win_weight = nn->phase_accum;
   }
 }
+
 void nn_morse_on_element_end(NNMorseState *nn, int viterbi_slot,
                              const double *durs, const double *gaps,
                              double est_dot_ms) {
@@ -315,6 +316,7 @@ void nn_morse_on_element_end(NNMorseState *nn, int viterbi_slot,
   nn->elem_wgap_prob[viterbi_slot] = 0.0f;
   nn->elem_valid[viterbi_slot] = 1;
 }
+
 void nn_morse_on_tone_onset(NNMorseState *nn, int prev_viterbi_slot) {
   if (!nn || !nn->enabled || prev_viterbi_slot < 0 || prev_viterbi_slot >= 32 ||
       !nn->elem_valid[prev_viterbi_slot])
@@ -323,9 +325,11 @@ void nn_morse_on_tone_onset(NNMorseState *nn, int prev_viterbi_slot) {
   nn->elem_wgap_prob[prev_viterbi_slot] =
       nn->has_key_prob ? nn->p_word_gap : 0.0f;
 }
+
 void nn_morse_bind_viterbi(const NNMorseState *nn) {
   g_bound_nn = (nn && nn->enabled) ? nn : NULL;
 }
+
 double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
   if (!g_bound_nn || end_elem_idx < 0 || end_elem_idx >= 32 ||
       !g_bound_nn->elem_valid[end_elem_idx])
@@ -333,11 +337,17 @@ double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
   int cls = char_to_nn_idx(ch);
   if (cls < 0)
     return 0.0;
-  double scale = g_bound_nn->qrm_collision ? 0.38 : 0.28;
-  double delta =
-      (-(double)g_bound_nn->elem_logp[end_elem_idx][cls] - 2.05) * scale;
-  return (delta < -1.1) ? -1.1 : ((delta > 0.35) ? 0.35 : delta);
+  const float *lp = g_bound_nn->elem_logp[end_elem_idx];
+  float best_lp = lp[0];
+  for (int c = 1; c < NN_NUM_CLASSES; c++)
+    if (lp[c] > best_lp)
+      best_lp = lp[c];
+  double scale = g_bound_nn->qrm_collision ? 0.36 : 0.26;
+  double rel = (double)(best_lp - lp[cls]);
+  double delta = (rel - 0.55) * scale;
+  return (delta < -0.55) ? -0.55 : ((delta > 0.65) ? 0.65 : delta);
 }
+
 double nn_morse_viterbi_word_bonus(int elem_idx) {
   if (!g_bound_nn || elem_idx < 3 || elem_idx >= 32 ||
       !g_bound_nn->elem_valid[elem_idx - 1])
