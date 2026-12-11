@@ -329,6 +329,72 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
     update_last_callsign(st, out_word);
     return;
   }
+
+  if (resolve_repeat_callsign(st, cand, consensus, sizeof(consensus))) {
+    snprintf(out_word, out_cap, "%s", consensus);
+    update_last_callsign(st, out_word);
+    return;
+  }
+  int in_ctx = rolling_ends_with_call_context(st);
+  int weak_or_qrm = (!st || st->qrm_collision || st->env_low <= 1e-6 ||
+                     (st->env_high / st->env_low) < 4.5);
+  int repeat_confirmed =
+      (st && st->last_callsign[0] != '\0' &&
+       strcmp(st->last_callsign, cand) != 0 &&
+       word_morse_dist(st->last_callsign, cand) <= 2);
+  if (valid_shape && !weak_or_qrm && repeat_confirmed) {
+    update_last_callsign(st, cand);
+    return;
+  }
+  char best[16];
+  if (in_ctx && calldb_suggest_1char(cand, best, sizeof(best)) &&
+      has_callsign_shape(best)) {
+    snprintf(out_word, out_cap, "%s", best);
+    update_last_callsign(st, out_word);
+    return;
+  }
+  if (valid_shape && !weak_or_qrm) {
+    update_last_callsign(st, cand);
+    return;
+  }
+  if (calldb_suggest_1char(cand, best, sizeof(best)) ||
+      (in_ctx && (calldb_suggest_morse(cand, best, sizeof(best)) ||
+                  (st && st->qrm_collision &&
+                   try_morse_2char_db_rescue(cand, best, sizeof(best)))))) {
+    snprintf(out_word, out_cap, "%s", best);
+    update_last_callsign(st, out_word);
+  }
+}
+
+void correct_callsign_with_db(StationTracker *st, const char *in_word,
+                              char *out_word, size_t out_cap) {
+  split_glued_contest_tokens(st, in_word, out_word, out_cap);
+  if (strchr(out_word, ' ') != NULL ||
+      snap_contest_keyword(st, out_word, out_cap))
+    return;
+  if (strcmp(out_word, "DE") == 0) {
+    retro_rescue_target_before_de(st);
+    return;
+  }
+
+  char cand[16];
+  snprintf(cand, sizeof(cand), "%s", out_word);
+  if (is_valid_cw_abbrev(cand) || calldb_count() <= 0 ||
+      !is_call_candidate_loose(cand))
+    return;
+
+  char consensus[16];
+  int after_tu = (st && st->log_idx >= 3 &&
+                  strcmp(st->log_buf + st->log_idx - 3, "TU ") == 0);
+  int valid_shape = has_callsign_shape(cand);
+  if (valid_shape && calldb_exists(cand)) {
+    if (after_tu &&
+        resolve_repeat_callsign(st, cand, consensus, sizeof(consensus))) {
+      snprintf(out_word, out_cap, "%s", consensus);
+    }
+    update_last_callsign(st, out_word);
+    return;
+  }
   if (resolve_repeat_callsign(st, cand, consensus, sizeof(consensus))) {
     snprintf(out_word, out_cap, "%s", consensus);
     update_last_callsign(st, out_word);
