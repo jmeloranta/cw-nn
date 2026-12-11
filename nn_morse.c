@@ -311,7 +311,7 @@ double nn_morse_viterbi_mark_cost(int elem_idx, int is_dah) {
     return 0.0;
   const float *lp = g_bound_nn->elem_mark_logp[elem_idx];
   float adv = lp[is_dah ? 1 : 0] - lp[is_dah ? 0 : 1];
-  return (double)clampf(-0.18f * adv, -0.45f, 0.35f);
+  return (adv > 0.4f) ? (double)clampf(-0.16f * adv, -0.38f, 0.0f) : 0.0;
 }
 
 double nn_morse_viterbi_glitch_cost(int elem_idx) {
