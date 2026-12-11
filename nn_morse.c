@@ -91,7 +91,7 @@ static float eval_tone_slicer(const NNMorseState *nn) {
     for (int o = 0; o < NN_TONE_CH; o++) {
       float a = B_TC1[o];
       for (int k = 0; k < 3; k++) {
-        int ti = t + k - 1;
+        int ti = t - k;
         if ((unsigned)ti < NN_TONE_WIN)
           for (int c = 0; c < NN_FEAT_DIM; c++)
             a += W_TC1[o][k][c] * seq[ti][c];
@@ -102,7 +102,7 @@ static float eval_tone_slicer(const NNMorseState *nn) {
     for (int o = 0; o < NN_TONE_CH; o++) {
       float a = B_TC2[o];
       for (int k = 0; k < 3; k++) {
-        int ti = t + (k - 1) * 2;
+        int ti = t - k * 2;
         if ((unsigned)ti < NN_TONE_WIN)
           for (int c = 0; c < NN_TONE_CH; c++)
             a += W_TC2[o][k][c] * h1[ti][c];

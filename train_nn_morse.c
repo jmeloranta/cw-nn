@@ -29,14 +29,15 @@ typedef struct {
 } ElemRec;
 
 typedef struct {
-  float w1[NN_C1_CH][3][NN_FEAT_DIM], b1[NN_C1_CH], w2[NN_C2_CH][3][NN_C1_CH],
-      b2[NN_C2_CH], w3[NN_C3_CH][3][NN_C2_CH], b3[NN_C3_CH],
+  float w1[NN_C1_CH][3][NN_FEAT_DIM], b1[NN_C1_CH],
+      w2[NN_C2_CH][3][NN_C1_CH], b2[NN_C2_CH],
+      w3[NN_C3_CH][3][NN_C2_CH], b3[NN_C3_CH],
       wh[NN_HID_DIM][NN_POOL_DIM], bh[NN_HID_DIM],
       wm[NN_MARK_CLASSES][NN_HID_DIM], bm[NN_MARK_CLASSES],
       wg[NN_GAP_CLASSES][NN_HID_DIM], bg[NN_GAP_CLASSES],
       wtc1[NN_TONE_CH][3][NN_FEAT_DIM], btc1[NN_TONE_CH],
-      wtc2[NN_TONE_CH][3][NN_TONE_CH], btc2[NN_TONE_CH], wto[NN_TONE_CH * 2],
-      bto;
+      wtc2[NN_TONE_CH][3][NN_TONE_CH], btc2[NN_TONE_CH],
+      wto[NN_TONE_CH * 2], bto;
 } Net;
 _Static_assert(sizeof(Net) == N_PARAMS * sizeof(float), "Net padding");
 
@@ -168,7 +169,7 @@ static float fwd_tone(const Net *m, const float x[NN_TONE_WIN][NN_FEAT_DIM],
     for (int o = 0; o < NN_TONE_CH; o++) {
       float a = m->btc1[o];
       for (int k = 0; k < 3; k++) {
-        int ti = t + k - 1;
+        int ti = t - k;
         if ((unsigned)ti < NN_TONE_WIN)
           for (int c = 0; c < NN_FEAT_DIM; c++)
             a += m->wtc1[o][k][c] * x[ti][c];
@@ -179,7 +180,7 @@ static float fwd_tone(const Net *m, const float x[NN_TONE_WIN][NN_FEAT_DIM],
     for (int o = 0; o < NN_TONE_CH; o++) {
       float a = m->btc2[o];
       for (int k = 0; k < 3; k++) {
-        int ti = t + (k - 1) * 2;
+        int ti = t - k * 2;
         if ((unsigned)ti < NN_TONE_WIN)
           for (int c = 0; c < NN_TONE_CH; c++)
             a += m->wtc2[o][k][c] * h1[ti][c];
@@ -292,8 +293,8 @@ static void step_sample(const Net *m, Net *g, const ElemRec *r, uint32_t *rng,
     tfg[3] = g0;
   }
   Cache ca;
-  float mlp[NN_MARK_CLASSES], glp[NN_GAP_CLASSES], h1[NN_TONE_WIN][NN_TONE_CH],
-      h2[NN_TONE_WIN][NN_TONE_CH];
+  float mlp[NN_MARK_CLASSES], glp[NN_GAP_CLASSES],
+      h1[NN_TONE_WIN][NN_TONE_CH], h2[NN_TONE_WIN][NN_TONE_CH];
   float mw = (r->mark_y == 2) ? 1.25f : 1.0f;
   float gw = (r->gap_y == 2) ? 1.20f : 1.0f;
   fwd_head(m, xm, tfm, (const float *)m->wm, m->bm, NN_MARK_CLASSES, &ca, mlp);
@@ -317,7 +318,7 @@ static void step_sample(const Net *m, Net *g, const ElemRec *r, uint32_t *rng,
       float dh = dh2[t][o] * dlrelu(h2[t][o]);
       g->btc2[o] += dh;
       for (int k = 0; k < 3; k++) {
-        int ti = t + (k - 1) * 2;
+        int ti = t - k * 2;
         if ((unsigned)ti < NN_TONE_WIN)
           for (int c = 0; c < NN_TONE_CH; c++) {
             g->wtc2[o][k][c] += dh * h1[ti][c];
@@ -330,7 +331,7 @@ static void step_sample(const Net *m, Net *g, const ElemRec *r, uint32_t *rng,
       float dh = dh1[t][o] * dlrelu(h1[t][o]);
       g->btc1[o] += dh;
       for (int k = 0; k < 3; k++) {
-        int ti = t + k - 1;
+        int ti = t - k;
         if ((unsigned)ti < NN_TONE_WIN)
           for (int c = 0; c < NN_FEAT_DIM; c++)
             g->wtc1[o][k][c] += dh * xt[ti][c];
