@@ -240,7 +240,7 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
                                st->viterbi_lead_gap_ms, decoded_word,
                                sizeof(decoded_word), &win_dot, &win_dah);
   if (state->use_nn_wpm && !heavy_bug_w && st->viterbi_len >= 4 &&
-      !st->qrm_collision &&
+      !st->qrm_collision && st->est_dot_ms < 68.0 &&
       !has_qrm_chatter(st->viterbi_durs, st->viterbi_len)) {
     double nn_dot = 0.0, nn_dah = 0.0;
     double lo_lim = (is_turnover || soft_lock) ? 24.0 : (st->est_dot_ms * 0.78);
