@@ -131,15 +131,15 @@ static void fwd_head(const Net *m, const float x[NN_WIN_TICKS][NN_FEAT_DIM],
 
 static void bwd_head(const Net *m, Net *g,
                      const float x[NN_WIN_TICKS][NN_FEAT_DIM], const Cache *ca,
-                     const float *lp, int tgt, float *w_cls, float *b_cls,
-                     int n_cls, float inv_bs) {
+                     const float *lp, int tgt, const float *m_w_cls,
+                     float *g_w_cls, float *b_cls, int n_cls, float inv_bs) {
   float dhid[NN_HID_DIM] = {0}, dpool[NN_POOL_DIM] = {0};
   for (int c = 0; c < n_cls; c++) {
     float dl = (expf(lp[c]) - (c == tgt ? 1.0f : 0.0f)) * inv_bs;
     b_cls[c] += dl;
     for (int h = 0; h < NN_HID_DIM; h++) {
-      w_cls[c * NN_HID_DIM + h] += dl * ca->hid[h];
-      dhid[h] += dl * w_cls[c * NN_HID_DIM + h];
+      g_w_cls[c * NN_HID_DIM + h] += dl * ca->hid[h];
+      dhid[h] += dl * m_w_cls[c * NN_HID_DIM + h];
     }
   }
   for (int h = 0; h < NN_HID_DIM; h++) {
@@ -204,11 +204,11 @@ static void step_sample(const Net *m, Net *g, const ElemRec *r, uint32_t *rng,
   Cache ca;
   float mlp[NN_MARK_CLASSES], glp[NN_GAP_CLASSES];
   fwd_head(m, xm, tfm, (const float *)m->wm, m->bm, NN_MARK_CLASSES, &ca, mlp);
-  bwd_head(m, g, xm, &ca, mlp, r->mark_y, (float *)g->wm, g->bm,
-           NN_MARK_CLASSES, inv_bs);
+  bwd_head(m, g, xm, &ca, mlp, r->mark_y, (const float *)m->wm, (float *)g->wm,
+           g->bm, NN_MARK_CLASSES, inv_bs);
   fwd_head(m, xg, tfg, (const float *)m->wg, m->bg, NN_GAP_CLASSES, &ca, glp);
-  bwd_head(m, g, xg, &ca, glp, r->gap_y, (float *)g->wg, g->bg, NN_GAP_CLASSES,
-           inv_bs);
+  bwd_head(m, g, xg, &ca, glp, r->gap_y, (const float *)m->wg, (float *)g->wg,
+           g->bg, NN_GAP_CLASSES, inv_bs);
 }
 
 static void export_arr(FILE *fp, const char *decl, const float *a, int n) {
