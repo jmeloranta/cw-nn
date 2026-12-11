@@ -149,11 +149,9 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
   if (st->env_high <= 1e-6 || mag > st->env_high)
     st->env_high =
         (st->env_high <= 1e-6) ? mag : (0.45 * st->env_high + 0.55 * mag);
-  else if (st->is_tone_active && mag > st->env_low * 2.1) {
-    double a_dn =
-        (mag > st->env_low * 2.6 && mag < st->env_high * 0.70) ? 0.18 : 0.10;
-    st->env_high = (1.0 - a_dn) * st->env_high + a_dn * mag;
-  } else
+  else if (st->is_tone_active && mag > st->env_low * 2.1)
+    st->env_high = 0.90 * st->env_high + 0.10 * mag;
+  else
     st->env_high *= 0.996;
   if (st->env_high < st->env_low * 2.45)
     st->env_high = st->env_low * 2.45;

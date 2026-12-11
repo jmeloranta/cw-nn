@@ -115,16 +115,7 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
     if (mag > st->env_high) {
       st->env_high = mag;
       st->env_hold_frames = 60;
-    } else if (mag > st->env_low * 2.6 && mag < st->env_high * 0.70) {
-      st->env_high = 0.88 * st->env_high + 0.12 * mag;
-    } else if (st->env_hold_frames > 0) {
-      st->env_hold_frames--;
-    } else {
-      st->env_high *= 0.992;
     }
-    if (st->env_high < st->env_low * 2.45)
-      st->env_high = st->env_low * 2.45;
-
     double snr = mag / st->env_low;
     if (st->env_high / st->env_low > 5.0 && mag > band_noise_floor * 0.35) {
       double slicer = 0.36 * st->env_high + 0.64 * st->env_low;
@@ -273,6 +264,7 @@ void acquire_new_stations(DecoderState *state, double *residual_mags,
   int nbins = (state->active_bins >= 160 && state->active_bins <= NUM_BINS)
                   ? state->active_bins
                   : 413;
+
   for (int attempt = 0; attempt < MAX_STATIONS; attempt++) {
     double best_score = 0.0;
     int peak_bin = find_best_peak_bin(state, residual_mags, bin_cooldown, nbins,
