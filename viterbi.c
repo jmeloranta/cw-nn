@@ -1,4 +1,5 @@
 #include "nn_morse.h"
+#include "nn_rerank.h"
 #include "viterbi_grid.h"
 #include <string.h>
 
@@ -53,6 +54,24 @@ static double compute_end_bonus(const ViterbiGrid *g, int i, int s, int sp_mode,
   if (next_cs == 3 && tlen >= 4)
     return -0.35;
   return 0.0;
+}
+
+static void backtrack_state(const ViterbiGrid *g, int n, int end_s, char *out,
+                            size_t cap) {
+  char rev[72];
+  int rlen = 0, cur = n, cur_s = end_s;
+  while (cur > 0 && g->parent[cur][cur_s] >= 0 && rlen < 70) {
+    rev[rlen++] = g->chosen_ch[cur][cur_s];
+    if (g->insert_space[cur][cur_s])
+      rev[rlen++] = ' ';
+    int pi = g->parent[cur][cur_s];
+    cur_s = g->parent_cs[cur][cur_s];
+    cur = pi;
+  }
+  size_t pos = 0;
+  for (int i = rlen - 1; i >= 0 && pos + 1 < cap; i--)
+    out[pos++] = rev[i];
+  out[pos] = '\0';
 }
 
 double viterbi_segment_elements(const double *durs, const double *gaps, int n,
@@ -187,23 +206,31 @@ double viterbi_segment_elements(const double *durs, const double *gaps, int n,
   }
 
   int best_s = 0;
-  for (int s = 1; s < 4; s++) {
+  for (int s = 1; s < 4; s++)
     if (g.dp[n][s] < g.dp[n][best_s])
       best_s = s;
+
+  if (nn_morse_viterbi_active() && nn_rerank_weights_loaded()) {
+    char cands[4][72];
+    double costs[4];
+    int n_cands = 0;
+    backtrack_state(&g, n, best_s, cands[0], sizeof(cands[0]));
+    costs[0] = g.dp[n][best_s];
+    n_cands = 1;
+    for (int s = 0; s < 4; s++) {
+      if (s == best_s || g.dp[n][s] > g.dp[n][best_s] + 1.85)
+        continue;
+      backtrack_state(&g, n, s, cands[n_cands], sizeof(cands[n_cands]));
+      if (strcmp(cands[n_cands], cands[0]) != 0) {
+        costs[n_cands] = g.dp[n][s];
+        n_cands++;
+      }
+    }
+    int pick = nn_rerank_pick_best(cands, costs, n_cands);
+    snprintf(out_buf, out_cap, "%s", cands[pick]);
+    return costs[pick];
   }
-  char rev[72];
-  int rlen = 0, cur = n, cur_s = best_s;
-  while (cur > 0 && g.parent[cur][cur_s] >= 0 && rlen < 70) {
-    rev[rlen++] = g.chosen_ch[cur][cur_s];
-    if (g.insert_space[cur][cur_s])
-      rev[rlen++] = ' ';
-    int pi = g.parent[cur][cur_s];
-    cur_s = g.parent_cs[cur][cur_s];
-    cur = pi;
-  }
-  size_t pos = 0;
-  for (int i = rlen - 1; i >= 0 && pos + 1 < out_cap; i--)
-    out_buf[pos++] = rev[i];
-  out_buf[pos] = '\0';
+
+  backtrack_state(&g, n, best_s, out_buf, out_cap);
   return g.dp[n][best_s];
 }

@@ -65,5 +65,6 @@ double nn_morse_viterbi_glitch_cost(int elem_idx);
 double nn_morse_viterbi_char_cost(int end_elem_idx, char ch);
 double nn_morse_viterbi_word_bonus(int elem_idx);
 int nn_morse_ctc_decode(const NNMorseState *nn, char *out_word, size_t out_cap);
+int nn_morse_viterbi_active(void);
 
 #endif

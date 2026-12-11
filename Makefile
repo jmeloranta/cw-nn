@@ -8,12 +8,12 @@ ifeq ($(shell pkg-config --exists librtlsdr && echo 1),1)
     LDFLAGS += $(shell pkg-config --libs librtlsdr)
 endif
 
-APP_C = main.c fft.c dsp.c dsp_acq.c tracker.c correlator.c correlator_probe.c morse.c morse_table.c speed_lock.c speed_hyp.c viterbi.c viterbi_helper.c viterbi_score.c viterbi_repair.c morse_emit.c morse_tokens.c morse_callcorr.c spots.c spot_validate.c audio.c audio_wav.c mon_out.c calldb.c telnet_spot.c rtlsdr_in.c rtltcp_in.c kiwisdr_in.c nn_morse.c nn_wpm.c ui.c ui_toolbar.c ui_spectrum.c ui_waterfall.c ui_channels.c ui_markup.c ui_export.c
-APP_H = skimmer.h dsp.h dsp_internal.h correlator_internal.h morse.h morse_internal.h speed_lock_internal.h viterbi_internal.h viterbi_grid.h morse_emit_internal.h spotter.h spotter_internal.h audio.h audio_internal.h mon_out.h calldb.h telnet_spot.h rtlsdr_in.h rtltcp_in.h kiwisdr_in.h nn_morse.h nn_wpm.h ui.h ui_toolbar.h ui_spectrum.h ui_spectrum_internal.h ui_channels.h ui_markup.h ui_export.h
+APP_C = main.c fft.c dsp.c dsp_acq.c tracker.c correlator.c correlator_probe.c morse.c morse_table.c speed_lock.c speed_hyp.c viterbi.c viterbi_helper.c viterbi_score.c viterbi_repair.c morse_emit.c morse_tokens.c morse_callcorr.c spots.c spot_validate.c audio.c audio_wav.c mon_out.c calldb.c telnet_spot.c rtlsdr_in.c rtltcp_in.c kiwisdr_in.c nn_morse.c nn_wpm.c nn_rerank.c ui.c ui_toolbar.c ui_spectrum.c ui_waterfall.c ui_channels.c ui_markup.c ui_export.c
+APP_H = skimmer.h dsp.h dsp_internal.h correlator_internal.h morse.h morse_internal.h speed_lock_internal.h viterbi_internal.h viterbi_grid.h morse_emit_internal.h spotter.h spotter_internal.h audio.h audio_internal.h mon_out.h calldb.h telnet_spot.h rtlsdr_in.h rtltcp_in.h kiwisdr_in.h nn_morse.h nn_wpm.h nn_rerank.h ui.h ui_toolbar.h ui_spectrum.h ui_spectrum_internal.h ui_channels.h ui_markup.h ui_export.h
 OBJS = $(APP_C:.c=.o)
 TESTS = gen_test1 gen_test2 gen_test3 gen_test4 gen_test5 gen_test6
 WAVS = test_track1.wav test_track2.wav test_track3.wav test_track4.wav test_track5.wav test_track6.wav
-TOOL_C = gen_nn_data.c train_nn_morse.c gen_wpm_data.c train_nn_wpm.c $(addsuffix .c,$(TESTS))
+TOOL_C = gen_nn_data.c train_nn_morse.c gen_wpm_data.c train_nn_wpm.c train_nn_rerank.c $(addsuffix .c,$(TESTS))
 DEPS = $(OBJS:.o=.d)
 
 TARGET = skimmer
@@ -59,9 +59,17 @@ nn_wpm_weights.h:
 
 nn_wpm.o: nn_wpm_weights.h
 
+train_nn_rerank: train_nn_rerank.c nn_rerank.h
+	$(CC) -O3 -march=native -Wall -Wextra -std=c11 -fopenmp -o $@ train_nn_rerank.c -lm
+
+nn_rerank_weights.h: train_nn_rerank
+	./train_nn_rerank
+
+nn_rerank.o: nn_rerank_weights.h
+
 train:
-	rm -f nn_train_data.bin nn_weights.h nn_wpm_data.bin nn_wpm_weights.h
-	$(MAKE) nn_weights.h nn_wpm_weights.h
+	rm -f nn_train_data.bin nn_weights.h nn_wpm_data.bin nn_wpm_weights.h nn_rerank_weights.h
+	$(MAKE) nn_weights.h nn_wpm_weights.h nn_rerank_weights.h
 	$(MAKE) $(TARGET)
 
 %.o: %.c
@@ -85,7 +93,7 @@ format:
 	@command -v clang-format >/dev/null && clang-format -i $(APP_C) $(APP_H) $(TOOL_C) || echo "clang-format not installed"
 
 clean:
-	rm -f $(OBJS) $(DEPS) gen_nn_data.d $(TARGET) $(TESTS) gen_nn_data train_nn_morse gen_wpm_data train_nn_wpm $(WAVS) *.bin *.tmp *~
+	rm -f $(OBJS) $(DEPS) gen_nn_data.d $(TARGET) $(TESTS) gen_nn_data train_nn_morse gen_wpm_data train_nn_wpm train_nn_rerank $(WAVS) *.bin *.tmp *~
 
 check-lines:
 	@fail=0; for f in $(APP_C) $(APP_H) $(TOOL_C); do \

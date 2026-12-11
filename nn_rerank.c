@@ -1,0 +1,91 @@
+#include "nn_rerank.h"
+#include <math.h>
+#include <string.h>
+
+#if defined(USE_NN_RERANK_WEIGHTS) || __has_include("nn_rerank_weights.h")
+#include "nn_rerank_weights.h"
+#if !defined(NNR_WEIGHTS_VERSION) || NNR_WEIGHTS_VERSION != 1
+#error "nn_rerank_weights.h out of date — run 'make nn_rerank_weights.h'"
+#endif
+#else
+static const int NNR_HAS_WEIGHTS = 0;
+static const float E_CHAR[NNR_VOCAB][NNR_EMB] = {{0}};
+static const float W_CONV[NNR_HID][3][NNR_EMB] = {{{0}}};
+static const float B_CONV[NNR_HID] = {0};
+static const float W_OUT[NNR_VOCAB][NNR_HID] = {{0}};
+static const float B_OUT[NNR_VOCAB] = {0};
+#endif
+
+static inline float lrelu(float x) { return (x > 0.0f) ? x : (0.05f * x); }
+
+static int tok_id(char ch) {
+  if (ch >= 'A' && ch <= 'Z')
+    return 1 + (ch - 'A');
+  if (ch >= '0' && ch <= '9')
+    return 27 + (ch - '0');
+  if (ch == '/')
+    return 37;
+  if (ch == '?')
+    return 38;
+  if (ch == ' ')
+    return 39;
+  return 0;
+}
+
+int nn_rerank_weights_loaded(void) { return NNR_HAS_WEIGHTS; }
+
+double nn_rerank_score_seq(const char *seq) {
+  if (!NNR_HAS_WEIGHTS || !seq || !seq[0])
+    return 0.0;
+  int ids[76], len = 0;
+  ids[len++] = 0;
+  for (int i = 0; seq[i] && len < 74; i++)
+    ids[len++] = tok_id(seq[i]);
+  ids[len++] = 40;
+
+  double nll = 0.0;
+  for (int t = 0; t + 1 < len; t++) {
+    int i0 = (t >= 2) ? ids[t - 2] : 0;
+    int i1 = (t >= 1) ? ids[t - 1] : 0;
+    int i2 = ids[t];
+    float h[NNR_HID];
+    for (int o = 0; o < NNR_HID; o++) {
+      float a = B_CONV[o];
+      for (int c = 0; c < NNR_EMB; c++) {
+        a += W_CONV[o][0][c] * E_CHAR[i0][c] + W_CONV[o][1][c] * E_CHAR[i1][c] +
+             W_CONV[o][2][c] * E_CHAR[i2][c];
+      }
+      h[o] = lrelu(a);
+    }
+    float logits[NNR_VOCAB], mx = -1e9f, se = 0.0f;
+    for (int v = 0; v < NNR_VOCAB; v++) {
+      float a = B_OUT[v];
+      for (int o = 0; o < NNR_HID; o++)
+        a += W_OUT[v][o] * h[o];
+      logits[v] = a;
+      if (a > mx)
+        mx = a;
+    }
+    for (int v = 0; v < NNR_VOCAB; v++)
+      se += expf(logits[v] - mx);
+    int tgt = ids[t + 1];
+    nll += (double)((mx + logf(se + 1e-12f)) - logits[tgt]);
+  }
+  return nll / (double)(len - 1);
+}
+
+int nn_rerank_pick_best(const char cands[4][72], const double *costs,
+                        int n_cands) {
+  if (!NNR_HAS_WEIGHTS || n_cands <= 1)
+    return 0;
+  int best = 0;
+  double best_tot = costs[0] + 0.42 * nn_rerank_score_seq(cands[0]);
+  for (int k = 1; k < n_cands; k++) {
+    double tot = costs[k] + 0.42 * nn_rerank_score_seq(cands[k]);
+    if (tot < best_tot) {
+      best_tot = tot;
+      best = k;
+    }
+  }
+  return best;
+}
