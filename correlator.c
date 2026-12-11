@@ -139,7 +139,9 @@ double eval_station_correlator_snr(const DecoderState *state,
 
 int bayesian_tone_detect(StationTracker *st, double snr, double squelch_snr) {
   st->prev_p_tone = st->p_tone;
-  int nn_active = (st->verified && st->nn.enabled && st->nn.has_key_prob);
+
+  int nn_active = (st->verified && st->early_redecoded && st->nn.enabled &&
+                   st->nn.has_key_prob);
   double contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
   if (!st->is_tone_active && snr < squelch_snr * 0.35 && st->p_tone < 0.01 &&
       (!nn_active || (!st->qrm_collision && contrast >= 4.8) ||
