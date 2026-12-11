@@ -235,16 +235,18 @@ double viterbi_segment_elements(const double *durs, const double *gaps, int n,
     backtrack_state(&g, n, best_s, cands[0], sizeof(cands[0]));
     costs[0] = g.dp[n][best_s];
     n_cands = 1;
-    for (int s = 0; s < 4 && n_cands < 4; s++) {
-      if (s == best_s || g.dp[n][s] > g.dp[n][best_s] + 1.85)
-        continue;
-      backtrack_state(&g, n, s, cands[n_cands], sizeof(cands[n_cands]));
-      if (strcmp(cands[n_cands], cands[0]) != 0) {
-        costs[n_cands] = g.dp[n][s];
-        n_cands++;
+    if (!is_known_token(cands[0])) {
+      for (int s = 0; s < 4 && n_cands < 4; s++) {
+        if (s == best_s || g.dp[n][s] > g.dp[n][best_s] + 1.85)
+          continue;
+        backtrack_state(&g, n, s, cands[n_cands], sizeof(cands[n_cands]));
+        if (strcmp(cands[n_cands], cands[0]) != 0) {
+          costs[n_cands] = g.dp[n][s];
+          n_cands++;
+        }
       }
     }
-    int pick = nn_rerank_pick_best(cands, costs, n_cands);
+    int pick = (n_cands > 1) ? nn_rerank_pick_best(cands, costs, n_cands) : 0;
     snprintf(out_buf, out_cap, "%s", cands[pick]);
     return costs[pick];
   }
