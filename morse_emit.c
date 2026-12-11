@@ -276,8 +276,7 @@ void emit_word_and_space(DecoderState *state, StationTracker *st,
     int n = st->early_redecoded ? st->viterbi_len : st->early_buf_len;
     fprintf(stderr,
             "[DBG TRK %02d @ %6.1f Hz | dot=%.1f dah=%.1f cgap=%.1f "
-            "ver=%d redec=%d nn=%d] " %
-                s " (n=%d):",
+            "ver=%d redec=%d nn=%d] \"%s\" (n=%d):",
             st->track_id, st->kf_freq_hz, st->est_dot_ms, st->est_dah_ms,
             st->est_char_gap_ms, st->verified, st->early_redecoded,
             st->nn.enabled, word, n);
