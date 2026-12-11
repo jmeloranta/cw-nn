@@ -2,9 +2,11 @@
 #include <math.h>
 #include <string.h>
 
+const char *encode_symbol(char c);
+
 #if defined(USE_NN_WEIGHTS) || __has_include("nn_weights.h")
 #include "nn_weights.h"
-#if !defined(NN_WEIGHTS_VERSION) || NN_WEIGHTS_VERSION != 7
+#if !defined(NN_WEIGHTS_VERSION) || NN_WEIGHTS_VERSION != 8
 #error "nn_weights.h is out of date — run 'make train' before 'make'"
 #endif
 #else
@@ -13,14 +15,18 @@ static const float W_C1[NN_C1_CH][3][NN_FEAT_DIM] = {{{0}}};
 static const float B_C1[NN_C1_CH] = {0};
 static const float W_C2[NN_C2_CH][3][NN_C1_CH] = {{{0}}};
 static const float B_C2[NN_C2_CH] = {0};
+static const float W_C3[NN_C3_CH][3][NN_C2_CH] = {{{0}}};
+static const float B_C3[NN_C3_CH] = {0};
 static const float W_H[NN_HID_DIM][NN_POOL_DIM] = {{0}};
 static const float B_H[NN_HID_DIM] = {0};
 static const float W_M[NN_MARK_CLASSES][NN_HID_DIM] = {{0}};
 static const float B_M[NN_MARK_CLASSES] = {0};
 static const float W_G[NN_GAP_CLASSES][NN_HID_DIM] = {{0}};
 static const float B_G[NN_GAP_CLASSES] = {0};
-static const float W_TC[NN_TONE_CH][3][NN_FEAT_DIM] = {{{0}}};
-static const float B_TC[NN_TONE_CH] = {0};
+static const float W_TC1[NN_TONE_CH][3][NN_FEAT_DIM] = {{{0}}};
+static const float B_TC1[NN_TONE_CH] = {0};
+static const float W_TC2[NN_TONE_CH][3][NN_TONE_CH] = {{{0}}};
+static const float B_TC2[NN_TONE_CH] = {0};
 static const float W_TO[NN_TONE_CH * 2] = {0};
 static const float B_TO = 0.0f;
 #endif
@@ -78,23 +84,35 @@ void nn_morse_export_tone_win(const NNMorseState *nn,
 }
 
 static float eval_tone_slicer(const NNMorseState *nn) {
-  float seq[NN_TONE_WIN][NN_FEAT_DIM], h[NN_TONE_WIN][NN_TONE_CH];
+  float seq[NN_TONE_WIN][NN_FEAT_DIM], h1[NN_TONE_WIN][NN_TONE_CH],
+      h2[NN_TONE_WIN][NN_TONE_CH];
   nn_morse_export_tone_win(nn, seq);
   for (int t = 0; t < NN_TONE_WIN; t++)
     for (int o = 0; o < NN_TONE_CH; o++) {
-      float a = B_TC[o];
+      float a = B_TC1[o];
       for (int k = 0; k < 3; k++) {
         int ti = t + k - 1;
         if ((unsigned)ti < NN_TONE_WIN)
           for (int c = 0; c < NN_FEAT_DIM; c++)
-            a += W_TC[o][k][c] * seq[ti][c];
+            a += W_TC1[o][k][c] * seq[ti][c];
       }
-      h[t][o] = lrelu(a);
+      h1[t][o] = lrelu(a);
+    }
+  for (int t = 0; t < NN_TONE_WIN; t++)
+    for (int o = 0; o < NN_TONE_CH; o++) {
+      float a = B_TC2[o];
+      for (int k = 0; k < 3; k++) {
+        int ti = t + (k - 1) * 2;
+        if ((unsigned)ti < NN_TONE_WIN)
+          for (int c = 0; c < NN_TONE_CH; c++)
+            a += W_TC2[o][k][c] * h1[ti][c];
+      }
+      h2[t][o] = lrelu(a);
     }
   float z = B_TO;
   for (int o = 0; o < NN_TONE_CH; o++)
-    z += W_TO[o] * h[NN_TONE_WIN - 1][o] +
-         W_TO[NN_TONE_CH + o] * h[NN_TONE_WIN - 2][o];
+    z += W_TO[o] * h2[NN_TONE_WIN - 1][o] +
+         W_TO[NN_TONE_CH + o] * h2[NN_TONE_WIN - 3][o];
   return 1.0f / (1.0f + expf(-clampf(z, -16.0f, 16.0f)));
 }
 void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
@@ -159,7 +177,8 @@ static void eval_backbone_hid(const NNMorseState *nn,
                               const float tf[NN_TIMING_DIM],
                               float hid[NN_HID_DIM]) {
   float seq[NN_WIN_TICKS][NN_FEAT_DIM], c1[NN_WIN_TICKS][NN_C1_CH],
-      c2[NN_WIN_TICKS][NN_C2_CH], pool[NN_POOL_DIM];
+      c2[NN_WIN_TICKS][NN_C2_CH], c3[NN_WIN_TICKS][NN_C3_CH],
+      pool[NN_POOL_DIM];
   nn_morse_export_window(nn, seq);
   for (int t = 0; t < NN_WIN_TICKS; t++)
     for (int o = 0; o < NN_C1_CH; o++) {
@@ -172,9 +191,8 @@ static void eval_backbone_hid(const NNMorseState *nn,
       }
       c1[t][o] = lrelu(a);
     }
-  for (int o = 0; o < NN_C2_CH; o++) {
-    float avg = 0.0f, mx = -1e9f;
-    for (int t = 0; t < NN_WIN_TICKS; t++) {
+  for (int t = 0; t < NN_WIN_TICKS; t++)
+    for (int o = 0; o < NN_C2_CH; o++) {
       float a = B_C2[o];
       for (int k = 0; k < 3; k++) {
         int ti = t + (k - 1) * 2;
@@ -183,15 +201,30 @@ static void eval_backbone_hid(const NNMorseState *nn,
             a += W_C2[o][k][c] * c1[ti][c];
       }
       c2[t][o] = lrelu(a);
-      if (t >= 24)
-        avg += c2[t][o] * 0.125f;
-      if (t >= 16 && c2[t][o] > mx)
-        mx = c2[t][o];
     }
-    pool[o] = avg;
-    pool[NN_C2_CH + o] = mx;
+  for (int o = 0; o < NN_C3_CH; o++) {
+    float avg_rec = 0.0f, avg_ctx = 0.0f, mx = -1e9f;
+    for (int t = 0; t < NN_WIN_TICKS; t++) {
+      float a = B_C3[o];
+      for (int k = 0; k < 3; k++) {
+        int ti = t + (k - 1) * 4;
+        if ((unsigned)ti < NN_WIN_TICKS)
+          for (int c = 0; c < NN_C2_CH; c++)
+            a += W_C3[o][k][c] * c2[ti][c];
+      }
+      c3[t][o] = lrelu(a);
+      if (t >= 24)
+        avg_rec += c3[t][o] * 0.125f;
+      else if (t >= 12)
+        avg_ctx += c3[t][o] * (1.0f / 12.0f);
+      if (t >= 16 && c3[t][o] > mx)
+        mx = c3[t][o];
+    }
+    pool[o] = avg_rec;
+    pool[NN_C3_CH + o] = avg_ctx;
+    pool[NN_C3_CH * 2 + o] = mx;
   }
-  memcpy(pool + NN_C2_CH * 2, tf, sizeof(float) * NN_TIMING_DIM);
+  memcpy(pool + NN_C3_CH * 3, tf, sizeof(float) * NN_TIMING_DIM);
   for (int h = 0; h < NN_HID_DIM; h++) {
     float a = B_H[h];
     for (int j = 0; j < NN_POOL_DIM; j++)
@@ -229,6 +262,7 @@ void nn_morse_on_element_end(NNMorseState *nn, int viterbi_slot,
 }
 
 void nn_morse_on_tone_onset(NNMorseState *nn, int next_viterbi_slot,
+                            const double *durs, const double *gaps,
                             double gap_ms, double est_dot_ms) {
   if (!nn || !nn->enabled || !NN_HAS_WEIGHTS || next_viterbi_slot < 0 ||
       next_viterbi_slot >= 32)
@@ -238,6 +272,13 @@ void nn_morse_on_tone_onset(NNMorseState *nn, int next_viterbi_slot,
   tf[0] = logf((float)dot) - 3.9f;
   tf[1] = nn->qrm_collision ? 1.0f : 0.0f;
   tf[3] = clampf((float)gap_ms * inv_d * 0.20f, 0.0f, 1.8f);
+  for (int k = 0; k < 5 && next_viterbi_slot - 1 - k >= 0; k++) {
+    int idx = next_viterbi_slot - 1 - k;
+    if (durs)
+      tf[2 + 2 * k] = clampf((float)durs[idx] * inv_d * 0.33f, 0.0f, 1.8f);
+    if (gaps && k > 0)
+      tf[2 + 2 * k + 1] = clampf((float)gaps[idx] * inv_d * 0.20f, 0.0f, 1.8f);
+  }
   eval_backbone_hid(nn, tf, hid);
   float gl[NN_GAP_CLASSES];
   for (int c = 0; c < NN_GAP_CLASSES; c++) {
@@ -282,9 +323,28 @@ double nn_morse_viterbi_glitch_cost(int elem_idx) {
 }
 
 double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
-  (void)end_elem_idx;
-  (void)ch;
-  return 0.0;
+  if (!g_bound_nn || end_elem_idx < 0 || end_elem_idx >= 32)
+    return 0.0;
+  const char *pat = encode_symbol(ch);
+  if (!pat || !pat[0])
+    return 0.0;
+  int len = (int)strlen(pat), start = end_elem_idx - len + 1;
+  if (start < 0)
+    return 0.0;
+  float cost = 0.0f;
+  for (int k = start + 1; k <= end_elem_idx; k++) {
+    if (g_bound_nn->gap_valid[k]) {
+      const float *glp = g_bound_nn->elem_gap_logp[k];
+      float non_intra = (glp[1] > glp[2]) ? glp[1] : glp[2];
+      cost += clampf(0.14f * (non_intra - glp[0]), -0.18f, 0.35f);
+    }
+  }
+  if (start > 0 && g_bound_nn->gap_valid[start]) {
+    const float *glp = g_bound_nn->elem_gap_logp[start];
+    float bnd = (glp[1] > glp[2]) ? glp[1] : glp[2];
+    cost += clampf(0.16f * (glp[0] - bnd), -0.22f, 0.35f);
+  }
+  return (double)clampf(cost, -0.45f, 0.65f);
 }
 
 double nn_morse_viterbi_word_bonus(int elem_idx) {

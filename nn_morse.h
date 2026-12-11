@@ -7,13 +7,14 @@
 #define NN_WIN_TICKS 32
 #define NN_FEAT_DIM 12
 #define NN_C1_CH 20
-#define NN_C2_CH 28
+#define NN_C2_CH 24
+#define NN_C3_CH 28
 #define NN_TIMING_DIM 14
-#define NN_POOL_DIM (NN_C2_CH * 2 + NN_TIMING_DIM)
-#define NN_HID_DIM 48
+#define NN_POOL_DIM (NN_C3_CH * 3 + NN_TIMING_DIM)
+#define NN_HID_DIM 64
 #define NN_MARK_CLASSES 3
 #define NN_GAP_CLASSES 3
-#define NN_TONE_WIN 12
+#define NN_TONE_WIN 16
 #define NN_TONE_CH 16
 
 typedef struct {
@@ -53,6 +54,7 @@ void nn_morse_on_element_end(NNMorseState *nn, int viterbi_slot,
                              const double *durs, const double *gaps,
                              double est_dot_ms);
 void nn_morse_on_tone_onset(NNMorseState *nn, int next_viterbi_slot,
+                            const double *durs, const double *gaps,
                             double gap_ms, double est_dot_ms);
 void nn_morse_export_window(const NNMorseState *nn,
                             float out_seq[NN_WIN_TICKS][NN_FEAT_DIM]);

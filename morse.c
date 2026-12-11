@@ -74,7 +74,12 @@ static void handle_tone_onset(DecoderState *state, StationTracker *st,
     return;
   }
   int next_slot = st->early_redecoded ? st->viterbi_len : st->early_buf_len;
-  nn_morse_on_tone_onset(&st->nn, next_slot, micro_gap, st->est_dot_ms);
+  const double *hist_durs =
+      st->early_redecoded ? st->viterbi_durs : st->early_elem_durs;
+  const double *hist_gaps =
+      st->early_redecoded ? st->viterbi_gaps : st->early_elem_gaps;
+  nn_morse_on_tone_onset(&st->nn, next_slot, hist_durs, hist_gaps, micro_gap,
+                         st->est_dot_ms);
 
   st->is_tone_active = 1;
   st->pending_gap_ms = micro_gap;
@@ -105,7 +110,6 @@ static void handle_tone_onset(DecoderState *state, StationTracker *st,
     st->current_symbol[0] = '\0';
   }
 }
-
 static void handle_element_end(DecoderState *state, StationTracker *st,
                                double raw_dur, double gap) {
   double contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
