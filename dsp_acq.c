@@ -53,7 +53,7 @@ static void init_pretrig_nn_wpm(const DecoderState *state, StationTracker *st,
     was_on = on;
   }
   double nn_dot = 0.0, nn_dah = 0.0;
-  if (p_cnt >= 4 && nn_wpm_estimate(p_durs, p_gaps, p_cnt, &nn_dot, &nn_dah)) {
+  if (p_cnt >= 6 && nn_wpm_estimate(p_durs, p_gaps, p_cnt, &nn_dot, &nn_dah)) {
     st->est_dot_ms = nn_dot;
     st->est_dah_ms = nn_dah;
     st->est_char_gap_ms = nn_dot * 3.0;
