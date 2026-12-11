@@ -81,7 +81,7 @@ double eval_station_correlator_snr(const DecoderState *state,
   double est_contrast =
       (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
   int is_weak_sig = (est_contrast < 4.8 && st->est_dot_ms >= 42.0);
-  double long_thresh = st->prev_long_win ? 70.0 : 80.0;
+  double long_thresh = st->prev_long_win ? 58.0 : 62.0;
   int use_long_win = (st->verified && st->early_redecoded &&
                       (st->est_dot_ms >= long_thresh || is_weak_sig ||
                        (close_qrm && st->est_dot_ms >= 36.0)));
@@ -166,7 +166,7 @@ int bayesian_tone_detect(StationTracker *st, double snr, double squelch_snr) {
     double nn_w =
         heavy_bug
             ? 0.12
-            : (st->qrm_collision ? 0.48 : ((contrast < 4.8) ? 0.34 : 0.30));
+            : (st->qrm_collision ? 0.52 : ((contrast < 4.8) ? 0.45 : 0.45));
     prior_on = ((1.0 - nn_w) * prior_on) + (nn_w * (double)st->nn.p_key_down);
   }
   double thresh = st->is_tone_active ? (eff_squelch * 0.80) : eff_squelch;
