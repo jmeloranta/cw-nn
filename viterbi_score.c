@@ -69,14 +69,14 @@ double score_viterbi_char(const double *durs, const double *gaps, int start,
     if (u < thresh_u) {
       pat[k] = '.';
       double diff = (u - 1.0) / 0.38;
-      elem_cost += 0.5 * diff * diff;
+      elem_cost += 0.5 * diff * diff + nn_morse_viterbi_mark_cost(start + k, 0);
     } else {
       pat[k] = '-';
       double diff = (u - dah_u) / sigma_dah_u;
       if (start == 0 && k == 0 && u > dah_u && u <= dah_u * 1.85) {
         diff = (u - dah_u) / (dah_u * 0.45);
       }
-      elem_cost += 0.5 * diff * diff;
+      elem_cost += 0.5 * diff * diff + nn_morse_viterbi_mark_cost(start + k, 1);
     }
 
     if (k > 0) {
@@ -96,8 +96,7 @@ double score_viterbi_char(const double *durs, const double *gaps, int start,
   if (ch == '\0')
     return 1e9;
 
-  double cost = elem_cost + cw_char_prior_cost(ch) +
-                2.2 * nn_morse_viterbi_char_cost(start + len - 1, ch);
+  double cost = elem_cost + cw_char_prior_cost(ch);
 
   if (ch == '+' || ch == '@')
     cost += (ch == '+' && start == 0) ? 6.85 : 3.65;
