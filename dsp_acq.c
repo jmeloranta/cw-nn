@@ -1,5 +1,6 @@
 #include "dsp_internal.h"
 #include "morse.h"
+#include "nn_wpm.h"
 #include <math.h>
 #include <stdio.h>
 
@@ -23,6 +24,40 @@ static double eval_ring_hop_mag(const DecoderState *state, int start_idx,
       idx -= PRETRIG_RING_SIZE;
   }
   return sqrt(sum_i * sum_i + sum_q * sum_q) * stride;
+}
+
+static void init_pretrig_nn_wpm(const DecoderState *state, StationTracker *st,
+                                const double *mags, int start_r, int max_rewind,
+                                double step_ms) {
+  if (!state->use_nn_wpm || st->env_high <= st->env_low * 2.6)
+    return;
+  double slicer = 0.36 * st->env_high + 0.64 * st->env_low;
+  double p_durs[32], p_gaps[32], run_on = 0.0, run_off = 240.0;
+  int p_cnt = 0, was_on = (mags[start_r] > slicer);
+  for (int r = start_r; r < max_rewind && p_cnt < 32; r++) {
+    int on = (mags[r] > slicer);
+    if (on) {
+      if (!was_on)
+        run_on = 0.0;
+      run_on += step_ms;
+    } else {
+      if (was_on) {
+        if (run_on >= 15.0) {
+          p_durs[p_cnt] = run_on;
+          p_gaps[p_cnt++] = run_off;
+        }
+        run_off = 0.0;
+      }
+      run_off += step_ms;
+    }
+    was_on = on;
+  }
+  double nn_dot = 0.0, nn_dah = 0.0;
+  if (p_cnt >= 4 && nn_wpm_estimate(p_durs, p_gaps, p_cnt, &nn_dot, &nn_dah)) {
+    st->est_dot_ms = nn_dot;
+    st->est_dah_ms = nn_dah;
+    st->est_char_gap_ms = nn_dot * 3.0;
+  }
 }
 
 static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
@@ -97,6 +132,8 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
     st->p_tone = 0.85;
     st->prev_p_tone = 0.85;
   }
+
+  init_pretrig_nn_wpm(state, st, mags, start_r, max_rewind, step_ms);
 
   int nn_active = (state->use_nn_decoder && nn_morse_weights_loaded());
   if (nn_active)
@@ -248,7 +285,6 @@ void dsp_lock_station_hz(DecoderState *state, double freq_hz) {
   st->active = 1;
   st->verified = 1;
 }
-
 void acquire_new_stations(DecoderState *state, double *residual_mags,
                           int *bin_cooldown, double band_max_mag,
                           double effective_sql, double step_ms) {
@@ -256,14 +292,12 @@ void acquire_new_stations(DecoderState *state, double *residual_mags,
   int nbins = (state->active_bins >= 160 && state->active_bins <= NUM_BINS)
                   ? state->active_bins
                   : 413;
-
   for (int attempt = 0; attempt < MAX_STATIONS; attempt++) {
     double best_score = 0.0;
     int peak_bin = find_best_peak_bin(state, residual_mags, bin_cooldown, nbins,
                                       rel_floor, sql_scale, &best_score);
     if (peak_bin < 0 || residual_mags[peak_bin] <= (MIN_ABS_MAG * 0.20))
       break;
-
     int slot = alloc_station_slot(state, bin_cooldown, bin_to_hz(peak_bin),
                                   best_score, 0);
     if (slot >= 0) {
