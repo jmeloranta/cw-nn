@@ -11,8 +11,8 @@ static void try_blip_skip(ViterbiGrid *g, const double *durs,
       double blip_u = durs[i + skip] / dot_ms;
       double g_bonus = nn_morse_viterbi_glitch_cost(i + skip);
       double max_blip = (skip == 0) ? 0.42 : ((len == 6) ? 1.60 : 0.78);
-      if (g_bonus < -0.25 && max_blip < 1.35)
-        max_blip = 1.35;
+      if (g_bonus < -0.25 && max_blip < 0.85)
+        max_blip = 0.85;
       if (blip_u >= max_blip)
         continue;
 
