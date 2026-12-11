@@ -237,6 +237,7 @@ void process_station_morse(DecoderState *state, StationTracker *st,
     double gap = st->pending_gap_ms;
     st->silence_ms = step_ms - on_ms;
     st->active_ms = 0.0;
+
     double min_valid_dur = st->early_redecoded
                                ? (st->est_dot_ms * 0.55)
                                : ((st->early_buf_len == 0) ? 20.0 : 15.0);
