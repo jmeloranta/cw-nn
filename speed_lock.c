@@ -1,5 +1,6 @@
 #include "nn_wpm.h"
 #include "speed_lock_internal.h"
+#include "viterbi_grid.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -262,7 +263,10 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
       double nn_c = viterbi_segment_elements(
           st->viterbi_durs, st->viterbi_gaps, st->viterbi_len, nn_dot, nn_dah,
           nn_cg, st->viterbi_lead_gap_ms, nn_word, sizeof(nn_word));
-      if (nn_c + 0.15 < base_c && nn_word[0] != '\0') {
+      int base_known = is_known_token(decoded_word);
+      int nn_known = is_known_token(nn_word);
+      if (nn_c + 0.15 < base_c && nn_word[0] != '\0' &&
+          (!base_known || nn_known)) {
         snprintf(decoded_word, sizeof(decoded_word), "%s", nn_word);
         win_dot = nn_dot;
         win_dah = nn_dah;

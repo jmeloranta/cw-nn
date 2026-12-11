@@ -1,302 +1,275 @@
-#include "nn_wpm.h"
-#include "speed_lock_internal.h"
-#include "viterbi_grid.h"
-#include <math.h>
+#define _POSIX_C_SOURCE 200809L
+#include "calldb.h"
+#include "morse_emit_internal.h"
+#include <ctype.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
-static int has_bad_qmark(const char *w) {
-  return strchr(w, '?') && strcmp(w, "QRZ?") != 0;
-}
+void spotter_process_station_text(DecoderState *state, StationTracker *st);
 
-static int has_qrm_chatter(const double *durs, int count) {
-  int tiny = 0;
-  for (int i = 0; i < count; i++)
-    if (durs[i] < 24.0)
-      tiny++;
-  return (tiny * 4 > count);
-}
-
-static int estimate_bimodal_dot_speed(const DecoderState *state,
-                                      StationTracker *st, const double *durs,
-                                      int count) {
-  if (count >= 6) {
-    durs++;
-    count--;
-  }
-  if (count < 4)
-    return 0;
-  double dah_est = 0.0;
-  double best = find_bimodal_timing(durs, count, 24.0, 130.0, -1.0, &dah_est);
-  if (best > 0.0) {
-    st->est_dot_ms = best;
-    st->est_dah_ms = dah_est;
-    st->est_char_gap_ms = best * 3.0;
+static int in_calldb_or_base(const char *call) {
+  if (calldb_exists(call))
     return 1;
+  const char *slash = strchr(call, '/');
+  if (slash && (slash - call) >= 3) {
+    char base[16];
+    size_t len = (size_t)(slash - call);
+    if (len >= sizeof(base))
+      len = sizeof(base) - 1;
+    memcpy(base, call, len);
+    base[len] = '\0';
+    if (calldb_exists(base))
+      return 1;
   }
-  double nn_dot = 0.0, nn_dah = 0.0;
-  const double *gaps = st->early_elem_gaps + (st->early_buf_len - count);
-  if (st->verified && state->use_nn_wpm && count >= 5 && !st->qrm_collision &&
-      !has_qrm_chatter(durs, count) &&
-      nn_wpm_estimate(durs, gaps, count, &nn_dot, &nn_dah)) {
-    st->est_dot_ms = nn_dot;
-    st->est_dah_ms = nn_dah;
-    st->est_char_gap_ms = nn_dot * 3.0;
+  return 0;
+}
+
+static int is_strong_verify_abbrev(const char *w) {
+  return (strcmp(w, "CQ") == 0 || strcmp(w, "TEST") == 0 ||
+          strcmp(w, "CONTEST") == 0 || strcmp(w, "5NN") == 0 ||
+          strcmp(w, "599") == 0 || strcmp(w, "579") == 0 ||
+          strcmp(w, "QRZ") == 0 || strcmp(w, "QRZ?") == 0 ||
+          strcmp(w, "POTA") == 0 || strcmp(w, "SOTA") == 0 ||
+          strcmp(w, "IOTA") == 0);
+}
+
+void append_char_display(StationTracker *st, char c) {
+  if (!st || (st->text_len == 0 && c == ' '))
+    return;
+  if (st->text_len > 0 && c == ' ' && st->rolling_text[st->text_len - 1] == ' ')
+    return;
+  if (st->text_len >= TEXT_VIEW_LEN) {
+    memmove(st->rolling_text, st->rolling_text + 1, TEXT_VIEW_LEN - 1);
+    st->text_len = TEXT_VIEW_LEN - 1;
+  }
+  st->rolling_text[st->text_len++] = c;
+  st->rolling_text[st->text_len] = '\0';
+}
+
+void append_char_log(StationTracker *st, char c) {
+  if (!st || (st->log_idx == 0 && c == ' '))
+    return;
+  if (st->log_idx > 0 && c == ' ' && st->log_buf[st->log_idx - 1] == ' ')
+    return;
+  if (st->log_idx < (int)sizeof(st->log_buf) - 1) {
+    st->log_buf[st->log_idx++] = c;
+    st->log_buf[st->log_idx] = '\0';
+  }
+}
+
+void flush_station_log(DecoderState *state, StationTracker *st) {
+  if (!st || !st->verified || st->log_idx <= 0)
+    return;
+  while (st->log_idx > 0 && st->log_buf[st->log_idx - 1] == ' ')
+    st->log_buf[--st->log_idx] = '\0';
+  if (st->log_idx <= 4 && !has_callsign_shape(st->log_buf) &&
+      strcmp(st->log_buf, "CQ") != 0 && strcmp(st->log_buf, "TEST") != 0 &&
+      strcmp(st->log_buf, "TU") != 0 && strcmp(st->log_buf, "73") != 0 &&
+      strcmp(st->log_buf, "AGN") != 0) {
+    st->log_idx = 0;
+    st->log_buf[0] = '\0';
+    return;
+  }
+  spotter_process_station_text(state, st);
+  time_t now = time(NULL);
+  struct tm tm_buf;
+  char ts[16];
+  strftime(ts, sizeof(ts), "%H:%M:%S", localtime_r(&now, &tm_buf));
+  int wpm = (int)(1200.0 / st->est_dot_ms + 0.5);
+  if (state->quiet_mode) {
+    if (state->dial_khz > 0.0)
+      printf("[%s] [TRK %02d @ %8.2f kHz | %2d WPM]: %s\n", ts, st->track_id,
+             state->dial_khz + (st->kf_freq_hz / 1000.0), wpm, st->log_buf);
+    else
+      printf("[%s] [TRK %02d @ %6.1f Hz | %2d WPM]: %s\n", ts, st->track_id,
+             st->kf_freq_hz, wpm, st->log_buf);
+    fflush(stdout);
+  }
+  if (state->log_file) {
+    if (state->dial_khz > 0.0)
+      fprintf(state->log_file, "[%s] [TRK %02d @ %8.2f kHz | %2d WPM]: %s\n",
+              ts, st->track_id, state->dial_khz + (st->kf_freq_hz / 1000.0),
+              wpm, st->log_buf);
+    else
+      fprintf(state->log_file, "[%s] [TRK %02d @ %6.1f Hz | %2d WPM]: %s\n", ts,
+              st->track_id, st->kf_freq_hz, wpm, st->log_buf);
+    fflush(state->log_file);
+  }
+  st->log_idx = 0;
+  st->log_buf[0] = '\0';
+}
+
+static int is_all_alpha(const char *s) {
+  for (size_t i = 0; s[i] != '\0'; i++)
+    if (!isalpha((unsigned char)s[i]))
+      return 0;
+  return s[0] != '\0';
+}
+
+static int rejoin_split_tokens(StationTracker *st, const char *corrected,
+                               int wlen) {
+  if (st->log_idx < 2 || st->log_buf[st->log_idx - 1] != ' ')
     return 0;
+  int p = st->log_idx - 2;
+  while (p > 0 && st->log_buf[p - 1] != ' ')
+    p--;
+  char prev[16] = {0};
+  snprintf(prev, sizeof(prev), "%.*s", (st->log_idx - 1) - p, st->log_buf + p);
+  int should_join = 0, formed_call = 0;
+  if (wlen <= 4 && strchr(corrected, '/') != NULL && has_callsign_shape(prev))
+    should_join = 1;
+  else if (strcmp(prev, "7") == 0 && strcmp(corrected, "3") == 0)
+    should_join = 1;
+  else if ((strcmp(prev, "PO") == 0 || strcmp(prev, "SO") == 0 ||
+            strcmp(prev, "IO") == 0 || strcmp(prev, "BO") == 0) &&
+           strcmp(corrected, "TA") == 0)
+    should_join = 1;
+  else if (wlen >= 1 && wlen <= 3 && strlen(prev) >= 3 && strlen(prev) <= 5 &&
+           !is_valid_cw_abbrev(prev) && !is_valid_cw_abbrev(corrected)) {
+    char joined[24];
+    snprintf(joined, sizeof(joined), "%s%s", prev, corrected);
+    int scp_hit = (calldb_count() > 0 && calldb_exists(joined));
+    int split_2x3 = (strlen(prev) <= 4 && wlen <= 3 &&
+                     is_all_alpha(corrected) && has_callsign_shape(prev) &&
+                     has_callsign_shape(joined) && strlen(joined) <= 6);
+    if (has_callsign_shape(joined) && (scp_hit || split_2x3)) {
+      should_join = 1;
+      formed_call = 1;
+      snprintf(st->last_callsign, sizeof(st->last_callsign), "%.*s",
+               (int)sizeof(st->last_callsign) - 1, joined);
+    }
   }
-  double sorted[32];
-  int n = 0;
-  for (int i = 0; i < count && n < 32; i++)
-    if (durs[i] >= 20.0)
-      sorted[n++] = durs[i];
-  if (n >= 4) {
-    qsort(sorted, n, sizeof(double), compare_doubles);
-    double q25 = sorted[n / 4];
-    if (q25 >= 24.0 && q25 <= 125.0) {
-      st->est_dot_ms = q25;
-      st->est_dah_ms = q25 * 3.0;
-      st->est_char_gap_ms = q25 * 3.0;
+  if (should_join) {
+    st->log_buf[--st->log_idx] = '\0';
+    if (st->text_len > 0 && st->rolling_text[st->text_len - 1] == ' ')
+      st->rolling_text[--st->text_len] = '\0';
+    return formed_call;
+  } else if (calldb_count() > 0 && p >= 2 && st->log_buf[p - 1] == ' ' &&
+             strlen(prev) == 1 && wlen == 1) {
+    int p2 = p - 2;
+    while (p2 > 0 && st->log_buf[p2 - 1] != ' ')
+      p2--;
+    char prev2[16] = {0};
+    int len2 = (p - 1) - p2;
+    if (len2 > 0 && len2 < (int)sizeof(prev2)) {
+      memcpy(prev2, st->log_buf + p2, (size_t)len2);
+      prev2[len2] = '\0';
+    }
+    if (strlen(prev2) >= 2 && strlen(prev2) <= 3 && !calldb_exists(prev2)) {
+      char joined3[24];
+      snprintf(joined3, sizeof(joined3), "%s%s%s", prev2, prev, corrected);
+      if (has_callsign_shape(joined3) && calldb_exists(joined3)) {
+        st->log_buf[p - 1] = prev[0];
+        st->log_buf[p] = '\0';
+        st->log_idx = p;
+        if (st->text_len >= 2 && st->rolling_text[st->text_len - 1] == ' ') {
+          st->rolling_text[st->text_len - 2] = prev[0];
+          st->rolling_text[st->text_len - 1] = '\0';
+          st->text_len--;
+        }
+        snprintf(st->last_callsign, sizeof(st->last_callsign), "%.*s",
+                 (int)sizeof(st->last_callsign) - 1, joined3);
+        return 1;
+      }
     }
   }
   return 0;
 }
 
-static void estimate_early_char_gap(StationTracker *st) {
-  double cgaps[32];
-  int ccount = 0;
-  double min_cg = st->est_dot_ms * 2.2;
-  double max_cg = st->est_dot_ms * ((st->est_dot_ms >= 42.0) ? 6.2 : 5.4);
-  for (int i = 1; i < st->early_buf_len; i++) {
-    double g = st->early_elem_gaps[i];
-    if (g >= min_cg && g <= max_cg) {
-      cgaps[ccount++] = g;
-      if (st->gap_hist_count < ELEM_HIST_LEN) {
-        st->gap_hist[st->gap_hist_idx] = g;
-        st->gap_hist_idx = (st->gap_hist_idx + 1) % ELEM_HIST_LEN;
-        st->gap_hist_count++;
-      }
-    }
-  }
-  if (ccount >= 1) {
-    qsort(cgaps, ccount, sizeof(double), compare_doubles);
-    double med = cgaps[ccount / 2];
-    double cap = st->est_dot_ms * ((st->est_dot_ms >= 42.0) ? 3.8 : 3.5);
-    if (med > cap)
-      med = cap;
-    if (med > st->est_char_gap_ms)
-      st->est_char_gap_ms = med;
-  }
-}
-
-void redecode_early_characters(DecoderState *state, StationTracker *st) {
-  if (!st || st->early_redecoded || st->early_buf_len < 6)
+static void try_ctc_word_rescue(StationTracker *st, char *corrected,
+                                size_t cap) {
+  if (!st || !st->nn.enabled || in_calldb_or_base(corrected) ||
+      is_valid_cw_abbrev(corrected))
     return;
-  int firm = estimate_bimodal_dot_speed(state, st, st->early_elem_durs,
-                                        st->early_buf_len);
-  estimate_early_char_gap(st);
-  st->locked_dot_ms =
-      (firm || !state->use_nn_wpm || !st->verified) ? st->est_dot_ms : 0.0;
-  if (!st->verified) {
-    st->text_len = 0;
-    st->rolling_text[0] = '\0';
-    st->log_idx = 0;
-    st->log_buf[0] = '\0';
-    st->valid_elements = 0;
-  }
-  double word_durs[32], word_gaps[32];
-  int wlen = 0, wstart = 0;
-  double lead_gap = st->early_elem_gaps[0];
-  double mult = (st->est_char_gap_ms > st->est_dot_ms * 3.4) ? 1.34 : 1.22;
-  double word_gap_thresh = (st->est_char_gap_ms * mult > st->est_dot_ms * 3.25)
-                               ? (st->est_char_gap_ms * mult)
-                               : (st->est_dot_ms * 3.25);
-  int heavy_bug =
-      (st->est_dot_ms > 1.0 && st->est_dah_ms > st->est_dot_ms * 3.55);
-  int use_nn = (st->verified && state->use_nn_decoder &&
-                nn_morse_weights_loaded() && firm && !heavy_bug);
-  if (use_nn) {
-    st->nn.prev_f0 = 0.0f;
-    memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
-    memset(st->nn.gap_valid, 0, sizeof(st->nn.gap_valid));
-    for (int i = 0; i < st->early_buf_len; i++)
-      nn_morse_on_element_end(&st->nn, i, st->early_elem_durs,
-                              st->early_elem_gaps, st->est_dot_ms);
-  }
-  nn_morse_bind_viterbi(use_nn ? &st->nn : NULL);
-  for (int i = 0; i < st->early_buf_len; i++) {
-    if (i > 0 && st->early_elem_gaps[i] >= word_gap_thresh && wlen > 0) {
-      char decoded_word[64];
-      double local_dah = st->est_dah_ms, local_dot = st->est_dot_ms;
-      if (wlen >= 6)
-        local_dot = find_bimodal_timing(word_durs, wlen, st->est_dot_ms * 0.72,
-                                        st->est_dot_ms * 1.32, st->est_dot_ms,
-                                        &local_dah);
-      double local_cgap = (st->est_char_gap_ms > local_dot * 3.4)
-                              ? st->est_char_gap_ms
-                              : (local_dot * 3.0);
-      double win_dot = local_dot, win_dah = local_dah;
-      decode_with_speed_hypotheses(
-          word_durs, word_gaps, wlen, local_dot, local_dah, local_cgap,
-          lead_gap, decoded_word, sizeof(decoded_word), &win_dot, &win_dah);
-      if (wlen >= 4) {
-        st->est_dot_ms = 0.72 * st->est_dot_ms + 0.28 * win_dot;
-        st->est_dah_ms = 0.72 * st->est_dah_ms + 0.28 * win_dah;
-      }
-      if (wlen >= 2 && !has_bad_qmark(decoded_word))
-        emit_word_and_space(state, st, decoded_word, 1);
-      wlen = 0;
-      wstart = i;
-      lead_gap = st->early_elem_gaps[i];
-    }
-    if (wlen < 32) {
-      word_durs[wlen] = st->early_elem_durs[i];
-      word_gaps[wlen] = st->early_elem_gaps[i];
-      wlen++;
-    }
-  }
-  nn_morse_bind_viterbi(NULL);
-  st->viterbi_len = 0;
-  for (int i = 0; i < wlen && i < 32; i++) {
-    st->viterbi_durs[i] = word_durs[i];
-    st->viterbi_gaps[i] = word_gaps[i];
-    st->viterbi_len++;
-    if (wstart > 0 && (wstart + i) < 32) {
-      memcpy(st->nn.elem_logp[i], st->nn.elem_logp[wstart + i],
-             sizeof(st->nn.elem_logp[0]));
-      st->nn.elem_wgap_prob[i] = st->nn.elem_wgap_prob[wstart + i];
-      st->nn.elem_valid[i] = st->nn.elem_valid[wstart + i];
-      st->nn.gap_valid[i] = st->nn.gap_valid[wstart + i];
-    } else if (wstart > 0) {
-      st->nn.elem_valid[i] = 0;
-      st->nn.gap_valid[i] = 0;
-    }
-  }
-  for (int i = wlen; i < 32; i++) {
-    st->nn.elem_valid[i] = 0;
-    st->nn.gap_valid[i] = 0;
-  }
-  st->viterbi_lead_gap_ms = lead_gap;
-  st->early_redecoded = 1;
-}
-
-static int is_sidelobe_dit_chatter(const char *w) {
-  size_t len = strlen(w), dits = 0;
-  if (len < 7 || strchr(w, ' ') != NULL)
-    return 0;
-  for (size_t i = 0; i < len; i++)
-    if (w[i] == 'E' || w[i] == 'I' || w[i] == 'S' || w[i] == 'H')
-      dits++;
-  return (dits * 10 >= len * 9);
-}
-
-void flush_viterbi_window(DecoderState *state, StationTracker *st,
-                          int add_word_space) {
-  if (st->viterbi_len <= 0) {
-    if (add_word_space && st->verified) {
-      append_char_display(st, ' ');
-      append_char_log(st, ' ');
-    }
+  if (has_callsign_shape(corrected))
     return;
+  size_t len = strlen(corrected);
+  if (len < 3 || len > 8 || (!st->verified && st->valid_elements < 4) ||
+      !st->qrm_collision)
+    return;
+  char ctc[16];
+  int clen = nn_morse_ctc_decode(&st->nn, ctc, sizeof(ctc));
+  if (clen >= 3 && ((has_callsign_shape(ctc) && in_calldb_or_base(ctc)) ||
+                    is_strong_verify_abbrev(ctc))) {
+    snprintf(corrected, cap, "%s", ctc);
+    if (has_callsign_shape(ctc))
+      snprintf(st->last_callsign, sizeof(st->last_callsign), "%s", ctc);
   }
-  if (st->viterbi_len >= 8) {
-    int bad_gaps = 0;
-    for (int k = 1; k < st->viterbi_len; k++)
-      if (st->viterbi_gaps[k] < st->est_dot_ms * 0.45)
-        bad_gaps++;
-    if (bad_gaps * 2 > (st->viterbi_len - 1)) {
-      st->viterbi_len = 0;
+}
+
+static void emit_single_token(DecoderState *state, StationTracker *st,
+                              const char *tok, int add_space) {
+  char corrected[64];
+  correct_callsign_with_db(st, tok, corrected, sizeof(corrected));
+  try_ctc_word_rescue(st, corrected, sizeof(corrected));
+  int wlen = (int)strlen(corrected);
+  int rejoined_call = rejoin_split_tokens(st, corrected, wlen);
+
+  int has_qmark = (strchr(corrected, '?') != NULL), noise_chars = 0;
+  for (int k = 0; k < wlen; k++) {
+    char ch = corrected[k];
+    if (ch == 'E' || ch == 'I' || ch == 'S' || ch == 'H' || ch == '5' ||
+        ch == 'T' || ch == '?')
+      noise_chars++;
+  }
+  int is_noise = (wlen >= 1 && strcmp(corrected, "TEST") != 0 &&
+                  (noise_chars * 100 >= wlen * 65));
+  int is_call = has_callsign_shape(corrected),
+      is_abbrev = is_valid_cw_abbrev(corrected);
+  int short_non_abbrev = (wlen <= 2 && !is_abbrev && !rejoined_call);
+
+  if (is_noise || has_qmark) {
+    if (!st->verified)
+      st->valid_elements = 0;
+    if (st->verified && ++st->consec_et >= 10) {
+      flush_station_log(state, st);
+      st->active = 0;
       return;
     }
+  } else if (!short_non_abbrev) {
+    st->consec_et = 0;
   }
-  int is_turnover = (st->verified && !st->qrm_collision &&
-                     st->viterbi_lead_gap_ms >= 350.0 && st->viterbi_len >= 4);
-  int soft_lock = (state->use_nn_wpm && st->locked_dot_ms <= 1.0);
-  double word_dot = st->est_dot_ms, word_cgap = st->est_char_gap_ms;
-  double word_dah = (st->est_dah_ms > st->est_dot_ms * 2.0)
-                        ? st->est_dah_ms
-                        : (st->est_dot_ms * 3.0);
-  if (st->viterbi_len >= 6 || is_turnover) {
-    double cand_dah = word_dah;
-    double min_d = (is_turnover || soft_lock) ? 24.0 : (st->est_dot_ms * 0.80);
-    double max_d = (is_turnover || soft_lock) ? 120.0 : (st->est_dot_ms * 1.18);
-    double cand = find_bimodal_timing(st->viterbi_durs, st->viterbi_len, min_d,
-                                      max_d, st->est_dot_ms, &cand_dah);
-    if (cand != st->est_dot_ms) {
-      word_dot = cand;
-      word_dah = cand_dah;
-      word_cgap = (st->est_char_gap_ms > cand * 3.4) ? st->est_char_gap_ms
-                                                     : (cand * 3.0);
+
+  int realistic_speed = (st->est_dot_ms >= 26.0 && st->est_dot_ms <= 115.0);
+  if (rejoined_call && realistic_speed && !is_noise && !has_qmark)
+    st->verified = 1;
+
+  for (size_t i = 0; corrected[i] != '\0'; i++) {
+    if (!is_noise && !has_qmark && !short_non_abbrev)
+      st->valid_elements++;
+    if (!st->verified && realistic_speed && !is_noise && !has_qmark) {
+      int call_ok = is_call && (in_calldb_or_base(corrected) ||
+                                (wlen >= 5 && st->valid_elements >= 7));
+      int kw_ok = is_strong_verify_abbrev(corrected) &&
+                  (st->valid_elements >= 4 ||
+                   (st->early_redecoded && strcmp(corrected, "CQ") == 0));
+      if (call_ok || kw_ok)
+        st->verified = 1;
     }
+    append_char_display(st, corrected[i]);
+    append_char_log(st, corrected[i]);
   }
-  char decoded_word[64];
-  double win_dot = word_dot, win_dah = word_dah;
-  int heavy_bug_w =
-      (st->est_dot_ms > 1.0 && st->est_dah_ms > st->est_dot_ms * 3.55);
-  int speed_shifted = (fabs(word_dot - st->est_dot_ms) > st->est_dot_ms * 0.12);
-  int use_nn =
-      (st->verified && state->use_nn_decoder && nn_morse_weights_loaded() &&
-       st->early_redecoded && !speed_shifted && !heavy_bug_w);
-  nn_morse_bind_viterbi(use_nn ? &st->nn : NULL);
-  decode_with_speed_hypotheses(st->viterbi_durs, st->viterbi_gaps,
-                               st->viterbi_len, word_dot, word_dah, word_cgap,
-                               st->viterbi_lead_gap_ms, decoded_word,
-                               sizeof(decoded_word), &win_dot, &win_dah);
-  if (state->use_nn_wpm && !heavy_bug_w && st->viterbi_len >= 4 &&
-      !st->qrm_collision &&
-      !has_qrm_chatter(st->viterbi_durs, st->viterbi_len)) {
-    double nn_dot = 0.0, nn_dah = 0.0;
-    double lo_lim = (is_turnover || soft_lock) ? 24.0 : (st->est_dot_ms * 0.78);
-    double hi_lim =
-        (is_turnover || soft_lock) ? 120.0 : (st->est_dot_ms * 1.25);
-    if (nn_wpm_estimate(st->viterbi_durs, st->viterbi_gaps, st->viterbi_len,
-                        &nn_dot, &nn_dah) &&
-        nn_dot >= lo_lim && nn_dot <= hi_lim &&
-        fabs(nn_dot - win_dot) > win_dot * 0.06) {
-      char nn_word[64];
-      double nn_cg = (st->est_char_gap_ms > nn_dot * 3.4) ? st->est_char_gap_ms
-                                                          : (nn_dot * 3.0);
-      double base_c = viterbi_segment_elements(
-          st->viterbi_durs, st->viterbi_gaps, st->viterbi_len, win_dot, win_dah,
-          word_cgap, st->viterbi_lead_gap_ms, decoded_word,
-          sizeof(decoded_word));
-      double nn_c = viterbi_segment_elements(
-          st->viterbi_durs, st->viterbi_gaps, st->viterbi_len, nn_dot, nn_dah,
-          nn_cg, st->viterbi_lead_gap_ms, nn_word, sizeof(nn_word));
-      int base_known = is_known_token(decoded_word);
-      int nn_known = is_known_token(nn_word);
-      if (nn_c + 0.15 < base_c && nn_word[0] != '\0' &&
-          (!base_known || nn_known)) {
-        snprintf(decoded_word, sizeof(decoded_word), "%s", nn_word);
-        win_dot = nn_dot;
-        win_dah = nn_dah;
-        word_cgap = nn_cg;
-      }
-    }
+  if (st->verified && st->log_idx > 0)
+    spotter_process_station_text(state, st);
+  if (add_space) {
+    append_char_display(st, ' ');
+    append_char_log(st, ' ');
   }
-  nn_morse_bind_viterbi(NULL);
-  if (st->viterbi_len >= 4) {
-    double ref_dot =
-        (st->locked_dot_ms > 1.0) ? st->locked_dot_ms : st->est_dot_ms;
-    double lo_g = st->qrm_collision ? 0.85 : 0.80,
-           hi_g = st->qrm_collision ? 1.14 : 1.20;
-    if ((is_turnover || soft_lock) && win_dot >= 24.0 && win_dot <= 120.0) {
-      st->est_dot_ms = 0.45 * st->est_dot_ms + 0.55 * win_dot;
-      st->est_dah_ms = 0.45 * st->est_dah_ms + 0.55 * win_dah;
-      st->locked_dot_ms = st->est_dot_ms;
-      st->est_char_gap_ms = st->est_dot_ms * 3.0;
-    } else if (win_dot >= ref_dot * lo_g && win_dot <= ref_dot * hi_g) {
-      st->est_dot_ms = 0.78 * st->est_dot_ms + 0.22 * win_dot;
-      st->est_dah_ms = 0.78 * st->est_dah_ms + 0.22 * win_dah;
-    }
-  }
-  if ((st->viterbi_len == 1 && !st->verified &&
-       (decoded_word[0] == 'E' || decoded_word[0] == 'T' ||
-        decoded_word[0] == '?')) ||
-      has_bad_qmark(decoded_word) || is_sidelobe_dit_chatter(decoded_word)) {
-    st->viterbi_len = 0;
+  if (st->verified && st->log_idx >= (int)sizeof(st->log_buf) - 20)
+    flush_station_log(state, st);
+}
+
+void emit_word_and_space(DecoderState *state, StationTracker *st,
+                         const char *word, int add_space) {
+  if (!st || !word || word[0] == '\0')
     return;
+  char tmp[72];
+  snprintf(tmp, sizeof(tmp), "%s", word);
+  char *saveptr = NULL, *tok = strtok_r(tmp, " ", &saveptr);
+  while (tok && st->active) {
+    char *next = strtok_r(NULL, " ", &saveptr);
+    emit_single_token(state, st, tok, (next != NULL) ? 1 : add_space);
+    tok = next;
   }
-  emit_word_and_space(state, st, decoded_word, add_word_space);
-  st->viterbi_len = 0;
 }
