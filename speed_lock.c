@@ -208,7 +208,8 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
   }
   int is_turnover = (st->verified && !st->qrm_collision &&
                      st->viterbi_lead_gap_ms >= 350.0 && st->viterbi_len >= 4);
-  int soft_lock = (state->use_nn_wpm && st->locked_dot_ms <= 1.0);
+  int soft_lock =
+      (state->use_nn_wpm && st->locked_dot_ms <= 1.0 && st->est_dot_ms < 68.0);
   double word_dot = st->est_dot_ms, word_cgap = st->est_char_gap_ms;
   double word_dah = (st->est_dah_ms > st->est_dot_ms * 2.0)
                         ? st->est_dah_ms
