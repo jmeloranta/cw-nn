@@ -152,7 +152,8 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
                       st->est_dot_ms);
 }
 typedef struct {
-  double freq_hz, qrm_hz, qrm_ratio, sig_amp, phase, qrm_phase, real_gain;
+  double freq_hz, qrm_hz, qrm_ratio, sig_amp, phase, qrm_phase, real_gain,
+      fade_gain;
   int has_qrm, qrm_on, qrm_rem, use_real;
   size_t real_pos;
 } SimChan;
@@ -172,13 +173,12 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
   for (int i = 0; i < nsamp; i += SIM_STRIDE) {
     double sig = 0.0, qrm = 0.0;
     if (down) {
-      double e =
-          (i < ramp) ? (0.5 * (1.0 - cos(M_PI * i / (double)ramp)))
-                     : ((i >= nsamp - ramp)
-                            ? (0.5 * (1.0 - cos(M_PI * (nsamp - 1 - i) /
-                                                (double)ramp)))
-                            : 1.0);
-      sig = sc->sig_amp * e * sp_i;
+      double e = (i < ramp) ? (0.5 * (1.0 - cos(M_PI * i / (double)ramp)))
+                            : ((i >= nsamp - ramp)
+                                   ? (0.5 * (1.0 - cos(M_PI * (nsamp - 1 - i) /
+                                                       (double)ramp)))
+                                   : 1.0);
+      sig = sc->sig_amp * sc->fade_gain * e * sp_i;
       double nr = sp_r * ss_r - sp_i * ss_i;
       sp_i = sp_r * ss_i + sp_i * ss_r;
       sp_r = nr;
@@ -210,18 +210,18 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
       step_sim_frame(dec, st, step_ms);
     }
   }
-  sc->phase = down
-                  ? atan2(sp_i, sp_r)
-                  : fmod(sc->phase + (2.0 * M_PI * sc->freq_hz / SAMPLE_RATE) *
-                                         nsamp,
-                         2.0 * M_PI);
+  sc->phase =
+      down ? atan2(sp_i, sp_r)
+           : fmod(sc->phase + (2.0 * M_PI * sc->freq_hz / SAMPLE_RATE) * nsamp,
+                  2.0 * M_PI);
   sc->qrm_phase = atan2(qp_i, qp_r);
 }
 
 typedef struct {
-  int32_t mark_y, gap_y;
+  int32_t mark_y, gap_y, tone_y;
   float tf_mark[NN_TIMING_DIM], tf_gap[NN_TIMING_DIM];
   float x_mark[NN_WIN_TICKS][NN_FEAT_DIM], x_gap[NN_WIN_TICKS][NN_FEAT_DIM];
+  float x_tone[NN_TONE_WIN][NN_FEAT_DIM];
 } ElemRec;
 
 int main(int argc, char **argv) {
@@ -247,8 +247,7 @@ int main(int argc, char **argv) {
     float *ntbl = malloc(NOISE_TBL_SIZE * sizeof(float));
     uint32_t ir = 0x517CC1B7u ^ (uint32_t)(uintptr_t)&dec;
     for (int i = 0; i < NOISE_TBL_SIZE; i++)
-      ntbl[i] =
-          (float)(rand_u(&ir) + rand_u(&ir) + rand_u(&ir) - 1.5) * 2.0f;
+      ntbl[i] = (float)(rand_u(&ir) + rand_u(&ir) + rand_u(&ir) - 1.5) * 2.0f;
     for (int i = 0; i < WIN_SIZE; i++)
       dec->hann_window[i] =
           0.5 * (1.0 - cos((2.0 * M_PI * i) / (WIN_SIZE - 1)));
@@ -271,6 +270,7 @@ int main(int argc, char **argv) {
           .phase = rand_range(&rng, 0.0, 6.28),
           .qrm_phase = rand_range(&rng, 0.0, 6.28),
           .real_gain = rand_range(&rng, 0.6, 1.5),
+          .fade_gain = 1.0,
           .has_qrm = (tgt_m == 2 || rand_u(&rng) < 0.45),
           .qrm_on = (tgt_m == 2),
           .qrm_rem = (int)(0.04 * SAMPLE_RATE),
@@ -308,31 +308,47 @@ int main(int argc, char **argv) {
                    ((int)((ng / 1000.0) * SAMPLE_RATE)) & ~3);
         }
       }
-      double gm = (tgt_g == 0)
-                      ? (rand_range(&rng, 0.75, 1.45) * (2.0 - kwt))
-                      : ((tgt_g == 1) ? rand_range(&rng, 2.55, 3.65)
-                                      : rand_range(&rng, 5.2, 8.5));
+      double gm = (tgt_g == 0) ? (rand_range(&rng, 0.75, 1.45) * (2.0 - kwt))
+                               : ((tgt_g == 1) ? rand_range(&rng, 2.55, 3.65)
+                                               : rand_range(&rng, 5.2, 8.5));
       double fg = dot * gm;
       feed_seg(dec, &st, &rng, ntbl, &sc, 0,
                ((int)((fg / 1000.0) * SAMPLE_RATE)) & ~3);
+      if ((n & 1) == 0) {
+        nn_morse_export_tone_win(&st.nn, recs[n].x_tone);
+        recs[n].tone_y = 0;
+      }
       feed_seg(dec, &st, &rng, ntbl, &sc, 1, HOP_SIZE);
       float inv_d = 1.0f / (float)st.est_dot_ms;
       nn_morse_export_window(&st.nn, recs[n].x_gap);
       recs[n].tf_gap[0] = logf((float)st.est_dot_ms) - 3.9f;
       recs[n].tf_gap[1] = st.qrm_collision ? 1.0f : 0.0f;
       recs[n].tf_gap[3] = fminf(1.8f, (float)fg * inv_d * 0.20f);
-      double fd = (tgt_m == 2)
-                      ? rand_range(&rng, 16.0, 32.0)
-                      : ((tgt_m == 1 ? dot * 3.0 : dot) * kwt *
-                         rand_range(&rng, 1.0 - jit, 1.0 + jit));
+      double fd = (tgt_m == 2) ? rand_range(&rng, 16.0, 32.0)
+                               : ((tgt_m == 1 ? dot * 3.0 : dot) * kwt *
+                                  rand_range(&rng, 1.0 - jit, 1.0 + jit));
       if (tgt_m == 2) {
         sc.sig_amp = 0.0;
         sc.qrm_on = 1;
         sc.qrm_rem = SAMPLE_RATE;
       }
       int rem_s = (((int)((fd / 1000.0) * SAMPLE_RATE)) & ~3) - HOP_SIZE;
-      if (rem_s > 0)
-        feed_seg(dec, &st, &rng, ntbl, &sc, 1, rem_s);
+      if (rem_s > 0) {
+        if (tgt_m == 1 && rand_u(&rng) < 0.35 && rem_s > HOP_SIZE * 4) {
+          int h1 = rem_s / 3;
+          feed_seg(dec, &st, &rng, ntbl, &sc, 1, h1);
+          sc.fade_gain = rand_range(&rng, 0.32, 0.58);
+          feed_seg(dec, &st, &rng, ntbl, &sc, 1, HOP_SIZE * 2);
+          sc.fade_gain = 1.0;
+          feed_seg(dec, &st, &rng, ntbl, &sc, 1, rem_s - h1 - HOP_SIZE * 2);
+        } else {
+          feed_seg(dec, &st, &rng, ntbl, &sc, 1, rem_s);
+        }
+      }
+      if ((n & 1) == 1) {
+        nn_morse_export_tone_win(&st.nn, recs[n].x_tone);
+        recs[n].tone_y = (tgt_m == 2) ? 0 : 1;
+      }
       feed_seg(dec, &st, &rng, ntbl, &sc, 0, HOP_SIZE);
       durs[cnt] = fd;
       gaps[cnt++] = fg;
@@ -357,6 +373,7 @@ int main(int argc, char **argv) {
   fclose(fp);
   free(recs);
   free(g_real_buf);
-  printf("[GEN-NN] Wrote %d onset+element windows to %s\n", total, out_path);
+  printf("[GEN-NN] Wrote %d tone+onset+element windows to %s\n", total,
+         out_path);
   return 0;
 }

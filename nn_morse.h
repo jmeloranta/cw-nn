@@ -13,6 +13,8 @@
 #define NN_HID_DIM 48
 #define NN_MARK_CLASSES 3
 #define NN_GAP_CLASSES 3
+#define NN_TONE_WIN 12
+#define NN_TONE_CH 16
 
 typedef struct {
   int enabled;
@@ -49,6 +51,8 @@ void nn_morse_on_tone_onset(NNMorseState *nn, int next_viterbi_slot,
                             double gap_ms, double est_dot_ms);
 void nn_morse_export_window(const NNMorseState *nn,
                             float out_seq[NN_WIN_TICKS][NN_FEAT_DIM]);
+void nn_morse_export_tone_win(const NNMorseState *nn,
+                              float out_seq[NN_TONE_WIN][NN_FEAT_DIM]);
 
 void nn_morse_bind_viterbi(const NNMorseState *nn);
 double nn_morse_viterbi_mark_cost(int elem_idx, int is_dah);

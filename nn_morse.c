@@ -4,7 +4,7 @@
 
 #if defined(USE_NN_WEIGHTS) || __has_include("nn_weights.h")
 #include "nn_weights.h"
-#if !defined(NN_WEIGHTS_VERSION) || NN_WEIGHTS_VERSION != 5
+#if !defined(NN_WEIGHTS_VERSION) || NN_WEIGHTS_VERSION != 6
 #error "nn_weights.h is out of date — run 'make train' before 'make'"
 #endif
 #else
@@ -19,6 +19,10 @@ static const float W_M[NN_MARK_CLASSES][NN_HID_DIM] = {{0}};
 static const float B_M[NN_MARK_CLASSES] = {0};
 static const float W_G[NN_GAP_CLASSES][NN_HID_DIM] = {{0}};
 static const float B_G[NN_GAP_CLASSES] = {0};
+static const float W_TC[NN_TONE_CH][3][NN_FEAT_DIM] = {{{0}}};
+static const float B_TC[NN_TONE_CH] = {0};
+static const float W_TO[NN_TONE_CH * 2] = {0};
+static const float B_TO = 0.0f;
 #endif
 
 static _Thread_local const NNMorseState *g_bound_nn = NULL;
@@ -57,6 +61,35 @@ void nn_morse_export_window(const NNMorseState *nn,
            sizeof(float) * NN_FEAT_DIM);
 }
 
+void nn_morse_export_tone_win(const NNMorseState *nn,
+                              float out_seq[NN_TONE_WIN][NN_FEAT_DIM]) {
+  int start = (nn->ring_head + NN_WIN_TICKS - NN_TONE_WIN) % NN_WIN_TICKS;
+  for (int t = 0; t < NN_TONE_WIN; t++)
+    memcpy(out_seq[t], nn->ring[(start + t) % NN_WIN_TICKS],
+           sizeof(float) * NN_FEAT_DIM);
+}
+
+static float eval_tone_slicer(const NNMorseState *nn) {
+  float seq[NN_TONE_WIN][NN_FEAT_DIM], h[NN_TONE_WIN][NN_TONE_CH];
+  nn_morse_export_tone_win(nn, seq);
+  for (int t = 0; t < NN_TONE_WIN; t++)
+    for (int o = 0; o < NN_TONE_CH; o++) {
+      float a = B_TC[o];
+      for (int k = 0; k < 3; k++) {
+        int ti = t + k - 1;
+        if ((unsigned)ti < NN_TONE_WIN)
+          for (int c = 0; c < NN_FEAT_DIM; c++)
+            a += W_TC[o][k][c] * seq[ti][c];
+      }
+      h[t][o] = lrelu(a);
+    }
+  float z = B_TO;
+  for (int o = 0; o < NN_TONE_CH; o++)
+    z += W_TO[o] * h[NN_TONE_WIN - 1][o] +
+         W_TO[NN_TONE_CH + o] * h[NN_TONE_WIN - 2][o];
+  return 1.0f / (1.0f + expf(-clampf(z, -16.0f, 16.0f)));
+}
+
 void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
                          double env_high, const double bins5[5], double step_ms,
                          double est_dot_ms) {
@@ -70,25 +103,29 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
     nh = nl * 2.1f;
   float span = nh - nl, f0 = clampf((cur_m - nl) / span, 0.0f, 1.35f);
   const float inv_ln = 1.0f / 1.6094379f;
-  float feat[NN_FEAT_DIM] = {
-      f0,
-      f0 - nn->prev_f0,
-      nn->cur_coh,
-      tanhf(logf((nh / nl) + 1e-4f) * 0.50f),
-      0,
-      0,
-      0,
-      0,
-      0};
+  float feat[NN_FEAT_DIM] = {f0,
+                             f0 - nn->prev_f0,
+                             nn->cur_coh,
+                             tanhf(logf((nh / nl) + 1e-4f) * 0.50f),
+                             0,
+                             0,
+                             0,
+                             0,
+                             0};
   for (int b = 0; b < 5; b++) {
     float bm = bins5 ? (float)bins5[b] : nl,
           rel = (bm > nl) ? ((bm - nl) / span) : 0.0f;
     feat[4 + b] = clampf(log1pf(rel) * inv_ln, 0.0f, 1.35f);
   }
   nn->prev_f0 = f0;
-  nn->p_key_down = f0;
   memcpy(nn->ring[nn->ring_head], feat, sizeof(float) * NN_FEAT_DIM);
   nn->ring_head = (nn->ring_head + 1) % NN_WIN_TICKS;
+  if (NN_HAS_WEIGHTS) {
+    nn->p_key_down = eval_tone_slicer(nn);
+    nn->has_key_prob = 1;
+  } else {
+    nn->p_key_down = f0;
+  }
 }
 static void softmax_logp(const float *logits, int n, float *out_lp) {
   float mx = logits[0], sum_e = 0.0f;
