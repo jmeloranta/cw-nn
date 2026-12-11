@@ -1,6 +1,7 @@
 #include "nn_morse.h"
 #include "nn_rerank.h"
 #include "viterbi_grid.h"
+#include <stdio.h>
 #include <string.h>
 
 static int is_rst_token(const char *w) {
