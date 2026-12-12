@@ -119,6 +119,50 @@ static int morse_elem_count(const char *w) {
   return total;
 }
 
+static int flat_morse_dist(const char *a, const char *b) {
+  char ma[64], mb[64];
+  int la = 0, lb = 0;
+  for (size_t i = 0; a[i] != '\0'; i++) {
+    const char *s = encode_symbol(a[i]);
+    if (!s)
+      return 99;
+    int sl = (int)strlen(s);
+    if (la + sl >= (int)sizeof(ma))
+      return 99;
+    memcpy(ma + la, s, (size_t)sl);
+    la += sl;
+  }
+  for (size_t i = 0; b[i] != '\0'; i++) {
+    const char *s = encode_symbol(b[i]);
+    if (!s)
+      return 99;
+    int sl = (int)strlen(s);
+    if (lb + sl >= (int)sizeof(mb))
+      return 99;
+    memcpy(mb + lb, s, (size_t)sl);
+    lb += sl;
+  }
+  int dp[64];
+  for (int j = 0; j <= lb; j++)
+    dp[j] = j;
+  for (int i = 1; i <= la; i++) {
+    int prev = dp[0];
+    dp[0] = i;
+    for (int j = 1; j <= lb; j++) {
+      int tmp = dp[j];
+      int cost = (ma[i - 1] == mb[j - 1]) ? 0 : 1;
+      int v = prev + cost;
+      if (dp[j] + 1 < v)
+        v = dp[j] + 1;
+      if (dp[j - 1] + 1 < v)
+        v = dp[j - 1] + 1;
+      dp[j] = v;
+      prev = tmp;
+    }
+  }
+  return dp[lb];
+}
+
 static int resolve_repeat_callsign(const StationTracker *st, const char *w,
                                    int after_tu, char *out, size_t cap) {
   if (!st)
@@ -126,7 +170,7 @@ static int resolve_repeat_callsign(const StationTracker *st, const char *w,
   int w_elems = morse_elem_count(w), w_in_db = calldb_exists(w);
   if (st->runner_callsign[0] != '\0' && strcmp(st->runner_callsign, w) != 0 &&
       (after_tu || !w_in_db) &&
-      word_morse_dist(st->runner_callsign, w) <= 5) {
+      flat_morse_dist(st->runner_callsign, w) <= 3) {
     snprintf(out, cap, "%s", st->runner_callsign);
     return 1;
   }
@@ -144,10 +188,10 @@ static int resolve_repeat_callsign(const StationTracker *st, const char *w,
   char *saveptr = NULL, *tok = strtok_r(buf, " ", &saveptr);
   while (tok) {
     int tok_in_db = calldb_exists(tok);
-    int max_d = after_tu ? 5 : ((tok_in_db && !w_in_db) ? 4 : 3);
+    int max_f = after_tu ? 3 : 2;
     if (strcmp(tok, w) != 0 && has_callsign_shape(tok) &&
         (tok_in_db || morse_elem_count(tok) >= w_elems) &&
-        word_morse_dist(tok, w) <= max_d) {
+        flat_morse_dist(tok, w) <= max_f) {
       snprintf(out, cap, "%s", tok);
       return 1;
     }
@@ -156,7 +200,7 @@ static int resolve_repeat_callsign(const StationTracker *st, const char *w,
   if (st->last_callsign[0] != '\0' && strcmp(st->last_callsign, w) != 0 &&
       (calldb_exists(st->last_callsign) ||
        morse_elem_count(st->last_callsign) >= w_elems) &&
-      word_morse_dist(st->last_callsign, w) <= 3) {
+      flat_morse_dist(st->last_callsign, w) <= 2) {
     snprintf(out, cap, "%s", st->last_callsign);
     return 1;
   }
