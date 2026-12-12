@@ -324,7 +324,8 @@ int main(int argc, char **argv) {
       init_tracker(&st, 1, bin, dummy);
       st.kf_freq_hz = fhz + rand_range(&rng, -11.0, 11.0);
       st.verified = st.early_redecoded = st.nn.enabled = 1;
-      st.est_dot_ms = dot * rand_range(&rng, 0.90, 1.12);
+      st.est_dot_ms = dot * (hard_contest ? rand_range(&rng, 0.74, 1.35)
+                                          : rand_range(&rng, 0.90, 1.12));
       st.qrm_collision = (fabs(sc.qrm_hz - fhz) < 135.0 && sc.has_qrm);
       feed_seg(dec, &st, &rng, ntbl, &sc, 0,
                ((int)((space_dot * 5.0 / 1000.0) * SAMPLE_RATE)) & ~3);
@@ -352,11 +353,12 @@ int main(int argc, char **argv) {
                    ((int)((ng / 1000.0) * SAMPLE_RATE)) & ~3);
         }
       }
+      double wgap_lo = hard_contest ? 4.2 : 4.8;
       double fg =
           (tgt_g == 0)
               ? (eg * rand_range(&rng, 0.85, 1.25))
               : ((tgt_g == 1) ? (space_dot * rand_range(&rng, 2.75, 3.55))
-                              : (space_dot * rand_range(&rng, 5.4, 8.5)));
+                              : (space_dot * rand_range(&rng, wgap_lo, 8.5)));
       int fg_s = ((int)((fg / 1000.0) * SAMPLE_RATE)) & ~3;
       if ((n & 1) == 0 && fg_s > HOP_SIZE * 2 && rand_u(&rng) < 0.25) {
         int pre_s = fg_s - HOP_SIZE;
