@@ -162,25 +162,27 @@ static int try_itu_prefix_rescue(const char *w, char *out, size_t cap) {
   if (!w || strlen(w) < 4 || !isalpha((unsigned char)w[0]) ||
       !isalpha((unsigned char)w[1]) || !isdigit((unsigned char)w[2]))
     return 0;
-  /* Unallocated ITU 2-letter prefixes (e.g., VL, Q*, X* outside allocated) */
-  if (w[0] == 'V' && w[1] == 'L' && w[2] == '8') {
-    char cand[16];
-    snprintf(cand, sizeof(cand), "%s", w);
-    int hits = 0;
-    char best[16] = {0};
+  if (is_valid_itu_2letter_prefix(w))
+    return 0;
+  char cand[16], best[16] = {0};
+  snprintf(cand, sizeof(cand), "%s", w);
+  int hits = 0;
+  for (int pos = 0; pos < 2; pos++) {
+    char orig = cand[pos];
     for (char c = 'A'; c <= 'Z'; c++) {
-      if (c == w[1] || morse_char_dist(w[1], c) != 1)
+      if (c == orig || morse_char_dist(orig, c) != 1)
         continue;
-      cand[1] = c;
+      cand[pos] = c;
       if (is_valid_itu_2letter_prefix(cand) && has_callsign_shape(cand)) {
         snprintf(best, sizeof(best), "%s", cand);
         hits++;
       }
     }
-    if (hits == 1) {
-      snprintf(out, cap, "%s", best);
-      return 1;
-    }
+    cand[pos] = orig;
+  }
+  if (hits == 1) {
+    snprintf(out, cap, "%s", best);
+    return 1;
   }
   return 0;
 }
@@ -502,6 +504,12 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
     update_last_callsign(st, out_word);
     return;
   }
+  char best[16];
+  if (try_itu_prefix_rescue(cand, best, sizeof(best))) {
+    snprintf(out_word, out_cap, "%s", best);
+    update_last_callsign(st, out_word);
+    return;
+  }
   int in_ctx = rolling_ends_with_call_context(st);
   int weak_or_qrm = (!st || st->qrm_collision || st->env_low <= 1e-6 ||
                      (st->env_high / st->env_low) < 4.5);
@@ -512,17 +520,11 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
     update_last_callsign(st, cand);
     return;
   }
-  char best[16];
   if (calldb_suggest_1char(cand, best, sizeof(best)) &&
       has_callsign_shape(best) &&
       (in_ctx || weak_or_qrm ||
        (st && st->last_callsign[0] != '\0' &&
         strcmp(st->last_callsign, cand) == 0))) {
-    snprintf(out_word, out_cap, "%s", best);
-    update_last_callsign(st, out_word);
-    return;
-  }
-  if (in_ctx && try_itu_prefix_rescue(cand, best, sizeof(best))) {
     snprintf(out_word, out_cap, "%s", best);
     update_last_callsign(st, out_word);
     return;
