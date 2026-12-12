@@ -302,7 +302,7 @@ static int rolling_ends_with_call_context(const StationTracker *st) {
           strcmp(prev, "QRZ?") == 0 || has_callsign_shape(prev));
 }
 
-static void retro_rescue_target_before_de(StationTracker *st) {
+static void retro_rescue_clipped_call(StationTracker *st) {
   if (!st || calldb_count() <= 0 || st->log_idx < 4 ||
       st->log_buf[st->log_idx - 1] != ' ')
     return;
@@ -322,30 +322,32 @@ static void retro_rescue_target_before_de(StationTracker *st) {
     retro_replace_tail(st, len, best);
     return;
   }
-  if (len == 3 && prev[0] == 'O' && isalpha((unsigned char)prev[1]) &&
-      isalpha((unsigned char)prev[2])) {
-    char cand[16];
-    snprintf(cand, sizeof(cand), "W1%.7s", prev + 1);
-    if (calldb_exists(cand)) {
-      retro_replace_tail(st, len, cand);
-      return;
-    }
-  }
   if (len == 3) {
     static const char pfx[] = {'W', 'K', 'N', 'A', 'V', 'G', 'D'};
+    char unique_hit[16] = {0};
+    int hits = 0;
     for (size_t i = 0; i < sizeof(pfx); i++) {
       char ext[16];
       snprintf(ext, sizeof(ext), "%c%.7s", pfx[i], prev);
-      if (calldb_exists(ext)) {
-        retro_replace_tail(st, len, ext);
-        return;
-      }
-      if (calldb_suggest_1char(ext, best, sizeof(best)) && best[0] == pfx[i]) {
-        retro_replace_tail(st, len, best);
-        return;
+      if (has_callsign_shape(ext) && calldb_exists(ext)) {
+        snprintf(unique_hit, sizeof(unique_hit), "%s", ext);
+        hits++;
+      } else if (calldb_suggest_1char(ext, best, sizeof(best)) &&
+                 best[0] == pfx[i] && has_callsign_shape(best)) {
+        snprintf(unique_hit, sizeof(unique_hit), "%s", best);
+        hits++;
       }
     }
+    if (hits == 1) {
+      retro_replace_tail(st, len, unique_hit);
+      return;
+    }
   }
+}
+
+static int is_rst_report(const char *w) {
+  return (strcmp(w, "5NN") == 0 || strcmp(w, "599") == 0 ||
+          strcmp(w, "579") == 0 || strcmp(w, "559") == 0);
 }
 
 void update_last_callsign(StationTracker *st, const char *w) {
@@ -379,10 +381,13 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
     return;
   }
 
-  if (snap_contest_keyword(st, out_word, out_cap))
+  if (snap_contest_keyword(st, out_word, out_cap)) {
+    if (is_rst_report(out_word))
+      retro_rescue_clipped_call(st);
     return;
-  if (strcmp(out_word, "DE") == 0) {
-    retro_rescue_target_before_de(st);
+  }
+  if (strcmp(out_word, "DE") == 0 || is_rst_report(out_word)) {
+    retro_rescue_clipped_call(st);
     return;
   }
 

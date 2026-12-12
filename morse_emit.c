@@ -223,10 +223,15 @@ static void emit_single_token(DecoderState *state, StationTracker *st,
   if (is_noise || has_qmark) {
     if (!st->verified)
       st->valid_elements = 0;
-    if (st->verified && ++st->consec_et >= 10) {
-      flush_station_log(state, st);
-      st->active = 0;
-      return;
+    if (st->verified) {
+      st->consec_et++;
+      if (st->consec_et >= 8) {
+        flush_station_log(state, st);
+        st->active = 0;
+        return;
+      }
+      if (is_noise && !is_abbrev && (st->consec_et >= 2 || st->log_idx == 0))
+        return;
     }
   } else if (!short_non_abbrev) {
     st->consec_et = 0;
@@ -314,3 +319,4 @@ void emit_word_and_space(DecoderState *state, StationTracker *st,
     tok = next;
   }
 }
+
