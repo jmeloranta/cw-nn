@@ -111,6 +111,7 @@ static void handle_tone_onset(DecoderState *state, StationTracker *st,
     st->current_symbol[0] = '\0';
   }
 }
+
 static void handle_element_end(DecoderState *state, StationTracker *st,
                                double raw_dur, double gap) {
   double contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
@@ -135,8 +136,8 @@ static void handle_element_end(DecoderState *state, StationTracker *st,
   if (st->verified && gap >= 380.0) {
     dur += (st->est_dot_ms * 0.14 < 4.5) ? (st->est_dot_ms * 0.14) : 4.5;
   }
-  if (dur < 14.0)
-    dur = 14.0;
+  if (dur < 13.5)
+    dur = 13.5;
 
   if (st->sym_idx < (int)sizeof(st->current_symbol) - 1) {
     st->current_symbol[st->sym_idx++] = bayesian_classify_element(st, dur);
@@ -239,11 +240,12 @@ void process_station_morse(DecoderState *state, StationTracker *st,
     st->silence_ms = step_ms - on_ms;
     st->active_ms = 0.0;
 
-    double min_valid_dur = st->early_redecoded
-                               ? (st->est_dot_ms * 0.62)
-                               : ((st->early_buf_len == 0) ? 20.0 : 15.0);
-    if (min_valid_dur < 15.0)
-      min_valid_dur = 15.0;
+    int is_boundary = (gap >= st->est_dot_ms * 2.6 || st->early_buf_len == 0);
+    double min_valid_dur =
+        is_boundary ? 13.5
+                    : (st->early_redecoded ? (st->est_dot_ms * 0.62) : 15.0);
+    if (min_valid_dur < 13.5)
+      min_valid_dur = 13.5;
     if (raw_dur >= min_valid_dur)
       handle_element_end(state, st, raw_dur, gap);
   } else {
@@ -266,21 +268,10 @@ void process_station_morse(DecoderState *state, StationTracker *st,
             : (w_thresh + st->est_dot_ms * 0.25);
     if (st->viterbi_len > 0 && st->silence_ms >= silence_flush_thresh) {
       if (st->verified && st->viterbi_len >= 3 &&
-          st->viterbi_durs[st->viterbi_len - 1] < st->est_dot_ms * 0.72) {
+          st->viterbi_durs[st->viterbi_len - 1] < st->est_dot_ms * 0.55) {
         st->viterbi_len--;
         st->nn.elem_valid[st->viterbi_len] = 0;
         st->nn.gap_valid[st->viterbi_len] = 0;
-      }
-      if (st->verified && st->viterbi_len >= 3 &&
-          st->viterbi_durs[0] < st->est_dot_ms * 0.72) {
-        size_t rem = (size_t)(st->viterbi_len - 1);
-        st->viterbi_lead_gap_ms += st->viterbi_durs[0] + st->viterbi_gaps[1];
-        memmove(st->viterbi_durs, st->viterbi_durs + 1, rem * sizeof(double));
-        memmove(st->viterbi_gaps, st->viterbi_gaps + 1, rem * sizeof(double));
-        memmove(st->nn.elem_valid, st->nn.elem_valid + 1, rem * sizeof(int));
-        memmove(st->nn.gap_valid, st->nn.gap_valid + 1, rem * sizeof(int));
-        st->nn.elem_valid[rem] = st->nn.gap_valid[rem] = 0;
-        st->viterbi_len--;
       }
       if (st->viterbi_len > 1 || (st->verified && st->viterbi_len == 1 &&
                                   st->viterbi_durs[0] >= st->est_dot_ms * 0.65))
@@ -304,3 +295,4 @@ void process_station_morse(DecoderState *state, StationTracker *st,
     st->active = 0;
   }
 }
+
