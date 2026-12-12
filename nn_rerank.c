@@ -98,9 +98,9 @@ int nn_rerank_pick_best(const char cands[4][72], const double *costs,
     return 0;
   int best = 0;
   double best_tot =
-      costs[0] + 0.45 * nn_rerank_score_seq(cands[0]) + calldb_seq_bonus(cands[0]);
+      costs[0] + 0.42 * nn_rerank_score_seq(cands[0]) + calldb_seq_bonus(cands[0]);
   for (int k = 1; k < n_cands; k++) {
-    double tot = costs[k] + 0.45 * nn_rerank_score_seq(cands[k]) +
+    double tot = costs[k] + 0.42 * nn_rerank_score_seq(cands[k]) +
                  calldb_seq_bonus(cands[k]);
     if (tot < best_tot) {
       best_tot = tot;
