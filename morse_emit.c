@@ -125,6 +125,27 @@ static int is_all_alpha(const char *s) {
       return 0;
   return s[0] != '\0';
 }
+static int trailing_token_repeats(const StationTracker *st, const char *tok) {
+  if (!st || !tok || tok[0] == '\0' || st->log_idx <= 0)
+    return 0;
+  size_t tlen = strlen(tok);
+  int pos = st->log_idx, count = 0;
+  while (pos > 0 && st->log_buf[pos - 1] == ' ')
+    pos--;
+  while (pos >= (int)tlen) {
+    int start = pos - (int)tlen;
+    if (start > 0 && st->log_buf[start - 1] != ' ')
+      break;
+    if (strncmp(st->log_buf + start, tok, tlen) != 0)
+      break;
+    count++;
+    pos = start;
+    while (pos > 0 && st->log_buf[pos - 1] == ' ')
+      pos--;
+  }
+  return count;
+}
+
 static int rejoin_split_tokens(StationTracker *st, const char *corrected,
                                int wlen) {
   if (st->log_idx < 2 || st->log_buf[st->log_idx - 1] != ' ')
@@ -242,6 +263,9 @@ static void emit_single_token(DecoderState *state, StationTracker *st,
   }
 
   if (st->verified && st->log_idx == 0 && wlen <= 3 && !is_abbrev && !is_call)
+    return;
+
+  if (st->verified && is_call && trailing_token_repeats(st, corrected) >= 3)
     return;
 
   int realistic_speed = (st->est_dot_ms >= 26.0 && st->est_dot_ms <= 115.0);
