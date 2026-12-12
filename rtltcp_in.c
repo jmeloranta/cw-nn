@@ -293,7 +293,8 @@ RtlTcpSession *rtltcp_in_start(DecoderState *state, int rate_index) {
   }
   rtltcp_in_set_gain_index(tcp, g_idx);
   snprintf(state->source_name, sizeof(state->source_name),
-           "RTL-TCP %.100s (%.0f kSPS)", state->rtltcp_host, tcp->fs_hz / 1000.0);
+           "RTL-TCP %.100s (%.0f kSPS)", state->rtltcp_host,
+           tcp->fs_hz / 1000.0);
   if (pthread_create(&tcp->thread, NULL, rtltcp_worker, tcp) != 0) {
     close(fd);
     pthread_mutex_destroy(&tcp->tx_lock);

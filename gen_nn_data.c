@@ -112,7 +112,6 @@ static double probe_mag_at(const DecoderState *dec, int ws, double freq_hz,
     *oq = cq * SIM_STRIDE;
   return hypot(ci * SIM_STRIDE, cq * SIM_STRIDE);
 }
-
 static void step_sim_frame(DecoderState *dec, StationTracker *st,
                            double step_ms) {
   int ws = (dec->corr_head + PRETRIG_RING_SIZE - WIN_SIZE) % PRETRIG_RING_SIZE,
@@ -136,8 +135,8 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
   }
   st->iq_phase = fmod(st->iq_phase + dphi * HOP_SIZE, 2.0 * M_PI);
   double mag_c = probe_mag_at(dec, ws, st->kf_freq_hz, st->iq_phase, &ci, &cq);
-  double mag_l = probe_mag_at(dec, ws, st->kf_freq_hz - 28.0, 0.0, NULL, NULL);
-  double mag_r = probe_mag_at(dec, ws, st->kf_freq_hz + 28.0, 0.0, NULL, NULL);
+  double mag_l = probe_mag_at(dec, ws, st->kf_freq_hz - 9.0, 0.0, NULL, NULL);
+  double mag_r = probe_mag_at(dec, ws, st->kf_freq_hz + 9.0, 0.0, NULL, NULL);
   double mag = mag_c, nf = 2.5;
   if (st->env_low <= 1e-6)
     st->env_low = nf;
@@ -239,7 +238,6 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
                   2.0 * M_PI);
   sc->qrm_phase = atan2(qp_i, qp_r);
 }
-
 typedef struct {
   int32_t mark_y, gap_y, tone_y, char_y;
   float tf_mark[NN_TIMING_DIM], tf_gap[NN_TIMING_DIM];
@@ -297,9 +295,10 @@ int main(int argc, char **argv) {
       double fhz = rand_range(&rng, 240.0, 4600.0),
              snr = rand_range(&rng, 2.0, 34.0);
       int use_real = (g_real_buf != NULL && rand_u(&rng) < 0.65);
-      double qrm_off = (tgt_m == 2 && rand_u(&rng) < 0.55)
-                           ? rand_range(&rng, 22.0, 68.0)
-                           : rand_range(&rng, 22.0, 140.0);
+      double qrm_off =
+          (tgt_m == 2) ? ((rand_u(&rng) < 0.50) ? rand_range(&rng, 22.0, 68.0)
+                                                : rand_range(&rng, 70.0, 220.0))
+                       : rand_range(&rng, 22.0, 140.0);
       int has_flutter = (hard_contest && rand_u(&rng) < 0.45);
       SimChan sc = {
           .freq_hz = fhz,
@@ -331,7 +330,7 @@ int main(int argc, char **argv) {
       st.verified = st.early_redecoded = st.nn.enabled = 1;
       st.est_dot_ms = dot * (hard_contest ? rand_range(&rng, 0.74, 1.35)
                                           : rand_range(&rng, 0.90, 1.12));
-      st.qrm_collision = (fabs(sc.qrm_hz - fhz) < 135.0 && sc.has_qrm);
+      st.qrm_collision = (fabs(sc.qrm_hz - fhz) <= 220.0 && sc.has_qrm);
       feed_seg(dec, &st, &rng, ntbl, &sc, 0,
                ((int)((space_dot * 5.0 / 1000.0) * SAMPLE_RATE)) & ~3);
       double durs[16], gaps[16], ng = space_dot * 3.0;
