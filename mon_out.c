@@ -199,5 +199,3 @@ void mon_out_stop(void) {
     return;
   ma_device_uninit(&g_dev);
 }
-
-

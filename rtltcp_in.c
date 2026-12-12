@@ -7,11 +7,16 @@
 #include <math.h>
 #include <netdb.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
+
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
 
 static const int k_e4k_gains[] = {-10, 15,  40,  65,  90,  115, 140,
                                   165, 190, 215, 240, 290, 340, 420};
@@ -26,7 +31,7 @@ static const int k_r820t_gains[] = {
 struct RtlTcpSession {
   DecoderState *state;
   int sock_fd, thread_running, num_gains, gains[64];
-  volatile int stop_flag;
+  atomic_int stop_flag;
   pthread_t thread;
   pthread_mutex_t tx_lock;
   uint32_t fs_hz, resamp_acc, count_in;
@@ -138,17 +143,20 @@ void rtltcp_in_set_freq_khz(RtlTcpSession *tcp, double user_khz) {
   ma_mutex_unlock(&tcp->state->state_mutex);
   send_cmd(tcp, 0x01, (uint32_t)llround((user_khz + up_khz) * 1000.0));
 }
-
 static void *rtltcp_worker(void *p) {
   RtlTcpSession *tcp = (RtlTcpSession *)p;
   uint8_t buf[32768];
   float iq_dec[2048], mono[1024];
   double step_ms = ((double)HOP_SIZE / SAMPLE_RATE) * 1000.0;
   size_t carry = 0;
-  while (!tcp->stop_flag) {
+  while (!atomic_load(&tcp->stop_flag)) {
     ssize_t n = recv(tcp->sock_fd, buf + carry, sizeof(buf) - carry, 0);
     if (n <= 0)
       break;
+    ma_mutex_lock(&tcp->state->state_mutex);
+    double offset_khz = tcp->state->iq_offset_khz;
+    ma_mutex_unlock(&tcp->state->state_mutex);
+
     size_t total = carry + (size_t)n, pairs = total / 2;
     carry = total & 1u;
     uint32_t out_n = 0;
@@ -173,16 +181,16 @@ static void *rtltcp_worker(void *p) {
         tcp->stg1_i = d1_i;
         tcp->stg1_q = d1_q;
         if (++out_n == 1024) {
-          mix_iq_to_if(iq_dec, mono, out_n, tcp->state->iq_offset_khz,
-                       &tcp->iq_phase, &tcp->agc_peak);
+          mix_iq_to_if(iq_dec, mono, out_n, offset_khz, &tcp->iq_phase,
+                       &tcp->agc_peak);
           audio_process_chunk(tcp->state, mono, out_n, step_ms);
           out_n = 0;
         }
       }
     }
     if (out_n > 0) {
-      mix_iq_to_if(iq_dec, mono, out_n, tcp->state->iq_offset_khz,
-                   &tcp->iq_phase, &tcp->agc_peak);
+      mix_iq_to_if(iq_dec, mono, out_n, offset_khz, &tcp->iq_phase,
+                   &tcp->agc_peak);
       audio_process_chunk(tcp->state, mono, out_n, step_ms);
     }
     if (carry)
@@ -206,8 +214,13 @@ static int connect_host(const char *spec) {
   int fd = -1;
   for (struct addrinfo *rp = res; rp; rp = rp->ai_next) {
     fd = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
-    if (fd >= 0 && connect(fd, rp->ai_addr, rp->ai_addrlen) == 0)
+    if (fd >= 0 && connect(fd, rp->ai_addr, rp->ai_addrlen) == 0) {
+#ifdef SO_NOSIGPIPE
+      int yes = 1;
+      setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof(yes));
+#endif
       break;
+    }
     if (fd >= 0) {
       close(fd);
       fd = -1;
@@ -246,6 +259,7 @@ RtlTcpSession *rtltcp_in_start(DecoderState *state, int rate_index) {
     return NULL;
   }
   pthread_mutex_init(&tcp->tx_lock, NULL);
+  atomic_init(&tcp->stop_flag, 0);
   tcp->state = state;
   tcp->sock_fd = fd;
   tcp->agc_peak = 1e-4;
@@ -279,7 +293,7 @@ RtlTcpSession *rtltcp_in_start(DecoderState *state, int rate_index) {
   }
   rtltcp_in_set_gain_index(tcp, g_idx);
   snprintf(state->source_name, sizeof(state->source_name),
-           "RTL-TCP %s (%.0f kSPS)", state->rtltcp_host, tcp->fs_hz / 1000.0);
+           "RTL-TCP %.100s (%.0f kSPS)", state->rtltcp_host, tcp->fs_hz / 1000.0);
   if (pthread_create(&tcp->thread, NULL, rtltcp_worker, tcp) != 0) {
     close(fd);
     pthread_mutex_destroy(&tcp->tx_lock);
@@ -293,7 +307,7 @@ RtlTcpSession *rtltcp_in_start(DecoderState *state, int rate_index) {
 void rtltcp_in_stop(RtlTcpSession *tcp) {
   if (!tcp)
     return;
-  tcp->stop_flag = 1;
+  atomic_store(&tcp->stop_flag, 1);
   pthread_mutex_lock(&tcp->tx_lock);
   int fd = tcp->sock_fd;
   tcp->sock_fd = -1;

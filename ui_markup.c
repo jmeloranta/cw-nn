@@ -48,8 +48,12 @@ static int is_rst_token(const char *tok, size_t len) {
 }
 
 void format_highlighted_markup(const char *text, char *out, size_t out_size) {
+  if (!out || out_size == 0)
+    return;
   size_t pos = 0;
   out[0] = '\0';
+  if (!text)
+    return;
   size_t i = 0, n = strlen(text);
 
   while (i < n && pos + 64 < out_size) {
@@ -85,7 +89,10 @@ void format_highlighted_markup(const char *text, char *out, size_t out_size) {
     int written = snprintf(out + pos, out_size - pos,
                            "<span foreground=\"%s\">%s</span>", color, escaped);
     g_free(escaped);
-    if (written > 0)
-      pos += (size_t)written;
+    if (written < 0 || (size_t)written >= out_size - pos) {
+      out[pos] = '\0';
+      break;
+    }
+    pos += (size_t)written;
   }
 }

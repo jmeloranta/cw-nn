@@ -4,6 +4,7 @@
 #include "morse.h"
 #include <math.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,6 +38,7 @@ struct RtlSdrSession {
   DecoderState *state;
   rtlsdr_dev_t *dev;
   pthread_t thread;
+  atomic_int stop_flag;
   int thread_running, num_gains, gains[64];
   uint32_t fs_hz, resamp_acc, count_in;
   double dc_i, dc_q, acc_i, acc_q, stg1_i, stg1_q, iq_phase, agc_peak;
@@ -107,11 +109,18 @@ void rtlsdr_in_set_freq_khz(RtlSdrSession *rtl, double user_khz) {
   rtlsdr_set_center_freq(rtl->dev,
                          (uint32_t)llround((user_khz + up_khz) * 1000.0));
 }
-
 static void rtlsdr_rx_cb(unsigned char *buf, uint32_t len, void *ctx) {
   RtlSdrSession *rtl = (RtlSdrSession *)ctx;
   if (!rtl || !rtl->dev || !rtl->state)
     return;
+  if (atomic_load(&rtl->stop_flag)) {
+    rtlsdr_cancel_async(rtl->dev);
+    return;
+  }
+  ma_mutex_lock(&rtl->state->state_mutex);
+  double offset_khz = rtl->state->iq_offset_khz;
+  ma_mutex_unlock(&rtl->state->state_mutex);
+
   uint32_t total_iq = len / 2, out_n = 0;
   float iq_dec[2048], mono[1024];
   double step_ms = ((double)HOP_SIZE / SAMPLE_RATE) * 1000.0;
@@ -136,22 +145,24 @@ static void rtlsdr_rx_cb(unsigned char *buf, uint32_t len, void *ctx) {
       rtl->stg1_i = d1_i;
       rtl->stg1_q = d1_q;
       if (++out_n == 1024) {
-        mix_iq_to_if(iq_dec, mono, out_n, rtl->state->iq_offset_khz,
-                     &rtl->iq_phase, &rtl->agc_peak);
+        mix_iq_to_if(iq_dec, mono, out_n, offset_khz, &rtl->iq_phase,
+                     &rtl->agc_peak);
         audio_process_chunk(rtl->state, mono, out_n, step_ms);
         out_n = 0;
       }
     }
   }
   if (out_n > 0) {
-    mix_iq_to_if(iq_dec, mono, out_n, rtl->state->iq_offset_khz, &rtl->iq_phase,
+    mix_iq_to_if(iq_dec, mono, out_n, offset_khz, &rtl->iq_phase,
                  &rtl->agc_peak);
     audio_process_chunk(rtl->state, mono, out_n, step_ms);
   }
 }
 
 static void *rtlsdr_worker(void *p) {
-  rtlsdr_read_async(((RtlSdrSession *)p)->dev, rtlsdr_rx_cb, p, 0, 16384);
+  RtlSdrSession *rtl = (RtlSdrSession *)p;
+  if (!atomic_load(&rtl->stop_flag))
+    rtlsdr_read_async(rtl->dev, rtlsdr_rx_cb, p, 0, 16384);
   return NULL;
 }
 
@@ -168,6 +179,7 @@ RtlSdrSession *rtlsdr_in_start(DecoderState *state, int rate_index) {
     return NULL;
   rtl->state = state;
   rtl->agc_peak = 1e-4;
+  atomic_init(&rtl->stop_flag, 0);
   if (rtlsdr_open(&rtl->dev, (uint32_t)state->rtlsdr_dev_index) < 0) {
     free(rtl);
     return NULL;
@@ -229,6 +241,7 @@ RtlSdrSession *rtlsdr_in_start(DecoderState *state, int rate_index) {
 void rtlsdr_in_stop(RtlSdrSession *rtl) {
   if (!rtl)
     return;
+  atomic_store(&rtl->stop_flag, 1);
   if (rtl->dev)
     rtlsdr_cancel_async(rtl->dev);
   if (rtl->thread_running) {

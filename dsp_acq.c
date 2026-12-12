@@ -286,4 +286,3 @@ void acquire_new_stations(DecoderState *state, double *residual_mags,
     mask_guard_band(residual_mags, peak_bin);
   }
 }
-

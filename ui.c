@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "telnet_spot.h"
 #include "ui_channels.h"
 #include "ui_spectrum.h"
 #include "ui_toolbar.h"
@@ -16,6 +17,7 @@ typedef struct {
   GtkWidget *nb_label;
   guint tick_id;
   int shutting_down;
+  int poll_div;
   char last_spot[96];
   unsigned long last_nb;
 } SkimmerAppCtx;
@@ -27,6 +29,11 @@ static gboolean on_ui_tick(gpointer user_data) {
   if (g_ctx.shutting_down || !g_ctx.state) {
     g_ctx.tick_id = 0;
     return G_SOURCE_REMOVE;
+  }
+
+  if (++g_ctx.poll_div >= 10) {
+    g_ctx.poll_div = 0;
+    telnet_spot_poll();
   }
 
   ma_mutex_lock(&g_ctx.state->state_mutex);

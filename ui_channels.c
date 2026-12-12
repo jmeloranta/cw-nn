@@ -10,7 +10,7 @@ typedef struct {
   int row;
 } DropSlotCtx;
 typedef struct {
-  int was_active, last_wpm, last_snr, last_tx, last_cond;
+  int was_active, last_has_rf, last_wpm, last_snr, last_tx, last_cond;
   long long last_freq_key;
   char last_sym[16], last_text[TEXT_VIEW_LEN + 1];
 } RowCache;
@@ -100,7 +100,6 @@ UiChannels *ui_channels_create(GtkWidget *parent, DecoderState *state) {
   }
   return ch;
 }
-
 void ui_channels_update(UiChannels *ch) {
   if (!ch || !ch->state)
     return;
@@ -148,12 +147,14 @@ void ui_channels_update(UiChannels *ch) {
                                               ? 3
                                               : 0)));
 
-      if (rc->was_active != 1 || rc->last_freq_key != freq_key) {
+      if (rc->was_active != 1 || rc->last_has_rf != has_rf ||
+          rc->last_freq_key != freq_key) {
         char fbuf[40];
         snprintf(fbuf, sizeof(fbuf),
                  has_rf ? "[%d] %8.2f kHz" : "[%d] %6.1f Hz", i + 1,
                  has_rf ? rf_khz : st->kf_freq_hz);
         gtk_label_set_text(GTK_LABEL(ch->freq[i]), fbuf);
+        rc->last_has_rf = has_rf;
         rc->last_freq_key = freq_key;
       }
       if (rc->was_active != 1 || rc->last_wpm != wpm) {
@@ -205,7 +206,7 @@ void ui_channels_update(UiChannels *ch) {
         gtk_widget_set_sensitive(ch->drop[i], TRUE);
         rc->was_active = 1;
       }
-    } else if (rc->was_active != 0) {
+    } else if (rc->was_active != 0 || rc->last_has_rf != has_rf) {
       ch->station_idx[i] = -1;
       char fbuf[40];
       snprintf(fbuf, sizeof(fbuf),
@@ -223,6 +224,7 @@ void ui_channels_update(UiChannels *ch) {
       gtk_widget_set_sensitive(ch->drop[i], FALSE);
       rc->last_sym[0] = '\0';
       rc->last_text[0] = '\0';
+      rc->last_has_rf = has_rf;
       rc->was_active = 0;
     }
   }

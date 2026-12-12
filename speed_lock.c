@@ -116,6 +116,7 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
     st->nn.prev_f0 = 0.0f;
     memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
     memset(st->nn.gap_valid, 0, sizeof(st->nn.gap_valid));
+    memset(st->nn.char_valid, 0, sizeof(st->nn.char_valid));
     for (int i = 0; i < st->early_buf_len; i++)
       nn_morse_on_element_end(&st->nn, i, st->early_elem_durs,
                               st->early_elem_gaps, st->est_dot_ms);
@@ -159,24 +160,30 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
     st->viterbi_gaps[i] = word_gaps[i];
     st->viterbi_len++;
     if (wstart > 0 && (wstart + i) < 32) {
+      memcpy(st->nn.elem_mark_logp[i], st->nn.elem_mark_logp[wstart + i],
+             sizeof(st->nn.elem_mark_logp[0]));
+      memcpy(st->nn.elem_gap_logp[i], st->nn.elem_gap_logp[wstart + i],
+             sizeof(st->nn.elem_gap_logp[0]));
       memcpy(st->nn.elem_logp[i], st->nn.elem_logp[wstart + i],
              sizeof(st->nn.elem_logp[0]));
       st->nn.elem_wgap_prob[i] = st->nn.elem_wgap_prob[wstart + i];
       st->nn.elem_valid[i] = st->nn.elem_valid[wstart + i];
       st->nn.gap_valid[i] = st->nn.gap_valid[wstart + i];
+      st->nn.char_valid[i] = st->nn.char_valid[wstart + i];
     } else if (wstart > 0) {
       st->nn.elem_valid[i] = 0;
       st->nn.gap_valid[i] = 0;
+      st->nn.char_valid[i] = 0;
     }
   }
   for (int i = wlen; i < 32; i++) {
     st->nn.elem_valid[i] = 0;
     st->nn.gap_valid[i] = 0;
+    st->nn.char_valid[i] = 0;
   }
   st->viterbi_lead_gap_ms = lead_gap;
   st->early_redecoded = 1;
 }
-
 static int is_sidelobe_dit_chatter(const char *w) {
   size_t len = strlen(w), dits = 0;
   if (len < 7 || strchr(w, ' ') != NULL)

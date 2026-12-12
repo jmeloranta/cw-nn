@@ -143,4 +143,3 @@ int run_live_capture_quiet(DecoderState *state,
   audio_session_destroy(sess);
   return 1;
 }
-

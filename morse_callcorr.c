@@ -149,7 +149,6 @@ static int flat_morse_dist(const char *a, const char *b) {
   }
   return dp[lb];
 }
-
 static int ends_with_tu_token(const StationTracker *st) {
   if (!st)
     return 0;
@@ -282,7 +281,6 @@ static void retro_fix_prev_callsign(StationTracker *st, const char *good) {
     }
   }
 }
-
 static int rolling_ends_with_call_context(const StationTracker *st) {
   if (!st || st->text_len < 2)
     return 0;
@@ -379,17 +377,6 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
   snprintf(cand, sizeof(cand), "%s", out_word);
   if (is_valid_cw_abbrev(cand) || calldb_count() <= 0)
     return;
-  if (strlen(cand) == 3 && isalpha((unsigned char)cand[0]) &&
-      isdigit((unsigned char)cand[1]) && isalpha((unsigned char)cand[2]) &&
-      rolling_ends_with_call_context(st)) {
-    char ext[8];
-    snprintf(ext, sizeof(ext), "%c%cAA", cand[0], cand[1]);
-    if (calldb_exists(ext)) {
-      snprintf(out_word, out_cap, "%s", ext);
-      update_last_callsign(st, out_word);
-      return;
-    }
-  }
   if (!is_call_candidate_loose(cand))
     return;
 

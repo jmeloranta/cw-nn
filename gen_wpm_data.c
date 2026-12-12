@@ -26,7 +26,7 @@ static inline double rand_range(uint32_t *s, double lo, double hi) {
 }
 
 typedef struct {
-  float tgt_log_dot, tgt_log_dah;
+  float tgt_log_dot, tgt_dah_ratio;
   float x[NN_WPM_WIN][NN_WPM_FEAT];
 } WpmRec;
 
@@ -84,7 +84,7 @@ int main(int argc, char **argv) {
     if (use_n > NN_WPM_WIN)
       use_n = NN_WPM_WIN;
     recs[n].tgt_log_dot = logf((float)dot);
-    recs[n].tgt_log_dah = logf((float)(dot * dah_r));
+    recs[n].tgt_dah_ratio = (float)dah_r;
     nn_wpm_build_input(durs, gaps, use_n, recs[n].x);
   }
   uint32_t hdr[3] = {(uint32_t)total, NN_WPM_WIN, NN_WPM_FEAT};

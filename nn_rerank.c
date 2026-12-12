@@ -8,7 +8,8 @@
 #if __has_include("nn_rerank_weights.h")
 #include "nn_rerank_weights.h"
 #if !defined(NNR_WEIGHTS_VERSION) || NNR_WEIGHTS_VERSION != 1
-#warning "nn_rerank_weights.h out of date — disabling rerank NN (run 'make train')"
+#warning                                                                       \
+    "nn_rerank_weights.h out of date — disabling rerank NN (run 'make train')"
 #define NNR_DISABLE_STALE_WEIGHTS 1
 #endif
 #else
