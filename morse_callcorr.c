@@ -120,7 +120,7 @@ static int morse_elem_count(const char *w) {
 }
 
 static int resolve_repeat_callsign(const StationTracker *st, const char *w,
-                                   char *out, size_t cap) {
+                                   int after_tu, char *out, size_t cap) {
   if (!st || (st->text_len < 4 && st->log_idx < 4))
     return 0;
   int w_elems = morse_elem_count(w), w_in_db = calldb_exists(w);
@@ -136,7 +136,7 @@ static int resolve_repeat_callsign(const StationTracker *st, const char *w,
   char *saveptr = NULL, *tok = strtok_r(buf, " ", &saveptr);
   while (tok) {
     int tok_in_db = calldb_exists(tok);
-    int max_d = (tok_in_db && !w_in_db) ? 4 : 3;
+    int max_d = (after_tu || (tok_in_db && !w_in_db)) ? 4 : 3;
     if (strcmp(tok, w) != 0 && has_callsign_shape(tok) &&
         (tok_in_db || morse_elem_count(tok) >= w_elems) &&
         word_morse_dist(tok, w) <= max_d) {
@@ -192,7 +192,8 @@ static void retro_fix_prev_callsign(StationTracker *st, const char *good) {
     memcpy(t1, st->log_buf + s1, (size_t)l1);
     t1[l1] = '\0';
     if (strcmp(t1, good) != 0 && !is_valid_cw_abbrev(t1) &&
-        !calldb_exists(t1) &&
+        (!calldb_exists(t1) ||
+         (!good_in_db && word_morse_dist(t1, good) <= 2)) &&
         (good_in_db || !has_callsign_shape(t1) ||
          morse_elem_count(good) > morse_elem_count(t1) ||
          word_morse_dist(t1, good) <= 2) &&
@@ -316,21 +317,20 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
   if (is_valid_cw_abbrev(cand) || calldb_count() <= 0 ||
       !is_call_candidate_loose(cand))
     return;
-
   char consensus[16];
   int after_tu = (st && st->log_idx >= 3 &&
                   strcmp(st->log_buf + st->log_idx - 3, "TU ") == 0);
   int valid_shape = has_callsign_shape(cand);
   if (valid_shape && calldb_exists(cand)) {
     if (after_tu &&
-        resolve_repeat_callsign(st, cand, consensus, sizeof(consensus))) {
+        resolve_repeat_callsign(st, cand, 1, consensus, sizeof(consensus))) {
       snprintf(out_word, out_cap, "%s", consensus);
     }
     update_last_callsign(st, out_word);
     return;
   }
-
-  if (resolve_repeat_callsign(st, cand, consensus, sizeof(consensus))) {
+  if (resolve_repeat_callsign(st, cand, after_tu, consensus,
+                              sizeof(consensus))) {
     snprintf(out_word, out_cap, "%s", consensus);
     update_last_callsign(st, out_word);
     return;
@@ -338,10 +338,9 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
   int in_ctx = rolling_ends_with_call_context(st);
   int weak_or_qrm = (!st || st->qrm_collision || st->env_low <= 1e-6 ||
                      (st->env_high / st->env_low) < 4.5);
-  int repeat_confirmed =
-      (st && st->last_callsign[0] != '\0' &&
-       strcmp(st->last_callsign, cand) != 0 &&
-       word_morse_dist(st->last_callsign, cand) <= 2);
+  int repeat_confirmed = (st && st->last_callsign[0] != '\0' &&
+                          strcmp(st->last_callsign, cand) != 0 &&
+                          word_morse_dist(st->last_callsign, cand) <= 2);
   if (valid_shape && !weak_or_qrm && repeat_confirmed) {
     update_last_callsign(st, cand);
     return;

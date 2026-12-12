@@ -146,7 +146,7 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
       in_word[1] == 'A' && in_word[2] == 'A' &&
       isalpha((unsigned char)in_word[3])) {
     char fix1[8];
-    snprintf(fix1, sizeof(fix1), "%c1%c", in_word[0], in_word[3]);
+    snprintf(fix1, sizeof(fix1), "%c1A%c", in_word[0], in_word[3]);
     if (calldb_exists(fix1)) {
       snprintf(out_word, out_cap, "%s", fix1);
       return;
