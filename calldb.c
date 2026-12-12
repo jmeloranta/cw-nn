@@ -235,12 +235,12 @@ int calldb_suggest_1char(const char *call, char *out_call, size_t cap) {
       cand[pos] = *p;
       if (bsearch(cand, db_calls, (size_t)db_count, MAX_CALL_LEN, cmp_calls) !=
           NULL) {
-        if (d < best_dist || (d == best_dist && pos >= 2 && best_pos < 2)) {
+        if (d < best_dist || (d == best_dist && pos >= 1 && best_pos == 0)) {
           best_dist = d;
           best_pos = (int)pos;
           memcpy(best, cand, MAX_CALL_LEN);
           hits = 1;
-        } else if (d == best_dist && ((pos >= 2) == (best_pos >= 2))) {
+        } else if (d == best_dist && ((pos >= 1) == (best_pos >= 1))) {
           hits++;
         }
       }
@@ -269,13 +269,13 @@ int calldb_suggest_morse(const char *call, char *out_call, size_t cap) {
   int lo = 0, hi = db_count;
   while (lo < hi) {
     int mid = lo + (hi - lo) / 2;
-    if (strncmp(db_calls[mid], cand, 2) < 0)
+    if (strncmp(db_calls[mid], cand, 1) < 0)
       lo = mid + 1;
     else
       hi = mid;
   }
   int best_d = 3, hits = 0;
-  for (int i = lo; i < db_count && strncmp(db_calls[i], cand, 2) == 0; i++) {
+  for (int i = lo; i < db_count && strncmp(db_calls[i], cand, 1) == 0; i++) {
     size_t dlen = strlen(db_calls[i]);
     if (dlen < 4 || dlen > 7 || strchr(db_calls[i], '/') != NULL)
       continue;
