@@ -461,10 +461,7 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
   int in_ctx = rolling_ends_with_call_context(st);
   int weak_or_qrm = (!st || st->qrm_collision || st->env_low <= 1e-6 ||
                      (st->env_high / st->env_low) < 4.5);
-  int repeat_confirmed = (st && st->last_callsign[0] != '\0' &&
-                          strcmp(st->last_callsign, cand) != 0 &&
-                          flat_morse_dist(st->last_callsign, cand) <= 2);
-  if (valid_shape && !weak_or_qrm && repeat_confirmed) {
+  if (valid_shape && !weak_or_qrm) {
     update_last_callsign(st, cand);
     return;
   }
@@ -475,10 +472,6 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
         strcmp(st->last_callsign, cand) == 0))) {
     snprintf(out_word, out_cap, "%s", best);
     update_last_callsign(st, out_word);
-    return;
-  }
-  if (valid_shape && !weak_or_qrm) {
-    update_last_callsign(st, cand);
     return;
   }
   if (in_ctx && (calldb_suggest_morse(cand, best, sizeof(best)) ||
