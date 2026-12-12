@@ -17,6 +17,7 @@
 #define NN_CHAR_CLASSES 38
 #define NN_TONE_WIN 16
 #define NN_TONE_CH 16
+#define NN_CTC_BUF_FRAMES 256
 
 typedef struct {
   int enabled;
@@ -39,11 +40,17 @@ typedef struct {
   float p_char_gap;
   float p_word_gap;
   int has_key_prob;
+  float ctc_frames[NN_CTC_BUF_FRAMES][NN_FEAT_DIM];
+  int ctc_len;
+  int ctc_tick;
+  int ctc_stride;
 } NNMorseState;
 
 void nn_morse_init(NNMorseState *nn);
 void nn_morse_reset(NNMorseState *nn);
+void nn_morse_ctc_reset(NNMorseState *nn);
 int nn_morse_weights_loaded(void);
+int nn_morse_ctc_weights_loaded(void);
 void nn_morse_set_phase_coh(NNMorseState *nn, double coh);
 void nn_morse_set_qrm(NNMorseState *nn, int qrm);
 void nn_morse_set_probes(NNMorseState *nn, double mag_l, double mag_c,
@@ -68,7 +75,8 @@ double nn_morse_viterbi_mark_cost(int elem_idx, int is_dah);
 double nn_morse_viterbi_glitch_cost(int elem_idx);
 double nn_morse_viterbi_char_cost(int end_elem_idx, char ch);
 double nn_morse_viterbi_word_bonus(int elem_idx);
-int nn_morse_ctc_decode(const NNMorseState *nn, char *out_word, size_t out_cap);
+int nn_morse_ctc_decode(const NNMorseState *nn, char *out_word, size_t out_cap,
+                        float *out_conf);
 int nn_morse_viterbi_active(void);
 
 #endif

@@ -14,6 +14,17 @@ const char *encode_symbol(char c);
 #define NN_DISABLE_STALE_WEIGHTS 1
 #endif
 
+#if __has_include("nn_ctc_weights.h")
+#include "nn_ctc_weights.h"
+#if !defined(NN_CTC_WEIGHTS_VERSION) || NN_CTC_WEIGHTS_VERSION != 1
+#warning                                                                       \
+    "nn_ctc_weights.h is out of date — disabling CTC NN (run 'make train-ctc')"
+#define NN_DISABLE_STALE_CTC 1
+#endif
+#else
+#define NN_DISABLE_STALE_CTC 1
+#endif
+
 #ifdef NN_DISABLE_STALE_WEIGHTS
 static const int NN_HAS_WEIGHTS = 0;
 static const float W_C1[NN_C1_CH][3][NN_FEAT_DIM] = {{{0}}};
@@ -38,11 +49,47 @@ static const float W_TO[NN_TONE_CH * 2] = {0};
 static const float B_TO = 0.0f;
 #endif
 
+#ifdef NN_DISABLE_STALE_CTC
+#define NN_CTC_MAX_FRAMES 256
+#define NN_CTC_T 256
+#define NN_CTC_C1 24
+#define NN_CTC_C2 36
+#define NN_CTC_GRU_H 48
+#define NN_CTC_CLASSES 39
+static const int NN_CTC_HAS_WEIGHTS = 0;
+static const float NN_CTC_BLOB[1] = {0.0f};
+#endif
+
+typedef struct {
+  float wc1[NN_CTC_C1][5][NN_FEAT_DIM], bc1[NN_CTC_C1];
+  float wc2[NN_CTC_C2][3][NN_CTC_C1], bc2[NN_CTC_C2];
+  float wfz[NN_CTC_GRU_H][NN_CTC_C2], ufz[NN_CTC_GRU_H][NN_CTC_GRU_H],
+      bfz[NN_CTC_GRU_H];
+  float wfr[NN_CTC_GRU_H][NN_CTC_C2], ufr[NN_CTC_GRU_H][NN_CTC_GRU_H],
+      bfr[NN_CTC_GRU_H];
+  float wfn[NN_CTC_GRU_H][NN_CTC_C2], ufn[NN_CTC_GRU_H][NN_CTC_GRU_H],
+      bfn[NN_CTC_GRU_H];
+  float wbz[NN_CTC_GRU_H][NN_CTC_C2], ubz[NN_CTC_GRU_H][NN_CTC_GRU_H],
+      bbz[NN_CTC_GRU_H];
+  float wbr[NN_CTC_GRU_H][NN_CTC_C2], ubr[NN_CTC_GRU_H][NN_CTC_GRU_H],
+      bbr[NN_CTC_GRU_H];
+  float wbn[NN_CTC_GRU_H][NN_CTC_C2], ubn[NN_CTC_GRU_H][NN_CTC_GRU_H],
+      bbn[NN_CTC_GRU_H];
+  float wo[NN_CTC_CLASSES][NN_CTC_GRU_H * 2], bo[NN_CTC_CLASSES];
+} NNCtcView;
+
 static _Thread_local const NNMorseState *g_bound_nn = NULL;
 static inline float clampf(float x, float lo, float hi) {
   return (x < lo) ? lo : ((x > hi) ? hi : x);
 }
 static inline float lrelu(float x) { return (x > 0.0f) ? x : (0.05f * x); }
+static inline float sigf(float x) {
+  if (x < -16.0f)
+    return 0.0f;
+  if (x > 16.0f)
+    return 1.0f;
+  return 1.0f / (1.0f + expf(-x));
+}
 
 static int char_class_id(char ch) {
   if (ch >= 'A' && ch <= 'Z')
@@ -56,7 +103,20 @@ static int char_class_id(char ch) {
   return -1;
 }
 
+static char id_to_char(int id) {
+  if (id >= 0 && id < 26)
+    return (char)('A' + id);
+  if (id >= 26 && id < 36)
+    return (char)('0' + (id - 26));
+  if (id == 36)
+    return '/';
+  if (id == 37)
+    return '?';
+  return '\0';
+}
+
 int nn_morse_weights_loaded(void) { return NN_HAS_WEIGHTS; }
+int nn_morse_ctc_weights_loaded(void) { return NN_CTC_HAS_WEIGHTS; }
 void nn_morse_set_phase_coh(NNMorseState *nn, double coh) {
   if (nn)
     nn->cur_coh = clampf((float)coh, -1.0f, 1.0f);
@@ -74,11 +134,24 @@ void nn_morse_set_probes(NNMorseState *nn, double mag_l, double mag_c,
   nn->probe_r = (float)mag_r;
 }
 
+void nn_morse_ctc_reset(NNMorseState *nn) {
+  if (!nn)
+    return;
+  if (nn->ctc_len > 0) {
+    int keep = (nn->ctc_len < 12) ? nn->ctc_len : 12;
+    memmove(nn->ctc_frames[0], nn->ctc_frames[nn->ctc_len - keep],
+            (size_t)keep * sizeof(float) * NN_FEAT_DIM);
+    nn->ctc_len = keep;
+  }
+  nn->ctc_tick = 0;
+  nn->ctc_stride = 0;
+}
+
 void nn_morse_reset(NNMorseState *nn) {
   if (!nn)
     return;
   memset(nn, 0, sizeof(*nn));
-  nn->enabled = NN_HAS_WEIGHTS;
+  nn->enabled = (NN_HAS_WEIGHTS || NN_CTC_HAS_WEIGHTS) ? 1 : 0;
   nn->p_key_down = 0.5f;
 }
 
@@ -101,7 +174,6 @@ void nn_morse_export_tone_win(const NNMorseState *nn,
     memcpy(out_seq[t], nn->ring[(start + t) % NN_WIN_TICKS],
            sizeof(float) * NN_FEAT_DIM);
 }
-
 static float eval_tone_slicer(const NNMorseState *nn) {
   float seq[NN_TONE_WIN][NN_FEAT_DIM], h1[NN_TONE_WIN][NN_TONE_CH],
       h2[NN_TONE_WIN][NN_TONE_CH];
@@ -172,6 +244,18 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
   nn->prev_f0 = f0;
   memcpy(nn->ring[nn->ring_head], feat, sizeof(float) * NN_FEAT_DIM);
   nn->ring_head = (nn->ring_head + 1) % NN_WIN_TICKS;
+
+  if (NN_CTC_HAS_WEIGHTS) {
+    if (nn->ctc_stride <= 0) {
+      int fs = (est_dot_ms > 10.0) ? (int)llround(est_dot_ms / 16.0) : 3;
+      nn->ctc_stride = (fs < 1) ? 1 : ((fs > 8) ? 8 : fs);
+    }
+    if ((nn->ctc_tick++ % nn->ctc_stride) == 0 &&
+        nn->ctc_len < NN_CTC_BUF_FRAMES) {
+      memcpy(nn->ctc_frames[nn->ctc_len++], feat, sizeof(float) * NN_FEAT_DIM);
+    }
+  }
+
   if (NN_HAS_WEIGHTS) {
     nn->p_key_down = eval_tone_slicer(nn);
     nn->has_key_prob = 1;
@@ -321,20 +405,123 @@ void nn_morse_on_tone_onset(NNMorseState *nn, int next_viterbi_slot,
   nn->gap_valid[next_viterbi_slot] = 1;
 }
 
-int nn_morse_ctc_decode(const NNMorseState *nn, char *out_word,
-                        size_t out_cap) {
-  (void)nn;
+int nn_morse_ctc_decode(const NNMorseState *nn, char *out_word, size_t out_cap,
+                        float *out_conf) {
   if (out_word && out_cap > 0)
     out_word[0] = '\0';
-  return 0;
-}
+  if (out_conf)
+    *out_conf = 0.0f;
+  if (!nn || !nn->enabled || !NN_CTC_HAS_WEIGHTS || nn->ctc_len < 16 ||
+      !out_word || out_cap < 2)
+    return 0;
 
+  const NNCtcView *m = (const NNCtcView *)(const void *)NN_CTC_BLOB;
+  int T = nn->ctc_len;
+  if (T > NN_CTC_T)
+    T = NN_CTC_T;
+
+  float c1[NN_CTC_T][NN_CTC_C1], c2[NN_CTC_T][NN_CTC_C2];
+  float hf[NN_CTC_T][NN_CTC_GRU_H], hb[NN_CTC_T][NN_CTC_GRU_H];
+
+  for (int t = 0; t < T; t++) {
+    for (int o = 0; o < NN_CTC_C1; o++) {
+      float a = m->bc1[o];
+      for (int k = 0; k < 5; k++) {
+        int si = t + k - 2;
+        if ((unsigned)si < (unsigned)T)
+          for (int c = 0; c < NN_FEAT_DIM; c++)
+            a += m->wc1[o][k][c] * nn->ctc_frames[si][c];
+      }
+      c1[t][o] = lrelu(a);
+    }
+  }
+  for (int t = 0; t < T; t++) {
+    for (int o = 0; o < NN_CTC_C2; o++) {
+      float a = m->bc2[o];
+      for (int k = 0; k < 3; k++) {
+        int ti = t + (k - 1) * 3;
+        if ((unsigned)ti < (unsigned)T)
+          for (int c = 0; c < NN_CTC_C1; c++)
+            a += m->wc2[o][k][c] * c1[ti][c];
+      }
+      c2[t][o] = lrelu(a);
+    }
+  }
+  for (int t = 0; t < T; t++) {
+    const float *hp = (t > 0) ? hf[t - 1] : NULL;
+    for (int h = 0; h < NN_CTC_GRU_H; h++) {
+      float az = m->bfz[h], ar = m->bfr[h], an = m->bfn[h], uh = 0.0f;
+      for (int c = 0; c < NN_CTC_C2; c++) {
+        az += m->wfz[h][c] * c2[t][c];
+        ar += m->wfr[h][c] * c2[t][c];
+        an += m->wfn[h][c] * c2[t][c];
+      }
+      if (hp) {
+        for (int j = 0; j < NN_CTC_GRU_H; j++) {
+          az += m->ufz[h][j] * hp[j];
+          ar += m->ufr[h][j] * hp[j];
+          uh += m->ufn[h][j] * hp[j];
+        }
+      }
+      float z = sigf(az), r = sigf(ar), n = tanhf(an + r * uh);
+      hf[t][h] = (1.0f - z) * n + (hp ? z * hp[h] : 0.0f);
+    }
+  }
+  for (int t = T - 1; t >= 0; t--) {
+    const float *hp = (t + 1 < T) ? hb[t + 1] : NULL;
+    for (int h = 0; h < NN_CTC_GRU_H; h++) {
+      float az = m->bbz[h], ar = m->bbr[h], an = m->bbn[h], uh = 0.0f;
+      for (int c = 0; c < NN_CTC_C2; c++) {
+        az += m->wbz[h][c] * c2[t][c];
+        ar += m->wbr[h][c] * c2[t][c];
+        an += m->wbn[h][c] * c2[t][c];
+      }
+      if (hp) {
+        for (int j = 0; j < NN_CTC_GRU_H; j++) {
+          az += m->ubz[h][j] * hp[j];
+          ar += m->ubr[h][j] * hp[j];
+          uh += m->ubn[h][j] * hp[j];
+        }
+      }
+      float z = sigf(az), r = sigf(ar), n = tanhf(an + r * uh);
+      hb[t][h] = (1.0f - z) * n + (hp ? z * hp[h] : 0.0f);
+    }
+  }
+  int blank = NN_CTC_CLASSES - 1, prev = blank;
+  size_t wlen = 0;
+  float prob_sum = 0.0f;
+  for (int t = 0; t < T; t++) {
+    float logits[NN_CTC_CLASSES], mx = -1e30f, se = 0.0f;
+    int bc = 0;
+    for (int c = 0; c < NN_CTC_CLASSES; c++) {
+      float a = m->bo[c];
+      for (int h = 0; h < NN_CTC_GRU_H; h++)
+        a += m->wo[c][h] * hf[t][h] + m->wo[c][NN_CTC_GRU_H + h] * hb[t][h];
+      logits[c] = a;
+      if (a > mx) {
+        mx = a;
+        bc = c;
+      }
+    }
+    if (bc != blank && bc != prev && wlen + 1 < out_cap) {
+      for (int c = 0; c < NN_CTC_CLASSES; c++)
+        se += expf(logits[c] - mx);
+      prob_sum += 1.0f / (se + 1e-6f);
+      char ch = id_to_char(bc);
+      if (ch != '\0')
+        out_word[wlen++] = ch;
+    }
+    prev = bc;
+  }
+  out_word[wlen] = '\0';
+  if (out_conf && wlen > 0)
+    *out_conf = prob_sum / (float)wlen;
+  return (int)wlen;
+}
 void nn_morse_bind_viterbi(const NNMorseState *nn) {
   g_bound_nn = (nn && nn->enabled && NN_HAS_WEIGHTS) ? nn : NULL;
 }
-
 int nn_morse_viterbi_active(void) { return g_bound_nn != NULL; }
-
 double nn_morse_viterbi_mark_cost(int elem_idx, int is_dah) {
   if (!g_bound_nn || elem_idx < 0 || elem_idx >= 32 ||
       !g_bound_nn->elem_valid[elem_idx])
@@ -343,7 +530,6 @@ double nn_morse_viterbi_mark_cost(int elem_idx, int is_dah) {
   float adv = lp[is_dah ? 1 : 0] - lp[is_dah ? 0 : 1];
   return (adv > 1.25f) ? (double)clampf(-0.16f * adv, -0.32f, 0.0f) : 0.0;
 }
-
 double nn_morse_viterbi_glitch_cost(int elem_idx) {
   if (!g_bound_nn || elem_idx < 0 || elem_idx >= 32 ||
       !g_bound_nn->elem_valid[elem_idx])
@@ -351,7 +537,6 @@ double nn_morse_viterbi_glitch_cost(int elem_idx) {
   double pg = exp((double)g_bound_nn->elem_mark_logp[elem_idx][2]);
   return (pg > 0.55) ? (-0.95 * ((pg - 0.55) / 0.45)) : 0.0;
 }
-
 double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
   if (!g_bound_nn || end_elem_idx < 0 || end_elem_idx >= 32)
     return 0.0;
@@ -378,7 +563,6 @@ double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
   }
   return (double)clampf(cost, -0.55f, 0.0f);
 }
-
 double nn_morse_viterbi_word_bonus(int elem_idx) {
   if (!g_bound_nn || elem_idx < 3 || elem_idx >= 32 ||
       !g_bound_nn->gap_valid[elem_idx])
