@@ -303,13 +303,16 @@ void nn_morse_bind_viterbi(const NNMorseState *nn) {
 }
 int nn_morse_viterbi_active(void) { return g_bound_nn != NULL; }
 
+
 double nn_morse_viterbi_mark_cost(int elem_idx, int is_dah) {
   if (!g_bound_nn || elem_idx < 0 || elem_idx >= 32 ||
       !g_bound_nn->elem_valid[elem_idx])
     return 0.0;
   const float *lp = g_bound_nn->elem_mark_logp[elem_idx];
   float adv = lp[is_dah ? 1 : 0] - lp[is_dah ? 0 : 1];
-  return (adv > 1.35f) ? (double)clampf(-0.14f * adv, -0.26f, 0.0f) : 0.0;
+  if (fabsf(adv) <= 0.90f)
+    return 0.0;
+  return (double)clampf(-0.18f * adv, -0.45f, 0.55f);
 }
 
 double nn_morse_viterbi_glitch_cost(int elem_idx) {
@@ -334,11 +337,22 @@ double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
     if (g_bound_nn->gap_valid[k]) {
       const float *glp = g_bound_nn->elem_gap_logp[k];
       float non_intra = (glp[1] > glp[2]) ? glp[1] : glp[2];
-      if (glp[0] > non_intra)
-        cost += clampf(0.14f * (non_intra - glp[0]), -0.18f, 0.0f);
+      float diff = glp[0] - non_intra;
+      if (diff > 0.6f)
+        cost += clampf(-0.16f * diff, -0.22f, 0.0f);
+      else if (diff < -1.0f)
+        cost += clampf(-0.22f * (diff + 1.0f), 0.0f, 0.40f);
     }
   }
-  return (double)clampf(cost, -0.45f, 0.0f);
+  int next_idx = end_elem_idx + 1;
+  if (next_idx < 32 && g_bound_nn->gap_valid[next_idx]) {
+    const float *glp = g_bound_nn->elem_gap_logp[next_idx];
+    float non_intra = (glp[1] > glp[2]) ? glp[1] : glp[2];
+    float diff = glp[0] - non_intra;
+    if (diff > 1.1f)
+      cost += clampf(0.24f * (diff - 1.1f), 0.0f, 0.35f);
+  }
+  return (double)clampf(cost, -0.55f, 0.65f);
 }
 
 double nn_morse_viterbi_word_bonus(int elem_idx) {
@@ -347,5 +361,7 @@ double nn_morse_viterbi_word_bonus(int elem_idx) {
     return 0.0;
   const float *glp = g_bound_nn->elem_gap_logp[elem_idx];
   float adv = glp[2] - glp[1];
-  return (double)clampf(-0.28f * adv, -0.25f, 0.35f);
+  if (fabsf(adv) <= 0.75f)
+    return 0.0;
+  return (double)clampf(-0.34f * adv, -0.45f, 0.55f);
 }
