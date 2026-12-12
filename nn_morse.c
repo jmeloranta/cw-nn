@@ -4,12 +4,17 @@
 
 const char *encode_symbol(char c);
 
-#if defined(USE_NN_WEIGHTS) || __has_include("nn_weights.h")
+#if __has_include("nn_weights.h")
 #include "nn_weights.h"
 #if !defined(NN_WEIGHTS_VERSION) || NN_WEIGHTS_VERSION != 9
-#error "nn_weights.h is out of date — run 'make train' before 'make'"
+#warning "nn_weights.h is out of date — disabling Morse NN (run 'make train')"
+#define NN_DISABLE_STALE_WEIGHTS 1
 #endif
 #else
+#define NN_DISABLE_STALE_WEIGHTS 1
+#endif
+
+#ifdef NN_DISABLE_STALE_WEIGHTS
 static const int NN_HAS_WEIGHTS = 0;
 static const float W_C1[NN_C1_CH][3][NN_FEAT_DIM] = {{{0}}};
 static const float B_C1[NN_C1_CH] = {0};
@@ -315,6 +320,7 @@ void nn_morse_on_tone_onset(NNMorseState *nn, int next_viterbi_slot,
       expf(nn->elem_gap_logp[next_viterbi_slot][2]);
   nn->gap_valid[next_viterbi_slot] = 1;
 }
+
 int nn_morse_ctc_decode(const NNMorseState *nn, char *out_word,
                         size_t out_cap) {
   (void)nn;
@@ -322,10 +328,13 @@ int nn_morse_ctc_decode(const NNMorseState *nn, char *out_word,
     out_word[0] = '\0';
   return 0;
 }
+
 void nn_morse_bind_viterbi(const NNMorseState *nn) {
   g_bound_nn = (nn && nn->enabled && NN_HAS_WEIGHTS) ? nn : NULL;
 }
+
 int nn_morse_viterbi_active(void) { return g_bound_nn != NULL; }
+
 double nn_morse_viterbi_mark_cost(int elem_idx, int is_dah) {
   if (!g_bound_nn || elem_idx < 0 || elem_idx >= 32 ||
       !g_bound_nn->elem_valid[elem_idx])
@@ -334,6 +343,7 @@ double nn_morse_viterbi_mark_cost(int elem_idx, int is_dah) {
   float adv = lp[is_dah ? 1 : 0] - lp[is_dah ? 0 : 1];
   return (adv > 1.25f) ? (double)clampf(-0.16f * adv, -0.32f, 0.0f) : 0.0;
 }
+
 double nn_morse_viterbi_glitch_cost(int elem_idx) {
   if (!g_bound_nn || elem_idx < 0 || elem_idx >= 32 ||
       !g_bound_nn->elem_valid[elem_idx])
@@ -341,6 +351,7 @@ double nn_morse_viterbi_glitch_cost(int elem_idx) {
   double pg = exp((double)g_bound_nn->elem_mark_logp[elem_idx][2]);
   return (pg > 0.55) ? (-0.95 * ((pg - 0.55) / 0.45)) : 0.0;
 }
+
 double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
   if (!g_bound_nn || end_elem_idx < 0 || end_elem_idx >= 32)
     return 0.0;
@@ -367,6 +378,7 @@ double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
   }
   return (double)clampf(cost, -0.55f, 0.0f);
 }
+
 double nn_morse_viterbi_word_bonus(int elem_idx) {
   if (!g_bound_nn || elem_idx < 3 || elem_idx >= 32 ||
       !g_bound_nn->gap_valid[elem_idx])

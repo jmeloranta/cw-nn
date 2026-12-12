@@ -1,5 +1,6 @@
 CC = gcc
-BASE_CFLAGS = -O3 -march=native -Wall -Wextra -std=c11 -fopenmp
+ARCH_FLAGS ?= -march=native
+BASE_CFLAGS = -O3 $(ARCH_FLAGS) -Wall -Wextra -std=c11 -fopenmp
 CFLAGS = $(BASE_CFLAGS) $(shell pkg-config --cflags gtk4)
 LDFLAGS = -lm -lpthread -ldl -fopenmp $(shell pkg-config --libs gtk4)
 NOISE_WAV := Winrad_20090913_202519Z_7020kHz.wav
@@ -71,12 +72,6 @@ train_nn_morse: train_nn_morse.c nn_morse.h
 nn_train_data.bin: gen_nn_data $(NOISE_WAV)
 	./gen_nn_data 192000 $@.tmp $(NOISE_WAV) && mv -f $@.tmp $@
 
-nn_weights.h:
-	$(MAKE) train_nn_morse nn_train_data.bin
-	rm -f $@ && ./train_nn_morse nn_train_data.bin 24
-
-nn_morse.o: nn_weights.h
-
 gen_wpm_data: gen_wpm_data.c nn_wpm.c morse_table.c
 	$(CC) $(BASE_CFLAGS) -o $@ $^ -lm
 
@@ -86,20 +81,21 @@ train_nn_wpm: train_nn_wpm.c nn_wpm.h
 nn_wpm_data.bin: gen_wpm_data
 	./gen_wpm_data 240000 $@.tmp && mv -f $@.tmp $@
 
-nn_wpm_weights.h:
-	$(MAKE) train_nn_wpm nn_wpm_data.bin
-	rm -f $@ && ./train_nn_wpm nn_wpm_data.bin 25
-
-nn_wpm.o: nn_wpm_weights.h
-
 train_nn_rerank: train_nn_rerank.c nn_rerank.h
 	$(CC) $(BASE_CFLAGS) -o $@ $< -lm
 
-nn_rerank_weights.h:
-	$(MAKE) train_nn_rerank
+ifneq ($(filter train $(NN_HEADERS),$(MAKECMDGOALS)),)
+
+nn_weights.h: train_nn_morse nn_train_data.bin
+	rm -f $@ && ./train_nn_morse nn_train_data.bin 24
+
+nn_wpm_weights.h: train_nn_wpm nn_wpm_data.bin
+	rm -f $@ && ./train_nn_wpm nn_wpm_data.bin 25
+
+nn_rerank_weights.h: train_nn_rerank
 	./train_nn_rerank
 
-nn_rerank.o: nn_rerank_weights.h
+endif
 
 train: clean-weights
 	$(MAKE) $(NN_HEADERS)
@@ -134,8 +130,8 @@ format:
 	@command -v clang-format >/dev/null && clang-format -i $(APP_C) $(APP_H) $(TOOL_C) || echo "clang-format not installed"
 
 clean:
-	rm -f *.o *.d $(TARGET) $(TESTS) $(NN_TOOLS) $(WAVS) *.bin *.tmp *~
+	rm -f *.o *.d $(TARGET) $(TESTS) $(NN_TOOLS) $(WAVS) nn_train_data.bin nn_wpm_data.bin *.tmp *~
 
 distclean: clean clean-weights
 
-.PHONY: all clean distclean clean-weights tests nn-tests contest-test nn-contest-test format check-lines train
+.PHONY: all clean distclean clean-weights tests nn-tests contest-test nn-contest-test format train

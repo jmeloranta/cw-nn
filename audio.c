@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
 void audio_process_chunk(DecoderState *state, const float *samples,
                          ma_uint32 frame_count, double step_ms) {
   mon_out_push(state, samples, frame_count);
@@ -121,7 +122,6 @@ const char *audio_session_get_device_name(AudioSession *sess, int index,
     *is_default = sess->capture_infos[index].isDefault;
   return sess->capture_infos[index].name;
 }
-
 static ma_thread_result MA_THREADCALL wav_worker_thread(void *pUserData) {
   wav_worker_run((AudioSession *)pUserData);
   return (ma_thread_result)0;
@@ -132,6 +132,8 @@ int audio_session_start(AudioSession *sess, int device_index) {
     return 0;
   audio_session_stop(sess);
   atomic_store(&sess->stop_flag, 0);
+  if (sess->state)
+    atomic_store(&sess->state->playback_finished, 0);
   mon_out_start(sess->state);
   if (sess->state && sess->state->kiwisdr_mode) {
     sess->kiwi_sess = kiwisdr_in_start(sess->state);

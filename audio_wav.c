@@ -20,7 +20,7 @@ void mix_iq_to_if(const float *iq_in, float *mono_out, ma_uint32 frames,
 
     double ay = fabs(y);
     if (ay > *agc_peak)
-      *agc_peak = 0.9999 * (*agc_peak) + 0.0001 * ay;
+      *agc_peak = 0.99 * (*agc_peak) + 0.01 * ay;
     else
       *agc_peak *= 0.9999998;
     if (*agc_peak < 1e-4)
@@ -55,8 +55,11 @@ static void feed_wav_decoder(DecoderState *state, ma_decoder *decoder,
         ma_decoder_read_pcm_frames(decoder, raw_buf, 1024, &frames_read);
     if (frames_read > 0) {
       if (state->iq_mode) {
-        mix_iq_to_if(raw_buf, mono_buf, (ma_uint32)frames_read,
-                     state->iq_offset_khz, &iq_phase, &agc_peak);
+        ma_mutex_lock(&state->state_mutex);
+        double offset_khz = state->iq_offset_khz;
+        ma_mutex_unlock(&state->state_mutex);
+        mix_iq_to_if(raw_buf, mono_buf, (ma_uint32)frames_read, offset_khz,
+                     &iq_phase, &agc_peak);
         audio_process_chunk(state, mono_buf, (ma_uint32)frames_read, step_ms);
       } else {
         audio_process_chunk(state, raw_buf, (ma_uint32)frames_read, step_ms);
@@ -140,3 +143,4 @@ int run_live_capture_quiet(DecoderState *state,
   audio_session_destroy(sess);
   return 1;
 }
+

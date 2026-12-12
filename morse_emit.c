@@ -11,16 +11,35 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st);
 static int in_calldb_or_base(const char *call) {
   if (calldb_exists(call))
     return 1;
-  const char *slash = strchr(call, '/');
-  if (slash && (slash - call) >= 3) {
-    char base[16];
-    size_t len = (size_t)(slash - call);
-    if (len >= sizeof(base))
-      len = sizeof(base) - 1;
-    memcpy(base, call, len);
-    base[len] = '\0';
-    if (calldb_exists(base))
-      return 1;
+  const char *slash1 = strchr(call, '/');
+  if (!slash1)
+    return 0;
+  const char *slash2 = strchr(slash1 + 1, '/');
+  if (!slash2) {
+    size_t left_len = (size_t)(slash1 - call);
+    const char *right = slash1 + 1;
+    size_t right_len = strlen(right);
+    if (right_len > left_len && right_len >= 3)
+      return calldb_exists(right);
+    if (left_len >= 3 && left_len < 16) {
+      char base[16];
+      memcpy(base, call, left_len);
+      base[left_len] = '\0';
+      return calldb_exists(base);
+    }
+    return 0;
+  }
+  const char *segs[3] = {call, slash1 + 1, slash2 + 1};
+  size_t slens[3] = {(size_t)(slash1 - call), (size_t)(slash2 - (slash1 + 1)),
+                     strlen(slash2 + 1)};
+  for (int i = 0; i < 3; i++) {
+    if (slens[i] >= 3 && slens[i] < 16) {
+      char base[16];
+      memcpy(base, segs[i], slens[i]);
+      base[slens[i]] = '\0';
+      if (calldb_exists(base))
+        return 1;
+    }
   }
   return 0;
 }
@@ -106,7 +125,6 @@ static int is_all_alpha(const char *s) {
       return 0;
   return s[0] != '\0';
 }
-
 static int rejoin_split_tokens(StationTracker *st, const char *corrected,
                                int wlen) {
   if (st->log_idx < 2 || st->log_buf[st->log_idx - 1] != ' ')
@@ -177,27 +195,6 @@ static int rejoin_split_tokens(StationTracker *st, const char *corrected,
   return 0;
 }
 
-static void try_ctc_word_rescue(StationTracker *st, char *corrected,
-                                size_t cap) {
-  if (!st || !st->nn.enabled || in_calldb_or_base(corrected) ||
-      is_valid_cw_abbrev(corrected))
-    return;
-  if (has_callsign_shape(corrected))
-    return;
-  size_t len = strlen(corrected);
-  if (len < 3 || len > 8 || (!st->verified && st->valid_elements < 4) ||
-      !st->qrm_collision)
-    return;
-  char ctc[16];
-  int clen = nn_morse_ctc_decode(&st->nn, ctc, sizeof(ctc));
-  if (clen >= 3 && ((has_callsign_shape(ctc) && in_calldb_or_base(ctc)) ||
-                    is_strong_verify_abbrev(ctc))) {
-    snprintf(corrected, cap, "%s", ctc);
-    if (has_callsign_shape(ctc))
-      snprintf(st->last_callsign, sizeof(st->last_callsign), "%s", ctc);
-  }
-}
-
 static void emit_single_token(DecoderState *state, StationTracker *st,
                               const char *tok, int add_space) {
   char corrected[64];
@@ -206,7 +203,6 @@ static void emit_single_token(DecoderState *state, StationTracker *st,
     emit_word_and_space(state, st, corrected, add_space);
     return;
   }
-  try_ctc_word_rescue(st, corrected, sizeof(corrected));
   int wlen = (int)strlen(corrected);
   int glued_prev = (st->log_idx > 0 && st->log_buf[st->log_idx - 1] != ' ');
   int rejoined_call = rejoin_split_tokens(st, corrected, wlen);

@@ -10,6 +10,10 @@
 #include <time.h>
 #include <unistd.h>
 
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+
 #define MAX_TELNET_CLIENTS 16
 
 static int g_srv_fd = -1;
@@ -19,6 +23,10 @@ static void set_nonblock(int fd) {
   int fl = fcntl(fd, F_GETFL, 0);
   if (fl >= 0)
     fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+#ifdef SO_NOSIGPIPE
+  int yes = 1;
+  setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof(yes));
+#endif
 }
 
 int telnet_spot_start(int port) {
@@ -60,7 +68,7 @@ void telnet_spot_poll(void) {
     for (int i = 0; i < MAX_TELNET_CLIENTS; i++) {
       if (g_clients[i] < 0) {
         g_clients[i] = cfd;
-        const char *hello = "CW Skimmer DX Cluster Ready\r\n";
+        const char *hello = "login: CW Skimmer DX Cluster Ready\r\n>";
         (void)send(cfd, hello, strlen(hello), MSG_NOSIGNAL);
         placed = 1;
         break;

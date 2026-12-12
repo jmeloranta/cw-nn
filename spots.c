@@ -6,7 +6,12 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
+
+#define SPOT_EXPIRY_SEC 600
+
+static time_t spot_times[MAX_SPOTS];
 
 static int is_near_duplicate_call(const char *a, const char *b) {
   size_t la = strlen(a), lb = strlen(b);
@@ -34,24 +39,46 @@ static int is_near_duplicate_call(const char *a, const char *b) {
 static int call_in_db_or_base(const char *call) {
   if (calldb_exists(call))
     return 1;
-  const char *slash = strchr(call, '/');
-  if (slash && (slash - call) >= 3) {
-    char base[16];
-    size_t len = (size_t)(slash - call);
-    if (len >= sizeof(base))
-      len = sizeof(base) - 1;
-    memcpy(base, call, len);
-    base[len] = '\0';
-    if (calldb_exists(base))
-      return 1;
+  const char *slash1 = strchr(call, '/');
+  if (!slash1)
+    return 0;
+  const char *slash2 = strchr(slash1 + 1, '/');
+  if (!slash2) {
+    size_t left_len = (size_t)(slash1 - call);
+    const char *right = slash1 + 1;
+    size_t right_len = strlen(right);
+    if (right_len > left_len && right_len >= 3)
+      return calldb_exists(right);
+    if (left_len >= 3 && left_len < 16) {
+      char base[16];
+      memcpy(base, call, left_len);
+      base[left_len] = '\0';
+      return calldb_exists(base);
+    }
+    return 0;
+  }
+  const char *segs[3] = {call, slash1 + 1, slash2 + 1};
+  size_t slens[3] = {(size_t)(slash1 - call), (size_t)(slash2 - (slash1 + 1)),
+                     strlen(slash2 + 1)};
+  for (int i = 0; i < 3; i++) {
+    if (slens[i] >= 3 && slens[i] < 16) {
+      char base[16];
+      memcpy(base, segs[i], slens[i]);
+      base[slens[i]] = '\0';
+      if (calldb_exists(base))
+        return 1;
+    }
   }
   return 0;
 }
 
 static int has_nearby_spot(const DecoderState *state, double freq_hz,
                            double tol_hz) {
+  time_t now = time(NULL);
   int limit = (state->spot_count < MAX_SPOTS) ? state->spot_count : MAX_SPOTS;
   for (int i = 0; i < limit; i++) {
+    if (spot_times[i] > 0 && (now - spot_times[i]) > SPOT_EXPIRY_SEC)
+      continue;
     if (fabs(state->spots[i].freq_hz - freq_hz) < tol_hz)
       return 1;
   }
@@ -84,7 +111,6 @@ static void parse_contest_exchange(char *const *tokens, int n_tok, int idx,
       snprintf(out_tag, 16, "5NN %s", t2);
   }
 }
-
 static void record_spot(DecoderState *state, const StationTracker *st,
                         const char *call, const char *mode_tag,
                         int strong_ctx) {
@@ -121,13 +147,23 @@ static void record_spot(DecoderState *state, const StationTracker *st,
   if (snr_db > 60)
     snr_db = 60;
 
+  time_t now = time(NULL);
+  struct tm tm_buf;
+  char ts[16];
+  strftime(ts, sizeof(ts), "%H:%M:%S", localtime_r(&now, &tm_buf));
+
   int limit = (state->spot_count < MAX_SPOTS) ? state->spot_count : MAX_SPOTS;
   int upgrade_slot = -1;
   for (int i = 0; i < limit; i++) {
+    if (spot_times[i] > 0 && (now - spot_times[i]) > SPOT_EXPIRY_SEC)
+      continue;
     double df = fabs(state->spots[i].freq_hz - freq_hz);
     if (strcmp(state->spots[i].callsign, call) == 0 && df < 150.0) {
       state->spots[i].snr_db = snr_db;
       state->spots[i].wpm = wpm;
+      snprintf(state->spots[i].time_str, sizeof(state->spots[i].time_str), "%s",
+               ts);
+      spot_times[i] = now;
       if (strncmp(mode_tag, "5NN ", 4) == 0 || is_prog_tag(mode_tag))
         snprintf(state->spots[i].mode_tag, sizeof(state->spots[i].mode_tag),
                  "%s", mode_tag);
@@ -150,11 +186,6 @@ static void record_spot(DecoderState *state, const StationTracker *st,
       return;
   }
 
-  time_t now = time(NULL);
-  struct tm tm_buf;
-  char ts[16];
-  strftime(ts, sizeof(ts), "%H:%M:%S", localtime_r(&now, &tm_buf));
-
   int slot =
       (upgrade_slot >= 0) ? upgrade_slot : (state->spot_count++ % MAX_SPOTS);
   DxSpot *sp = &state->spots[slot];
@@ -165,6 +196,7 @@ static void record_spot(DecoderState *state, const StationTracker *st,
   sp->wpm = wpm;
   sp->snr_db = snr_db;
   sp->in_db = in_db;
+  spot_times[slot] = now;
   telnet_spot_broadcast(state, sp);
 
   const char *label = in_db ? "SPOT*" : "SPOT";
@@ -188,7 +220,8 @@ static void record_spot(DecoderState *state, const StationTracker *st,
     fflush(state->log_file);
   }
   if (state->spot_file) {
-    if (ftell(state->spot_file) == 0)
+    struct stat fst;
+    if (fstat(fileno(state->spot_file), &fst) == 0 && fst.st_size == 0)
       fprintf(state->spot_file, "time,callsign,khz,wpm,snr_db,mode,in_db\n");
     double khz = (state->dial_khz > 0.0) ? (state->dial_khz + freq_hz / 1000.0)
                                          : (freq_hz / 1000.0);

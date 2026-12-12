@@ -215,7 +215,8 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
       }
     }
   }
-  if (strcmp(in_word, "CONTEST") != 0) {
+  if (strcmp(in_word, "CONTEST") != 0 &&
+      !(calldb_count() > 0 && calldb_exists(in_word))) {
     const char *suffixes[] = {"TEST", "5NN", "599", "VNN", "HNN"};
     for (size_t i = 0; i < 5; i++) {
       size_t slen = strlen(suffixes[i]);

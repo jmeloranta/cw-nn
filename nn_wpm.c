@@ -2,7 +2,7 @@
 #include <math.h>
 #include <string.h>
 
-#if defined(USE_NN_WPM_WEIGHTS) || __has_include("nn_wpm_weights.h")
+#if __has_include("nn_wpm_weights.h")
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wmissing-braces"
 #include "nn_wpm_weights.h"

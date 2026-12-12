@@ -78,7 +78,6 @@ static void mon_cb(ma_device *dev, void *pOut, const void *pIn,
   g_last_sample = out[frameCount - 1];
   atomic_store_explicit(&g_tail, t + frameCount, memory_order_release);
 }
-
 void mon_out_push(const DecoderState *state, const float *samples,
                   ma_uint32 frame_count) {
   if (!state || !state->monitor_audio || !samples)
@@ -185,13 +184,13 @@ void mon_out_start(DecoderState *state) {
     return;
   }
   g_init_failed = 0;
-  atomic_store_explicit(&g_open, 1, memory_order_release);
   if (ma_device_start(&g_dev) != MA_SUCCESS) {
-    atomic_store_explicit(&g_open, 0, memory_order_release);
     g_init_failed = 1;
     fprintf(stderr, "[MON] Failed to start audio playback device.\n");
     ma_device_uninit(&g_dev);
+    return;
   }
+  atomic_store_explicit(&g_open, 1, memory_order_release);
 }
 
 void mon_out_stop(void) {
@@ -200,3 +199,5 @@ void mon_out_stop(void) {
     return;
   ma_device_uninit(&g_dev);
 }
+
+

@@ -1,5 +1,6 @@
 #include "dsp_internal.h"
 #include "morse.h"
+#include "nn_morse.h"
 #include <math.h>
 #include <stdio.h>
 
@@ -241,6 +242,8 @@ void dsp_lock_station_hz(DecoderState *state, double freq_hz) {
     return;
   StationTracker *st = &state->stations[slot];
   init_tracker(st, state->next_track_id++, best_bin, state->display_spectrum);
+  if (state->use_nn_decoder && nn_morse_weights_loaded())
+    nn_morse_init(&st->nn);
   st->verified = 1;
   replay_pretrigger_history(state, st, state->display_spectrum[best_bin],
                             (HOP_SIZE * 1000.0) / SAMPLE_RATE,
@@ -283,3 +286,4 @@ void acquire_new_stations(DecoderState *state, double *residual_mags,
     mask_guard_band(residual_mags, peak_bin);
   }
 }
+

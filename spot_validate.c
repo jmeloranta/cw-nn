@@ -49,7 +49,7 @@ static int is_valid_portable_mod(const char *s, size_t len) {
 
 int spot_is_valid_callsign(const char *call) {
   size_t len = strlen(call);
-  if (len < 3 || len > 11)
+  if (len < 3 || len > 13)
     return 0;
 
   if (strcmp(call, "TEST") == 0 || strcmp(call, "POTA") == 0 ||
@@ -62,22 +62,38 @@ int spot_is_valid_callsign(const char *call) {
     return 0;
   }
 
-  const char *slash = strchr(call, '/');
-  if (!slash)
+  const char *slash1 = strchr(call, '/');
+  if (!slash1)
     return is_valid_base_call(call, len);
-  if (strchr(slash + 1, '/') != NULL)
+
+  const char *slash2 = strchr(slash1 + 1, '/');
+  if (!slash2) {
+    size_t left_len = (size_t)(slash1 - call);
+    const char *right = slash1 + 1;
+    size_t right_len = strlen(right);
+    if (right_len > left_len && right_len >= 3) {
+      return is_valid_portable_mod(call, left_len) &&
+             is_valid_base_call(right, right_len);
+    }
+    return is_valid_base_call(call, left_len) &&
+           is_valid_portable_mod(right, right_len);
+  }
+
+  if (strchr(slash2 + 1, '/') != NULL)
     return 0;
 
-  size_t left_len = (size_t)(slash - call);
-  const char *right = slash + 1;
-  size_t right_len = strlen(right);
-
-  if (right_len > left_len && right_len >= 3) {
-    return is_valid_portable_mod(call, left_len) &&
-           is_valid_base_call(right, right_len);
+  const char *segs[3] = {call, slash1 + 1, slash2 + 1};
+  size_t slens[3] = {(size_t)(slash1 - call), (size_t)(slash2 - (slash1 + 1)),
+                     strlen(slash2 + 1)};
+  int has_base = 0;
+  for (int i = 0; i < 3; i++) {
+    if (!has_base && slens[i] >= 3 && is_valid_base_call(segs[i], slens[i])) {
+      has_base = 1;
+    } else if (!is_valid_portable_mod(segs[i], slens[i])) {
+      return 0;
+    }
   }
-  return is_valid_base_call(call, left_len) &&
-         is_valid_portable_mod(right, right_len);
+  return has_base;
 }
 
 int spot_is_cq_modifier(const char *tok) {

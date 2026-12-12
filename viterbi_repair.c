@@ -28,7 +28,9 @@ static void try_blip_skip(ViterbiGrid *g, const double *durs,
         else if (k == skip + 1) {
           double raw_comb =
               gaps[i + skip] + durs[i + skip] + gaps[i + skip + 1];
-          sub_gaps[m] = (raw_comb > dot_ms * 1.35) ? (dot_ms * 1.35) : raw_comb;
+          sub_gaps[m] = (raw_comb <= dot_ms * 2.4 && raw_comb > dot_ms * 1.35)
+                            ? (dot_ms * 1.35)
+                            : raw_comb;
         } else
           sub_gaps[m] = gaps[i + k];
         m++;

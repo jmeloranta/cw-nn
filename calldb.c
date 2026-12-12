@@ -43,23 +43,23 @@ static void normalize_call(const char *src, char *dst, size_t cap) {
   dst[j] = '\0';
 }
 
-static void extract_base_call(const char *norm, char *base, size_t cap) {
-  const char *slash = strchr(norm, '/');
-  if (!slash) {
-    snprintf(base, cap, "%s", norm);
-    return;
+static int lookup_slash_segments(const char *norm) {
+  const char *p = norm;
+  while (*p != '\0') {
+    const char *sl = strchr(p, '/');
+    size_t len = sl ? (size_t)(sl - p) : strlen(p);
+    if (len >= 3 && len < MAX_CALL_LEN) {
+      char seg[MAX_CALL_LEN] = {0};
+      memcpy(seg, p, len);
+      if (bsearch(seg, db_calls, (size_t)db_count, MAX_CALL_LEN, cmp_calls) !=
+          NULL)
+        return 1;
+    }
+    if (!sl)
+      break;
+    p = sl + 1;
   }
-  size_t left_len = (size_t)(slash - norm);
-  const char *right = slash + 1;
-  size_t right_len = strlen(right);
-  if (right_len > left_len && right_len >= 3)
-    snprintf(base, cap, "%s", right);
-  else {
-    if (left_len >= cap)
-      left_len = cap - 1;
-    memcpy(base, norm, left_len);
-    base[left_len] = '\0';
-  }
+  return 0;
 }
 
 static int encode_morse_seq(const char *w, char *out, size_t cap) {
@@ -169,7 +169,6 @@ int calldb_load(const char *path) {
   }
   return db_count;
 }
-
 int calldb_exists(const char *callsign) {
   if (!db_calls || db_count <= 0 || !callsign)
     return 0;
@@ -180,13 +179,8 @@ int calldb_exists(const char *callsign) {
   if (bsearch(norm, db_calls, (size_t)db_count, MAX_CALL_LEN, cmp_calls) !=
       NULL)
     return 1;
-  if (strchr(norm, '/') != NULL) {
-    char base[MAX_CALL_LEN] = {0};
-    extract_base_call(norm, base, sizeof(base));
-    if (strlen(base) >= 3 && bsearch(base, db_calls, (size_t)db_count,
-                                     MAX_CALL_LEN, cmp_calls) != NULL)
-      return 1;
-  }
+  if (strchr(norm, '/') != NULL)
+    return lookup_slash_segments(norm);
   return 0;
 }
 
@@ -202,7 +196,7 @@ static int try_split_digit_delete(const char *cand, size_t len, char *out_call,
       continue;
     memset(del, 0, sizeof(del));
     memcpy(del, cand, pos);
-    memcpy(del + pos, cand + pos + 1, len - pos);
+    memcpy(del + pos, cand + pos + 1, len - pos - 1);
     if (bsearch(del, db_calls, (size_t)db_count, MAX_CALL_LEN, cmp_calls) !=
         NULL) {
       if (++hits == 1)

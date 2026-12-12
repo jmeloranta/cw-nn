@@ -5,12 +5,17 @@
 #include <stdio.h>
 #include <string.h>
 
-#if defined(USE_NN_RERANK_WEIGHTS) || __has_include("nn_rerank_weights.h")
+#if __has_include("nn_rerank_weights.h")
 #include "nn_rerank_weights.h"
 #if !defined(NNR_WEIGHTS_VERSION) || NNR_WEIGHTS_VERSION != 1
-#error "nn_rerank_weights.h out of date — run 'make nn_rerank_weights.h'"
+#warning "nn_rerank_weights.h out of date — disabling rerank NN (run 'make train')"
+#define NNR_DISABLE_STALE_WEIGHTS 1
 #endif
 #else
+#define NNR_DISABLE_STALE_WEIGHTS 1
+#endif
+
+#ifdef NNR_DISABLE_STALE_WEIGHTS
 static const int NNR_HAS_WEIGHTS = 0;
 static const float E_CHAR[NNR_VOCAB][NNR_EMB] = {{0}};
 static const float W_CONV[NNR_HID][3][NNR_EMB] = {{{0}}};

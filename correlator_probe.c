@@ -47,7 +47,7 @@ static double eval_subhop_on_frac(const DecoderState *state, double freq_hz,
     int off = c0 + s * slen;
     double si = 0.0, sq = 0.0;
     correlate_samples(state->sample_ring, NULL, slen, off, WIN_SIZE,
-                      iq_phase + dphi * off, dphi, &si, &sq);
+                      iq_phase - dphi * off, dphi, &si, &sq);
     double e = si * si + sq * sq;
     e_sum += e;
     mom_sum += (double)s * e;
@@ -66,7 +66,7 @@ static double eval_probe_mag(const DecoderState *state, int use_long_win,
   double sum_i = 0.0, sum_q = 0.0;
 
   if (use_long_win) {
-    double start_phase = iq_phase - dphi * (CORR_WIN_SIZE - WIN_SIZE);
+    double start_phase = iq_phase + dphi * (CORR_WIN_SIZE - WIN_SIZE);
     int start_idx = (state->corr_head + PRETRIG_RING_SIZE - CORR_WIN_SIZE) %
                     PRETRIG_RING_SIZE;
     correlate_samples(state->corr_ring, state->corr_hann_window, CORR_WIN_SIZE,
@@ -127,13 +127,12 @@ static void apply_sic_nulling(const DecoderState *state,
 
     double dphi_start = (2.0 * M_PI * df * start_shift) / SAMPLE_RATE;
     double rot =
-        (qrm->iq_phase - st->iq_phase) - dphi_start + (M_PI * df * win_sec);
-    double cr = cos(rot) * rho, ci = -sin(rot) * rho;
+        (st->iq_phase - qrm->iq_phase) - dphi_start + (M_PI * df * win_sec);
+    double cr = cos(rot) * rho, ci = sin(rot) * rho;
     *io_i -= (qi * cr - qq * ci);
     *io_q -= (qi * ci + qq * cr);
   }
 }
-
 double correlator_eval_3probe(const DecoderState *state, StationTracker *st,
                               int use_long_win, int close_qrm, double *out_i,
                               double *out_q, double *out_mag_l,
