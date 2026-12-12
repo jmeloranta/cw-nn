@@ -361,6 +361,15 @@ static void retro_rescue_clipped_call(StationTracker *st) {
     retro_replace_tail(st, len, best);
     return;
   }
+  if (len == 3 && prev[0] == 'O' && isalpha((unsigned char)prev[1]) &&
+      isalpha((unsigned char)prev[2])) {
+    char cand[16];
+    snprintf(cand, sizeof(cand), "W1%.7s", prev + 1);
+    if (calldb_exists(cand)) {
+      retro_replace_tail(st, len, cand);
+      return;
+    }
+  }
   if (len == 3) {
     static const char pfx[] = {'W', 'K', 'N', 'A', 'V', 'G', 'D'};
     char unique_hit[16] = {0};
@@ -467,6 +476,8 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
   }
   if (calldb_suggest_1char(cand, best, sizeof(best)) &&
       has_callsign_shape(best) &&
+      ((st && st->qrm_collision) ||
+       morse_elem_count(cand) == morse_elem_count(best)) &&
       (in_ctx || weak_or_qrm ||
        (st && st->last_callsign[0] != '\0' &&
         strcmp(st->last_callsign, cand) == 0))) {
