@@ -9,9 +9,9 @@
 #define CTC_MAX_FRAMES 320
 #define CTC_T (CTC_MAX_FRAMES / 2)
 #define CTC_MAX_LABEL 12
-#define CTC_C1 24
-#define CTC_C2 32
-#define CTC_GRU_H 32
+#define CTC_C1 32
+#define CTC_C2 48
+#define CTC_GRU_H 64
 #define CTC_CLASSES 39
 #define CTC_BLANK 38
 
@@ -80,7 +80,7 @@ static void init_ctc_net(CtcNet *m, uint32_t *rng) {
   memset(m, 0, sizeof(*m));
   float *p = (float *)m;
   for (int i = 0; i < CTC_N_PARAMS; i++)
-    p[i] = rand_n(rng) * 0.08f;
+    p[i] = rand_n(rng) * 0.06f;
   memset(m->bc1, 0, sizeof(m->bc1));
   memset(m->bc2, 0, sizeof(m->bc2));
   memset(m->bfr, 0, sizeof(m->bfr));
@@ -416,7 +416,7 @@ static void export_ctc_header(const CtcNet *m, const char *path, int n_tot,
 
 int main(int argc, char **argv) {
   const char *data_path = (argc > 1) ? argv[1] : "nn_ctc_data.bin";
-  int epochs = (argc > 2) ? atoi(argv[2]) : 20, bs = 64;
+  int epochs = (argc > 2) ? atoi(argv[2]) : 28, bs = 64;
   FILE *fp = fopen(data_path, "rb");
   uint32_t hdr[3];
   if (!fp || fread(hdr, sizeof(uint32_t), 3, fp) != 3)
@@ -465,17 +465,24 @@ int main(int argc, char **argv) {
         memset(&lg, 0, sizeof(lg));
         CtcCache ca;
         float dlogits[CTC_T][CTC_CLASSES];
+        float jframes[CTC_MAX_FRAMES][NN_FEAT_DIM];
+        uint32_t lrng = 0x9E3779B9u ^ (uint32_t)(step * 747796405u + s);
 #pragma omp for schedule(static)
         for (int i = 0; i < bs; i++) {
           const CtcRec *r = &recs[perm[n_val + s + i]];
           if (r->label_len <= 0 || r->n_frames < 4)
             continue;
-          int T = ctc_fwd(&net, r->frames, r->n_frames, &ca);
+          int nf = r->n_frames;
+          if (nf > CTC_MAX_FRAMES)
+            nf = CTC_MAX_FRAMES;
+          for (int t = 0; t < nf; t++)
+            for (int c = 0; c < NN_FEAT_DIM; c++)
+              jframes[t][c] = r->frames[t][c] + rand_n(&lrng) * 0.015f;
+          int T = ctc_fwd(&net, jframes, nf, &ca);
           float l = ctc_loss_and_grad(&ca, T, r->labels, r->label_len, dlogits);
           if (l > 0.0f) {
             tr_loss += l;
-            ctc_bwd(&net, &lg, r->frames, r->n_frames, T, &ca, dlogits,
-                    1.0f / (float)bs);
+            ctc_bwd(&net, &lg, jframes, nf, T, &ca, dlogits, 1.0f / (float)bs);
           }
         }
 #pragma omp critical
@@ -483,7 +490,7 @@ int main(int argc, char **argv) {
           g[p] += ((float *)&lg)[p];
       }
       step++;
-      float lr = 2e-4f + 0.5f * (3.0e-3f - 2e-4f) *
+      float lr = 2e-4f + 0.5f * (4.0e-3f - 2e-4f) *
                              (1.0f + cosf((float)M_PI * (float)step /
                                           (float)(steps > 1 ? steps : 1)));
       float bc1 = 1.0f - powf(0.9f, (float)step),
@@ -492,7 +499,7 @@ int main(int argc, char **argv) {
       for (int p = 0; p < CTC_N_PARAMS; p++)
         gnorm += g[p] * g[p];
       gnorm = sqrtf(gnorm);
-      float gscale = (gnorm > 10.0f) ? (10.0f / gnorm) : 1.0f;
+      float gscale = (gnorm > 15.0f) ? (15.0f / gnorm) : 1.0f;
       for (int p = 0; p < CTC_N_PARAMS; p++) {
         float gp = g[p] * gscale;
         w[p] *= (1.0f - lr * 1e-4f);
