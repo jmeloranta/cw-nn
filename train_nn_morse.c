@@ -337,12 +337,14 @@ static void step_sample(const Net *m, Net *g, const ElemRec *r, uint32_t *rng,
       }
     }
 }
+
 static void export_arr(FILE *fp, const char *decl, const float *a, int n) {
   fprintf(fp, "%s = {", decl);
   for (int i = 0; i < n; i++)
     fprintf(fp, "%.6ff%s", a[i], i + 1 < n ? "," : "");
   fprintf(fp, "};\n");
 }
+
 static void export_header(const Net *m, const char *path, int n_tot, int epochs,
                           double tone_acc, double mark_acc, double gap_acc) {
   FILE *fp = fopen(path, "w");
@@ -354,10 +356,8 @@ static void export_header(const Net *m, const char *path, int n_tot, int epochs,
           "mark=%.2f%% gap=%.2f%%\n"
           "#ifndef NN_WEIGHTS_H\n#define NN_WEIGHTS_H\n#define "
           "NN_WEIGHTS_VERSION 8\n#pragma GCC diagnostic push\n#pragma GCC "
-          "diagnostic ignored " -
-              Wmissing -
-              braces "\n\nstatic const int "
-                     "NN_HAS_WEIGHTS = 1;\n",
+          "diagnostic ignored \"-Wmissing-braces\"\n\nstatic const int "
+          "NN_HAS_WEIGHTS = 1;\n",
           n_tot, epochs, tone_acc, mark_acc, gap_acc);
   snprintf(d, sizeof(d), "static const float W_C1[%d][3][%d]", NN_C1_CH,
            NN_FEAT_DIM);
@@ -406,6 +406,7 @@ static void export_header(const Net *m, const char *path, int n_tot, int epochs,
   fclose(fp);
   printf("[TRAIN] Exported v8 3-layer dilated weights to %s\n", path);
 }
+
 int main(int argc, char **argv) {
   const char *data_path = (argc > 1) ? argv[1] : "nn_train_data.bin";
   int epochs = (argc > 2) ? atoi(argv[2]) : 28, bs = 128;
