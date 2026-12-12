@@ -172,6 +172,8 @@ static int ends_with_tu_token(const StationTracker *st) {
   if (st->text_len >= 3 &&
       strncmp(st->rolling_text + st->text_len - 3, "TU ", 3) == 0)
     return 1;
+  if (st->log_idx >= 6 && strstr(st->log_buf, " TU ") != NULL)
+    return 1;
   return 0;
 }
 
@@ -201,7 +203,7 @@ static int resolve_repeat_callsign(const StationTracker *st, const char *w,
   char *saveptr = NULL, *tok = strtok_r(buf, " ", &saveptr);
   while (tok) {
     int tok_in_db = calldb_exists(tok);
-    int max_f = after_tu ? 4 : 2;
+    int max_f = after_tu ? 4 : 1;
     if (strcmp(tok, w) != 0 && has_callsign_shape(tok) &&
         strlen(tok) == strlen(w) &&
         (tok_in_db || morse_elem_count(tok) >= w_elems) &&
@@ -215,7 +217,7 @@ static int resolve_repeat_callsign(const StationTracker *st, const char *w,
       strlen(st->last_callsign) == strlen(w) &&
       (calldb_exists(st->last_callsign) ||
        morse_elem_count(st->last_callsign) >= w_elems) &&
-      flat_morse_dist(st->last_callsign, w) <= 2) {
+      flat_morse_dist(st->last_callsign, w) <= 1) {
     snprintf(out, cap, "%s", st->last_callsign);
     return 1;
   }
