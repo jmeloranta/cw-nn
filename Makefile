@@ -90,15 +90,7 @@ gen_ctc_data: gen_ctc_data.c nn_morse.c morse_table.c tracker.c fft.c
 train_nn_ctc: train_nn_ctc.c nn_morse.h
 	$(CC) $(BASE_CFLAGS) -o $@ $< -lm
 
-nn_ctc_data.bin: gen_ctc_data $(NOISE_WAV)
-	./gen_ctc_data 40000 $@.tmp $(NOISE_WAV) && mv -f $@.tmp $@
-
-nn_ctc_weights.h: train_nn_ctc nn_ctc_data.bin
-	rm -f $@ && ./train_nn_ctc nn_ctc_data.bin 20
-
-train-ctc: nn_ctc_weights.h
-
-ifneq ($(filter train $(NN_HEADERS),$(MAKECMDGOALS)),)
+ifneq ($(filter train train-ctc $(NN_HEADERS) nn_ctc_weights.h,$(MAKECMDGOALS)),)
 
 nn_weights.h: train_nn_morse nn_train_data.bin
 	rm -f $@ && ./train_nn_morse nn_train_data.bin 24
@@ -109,7 +101,15 @@ nn_wpm_weights.h: train_nn_wpm nn_wpm_data.bin
 nn_rerank_weights.h: train_nn_rerank
 	./train_nn_rerank
 
+nn_ctc_data.bin: gen_ctc_data $(NOISE_WAV)
+	./gen_ctc_data 24000 $@.tmp $(NOISE_WAV) && mv -f $@.tmp $@
+
+nn_ctc_weights.h: train_nn_ctc nn_ctc_data.bin
+	rm -f $@ && ./train_nn_ctc nn_ctc_data.bin 20
+
 endif
+
+train-ctc: nn_ctc_weights.h
 
 train: clean-weights
 	$(MAKE) $(NN_HEADERS)
