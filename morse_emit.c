@@ -208,6 +208,7 @@ static void emit_single_token(DecoderState *state, StationTracker *st,
   }
   try_ctc_word_rescue(st, corrected, sizeof(corrected));
   int wlen = (int)strlen(corrected);
+  int glued_prev = (st->log_idx > 0 && st->log_buf[st->log_idx - 1] != ' ');
   int rejoined_call = rejoin_split_tokens(st, corrected, wlen);
 
   int has_qmark = (strchr(corrected, '?') != NULL), noise_chars = 0;
@@ -254,7 +255,7 @@ static void emit_single_token(DecoderState *state, StationTracker *st,
     append_char_display(st, corrected[i]);
     append_char_log(st, corrected[i]);
   }
-  if (rejoined_call && st->log_idx >= 4) {
+  if ((rejoined_call || glued_prev) && st->log_idx >= 4) {
     int e = st->log_idx, s = e;
     while (s > 0 && st->log_buf[s - 1] != ' ')
       s--;
@@ -263,16 +264,18 @@ static void emit_single_token(DecoderState *state, StationTracker *st,
       char jtok[16], jfix[16];
       memcpy(jtok, st->log_buf + s, (size_t)jl);
       jtok[jl] = '\0';
-      st->log_idx = s;
-      st->log_buf[s] = '\0';
-      if (st->text_len >= jl) {
-        st->text_len -= jl;
-        st->rolling_text[st->text_len] = '\0';
-      }
-      correct_callsign_with_db(st, jtok, jfix, sizeof(jfix));
-      for (size_t i = 0; jfix[i] != '\0'; i++) {
-        append_char_display(st, jfix[i]);
-        append_char_log(st, jfix[i]);
+      if (has_callsign_shape(jtok)) {
+        st->log_idx = s;
+        st->log_buf[s] = '\0';
+        if (st->text_len >= jl) {
+          st->text_len -= jl;
+          st->rolling_text[st->text_len] = '\0';
+        }
+        correct_callsign_with_db(st, jtok, jfix, sizeof(jfix));
+        for (size_t i = 0; jfix[i] != '\0'; i++) {
+          append_char_display(st, jfix[i]);
+          append_char_log(st, jfix[i]);
+        }
       }
     }
   }

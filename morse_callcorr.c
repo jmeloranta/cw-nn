@@ -185,7 +185,7 @@ static int resolve_repeat_callsign(const StationTracker *st, const char *w,
   if (after_tu && st->runner_callsign[0] != '\0' &&
       strcmp(st->runner_callsign, w) != 0 &&
       strlen(st->runner_callsign) == strlen(w) &&
-      flat_morse_dist(st->runner_callsign, w) <= 5) {
+      flat_morse_dist(st->runner_callsign, w) <= 6) {
     snprintf(out, cap, "%s", st->runner_callsign);
     return 1;
   }
@@ -203,7 +203,7 @@ static int resolve_repeat_callsign(const StationTracker *st, const char *w,
   char *saveptr = NULL, *tok = strtok_r(buf, " ", &saveptr);
   while (tok) {
     int tok_in_db = calldb_exists(tok);
-    int max_f = after_tu ? 5 : 2;
+    int max_f = after_tu ? 6 : 2;
     if (strcmp(tok, w) != 0 && has_callsign_shape(tok) &&
         strlen(tok) == strlen(w) &&
         (tok_in_db || morse_elem_count(tok) >= w_elems) &&
@@ -387,8 +387,20 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
 
   char cand[16];
   snprintf(cand, sizeof(cand), "%s", out_word);
-  if (is_valid_cw_abbrev(cand) || calldb_count() <= 0 ||
-      !is_call_candidate_loose(cand))
+  if (is_valid_cw_abbrev(cand) || calldb_count() <= 0)
+    return;
+  if (strlen(cand) == 3 && isalpha((unsigned char)cand[0]) &&
+      isdigit((unsigned char)cand[1]) && isalpha((unsigned char)cand[2]) &&
+      rolling_ends_with_call_context(st)) {
+    char ext[8];
+    snprintf(ext, sizeof(ext), "%c%cAA", cand[0], cand[1]);
+    if (calldb_exists(ext)) {
+      snprintf(out_word, out_cap, "%s", ext);
+      update_last_callsign(st, out_word);
+      return;
+    }
+  }
+  if (!is_call_candidate_loose(cand))
     return;
 
   char consensus[16];
