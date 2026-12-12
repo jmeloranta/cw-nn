@@ -362,7 +362,7 @@ double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
   int cid = char_class_id(ch);
   if (cid >= 0 && g_bound_nn->char_valid[end_elem_idx]) {
     float p_char = expf(g_bound_nn->elem_logp[end_elem_idx][cid]);
-    if (p_char > 0.35f)
+    if (p_char > 0.65f)
       cost -= clampf(0.28f * ((p_char - 0.35f) / 0.65f), 0.0f, 0.28f);
   }
   return (double)clampf(cost, -0.55f, 0.0f);
