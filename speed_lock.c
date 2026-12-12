@@ -127,7 +127,8 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
       char decoded_word[64];
       double local_dah = st->est_dah_ms, local_dot = st->est_dot_ms;
       if (wlen >= 6)
-        local_dot = find_bimodal_timing(word_durs, wlen, st->est_dot_ms * 0.72,
+        local_dot = find_bimodal_timing(word_durs + 1, wlen - 1,
+                                        st->est_dot_ms * 0.72,
                                         st->est_dot_ms * 1.32, st->est_dot_ms,
                                         &local_dah);
       double local_cgap = (st->est_char_gap_ms > local_dot * 3.4)
@@ -225,8 +226,12 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
     double cand_dah = word_dah;
     double min_d = (is_turnover || soft_lock) ? 24.0 : (st->est_dot_ms * 0.80);
     double max_d = (is_turnover || soft_lock) ? 120.0 : (st->est_dot_ms * 1.18);
-    double cand = find_bimodal_timing(st->viterbi_durs, st->viterbi_len, min_d,
-                                      max_d, st->est_dot_ms, &cand_dah);
+    const double *fit_durs =
+        (st->viterbi_len >= 6) ? (st->viterbi_durs + 1) : st->viterbi_durs;
+    int fit_len =
+        (st->viterbi_len >= 6) ? (st->viterbi_len - 1) : st->viterbi_len;
+    double cand = find_bimodal_timing(fit_durs, fit_len, min_d, max_d,
+                                      st->est_dot_ms, &cand_dah);
     if (cand != st->est_dot_ms) {
       word_dot = cand;
       word_dah = cand_dah;
