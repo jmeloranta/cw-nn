@@ -303,16 +303,13 @@ void nn_morse_bind_viterbi(const NNMorseState *nn) {
 }
 int nn_morse_viterbi_active(void) { return g_bound_nn != NULL; }
 
-
 double nn_morse_viterbi_mark_cost(int elem_idx, int is_dah) {
   if (!g_bound_nn || elem_idx < 0 || elem_idx >= 32 ||
       !g_bound_nn->elem_valid[elem_idx])
     return 0.0;
   const float *lp = g_bound_nn->elem_mark_logp[elem_idx];
   float adv = lp[is_dah ? 1 : 0] - lp[is_dah ? 0 : 1];
-  if (fabsf(adv) <= 0.90f)
-    return 0.0;
-  return (double)clampf(-0.18f * adv, -0.45f, 0.55f);
+  return (adv > 1.25f) ? (double)clampf(-0.16f * adv, -0.32f, 0.0f) : 0.0;
 }
 
 double nn_morse_viterbi_glitch_cost(int elem_idx) {
