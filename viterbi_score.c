@@ -119,6 +119,9 @@ double score_viterbi_char(const double *durs, const double *gaps, int start,
       cost += 2.40;
     }
   }
+  if (has_slash && len == 3 && ch == 'K') {
+    cost -= 0.28;
+  }
 
   if (post_rst) {
     if (callsign_state == 1 && isdigit((unsigned char)ch)) {
