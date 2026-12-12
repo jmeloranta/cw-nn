@@ -64,20 +64,18 @@ double eval_station_correlator_snr(const DecoderState *state,
     band_noise_floor = state->avg_noise_floor;
 
   int close_qrm = st->qrm_collision;
-  if (!close_qrm) {
+  if (!close_qrm && st->verified && st->early_redecoded) {
     int max_d = (int)(220.0 / BIN_HZ) + 1;
     int hot_nb = 0;
-    double nb_gate =
-        st->verified ? (band_noise_floor * 4.5) : (band_noise_floor * 8.0);
     for (int d = -max_d; d <= max_d; d++) {
       int nb = b_idx + d;
-      if ((d < -6 || d > 6) && nb >= 0 && nb < NUM_BINS &&
-          state->display_spectrum[nb] > nb_gate &&
+      if ((d < -4 || d > 4) && nb >= 0 && nb < NUM_BINS &&
+          state->display_spectrum[nb] > band_noise_floor * 4.5 &&
           state->display_spectrum[nb] > st->env_high * 0.50) {
         hot_nb++;
       }
     }
-    if (hot_nb >= 1 && hot_nb <= 10)
+    if (hot_nb >= 1 && hot_nb <= 8)
       close_qrm = 1;
   }
   if (close_qrm)
