@@ -43,7 +43,7 @@ static const char *encode_symbol(char c) {
    D_WTC1 + NN_TONE_CH + D_WTC2 + NN_TONE_CH + D_WTO + 1)
 
 typedef struct {
-  int32_t mark_y, gap_y, tone_y;
+  int32_t mark_y, gap_y, tone_y, char_y;
   float tf_mark[NN_TIMING_DIM], tf_gap[NN_TIMING_DIM];
   float x_mark[NN_WIN_TICKS][NN_FEAT_DIM], x_gap[NN_WIN_TICKS][NN_FEAT_DIM];
   float x_tone[NN_TONE_WIN][NN_FEAT_DIM];
