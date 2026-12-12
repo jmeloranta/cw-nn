@@ -172,6 +172,8 @@ static int ends_with_tu_token(const StationTracker *st) {
   if (st->text_len >= 3 &&
       strncmp(st->rolling_text + st->text_len - 3, "TU ", 3) == 0)
     return 1;
+  if (st->log_idx >= 5 && strstr(st->log_buf, " TU ") != NULL)
+    return 1;
   return 0;
 }
 
