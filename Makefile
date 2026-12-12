@@ -69,7 +69,7 @@ train_nn_morse: train_nn_morse.c nn_morse.h
 	$(CC) $(BASE_CFLAGS) -o $@ $< -lm
 
 nn_train_data.bin: gen_nn_data $(NOISE_WAV)
-	./gen_nn_data 96000 $@.tmp $(NOISE_WAV) && mv -f $@.tmp $@
+	./gen_nn_data 192000 $@.tmp $(NOISE_WAV) && mv -f $@.tmp $@
 
 nn_weights.h:
 	$(MAKE) train_nn_morse nn_train_data.bin
@@ -84,7 +84,7 @@ train_nn_wpm: train_nn_wpm.c nn_wpm.h
 	$(CC) $(BASE_CFLAGS) -o $@ $< -lm
 
 nn_wpm_data.bin: gen_wpm_data
-	./gen_wpm_data 120000 $@.tmp && mv -f $@.tmp $@
+	./gen_wpm_data 240000 $@.tmp && mv -f $@.tmp $@
 
 nn_wpm_weights.h:
 	$(MAKE) train_nn_wpm nn_wpm_data.bin

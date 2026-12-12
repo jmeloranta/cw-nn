@@ -21,19 +21,6 @@ static int morse_char_dist(char a, char b) {
   return diff;
 }
 
-static int word_morse_dist(const char *a, const char *b) {
-  size_t la = strlen(a), lb = strlen(b);
-  if (la != lb || la < 4)
-    return 99;
-  int d = 0;
-  for (size_t i = 0; i < la; i++) {
-    d += morse_char_dist(a[i], b[i]);
-    if (d > 5)
-      return d;
-  }
-  return d;
-}
-
 static int is_call_candidate_loose(const char *w) {
   int len = (int)strlen(w);
   if (len < 4 || len > 9 || is_valid_cw_abbrev(w))
