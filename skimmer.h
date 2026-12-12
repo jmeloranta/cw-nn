@@ -110,6 +110,11 @@ typedef struct {
   char log_buf[128];
   int log_idx;
   char last_callsign[16];
+  char runner_callsign[16];
+
+  char log_buf[128];
+  int log_idx;
+  char last_callsign[16];
 
   double viterbi_durs[32];
   double viterbi_gaps[32];
