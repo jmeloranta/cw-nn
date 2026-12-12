@@ -18,6 +18,7 @@ typedef struct {
   guint tick_id;
   int shutting_down;
   int poll_div;
+  int chan_div;
   char last_spot[96];
   unsigned long last_nb;
 } SkimmerAppCtx;
@@ -38,7 +39,10 @@ static gboolean on_ui_tick(gpointer user_data) {
 
   ma_mutex_lock(&g_ctx.state->state_mutex);
   ui_toolbar_update(g_ctx.toolbar);
-  ui_channels_update(g_ctx.channels);
+  if (++g_ctx.chan_div >= 2) {
+    g_ctx.chan_div = 0;
+    ui_channels_update(g_ctx.channels);
+  }
 
   if (strcmp(g_ctx.last_spot, g_ctx.state->last_spot_banner) != 0) {
     gtk_label_set_text(GTK_LABEL(g_ctx.spot_label),

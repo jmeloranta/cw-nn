@@ -51,7 +51,7 @@ static void mon_cb(ma_device *dev, void *pOut, const void *pIn,
   unsigned int avail = h - t;
 
   if (!atomic_load_explicit(&g_started, memory_order_relaxed)) {
-    if (avail < 16384) {
+    if (avail < 8192) {
       memset(out, 0, frameCount * sizeof(float));
       return;
     }
@@ -68,7 +68,6 @@ static void mon_cb(ma_device *dev, void *pOut, const void *pIn,
       out[i] = g_last_sample;
     }
     atomic_store_explicit(&g_tail, t + avail, memory_order_release);
-    atomic_store_explicit(&g_started, 0, memory_order_relaxed);
     return;
   }
 
@@ -78,6 +77,7 @@ static void mon_cb(ma_device *dev, void *pOut, const void *pIn,
   g_last_sample = out[frameCount - 1];
   atomic_store_explicit(&g_tail, t + frameCount, memory_order_release);
 }
+
 void mon_out_push(const DecoderState *state, const float *samples,
                   ma_uint32 frame_count) {
   if (!state || !state->monitor_audio || !samples)
@@ -175,7 +175,8 @@ void mon_out_start(DecoderState *state) {
   cfg.playback.format = ma_format_f32;
   cfg.playback.channels = 1;
   cfg.sampleRate = MON_RATE;
-  cfg.periodSizeInMilliseconds = 25;
+  cfg.periodSizeInMilliseconds = 40;
+  cfg.periods = 4;
   cfg.dataCallback = mon_cb;
 
   if (ma_device_init(NULL, &cfg, &g_dev) != MA_SUCCESS) {

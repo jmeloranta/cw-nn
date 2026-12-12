@@ -67,7 +67,7 @@ static void feed_wav_decoder(DecoderState *state, ma_decoder *decoder,
       total_frames += frames_read;
       if (throttle) {
         if (state->monitor_audio) {
-          while (should_continue(ctx) && mon_out_buffered() > 36000)
+          while (should_continue(ctx) && mon_out_buffered() > 65536)
             usleep(4000);
         } else {
           struct timespec now;
