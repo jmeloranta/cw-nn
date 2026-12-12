@@ -65,8 +65,8 @@ test_contest.wav: gen_contest_test
 gen_nn_data: gen_nn_data.c nn_morse.c morse_table.c tracker.c fft.c
 	$(CC) $(BASE_CFLAGS) -o $@ $^ -lm -lpthread -ldl
 
-train_nn_morse: train_nn_morse.c morse_table.c tracker.c nn_morse.h
-	$(CC) $(BASE_CFLAGS) -o $@ $(filter %.c,$^) -lm -lpthread -ldl
+train_nn_morse: train_nn_morse.c nn_morse.h
+	$(CC) $(BASE_CFLAGS) -o $@ $< -lm
 
 nn_train_data.bin: gen_nn_data $(NOISE_WAV)
 	./gen_nn_data 192000 $@.tmp $(NOISE_WAV) && mv -f $@.tmp $@
