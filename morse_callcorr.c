@@ -193,10 +193,10 @@ static void retro_fix_prev_callsign(StationTracker *st, const char *good) {
     t1[l1] = '\0';
     if (strcmp(t1, good) != 0 && !is_valid_cw_abbrev(t1) &&
         (!calldb_exists(t1) ||
-         (!good_in_db && word_morse_dist(t1, good) <= 2)) &&
+         (!good_in_db && word_morse_dist(t1, good) <= 3)) &&
         (good_in_db || !has_callsign_shape(t1) ||
          morse_elem_count(good) > morse_elem_count(t1) ||
-         word_morse_dist(t1, good) <= 2) &&
+         word_morse_dist(t1, good) <= 3) &&
         word_morse_dist(t1, good) <= 3) {
       retro_replace_tail(st, l1, good);
       return;
