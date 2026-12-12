@@ -163,12 +163,25 @@ static int flat_morse_dist(const char *a, const char *b) {
   return dp[lb];
 }
 
+static int ends_with_tu_token(const StationTracker *st) {
+  if (!st)
+    return 0;
+  if (st->log_idx >= 3 &&
+      strncmp(st->log_buf + st->log_idx - 3, "TU ", 3) == 0)
+    return 1;
+  if (st->text_len >= 3 &&
+      strncmp(st->rolling_text + st->text_len - 3, "TU ", 3) == 0)
+    return 1;
+  return 0;
+}
+
 static int resolve_repeat_callsign(const StationTracker *st, const char *w,
                                    int after_tu, char *out, size_t cap) {
   if (!st)
     return 0;
   int w_elems = morse_elem_count(w);
-  if (st->runner_callsign[0] != '\0' && strcmp(st->runner_callsign, w) != 0 &&
+  if (after_tu && st->runner_callsign[0] != '\0' &&
+      strcmp(st->runner_callsign, w) != 0 &&
       strlen(st->runner_callsign) == strlen(w) &&
       flat_morse_dist(st->runner_callsign, w) <= 4) {
     snprintf(out, cap, "%s", st->runner_callsign);
@@ -377,8 +390,7 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
     return;
 
   char consensus[16];
-  int after_tu = (st && st->log_idx >= 3 &&
-                  strcmp(st->log_buf + st->log_idx - 3, "TU ") == 0);
+  int after_tu = ends_with_tu_token(st);
   int valid_shape = has_callsign_shape(cand);
   if (valid_shape && calldb_exists(cand)) {
     if (resolve_repeat_callsign(st, cand, after_tu, consensus,
