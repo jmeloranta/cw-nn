@@ -1,0 +1,157 @@
+#include "cochannel_shadow.h"
+#include "calldb.h"
+#include "morse_emit_internal.h"
+#include "speed_lock_internal.h"
+#include "viterbi_grid.h"
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+void spotter_process_station_text(DecoderState *state, StationTracker *st);
+
+typedef struct {
+  int track_id;
+  int tone_active;
+  int hist[3];
+  double active_ms;
+  double silence_ms;
+  double pending_gap_ms;
+  double dot_ms;
+  double dah_ms;
+  double durs[24];
+  double gaps[24];
+  int len;
+  double lead_gap_ms;
+  char last_spotted[16];
+} ShadowChan;
+
+static ShadowChan g_shadow[MAX_STATIONS];
+
+static void shadow_flush_word(DecoderState *state, StationTracker *st,
+                              ShadowChan *sh) {
+  if (sh->len < 4 || sh->len > 20) {
+    sh->len = 0;
+    return;
+  }
+  double dah = 0.0;
+  double dot = find_bimodal_timing(sh->durs, sh->len, 26.0, 110.0, -1.0, &dah);
+  if (dot <= 0.0) {
+    sh->len = 0;
+    return;
+  }
+  if (sh->dot_ms > 1.0 && fabs(dot - sh->dot_ms) <= sh->dot_ms * 0.15) {
+    sh->dot_ms = 0.65 * sh->dot_ms + 0.35 * dot;
+    sh->dah_ms = 0.65 * sh->dah_ms + 0.35 * dah;
+  } else {
+    sh->dot_ms = dot;
+    sh->dah_ms = dah;
+  }
+
+  char word[64];
+  viterbi_segment_elements(sh->durs, sh->gaps, sh->len, sh->dot_ms, sh->dah_ms,
+                           sh->dot_ms * 3.0, sh->lead_gap_ms, word,
+                           sizeof(word));
+  sh->len = 0;
+
+  if (word[0] == '\0' || !has_callsign_shape(word))
+    return;
+  if (strcmp(word, st->last_callsign) == 0 ||
+      strcmp(word, st->runner_callsign) == 0 ||
+      strcmp(word, sh->last_spotted) == 0)
+    return;
+  if (calldb_count() == 0 || !calldb_exists(word))
+    return;
+
+  double speed_diff = fabs(sh->dot_ms - st->est_dot_ms) / st->est_dot_ms;
+  if (speed_diff < 0.12 && strlen(word) < 5)
+    return;
+
+  snprintf(sh->last_spotted, sizeof(sh->last_spotted), "%s", word);
+  double saved_dot = st->est_dot_ms;
+  st->est_dot_ms = sh->dot_ms;
+  for (size_t i = 0; word[i]; i++) {
+    append_char_display(st, word[i]);
+    append_char_log(st, word[i]);
+  }
+  append_char_display(st, ' ');
+  append_char_log(st, ' ');
+
+  spotter_process_station_text(state, st);
+  st->est_dot_ms = saved_dot;
+}
+
+void cochannel_shadow_step(DecoderState *state, StationTracker *st,
+                           double step_ms) {
+  if (!state || !st || !st->active || !st->verified || !st->early_redecoded)
+    return;
+  int slot = (int)(st - state->stations);
+  if (slot < 0 || slot >= MAX_STATIONS)
+    return;
+
+  ShadowChan *sh = &g_shadow[slot];
+  if (sh->track_id != st->track_id) {
+    memset(sh, 0, sizeof(*sh));
+    sh->track_id = st->track_id;
+    sh->dot_ms = st->est_dot_ms * 1.25;
+    sh->dah_ms = sh->dot_ms * 3.0;
+  }
+
+  double contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
+  if (contrast < 5.5)
+    return;
+
+  double low_thresh = 0.19 * st->env_high + 0.81 * st->env_low;
+  if (low_thresh < st->env_low * 3.1)
+    low_thresh = st->env_low * 3.1;
+
+  int raw_on = (st->last_corr_mag > low_thresh) ? 1 : 0;
+  sh->hist[0] = sh->hist[1];
+  sh->hist[1] = sh->hist[2];
+  sh->hist[2] = raw_on;
+  int tone_on = (sh->hist[0] + sh->hist[1] + sh->hist[2]) >= 2;
+
+  if (tone_on) {
+    if (!sh->tone_active) {
+      if (sh->active_ms > 0.0 && sh->silence_ms < 16.0) {
+        sh->tone_active = 1;
+        sh->active_ms += sh->silence_ms + step_ms;
+        sh->silence_ms = 0.0;
+        return;
+      }
+      sh->tone_active = 1;
+      sh->pending_gap_ms = sh->silence_ms;
+      sh->silence_ms = 0.0;
+      sh->active_ms = step_ms;
+    } else {
+      sh->active_ms += step_ms;
+      if (sh->active_ms > 650.0)
+        sh->len = 0;
+    }
+  } else {
+    if (sh->tone_active) {
+      sh->tone_active = 0;
+      double dur = sh->active_ms - 5.0;
+      double gap = sh->pending_gap_ms;
+      sh->silence_ms = step_ms;
+      sh->active_ms = 0.0;
+
+      if (dur >= 18.0 && dur <= 420.0) {
+        double wgap = (sh->dot_ms > 1.0) ? (sh->dot_ms * 4.4) : 185.0;
+        if (sh->len > 0 && gap >= wgap)
+          shadow_flush_word(state, st, sh);
+        if (sh->len == 0)
+          sh->lead_gap_ms = gap;
+        if (sh->len < 24) {
+          sh->durs[sh->len] = dur;
+          sh->gaps[sh->len] = gap;
+          sh->len++;
+        }
+      }
+    } else {
+      sh->silence_ms += step_ms;
+      double wgap = (sh->dot_ms > 1.0) ? (sh->dot_ms * 4.6) : 195.0;
+      if (sh->len > 0 && sh->silence_ms >= wgap)
+        shadow_flush_word(state, st, sh);
+    }
+  }
+}

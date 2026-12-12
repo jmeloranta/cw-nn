@@ -303,7 +303,6 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st) {
     if (strcmp(tokens[i], "TEST") == 0 && i > 0 &&
         has_nearby_spot(state, st->kf_freq_hz, 32.0))
       continue;
-
     int cand_idx = i + 1, skipped = 0, has_de = 0;
     const char *tag = (strcmp(tokens[i], "TEST") == 0) ? "TEST" : "CQ";
     while (cand_idx < n_tok && skipped < 6) {

@@ -80,7 +80,7 @@ static void mon_cb(ma_device *dev, void *pOut, const void *pIn,
 
 void mon_out_push(const DecoderState *state, const float *samples,
                   ma_uint32 frame_count) {
-  if (!state || !state->monitor_audio || !samples)
+  if (!state || !state->monitor_audio || state->quiet_mode || !samples)
     return;
   if (!atomic_load_explicit(&g_open, memory_order_acquire)) {
     if (!g_init_failed)
@@ -154,7 +154,8 @@ void mon_out_push(const DecoderState *state, const float *samples,
 }
 
 void mon_out_start(DecoderState *state) {
-  if (atomic_load(&g_open) || !state || !state->monitor_audio)
+  if (atomic_load(&g_open) || !state || !state->monitor_audio ||
+      state->quiet_mode)
     return;
   atomic_store(&g_head, 0);
   atomic_store(&g_tail, 0);

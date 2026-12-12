@@ -293,6 +293,26 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
     }
   }
   nn_morse_bind_viterbi(NULL);
+  /* Co-channel caller-speed hypothesis: check if a slower/faster tail-end
+  caller (e.g., 26 WPM OM6A answering 36 WPM OT6M) decodes to a verified
+  MASTER.SCP callsign or CW keyword without unlocking the runner's speed. */
+  int used_caller_hyp = 0;
+  if (st->verified && st->viterbi_len >= 5 && !is_known_token(decoded_word)) {
+    double alt_dah = 0.0;
+    double alt_dot = find_bimodal_timing(st->viterbi_durs, st->viterbi_len,
+                                         24.0, 120.0, -1.0, &alt_dah);
+    if (alt_dot > 0.0 && fabs(alt_dot - win_dot) > win_dot * 0.14) {
+      char alt_word[64];
+      viterbi_segment_elements(
+          st->viterbi_durs, st->viterbi_gaps, st->viterbi_len, alt_dot, alt_dah,
+          alt_dot * 3.0, st->viterbi_lead_gap_ms, alt_word, sizeof(alt_word));
+      if (alt_word[0] != '\0' && !has_bad_qmark(alt_word) &&
+          !is_sidelobe_dit_chatter(alt_word) && is_known_token(alt_word)) {
+        snprintf(decoded_word, sizeof(decoded_word), "%s", alt_word);
+        used_caller_hyp = 1;
+      }
+    }
+  }
   if (state->use_nn_decoder && nn_morse_ctc_weights_loaded() &&
       st->early_redecoded && st->viterbi_len >= 3 && st->nn.ctc_len < 245) {
     int vit_known =
@@ -317,7 +337,7 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
     }
   }
   nn_morse_ctc_reset(&st->nn);
-  if (st->viterbi_len >= 4) {
+  if (!used_caller_hyp && st->viterbi_len >= 4) {
     double ref_dot =
         (st->locked_dot_ms > 1.0) ? st->locked_dot_ms : st->est_dot_ms;
     double lo_g = st->qrm_collision ? 0.85 : 0.80,

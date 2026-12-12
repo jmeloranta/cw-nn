@@ -249,6 +249,24 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
         return;
       }
     }
+    /* Glued <CALL_ENDING_IN_A> + TEST -> <PREFIX>WEST (A='.-' + T='-' ->
+     * W='.--') */
+    if (len >= 7 && strcmp(in_word + len - 4, "WEST") == 0) {
+      char base_call[16];
+      snprintf(base_call, sizeof(base_call), "%.*sA", (int)(len - 4), in_word);
+      if (has_callsign_shape(base_call) && calldb_exists(base_call)) {
+        snprintf(out_word, out_cap, "%s TEST", base_call);
+        return;
+      }
+    }
+    if (len >= 7 && strcmp(in_word + len - 4, "KEST") == 0) {
+      char base_call[16];
+      snprintf(base_call, sizeof(base_call), "%.*s", (int)(len - 4), in_word);
+      if (has_callsign_shape(base_call) && calldb_exists(base_call)) {
+        snprintf(out_word, out_cap, "%s TEST", base_call);
+        return;
+      }
+    }
   }
   if (strcmp(in_word, "CONTEST") != 0 &&
       !(calldb_count() > 0 && calldb_exists(in_word))) {
@@ -267,7 +285,6 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
     return;
   snprintf(out_word, out_cap, "%s", stripped);
 }
-
 static int encode_word_elems(const char *w, char *out, size_t cap) {
   size_t p = 0;
   for (size_t i = 0; w[i] != '\0'; i++) {
@@ -283,7 +300,6 @@ static int encode_word_elems(const char *w, char *out, size_t cap) {
   out[p] = '\0';
   return (int)p;
 }
-
 static int elem_dist_le1(const char *a, int l1, const char *b, int l2) {
   if (l1 == l2) {
     int d = 0;
@@ -308,7 +324,6 @@ static int elem_dist_le1(const char *a, int l1, const char *b, int l2) {
   }
   return 1;
 }
-
 int snap_contest_keyword(const StationTracker *st, char *word, size_t cap) {
   if (!st || !st->verified || is_valid_cw_abbrev(word) ||
       has_callsign_shape(word))
@@ -318,12 +333,10 @@ int snap_contest_keyword(const StationTracker *st, char *word, size_t cap) {
   size_t wlen = strlen(word);
   if (wlen < 3 || wlen > 8)
     return 0;
-
   char m_in[64];
   int l1 = encode_word_elems(word, m_in, sizeof(m_in));
   if (l1 < 5)
     return 0;
-
   static const char *targets[] = {"TEST", "POTA", "SOTA", "CONTEST",
                                   "PSE",  "599",  "579",  "5NN"};
   for (size_t i = 0; i < sizeof(targets) / sizeof(targets[0]); i++) {

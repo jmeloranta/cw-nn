@@ -1,3 +1,4 @@
+#include "cochannel_shadow.h"
 #include "dsp_internal.h"
 #include "morse.h"
 #include <math.h>
@@ -110,6 +111,8 @@ static void step_station_group(DecoderState *state, const double *raw_mags,
     int i = active_idx[k];
     StationTracker *st = &state->stations[i];
     process_station_morse(state, st, tone_det[i], step_ms);
+    if (verified_pass && st->active)
+      cochannel_shadow_step(state, st, step_ms);
     if (!verified_pass && !st->active) {
       int ab = (st->anchor_bin >= 0 && st->anchor_bin < NUM_BINS)
                    ? st->anchor_bin

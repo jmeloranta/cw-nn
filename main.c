@@ -228,6 +228,8 @@ int main(int argc, char **argv) {
     free(state);
     return arg_rc > 0 ? 0 : 1;
   }
+  if (state->quiet_mode)
+    state->monitor_audio = 0;
   if (state->rtlsdr_mode && state->dial_khz <= 0.0)
     state->dial_khz = 7020.0;
   if (state->iq_mode && state->dial_khz > 1.5)
