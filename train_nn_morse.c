@@ -356,9 +356,9 @@ static void export_header(const Net *m, const char *path, int n_tot, int epochs,
           "mark=%.2f%% gap=%.2f%%\n"
           "#ifndef NN_WEIGHTS_H\n#define NN_WEIGHTS_H\n#define "
           "NN_WEIGHTS_VERSION 8\n#pragma GCC diagnostic push\n#pragma GCC "
-          "diagnostic ignored \"-Wmissing-braces\"\n\nstatic const int "
+          "diagnostic ignored %c-Wmissing-braces%c\n\nstatic const int "
           "NN_HAS_WEIGHTS = 1;\n",
-          n_tot, epochs, tone_acc, mark_acc, gap_acc);
+          n_tot, epochs, tone_acc, mark_acc, gap_acc, '"', '"');
   snprintf(d, sizeof(d), "static const float W_C1[%d][3][%d]", NN_C1_CH,
            NN_FEAT_DIM);
   export_arr(fp, d, (const float *)m->w1, D_W1);

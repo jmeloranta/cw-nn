@@ -217,11 +217,9 @@ int main(void) {
             "// Trained on %d utterances (%d steps x %d batch)\n"
             "#ifndef NN_RERANK_WEIGHTS_H\n#define NN_RERANK_WEIGHTS_H\n"
             "#define NNR_WEIGHTS_VERSION 1\n#pragma GCC diagnostic push\n"
-            "#pragma GCC diagnostic ignored " -
-                Wmissing -
-                braces "\n\n"
-                       "static const int NNR_HAS_WEIGHTS = 1;\n",
-            steps * bs, steps, bs);
+            "#pragma GCC diagnostic ignored %c-Wmissing-braces%c\n\n"
+            "static const int NNR_HAS_WEIGHTS = 1;\n",
+            steps * bs, steps, bs, '"', '"');
     snprintf(d, sizeof(d), "static const float E_CHAR[%d][%d]", NNR_VOCAB,
              NNR_EMB);
     export_arr(fp, d, (const float *)net.emb, D_EMB);
