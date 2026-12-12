@@ -221,18 +221,22 @@ static void emit_single_token(DecoderState *state, StationTracker *st,
   int short_non_abbrev = (wlen <= 2 && !is_abbrev && !rejoined_call);
 
   if (is_noise || has_qmark) {
-    if (!st->verified)
+    if (!st->verified) {
       st->valid_elements = 0;
-    if (st->verified) {
-      st->consec_et++;
-      if (st->consec_et >= 8) {
-        flush_station_log(state, st);
-        st->active = 0;
-        return;
-      }
-      if (is_noise && !is_abbrev && (st->consec_et >= 2 || st->log_idx == 0))
-        return;
+      st->log_idx = 0;
+      st->log_buf[0] = '\0';
+      st->text_len = 0;
+      st->rolling_text[0] = '\0';
+      return;
     }
+    st->consec_et++;
+    if (st->consec_et >= 8) {
+      flush_station_log(state, st);
+      st->active = 0;
+      return;
+    }
+    if (is_noise && !is_abbrev && (st->consec_et >= 2 || st->log_idx == 0))
+      return;
   } else if (!short_non_abbrev) {
     st->consec_et = 0;
   }
