@@ -97,7 +97,6 @@ static void build_clean_waveform(const DecoderState *state,
   for (int n = 0; n < WIN_SIZE; n += SIC_STRIDE)
     clean_buf[n] = state->sample_ring[n];
 
-  /* Sort up to 4 strongest verified neighbors within 6..250 Hz */
   const StationTracker *cands[4] = {NULL};
   double c_env[4] = {0.0};
   int n_cands = 0;
@@ -107,10 +106,10 @@ static void build_clean_waveform(const DecoderState *state,
     if (qrm == st || !qrm->active || !qrm->verified)
       continue;
     double adf = fabs(qrm->kf_freq_hz - st->kf_freq_hz);
-    if (adf < 6.0 || adf > 250.0)
+    if (adf < 14.0 || adf > 250.0)
       continue;
     double min_env =
-        (adf < 25.0) ? (st->env_high * 1.05) : (st->env_high * 0.40);
+        (adf < 25.0) ? (st->env_high * 1.15) : (st->env_high * 0.40);
     if (qrm->env_high < min_env)
       continue;
 
@@ -148,7 +147,6 @@ static void build_clean_waveform(const DecoderState *state,
       if (qmag <= sub_gate)
         continue;
 
-      /* Reconstruct and subtract time-domain sinusoid across this 10.7ms block */
       double amp_i = qi * sub_scale;
       double amp_q = qq * sub_scale;
       double wr = cos(p0), wi = sin(p0);
