@@ -6,7 +6,7 @@ const char *encode_symbol(char c);
 
 #if defined(USE_NN_WEIGHTS) || __has_include("nn_weights.h")
 #include "nn_weights.h"
-#if !defined(NN_WEIGHTS_VERSION) || NN_WEIGHTS_VERSION != 8
+#if !defined(NN_WEIGHTS_VERSION) || NN_WEIGHTS_VERSION != 9
 #error "nn_weights.h is out of date — run 'make train' before 'make'"
 #endif
 #else
@@ -23,6 +23,8 @@ static const float W_M[NN_MARK_CLASSES][NN_HID_DIM] = {{0}};
 static const float B_M[NN_MARK_CLASSES] = {0};
 static const float W_G[NN_GAP_CLASSES][NN_HID_DIM] = {{0}};
 static const float B_G[NN_GAP_CLASSES] = {0};
+static const float W_C[NN_CHAR_CLASSES][NN_HID_DIM] = {{0}};
+static const float B_C[NN_CHAR_CLASSES] = {0};
 static const float W_TC1[NN_TONE_CH][3][NN_FEAT_DIM] = {{{0}}};
 static const float B_TC1[NN_TONE_CH] = {0};
 static const float W_TC2[NN_TONE_CH][3][NN_TONE_CH] = {{{0}}};
@@ -36,6 +38,18 @@ static inline float clampf(float x, float lo, float hi) {
   return (x < lo) ? lo : ((x > hi) ? hi : x);
 }
 static inline float lrelu(float x) { return (x > 0.0f) ? x : (0.05f * x); }
+
+static int char_class_id(char ch) {
+  if (ch >= 'A' && ch <= 'Z')
+    return ch - 'A';
+  if (ch >= '0' && ch <= '9')
+    return 26 + (ch - '0');
+  if (ch == '/')
+    return 36;
+  if (ch == '?')
+    return 37;
+  return -1;
+}
 
 int nn_morse_weights_loaded(void) { return NN_HAS_WEIGHTS; }
 void nn_morse_set_phase_coh(NNMorseState *nn, double coh) {
@@ -115,6 +129,7 @@ static float eval_tone_slicer(const NNMorseState *nn) {
          W_TO[NN_TONE_CH + o] * h2[NN_TONE_WIN - 3][o];
   return 1.0f / (1.0f + expf(-clampf(z, -16.0f, 16.0f)));
 }
+
 void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
                          double env_high, const double bins5[5], double step_ms,
                          double est_dot_ms) {
@@ -257,6 +272,16 @@ void nn_morse_on_element_end(NNMorseState *nn, int viterbi_slot,
   }
   softmax_logp(ml, NN_MARK_CLASSES, nn->elem_mark_logp[viterbi_slot]);
   nn->elem_valid[viterbi_slot] = 1;
+
+  float cl[NN_CHAR_CLASSES];
+  for (int c = 0; c < NN_CHAR_CLASSES; c++) {
+    float a = B_C[c];
+    for (int h = 0; h < NN_HID_DIM; h++)
+      a += W_C[c][h] * hid[h];
+    cl[c] = a;
+  }
+  softmax_logp(cl, NN_CHAR_CLASSES, nn->elem_logp[viterbi_slot]);
+  nn->char_valid[viterbi_slot] = 1;
 }
 
 void nn_morse_on_tone_onset(NNMorseState *nn, int next_viterbi_slot,
@@ -290,7 +315,6 @@ void nn_morse_on_tone_onset(NNMorseState *nn, int next_viterbi_slot,
       expf(nn->elem_gap_logp[next_viterbi_slot][2]);
   nn->gap_valid[next_viterbi_slot] = 1;
 }
-
 int nn_morse_ctc_decode(const NNMorseState *nn, char *out_word,
                         size_t out_cap) {
   (void)nn;
@@ -302,7 +326,6 @@ void nn_morse_bind_viterbi(const NNMorseState *nn) {
   g_bound_nn = (nn && nn->enabled && NN_HAS_WEIGHTS) ? nn : NULL;
 }
 int nn_morse_viterbi_active(void) { return g_bound_nn != NULL; }
-
 double nn_morse_viterbi_mark_cost(int elem_idx, int is_dah) {
   if (!g_bound_nn || elem_idx < 0 || elem_idx >= 32 ||
       !g_bound_nn->elem_valid[elem_idx])
@@ -311,7 +334,6 @@ double nn_morse_viterbi_mark_cost(int elem_idx, int is_dah) {
   float adv = lp[is_dah ? 1 : 0] - lp[is_dah ? 0 : 1];
   return (adv > 1.25f) ? (double)clampf(-0.16f * adv, -0.32f, 0.0f) : 0.0;
 }
-
 double nn_morse_viterbi_glitch_cost(int elem_idx) {
   if (!g_bound_nn || elem_idx < 0 || elem_idx >= 32 ||
       !g_bound_nn->elem_valid[elem_idx])
@@ -319,7 +341,6 @@ double nn_morse_viterbi_glitch_cost(int elem_idx) {
   double pg = exp((double)g_bound_nn->elem_mark_logp[elem_idx][2]);
   return (pg > 0.55) ? (-0.95 * ((pg - 0.55) / 0.45)) : 0.0;
 }
-
 double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
   if (!g_bound_nn || end_elem_idx < 0 || end_elem_idx >= 32)
     return 0.0;
@@ -338,9 +359,14 @@ double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
         cost += clampf(0.14f * (non_intra - glp[0]), -0.18f, 0.0f);
     }
   }
-  return (double)clampf(cost, -0.45f, 0.0f);
+  int cid = char_class_id(ch);
+  if (cid >= 0 && g_bound_nn->char_valid[end_elem_idx]) {
+    float p_char = expf(g_bound_nn->elem_logp[end_elem_idx][cid]);
+    if (p_char > 0.35f)
+      cost -= clampf(0.28f * ((p_char - 0.35f) / 0.65f), 0.0f, 0.28f);
+  }
+  return (double)clampf(cost, -0.55f, 0.0f);
 }
-
 double nn_morse_viterbi_word_bonus(int elem_idx) {
   if (!g_bound_nn || elem_idx < 3 || elem_idx >= 32 ||
       !g_bound_nn->gap_valid[elem_idx])
