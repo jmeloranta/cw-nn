@@ -48,7 +48,7 @@ double find_bimodal_timing(const double *durs, int count, double min_dot,
     }
     double singleton_pen = (split == 1 || split == n - 1) ? 0.12 : 0.0;
     double score =
-        (var / n) + (ratio - 3.0) * (ratio - 3.0) * 0.06 + singleton_pen;
+        (var / n) + (ratio - 3.0) * (ratio - 3.0) * 0.22 + singleton_pen;
     if (score < best_score) {
       best_score = score;
       best_dot = mean_d;

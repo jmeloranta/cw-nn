@@ -184,6 +184,25 @@ int calldb_exists(const char *callsign) {
   return 0;
 }
 
+int calldb_has_prefix(const char *prefix) {
+  if (!db_calls || db_count <= 0 || !prefix)
+    return 0;
+  char norm[MAX_CALL_LEN] = {0};
+  normalize_call(prefix, norm, sizeof(norm));
+  size_t plen = strlen(norm);
+  if (plen < 2 || plen >= MAX_CALL_LEN)
+    return 0;
+  int lo = 0, hi = db_count;
+  while (lo < hi) {
+    int mid = lo + (hi - lo) / 2;
+    if (strncmp(db_calls[mid], norm, plen) < 0)
+      lo = mid + 1;
+    else
+      hi = mid;
+  }
+  return (lo < db_count && strncmp(db_calls[lo], norm, plen) == 0) ? 1 : 0;
+}
+
 static int try_split_digit_delete(const char *cand, size_t len, char *out_call,
                                   size_t cap) {
   int hits = 0;
