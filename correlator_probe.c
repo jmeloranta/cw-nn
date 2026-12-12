@@ -1,12 +1,16 @@
 #include "correlator_internal.h"
 #include <math.h>
+#include <string.h>
 
 #define PROBE_DF_HZ 9.0
+#define SIC_STRIDE 4
+#define SIC_SUB_BLOCKS 4
+#define SIC_SUB_LEN (WIN_SIZE / SIC_SUB_BLOCKS)
 
 static void correlate_samples(const float *buf, const double *win, int len,
                               int start_idx, int ring_cap, double start_phase,
                               double dphi, double *out_i, double *out_q) {
-  const int stride = 4;
+  const int stride = SIC_STRIDE;
   double step_phi = dphi * stride;
   double w_step_r = cos(step_phi), w_step_i = -sin(step_phi);
   double w_r = cos(start_phase), w_i = sin(start_phase);
@@ -35,7 +39,7 @@ static void correlate_samples(const float *buf, const double *win, int len,
   *out_q = sum_q * stride;
 }
 
-static double eval_subhop_on_frac(const DecoderState *state, double freq_hz,
+static double eval_subhop_on_frac(const float *win_buf, double freq_hz,
                                   double iq_phase, int was_active) {
   const int slices = 8;
   const int slen = HOP_SIZE / slices;
@@ -46,7 +50,7 @@ static double eval_subhop_on_frac(const DecoderState *state, double freq_hz,
   for (int s = 0; s < slices; s++) {
     int off = c0 + s * slen;
     double si = 0.0, sq = 0.0;
-    correlate_samples(state->sample_ring, NULL, slen, off, WIN_SIZE,
+    correlate_samples(win_buf, NULL, slen, off, WIN_SIZE,
                       iq_phase - dphi * off, dphi, &si, &sq);
     double e = si * si + sq * sq;
     e_sum += e;
@@ -59,9 +63,10 @@ static double eval_subhop_on_frac(const DecoderState *state, double freq_hz,
   return (frac < 0.08) ? 0.08 : ((frac > 0.92) ? 0.92 : frac);
 }
 
-static double eval_probe_mag(const DecoderState *state, int use_long_win,
-                             double freq_hz, double iq_phase, double *out_i,
-                             double *out_q) {
+static double eval_probe_mag_buf(const DecoderState *state,
+                                 const float *short_buf, int use_long_win,
+                                 double freq_hz, double iq_phase, double *out_i,
+                                 double *out_q) {
   double dphi = (2.0 * M_PI * freq_hz) / SAMPLE_RATE;
   double sum_i = 0.0, sum_q = 0.0;
 
@@ -76,8 +81,8 @@ static double eval_probe_mag(const DecoderState *state, int use_long_win,
     sum_i *= scale;
     sum_q *= scale;
   } else {
-    correlate_samples(state->sample_ring, state->hann_window, WIN_SIZE, 0,
-                      WIN_SIZE, iq_phase, dphi, &sum_i, &sum_q);
+    correlate_samples(short_buf, state->hann_window, WIN_SIZE, 0, WIN_SIZE,
+                      iq_phase, dphi, &sum_i, &sum_q);
   }
   if (out_i)
     *out_i = sum_i;
@@ -86,64 +91,91 @@ static double eval_probe_mag(const DecoderState *state, int use_long_win,
   return hypot(sum_i, sum_q);
 }
 
-static double hann_kernel_rho(double u) {
-  double au = fabs(u);
-  if (au < 1e-4)
-    return 1.0;
-  if (fabs(au - 1.0) < 1e-4)
-    return 0.5;
-  return sin(M_PI * u) / (M_PI * u * (1.0 - u * u));
-}
+static void build_clean_waveform(const DecoderState *state,
+                                 const StationTracker *st,
+                                 float clean_buf[WIN_SIZE]) {
+  for (int n = 0; n < WIN_SIZE; n += SIC_STRIDE)
+    clean_buf[n] = state->sample_ring[n];
 
-static void apply_sic_nulling(const DecoderState *state,
-                              const StationTracker *st, int use_long_win,
-                              double *io_i, double *io_q) {
-  int win_len = use_long_win ? CORR_WIN_SIZE : WIN_SIZE;
-  double win_sec = (double)win_len / SAMPLE_RATE;
-  double start_shift = use_long_win ? (double)(CORR_WIN_SIZE - WIN_SIZE) : 0.0;
+  /* Sort up to 4 strongest verified neighbors within 6..250 Hz */
+  const StationTracker *cands[4] = {NULL};
+  double c_env[4] = {0.0};
+  int n_cands = 0;
 
   for (int j = 0; j < MAX_STATIONS; j++) {
     const StationTracker *qrm = &state->stations[j];
     if (qrm == st || !qrm->active || !qrm->verified)
       continue;
-    double df = qrm->kf_freq_hz - st->kf_freq_hz;
-    double adf = fabs(df);
-    if (adf < 6.0 || adf > 220.0)
+    double adf = fabs(qrm->kf_freq_hz - st->kf_freq_hz);
+    if (adf < 6.0 || adf > 250.0)
       continue;
     double min_env =
-        (adf < 25.0) ? (st->env_high * 1.15) : (st->env_high * 0.45);
+        (adf < 25.0) ? (st->env_high * 1.05) : (st->env_high * 0.40);
     if (qrm->env_high < min_env)
       continue;
 
-    double rho = hann_kernel_rho(df * win_sec);
-    if (fabs(rho) < 0.01)
-      continue;
+    int pos = n_cands;
+    while (pos > 0 && qrm->env_high > c_env[pos - 1]) {
+      if (pos < 4) {
+        cands[pos] = cands[pos - 1];
+        c_env[pos] = c_env[pos - 1];
+      }
+      pos--;
+    }
+    if (pos < 4) {
+      cands[pos] = qrm;
+      c_env[pos] = qrm->env_high;
+      if (n_cands < 4)
+        n_cands++;
+    }
+  }
 
-    double qi = 0.0, qq = 0.0;
-    double qmag = eval_probe_mag(state, use_long_win, qrm->kf_freq_hz,
-                                 qrm->iq_phase, &qi, &qq);
-    if (qmag <= qrm->env_low * 3.0)
-      continue;
+  const double sub_scale = 2.0 / (double)SIC_SUB_LEN;
+  for (int c = 0; c < n_cands; c++) {
+    const StationTracker *qrm = cands[c];
+    double dphi = (2.0 * M_PI * qrm->kf_freq_hz) / SAMPLE_RATE;
+    double step_phi = dphi * SIC_STRIDE;
+    double w_step_r = cos(step_phi), w_step_i = -sin(step_phi);
+    double sub_gate = qrm->env_low * (0.65 / (double)SIC_SUB_BLOCKS);
 
-    double dphi_start = (2.0 * M_PI * df * start_shift) / SAMPLE_RATE;
-    double rot =
-        (st->iq_phase - qrm->iq_phase) - dphi_start + (M_PI * df * win_sec);
-    double cr = cos(rot) * rho, ci = sin(rot) * rho;
-    *io_i -= (qi * cr - qq * ci);
-    *io_q -= (qi * ci + qq * cr);
+    for (int b = 0; b < SIC_SUB_BLOCKS; b++) {
+      int off = b * SIC_SUB_LEN;
+      double p0 = qrm->iq_phase - dphi * off;
+      double qi = 0.0, qq = 0.0;
+      correlate_samples(clean_buf, NULL, SIC_SUB_LEN, off, WIN_SIZE, p0, dphi,
+                        &qi, &qq);
+      double qmag = hypot(qi, qq);
+      if (qmag <= sub_gate)
+        continue;
+
+      /* Reconstruct and subtract time-domain sinusoid across this 10.7ms block */
+      double amp_i = qi * sub_scale;
+      double amp_q = qq * sub_scale;
+      double wr = cos(p0), wi = sin(p0);
+      for (int n = 0; n < SIC_SUB_LEN; n += SIC_STRIDE) {
+        clean_buf[off + n] -= (float)(amp_i * wr + amp_q * wi);
+        double nr = wr * w_step_r - wi * w_step_i;
+        wi = wr * w_step_i + wi * w_step_r;
+        wr = nr;
+      }
+    }
   }
 }
+
 double correlator_eval_3probe(const DecoderState *state, StationTracker *st,
                               int use_long_win, int close_qrm, double *out_i,
                               double *out_q, double *out_mag_l,
                               double *out_mag_c, double *out_mag_r) {
-  double ci = 0.0, cq = 0.0;
-  double mag_c = eval_probe_mag(state, use_long_win, st->kf_freq_hz,
-                                st->iq_phase, &ci, &cq);
+  float clean_buf[WIN_SIZE];
+  const float *win_buf = state->sample_ring;
   if (close_qrm) {
-    apply_sic_nulling(state, st, use_long_win, &ci, &cq);
-    mag_c = hypot(ci, cq);
+    build_clean_waveform(state, st, clean_buf);
+    win_buf = clean_buf;
   }
+
+  double ci = 0.0, cq = 0.0;
+  double mag_c = eval_probe_mag_buf(state, win_buf, use_long_win,
+                                    st->kf_freq_hz, st->iq_phase, &ci, &cq);
   if (out_i)
     *out_i = ci;
   if (out_q)
@@ -153,10 +185,12 @@ double correlator_eval_3probe(const DecoderState *state, StationTracker *st,
   st->sub_edge_frac = 0.5;
 
   if (st->verified) {
-    mag_l = eval_probe_mag(state, use_long_win, st->kf_freq_hz - PROBE_DF_HZ,
-                           st->iq_phase, NULL, NULL);
-    mag_r = eval_probe_mag(state, use_long_win, st->kf_freq_hz + PROBE_DF_HZ,
-                           st->iq_phase, NULL, NULL);
+    mag_l = eval_probe_mag_buf(state, win_buf, use_long_win,
+                               st->kf_freq_hz - PROBE_DF_HZ, st->iq_phase, NULL,
+                               NULL);
+    mag_r = eval_probe_mag_buf(state, win_buf, use_long_win,
+                               st->kf_freq_hz + PROBE_DF_HZ, st->iq_phase, NULL,
+                               NULL);
 
     if (!close_qrm && mag_c > mag_l && mag_c > mag_r) {
       double denom = mag_l - 2.0 * mag_c + mag_r;
@@ -174,9 +208,8 @@ double correlator_eval_3probe(const DecoderState *state, StationTracker *st,
       if (mag_r > mag)
         mag = mag_r;
     }
-    if (!close_qrm && st->env_low > 1e-6 &&
-        (st->env_high / st->env_low) > 6.5) {
-      st->sub_edge_frac = eval_subhop_on_frac(state, st->kf_freq_hz,
+    if (st->env_low > 1e-6 && (st->env_high / st->env_low) > 6.5) {
+      st->sub_edge_frac = eval_subhop_on_frac(win_buf, st->kf_freq_hz,
                                               st->iq_phase, st->is_tone_active);
     }
   }
