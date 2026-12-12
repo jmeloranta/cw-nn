@@ -81,9 +81,9 @@ void decode_with_speed_hypotheses(const double *durs, const double *gaps, int n,
   }
 
   double ratio = (base_dot > 1.0) ? (base_dah / base_dot) : 3.0;
-  double cand_dots[3] = {base_dot * 0.84, base_dot * 1.18, 0.0};
-  double cand_dahs[3] = {base_dah * 0.84, base_dah * 1.18, 0.0};
-  double cand_bias[3] = {0.35, 0.35, 0.30};
+  double cand_dots[4] = {base_dot * 0.84, base_dot * 1.18, 0.0, 0.0};
+  double cand_dahs[4] = {base_dah * 0.84, base_dah * 1.18, 0.0, 0.0};
+  double cand_bias[4] = {0.35, 0.35, 0.30, 0.18};
   int num_cands = 2;
 
   double min_d = 1e9, max_d = 0.0;
@@ -94,9 +94,15 @@ void decode_with_speed_hypotheses(const double *durs, const double *gaps, int n,
       max_d = durs[i];
   }
   if (min_d >= 24.0 && min_d <= 85.0 && max_d / min_d >= 3.35) {
-    cand_dots[2] = min_d;
-    cand_dahs[2] = (max_d < min_d * 4.25) ? max_d : (min_d * 4.00);
-    num_cands = 3;
+    cand_dots[num_cands] = min_d;
+    cand_dahs[num_cands] = (max_d < min_d * 4.25) ? max_d : (min_d * 4.00);
+    num_cands++;
+  }
+  if (ratio > 3.25 || (min_d >= 24.0 && max_d / min_d >= 3.45)) {
+    double bug_dot = (min_d >= 24.0 && min_d < base_dot * 1.05) ? min_d : base_dot;
+    cand_dots[num_cands] = bug_dot;
+    cand_dahs[num_cands] = bug_dot * 4.05;
+    num_cands++;
   }
 
   char cand_buf[64];

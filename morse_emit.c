@@ -237,6 +237,9 @@ static void emit_single_token(DecoderState *state, StationTracker *st,
     st->consec_et = 0;
   }
 
+  if (st->verified && st->log_idx == 0 && wlen <= 3 && !is_abbrev && !is_call)
+    return;
+
   int realistic_speed = (st->est_dot_ms >= 26.0 && st->est_dot_ms <= 115.0);
   if (rejoined_call && realistic_speed && !is_noise && !has_qmark)
     st->verified = 1;
@@ -319,4 +322,3 @@ void emit_word_and_space(DecoderState *state, StationTracker *st,
     tok = next;
   }
 }
-
