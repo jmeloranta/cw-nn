@@ -349,7 +349,7 @@ static void retro_rescue_clipped_call(StationTracker *st) {
   while (start > 0 && st->log_buf[start - 1] != ' ')
     start--;
   int len = end - start;
-  if (len < 3 || len > 7)
+  if (len < 3 || len > 4)
     return;
   char prev[16], best[16];
   memcpy(prev, st->log_buf + start, (size_t)len);
