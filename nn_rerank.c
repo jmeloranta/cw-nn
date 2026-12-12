@@ -2,6 +2,7 @@
 #include "calldb.h"
 #include "nn_rerank.h"
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #if defined(USE_NN_RERANK_WEIGHTS) || __has_include("nn_rerank_weights.h")
