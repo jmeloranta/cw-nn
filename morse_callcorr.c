@@ -377,11 +377,19 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
   snprintf(cand, sizeof(cand), "%s", out_word);
   if (is_valid_cw_abbrev(cand) || calldb_count() <= 0)
     return;
-  if (!is_call_candidate_loose(cand))
-    return;
 
   char consensus[16];
   int after_tu = ends_with_tu_token(st);
+  if (after_tu && resolve_repeat_callsign(st, cand, 1, consensus,
+                                          sizeof(consensus))) {
+    snprintf(out_word, out_cap, "%s", consensus);
+    update_last_callsign(st, out_word);
+    return;
+  }
+
+  if (!is_call_candidate_loose(cand))
+    return;
+
   int valid_shape = has_callsign_shape(cand);
   if (valid_shape && calldb_exists(cand)) {
     if (resolve_repeat_callsign(st, cand, after_tu, consensus,
