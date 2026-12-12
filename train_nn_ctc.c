@@ -7,11 +7,11 @@
 #include <string.h>
 
 #define CTC_MAX_FRAMES 320
-#define CTC_T (CTC_MAX_FRAMES / 2)
+#define CTC_T CTC_MAX_FRAMES
 #define CTC_MAX_LABEL 12
-#define CTC_C1 32
-#define CTC_C2 48
-#define CTC_GRU_H 64
+#define CTC_C1 24
+#define CTC_C2 36
+#define CTC_GRU_H 48
 #define CTC_CLASSES 39
 #define CTC_BLANK 38
 
@@ -97,19 +97,18 @@ static void init_ctc_net(CtcNet *m, uint32_t *rng) {
 static int ctc_fwd(const CtcNet *m,
                    const float frames[CTC_MAX_FRAMES][NN_FEAT_DIM],
                    int n_frames, CtcCache *ca) {
-  int T = (n_frames + 1) / 2;
+  int T = n_frames;
   if (T < 1)
     T = 1;
   if (T > CTC_T)
     T = CTC_T;
 
   for (int t = 0; t < T; t++) {
-    int src_c = t * 2;
     for (int o = 0; o < CTC_C1; o++) {
       float a = m->bc1[o];
       for (int k = 0; k < 5; k++) {
-        int si = src_c + k - 2;
-        if ((unsigned)si < (unsigned)n_frames)
+        int si = t + k - 2;
+        if ((unsigned)si < (unsigned)T)
           for (int c = 0; c < NN_FEAT_DIM; c++)
             a += m->wc1[o][k][c] * frames[si][c];
       }
@@ -120,7 +119,7 @@ static int ctc_fwd(const CtcNet *m,
     for (int o = 0; o < CTC_C2; o++) {
       float a = m->bc2[o];
       for (int k = 0; k < 3; k++) {
-        int ti = t + (k - 1) * 2;
+        int ti = t + (k - 1) * 3;
         if ((unsigned)ti < (unsigned)T)
           for (int c = 0; c < CTC_C1; c++)
             a += m->wc2[o][k][c] * ca->c1[ti][c];
@@ -262,6 +261,7 @@ static void ctc_bwd(const CtcNet *m, CtcNet *g,
                     const float frames[CTC_MAX_FRAMES][NN_FEAT_DIM],
                     int n_frames, int T, const CtcCache *ca,
                     const float dlogits[CTC_T][CTC_CLASSES], float scale) {
+  (void)n_frames;
   float dhf[CTC_T][CTC_GRU_H] = {{0}}, dhb[CTC_T][CTC_GRU_H] = {{0}};
   for (int t = 0; t < T; t++) {
     for (int c = 0; c < CTC_CLASSES; c++) {
@@ -350,7 +350,7 @@ static void ctc_bwd(const CtcNet *m, CtcNet *g,
       float dh = dc2[t][o] * dlrelu(ca->c2[t][o]);
       g->bc2[o] += dh;
       for (int k = 0; k < 3; k++) {
-        int ti = t + (k - 1) * 2;
+        int ti = t + (k - 1) * 3;
         if ((unsigned)ti < (unsigned)T)
           for (int c = 0; c < CTC_C1; c++) {
             g->wc2[o][k][c] += dh * ca->c1[ti][c];
@@ -360,13 +360,12 @@ static void ctc_bwd(const CtcNet *m, CtcNet *g,
     }
   }
   for (int t = 0; t < T; t++) {
-    int src_c = t * 2;
     for (int o = 0; o < CTC_C1; o++) {
       float dh = dc1[t][o] * dlrelu(ca->c1[t][o]);
       g->bc1[o] += dh;
       for (int k = 0; k < 5; k++) {
-        int si = src_c + k - 2;
-        if ((unsigned)si < (unsigned)n_frames)
+        int si = t + k - 2;
+        if ((unsigned)si < (unsigned)T)
           for (int c = 0; c < NN_FEAT_DIM; c++)
             g->wc1[o][k][c] += dh * frames[si][c];
       }
@@ -416,7 +415,7 @@ static void export_ctc_header(const CtcNet *m, const char *path, int n_tot,
 
 int main(int argc, char **argv) {
   const char *data_path = (argc > 1) ? argv[1] : "nn_ctc_data.bin";
-  int epochs = (argc > 2) ? atoi(argv[2]) : 28, bs = 64;
+  int epochs = (argc > 2) ? atoi(argv[2]) : 20, bs = 64;
   FILE *fp = fopen(data_path, "rb");
   uint32_t hdr[3];
   if (!fp || fread(hdr, sizeof(uint32_t), 3, fp) != 3)
@@ -490,7 +489,7 @@ int main(int argc, char **argv) {
           g[p] += ((float *)&lg)[p];
       }
       step++;
-      float lr = 2e-4f + 0.5f * (4.0e-3f - 2e-4f) *
+      float lr = 2e-4f + 0.5f * (3.5e-3f - 2e-4f) *
                              (1.0f + cosf((float)M_PI * (float)step /
                                           (float)(steps > 1 ? steps : 1)));
       float bc1 = 1.0f - powf(0.9f, (float)step),

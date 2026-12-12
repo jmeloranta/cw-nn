@@ -304,9 +304,9 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
 
 static void pick_word(uint32_t *rng, char out[16]) {
   static const char *const KW[] = {
-      "CQ",   "TEST", "5NN",  "599",  "579",  "QRZ?", "POTA", "SOTA", "IOTA",
-      "DE",   "TU",   "73",   "AGN",  "PSE",  "BK",   "SK",   "AR",   "WW",
-      "WPX",  "NY",   "IL",   "DX",   "SRAL", "PZK",  "CRC",  "HQ",   "K"};
+      "CQ",  "TEST", "5NN", "599", "579",  "QRZ?", "POTA", "SOTA", "IOTA",
+      "DE",  "TU",   "73",  "AGN", "PSE",  "BK",   "SK",   "AR",   "WW",
+      "WPX", "NY",   "IL",  "DX",  "SRAL", "PZK",  "CRC",  "HQ",   "K"};
   uint32_t r = rng_next(rng);
   if ((r % 10) < 3) {
     snprintf(out, 16, "%s", KW[(r >> 4) % (sizeof(KW) / sizeof(KW[0]))]);
@@ -328,7 +328,7 @@ static void pick_word(uint32_t *rng, char out[16]) {
 }
 
 int main(int argc, char **argv) {
-  int total = (argc > 1) ? atoi(argv[1]) : 40000;
+  int total = (argc > 1) ? atoi(argv[1]) : 24000;
   if (total < 100)
     total = 100;
   const char *out_path = (argc > 2) ? argv[2] : "nn_ctc_data.bin";
@@ -370,33 +370,34 @@ int main(int argc, char **argv) {
         wlen = CTC_MAX_LABEL;
 
       int hard = (n % 3 == 0);
-      double wpm = rand_range(&rng, 14.0, 44.0);
+      double wpm = rand_range(&rng, 14.0, 42.0);
       double dot = 1200.0 / wpm;
       double dah_ratio =
-          hard ? rand_range(&rng, 2.7, 4.2) : rand_range(&rng, 2.85, 3.25);
-      double jit = rand_range(&rng, 0.0, hard ? 0.15 : 0.08);
-      double qsk_clip =
-          (hard && rand_u(&rng) < 0.40) ? rand_range(&rng, 6.0, 17.0) : 0.0;
+          hard ? rand_range(&rng, 2.75, 4.15) : rand_range(&rng, 2.85, 3.20);
+      double jit = rand_range(&rng, 0.0, hard ? 0.13 : 0.07);
+      double qsk_frac =
+          (hard && rand_u(&rng) < 0.35) ? rand_range(&rng, 0.15, 0.42) : 0.0;
       double fhz = rand_range(&rng, 240.0, 4600.0);
-      double snr = rand_range(&rng, 3.0, 32.0);
+      double snr = rand_range(&rng, 6.0, 32.0);
       int use_real = (g_real_buf != NULL && rand_u(&rng) < 0.65);
 
       SimChan sc = {
           .freq_hz = fhz,
-          .drift_hz_s = hard ? rand_range(&rng, -3.5, 3.5) : 0.0,
+          .drift_hz_s = hard ? rand_range(&rng, -3.0, 3.0) : 0.0,
           .qrm_hz = fhz + ((rand_u(&rng) < 0.5) ? -1.0 : 1.0) *
-                              rand_range(&rng, 25.0, 220.0),
-          .qrm_ratio = rand_range(&rng, 0.4, hard ? 2.4 : 1.5),
+                              rand_range(&rng, 45.0, 220.0),
+          .qrm_ratio = rand_range(&rng, 0.35, hard ? 1.35 : 0.90),
           .sig_amp = 0.04 * pow(10.0, snr / 20.0) * 0.25,
           .phase = rand_range(&rng, 0.0, 6.28),
           .qrm_phase = rand_range(&rng, 0.0, 6.28),
-          .real_gain = rand_range(&rng, 0.6, 1.4),
-          .qsb_hz = (hard && rand_u(&rng) < 0.4) ? rand_range(&rng, 2.0, 4.5)
-                                                 : 0.25,
-          .qsb_depth =
-              (hard && rand_u(&rng) < 0.4) ? rand_range(&rng, 0.30, 0.60) : 0.0,
+          .real_gain = rand_range(&rng, 0.5, 1.2),
+          .qsb_hz =
+              (hard && rand_u(&rng) < 0.35) ? rand_range(&rng, 2.0, 4.0) : 0.25,
+          .qsb_depth = (hard && rand_u(&rng) < 0.35)
+                           ? rand_range(&rng, 0.25, 0.50)
+                           : 0.0,
           .qsb_t = rand_range(&rng, 0.0, 6.28),
-          .has_qrm = (rand_u(&rng) < 0.55),
+          .has_qrm = (rand_u(&rng) < 0.45),
           .qrm_on = (rand_u(&rng) < 0.5),
           .qrm_rem = (int)(0.05 * SAMPLE_RATE),
           .use_real = use_real,
@@ -411,58 +412,71 @@ int main(int argc, char **argv) {
       memset(dec->corr_ring, 0, sizeof(dec->corr_ring));
       StationTracker st;
       init_tracker(&st, 1, bin, dummy);
-      st.kf_freq_hz = fhz + rand_range(&rng, -9.0, 9.0);
+      st.kf_freq_hz = fhz + rand_range(&rng, -7.0, 7.0);
       st.verified = st.early_redecoded = st.nn.enabled = 1;
-      st.est_dot_ms = dot * rand_range(&rng, 0.85, 1.18);
+      st.est_dot_ms = dot * rand_range(&rng, 0.90, 1.12);
       st.qrm_collision = (fabs(sc.qrm_hz - fhz) <= 220.0 && sc.has_qrm);
 
-      /* Prime envelope with a short lead-in character, then word space */
-feed_seg(dec, &st, &rng, ntbl, &sc, 0,
-((int)((dot * 4.0 / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
-feed_seg(dec, &st, &rng, ntbl, &sc, 1,
-((int)((dot * 3.0 / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
-feed_seg(dec, &st, &rng, ntbl, &sc, 0,
-((int)((dot * 6.5 / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
-double eg = dot * (2.0 - (dah_ratio / 3.0));
-if (eg < dot * 0.65)
-eg = dot * 0.65;
-int lcnt = 0;
-for (int c = 0; c < wlen; c++) {
-int cid = char_to_id(word[c]);
-const char *pat = encode_symbol(word[c]);
-if (cid < 0 || !pat)
-continue;
-recs[n].labels[lcnt++] = cid;
-for (int k = 0; pat[k]; k++) {
-double d = ((pat[k] == '-') ? (dot * dah_ratio) : dot) *
-rand_range(&rng, 1.0 - jit, 1.0 + jit);
-if (c == 0 && k == 0 && qsk_clip > 0.0 && d - qsk_clip >= 14.0)
-d -= qsk_clip;
-feed_seg(dec, &st, &rng, ntbl, &sc, 1,
-((int)((d / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
-if (pat[k + 1]) {
-double g = eg * rand_range(&rng, 0.85, 1.20);
-feed_seg(dec, &st, &rng, ntbl, &sc, 0,
-((int)((g / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
-}
-}
-double cg = (c + 1 < wlen) ? (dot * rand_range(&rng, 2.75, 3.45))
-: (dot * rand_range(&rng, 4.5, 6.0));
-feed_seg(dec, &st, &rng, ntbl, &sc, 0,
-((int)((cg / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
-}
-recs[n].label_len = lcnt;
-}
-free(ntbl);
-free(dec);
-}
-uint32_t hdr[3] = {(uint32_t)total, CTC_MAX_FRAMES, NN_FEAT_DIM};
-fwrite(hdr, sizeof(uint32_t), 3, fp);
-fwrite(recs, sizeof(CtcRec), (size_t)total, fp);
-fclose(fp);
-free(recs);
-free(g_scp_calls);
-free(g_real_buf);
-printf("[GEN-CTC] Wrote %d word sequences to %s\n", total, out_path);
-return 0;
+      /* Prime envelope with 3 V-characters (...-) so env_high/low match a
+      verified live tracker before the word starts /
+      feed_seg(dec, &st, &rng, ntbl, &sc, 0,
+      ((int)((dot * 4.0 / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
+      for (int p = 0; p < 3; p++) {
+      for (int e = 0; e < 3; e++) {
+      feed_seg(dec, &st, &rng, ntbl, &sc, 1,
+      ((int)((dot / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
+      feed_seg(dec, &st, &rng, ntbl, &sc, 0,
+      ((int)((dot / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
+      }
+      feed_seg(dec, &st, &rng, ntbl, &sc, 1,
+      ((int)((dot * 3.0 / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
+      if (p < 2)
+      feed_seg(dec, &st, &rng, ntbl, &sc, 0,
+      ((int)((dot * 3.0 / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
+      }
+      / Word gap lead-in recorded as initial context */
+      feed_seg(dec, &st, &rng, ntbl, &sc, 0,
+               ((int)((dot * 6.0 / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
+      double eg = dot * (2.0 - (dah_ratio / 3.0));
+      if (eg < dot * 0.65)
+        eg = dot * 0.65;
+      int lcnt = 0;
+      for (int c = 0; c < wlen; c++) {
+        int cid = char_to_id(word[c]);
+        const char *pat = encode_symbol(word[c]);
+        if (cid < 0 || !pat)
+          continue;
+        recs[n].labels[lcnt++] = cid;
+        for (int k = 0; pat[k]; k++) {
+          double d = ((pat[k] == '-') ? (dot * dah_ratio) : dot) *
+                     rand_range(&rng, 1.0 - jit, 1.0 + jit);
+          if (c == 0 && k == 0 && qsk_frac > 0.0)
+            d *= (1.0 - qsk_frac);
+          feed_seg(dec, &st, &rng, ntbl, &sc, 1,
+                   ((int)((d / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
+          if (pat[k + 1]) {
+            double g = eg * rand_range(&rng, 0.85, 1.20);
+            feed_seg(dec, &st, &rng, ntbl, &sc, 0,
+                     ((int)((g / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
+          }
+        }
+        double cg = (c + 1 < wlen) ? (dot * rand_range(&rng, 2.80, 3.40))
+                                   : (dot * rand_range(&rng, 4.5, 5.5));
+        feed_seg(dec, &st, &rng, ntbl, &sc, 0,
+                 ((int)((cg / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
+      }
+      recs[n].label_len = lcnt;
+    }
+    free(ntbl);
+    free(dec);
+  }
+  uint32_t hdr[3] = {(uint32_t)total, CTC_MAX_FRAMES, NN_FEAT_DIM};
+  fwrite(hdr, sizeof(uint32_t), 3, fp);
+  fwrite(recs, sizeof(CtcRec), (size_t)total, fp);
+  fclose(fp);
+  free(recs);
+  free(g_scp_calls);
+  free(g_real_buf);
+  printf("[GEN-CTC] Wrote %d word sequences to %s\n", total, out_path);
+  return 0;
 }
