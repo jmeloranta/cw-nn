@@ -178,9 +178,9 @@ static void record_spot(DecoderState *state, const StationTracker *st,
          strcmp(state->spots[i].callsign, call) != 0);
     if ((df < 45.0 && is_near_duplicate_call(state->spots[i].callsign, call)) ||
         same_pfx || (!both_distinct_db && df < 18.0)) {
-      if (in_db && !state->spots[i].in_db && new_l > old_l &&
-          (strncmp(call, state->spots[i].callsign, old_l) == 0 ||
-           strcmp(call + 1, state->spots[i].callsign) == 0)) {
+      if (in_db && new_l > old_l &&
+          (!state->spots[i].in_db ||
+           (same_pfx && old_l == 4 && new_l >= 5))) {
         upgrade_slot = i;
         break;
       }
