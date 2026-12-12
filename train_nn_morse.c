@@ -343,16 +343,22 @@ static void export_arr(FILE *fp, const char *decl, const float *a, int n) {
     fprintf(fp, "%.6ff%s", a[i], i + 1 < n ? "," : "");
   fprintf(fp, "};\n");
 }
-
-static void export_header(const Net *m, const char *path) {
+static void export_header(const Net *m, const char *path, int n_tot, int epochs,
+                          double tone_acc, double mark_acc, double gap_acc) {
   FILE *fp = fopen(path, "w");
   if (!fp)
     return;
   char d[128];
-  fprintf(fp, "#ifndef NN_WEIGHTS_H\n#define NN_WEIGHTS_H\n#define "
-              "NN_WEIGHTS_VERSION 8\n#pragma GCC diagnostic push\n#pragma GCC "
-              "diagnostic ignored \"-Wmissing-braces\"\n\nstatic const int "
-              "NN_HAS_WEIGHTS = 1;\n");
+  fprintf(fp,
+          "// Trained on %d samples (%d epochs) | val: tone=%.2f%% "
+          "mark=%.2f%% gap=%.2f%%\n"
+          "#ifndef NN_WEIGHTS_H\n#define NN_WEIGHTS_H\n#define "
+          "NN_WEIGHTS_VERSION 8\n#pragma GCC diagnostic push\n#pragma GCC "
+          "diagnostic ignored " -
+              Wmissing -
+              braces "\n\nstatic const int "
+                     "NN_HAS_WEIGHTS = 1;\n",
+          n_tot, epochs, tone_acc, mark_acc, gap_acc);
   snprintf(d, sizeof(d), "static const float W_C1[%d][3][%d]", NN_C1_CH,
            NN_FEAT_DIM);
   export_arr(fp, d, (const float *)m->w1, D_W1);
@@ -400,7 +406,6 @@ static void export_header(const Net *m, const char *path) {
   fclose(fp);
   printf("[TRAIN] Exported v8 3-layer dilated weights to %s\n", path);
 }
-
 int main(int argc, char **argv) {
   const char *data_path = (argc > 1) ? argv[1] : "nn_train_data.bin";
   int epochs = (argc > 2) ? atoi(argv[2]) : 28, bs = 128;
@@ -432,6 +437,7 @@ int main(int argc, char **argv) {
   float *w = (float *)&net, *g = (float *)&grad,
         *m1 = calloc(N_PARAMS, sizeof(float)),
         *m2 = calloc(N_PARAMS, sizeof(float)), best_acc = -1.0f;
+  double best_t = 0.0, best_m = 0.0, best_g = 0.0;
   for (int ep = 1; ep <= epochs; ep++) {
     for (int i = n_tr - 1; i > 0; i--) {
       int j = (int)(rng_next(&rng) % (uint32_t)(i + 1));
@@ -494,13 +500,17 @@ int main(int argc, char **argv) {
     if (acc > best_acc) {
       best_acc = acc;
       best_net = net;
+      best_t = 100.0 * t_ok / n_val;
+      best_m = 100.0 * m_ok / n_val;
+      best_g = 100.0 * g_ok / n_val;
     }
     printf("Epoch %2d/%d | tone_acc = %.2f%% | mark_acc = %.2f%% | gap_acc = "
            "%.2f%%\n",
            ep, epochs, 100.0 * t_ok / n_val, 100.0 * m_ok / n_val,
            100.0 * g_ok / n_val);
   }
-  export_header(&best_net, "nn_weights.h");
+  export_header(&best_net, "nn_weights.h", n_tot, epochs, best_t, best_m,
+                best_g);
   free(m1);
   free(m2);
   free(perm);

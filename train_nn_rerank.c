@@ -188,6 +188,7 @@ int main(void) {
       memset(&lg, 0, sizeof(lg));
       uint32_t lrng = 0x9E3779B9u ^ (uint32_t)(step * 747796405u);
 #pragma omp for schedule(static)
+
       for (int i = 0; i < bs; i++) {
         char seq[72];
         gen_utterance(&lrng, seq);
@@ -212,10 +213,15 @@ int main(void) {
   FILE *fp = fopen("nn_rerank_weights.h", "w");
   if (fp) {
     char d[128];
-    fprintf(fp, "#ifndef NN_RERANK_WEIGHTS_H\n#define NN_RERANK_WEIGHTS_H\n"
-                "#define NNR_WEIGHTS_VERSION 1\n#pragma GCC diagnostic push\n"
-                "#pragma GCC diagnostic ignored \"-Wmissing-braces\"\n\n"
-                "static const int NNR_HAS_WEIGHTS = 1;\n");
+    fprintf(fp,
+            "// Trained on %d utterances (%d steps x %d batch)\n"
+            "#ifndef NN_RERANK_WEIGHTS_H\n#define NN_RERANK_WEIGHTS_H\n"
+            "#define NNR_WEIGHTS_VERSION 1\n#pragma GCC diagnostic push\n"
+            "#pragma GCC diagnostic ignored " -
+                Wmissing -
+                braces "\n\n"
+                       "static const int NNR_HAS_WEIGHTS = 1;\n",
+            steps * bs, steps, bs);
     snprintf(d, sizeof(d), "static const float E_CHAR[%d][%d]", NNR_VOCAB,
              NNR_EMB);
     export_arr(fp, d, (const float *)net.emb, D_EMB);

@@ -210,8 +210,11 @@ int main(int argc, char **argv) {
     printf("Epoch %2d/%d | val_wpm_mae = %.2f WPM\n", ep, epochs, mae);
   }
   fp = fopen("nn_wpm_weights.h", "w");
-  fprintf(fp, "#ifndef NN_WPM_WEIGHTS_H\n#define NN_WPM_WEIGHTS_H\nstatic "
-              "const int NN_WPM_HAS_WEIGHTS = 1;\n");
+  fprintf(fp,
+          "// Trained on %d samples (%d epochs) | val_wpm_mae=%.2f WPM\n"
+          "#ifndef NN_WPM_WEIGHTS_H\n#define NN_WPM_WEIGHTS_H\nstatic "
+          "const int NN_WPM_HAS_WEIGHTS = 1;\n",
+          n_tot, epochs, best_mae);
   export_arr(fp, "static const float WPM_W1[NN_WPM_C1][3][NN_WPM_FEAT]",
              (float *)best.w1, D1);
   export_arr(fp, "static const float WPM_B1[NN_WPM_C1]", best.b1, NN_WPM_C1);
