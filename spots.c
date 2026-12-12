@@ -111,6 +111,7 @@ static void parse_contest_exchange(char *const *tokens, int n_tok, int idx,
       snprintf(out_tag, 16, "5NN %s", t2);
   }
 }
+
 static void record_spot(DecoderState *state, const StationTracker *st,
                         const char *call, const char *mode_tag,
                         int strong_ctx) {
@@ -172,8 +173,11 @@ static void record_spot(DecoderState *state, const StationTracker *st,
     size_t old_l = strlen(state->spots[i].callsign), new_l = strlen(call);
     int same_pfx = (df < 25.0 && old_l >= 4 && new_l >= 4 &&
                     strncmp(state->spots[i].callsign, call, 3) == 0);
+    int both_distinct_db =
+        (in_db && state->spots[i].in_db &&
+         strcmp(state->spots[i].callsign, call) != 0);
     if ((df < 45.0 && is_near_duplicate_call(state->spots[i].callsign, call)) ||
-        same_pfx || df < 18.0) {
+        same_pfx || (!both_distinct_db && df < 18.0)) {
       if (in_db && !state->spots[i].in_db && new_l > old_l &&
           (strncmp(call, state->spots[i].callsign, old_l) == 0 ||
            strcmp(call + 1, state->spots[i].callsign) == 0)) {
@@ -185,7 +189,6 @@ static void record_spot(DecoderState *state, const StationTracker *st,
     if (df < 45.0 && !in_db && state->spots[i].in_db)
       return;
   }
-
   int slot =
       (upgrade_slot >= 0) ? upgrade_slot : (state->spot_count++ % MAX_SPOTS);
   DxSpot *sp = &state->spots[slot];
