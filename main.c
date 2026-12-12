@@ -13,6 +13,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <math.h>
+#include <omp.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -198,6 +199,9 @@ static int parse_args(int argc, char **argv, DecoderState *state,
 
 int main(int argc, char **argv) {
   struct sigaction sa;
+  setenv("OMP_WAIT_POLICY", "PASSIVE", 0);
+  if (omp_get_max_threads() > 4)
+    omp_set_num_threads(4);
   memset(&sa, 0, sizeof(sa));
   sa.sa_handler = handle_sigint;
   sigaction(SIGINT, &sa, NULL);

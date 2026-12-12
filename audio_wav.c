@@ -41,18 +41,19 @@ void mix_iq_to_if(const float *iq_in, float *mono_out, ma_uint32 frames,
 static void feed_wav_decoder(DecoderState *state, ma_decoder *decoder,
                              int throttle, int (*should_continue)(void *),
                              void *ctx) {
-  float raw_buf[2048];
-  float mono_buf[1024];
+  float raw_buf[1024];
+  float mono_buf[512];
   double step_ms = ((double)HOP_SIZE / SAMPLE_RATE) * 1000.0;
   double iq_phase = 0.0, agc_peak = 1e-4;
   struct timespec t0;
   clock_gettime(CLOCK_MONOTONIC, &t0);
-  ma_uint64 total_frames = 0;
+  ma_uint64 paced_frames = 0;
+  int prev_mon = state->monitor_audio;
 
   while (should_continue(ctx)) {
     ma_uint64 frames_read = 0;
     ma_result res =
-        ma_decoder_read_pcm_frames(decoder, raw_buf, 1024, &frames_read);
+        ma_decoder_read_pcm_frames(decoder, raw_buf, 512, &frames_read);
     if (frames_read > 0) {
       if (state->iq_mode) {
         ma_mutex_lock(&state->state_mutex);
@@ -64,19 +65,30 @@ static void feed_wav_decoder(DecoderState *state, ma_decoder *decoder,
       } else {
         audio_process_chunk(state, raw_buf, (ma_uint32)frames_read, step_ms);
       }
-      total_frames += frames_read;
+
       if (throttle) {
-        if (state->monitor_audio) {
-          while (should_continue(ctx) && mon_out_buffered() > 65536)
-            usleep(4000);
+        int cur_mon = state->monitor_audio;
+        if (cur_mon != prev_mon) {
+          clock_gettime(CLOCK_MONOTONIC, &t0);
+          paced_frames = 0;
+          prev_mon = cur_mon;
+        }
+        paced_frames += frames_read;
+        if (cur_mon) {
+          while (should_continue(ctx) && mon_out_buffered() > 115000)
+            usleep(2000);
         } else {
           struct timespec now;
           clock_gettime(CLOCK_MONOTONIC, &now);
           double elapsed_us = (now.tv_sec - t0.tv_sec) * 1e6 +
                               (now.tv_nsec - t0.tv_nsec) * 1e-3;
-          double target_us = ((double)total_frames / SAMPLE_RATE) * 1e6;
-          if (target_us > elapsed_us + 1000.0)
+          double target_us = ((double)paced_frames / SAMPLE_RATE) * 1e6;
+          if (elapsed_us > target_us + 150000.0) {
+            t0 = now;
+            paced_frames = 0;
+          } else if (target_us > elapsed_us + 2000.0) {
             usleep((useconds_t)(target_us - elapsed_us));
+          }
         }
       }
     }

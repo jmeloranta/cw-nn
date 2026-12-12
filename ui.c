@@ -32,32 +32,34 @@ static gboolean on_ui_tick(gpointer user_data) {
     return G_SOURCE_REMOVE;
   }
 
-  if (++g_ctx.poll_div >= 10) {
+  if (++g_ctx.poll_div >= 8) {
     g_ctx.poll_div = 0;
     telnet_spot_poll();
   }
 
+  char spot_copy[96] = {0};
+  unsigned long cur_nb = 0;
+
   ma_mutex_lock(&g_ctx.state->state_mutex);
   ui_toolbar_update(g_ctx.toolbar);
-  if (++g_ctx.chan_div >= 2) {
+  if (++g_ctx.chan_div >= 3) {
     g_ctx.chan_div = 0;
     ui_channels_update(g_ctx.channels);
   }
-
-  if (strcmp(g_ctx.last_spot, g_ctx.state->last_spot_banner) != 0) {
-    gtk_label_set_text(GTK_LABEL(g_ctx.spot_label),
-                       g_ctx.state->last_spot_banner);
-    snprintf(g_ctx.last_spot, sizeof(g_ctx.last_spot), "%s",
-             g_ctx.state->last_spot_banner);
-  }
-  if (g_ctx.last_nb != g_ctx.state->nb_blanked_frames) {
-    char nb_buf[48];
-    snprintf(nb_buf, sizeof(nb_buf), "NB Blanked: %lu",
-             g_ctx.state->nb_blanked_frames);
-    gtk_label_set_text(GTK_LABEL(g_ctx.nb_label), nb_buf);
-    g_ctx.last_nb = g_ctx.state->nb_blanked_frames;
-  }
+  snprintf(spot_copy, sizeof(spot_copy), "%s", g_ctx.state->last_spot_banner);
+  cur_nb = g_ctx.state->nb_blanked_frames;
   ma_mutex_unlock(&g_ctx.state->state_mutex);
+
+  if (strcmp(g_ctx.last_spot, spot_copy) != 0) {
+    gtk_label_set_text(GTK_LABEL(g_ctx.spot_label), spot_copy);
+    snprintf(g_ctx.last_spot, sizeof(g_ctx.last_spot), "%s", spot_copy);
+  }
+  if (g_ctx.last_nb != cur_nb) {
+    char nb_buf[48];
+    snprintf(nb_buf, sizeof(nb_buf), "NB Blanked: %lu", cur_nb);
+    gtk_label_set_text(GTK_LABEL(g_ctx.nb_label), nb_buf);
+    g_ctx.last_nb = cur_nb;
+  }
 
   ui_spectrum_tick(g_ctx.spectrum);
   return G_SOURCE_CONTINUE;
@@ -137,7 +139,7 @@ static void on_app_activate(GtkApplication *app, gpointer user_data) {
 
   audio_session_start(g_ctx.session,
                       g_ctx.state->is_wav_mode ? -1 : default_dev);
-  g_ctx.tick_id = g_timeout_add(40, on_ui_tick, NULL);
+  g_ctx.tick_id = g_timeout_add(60, on_ui_tick, NULL);
 
   gtk_window_present(GTK_WINDOW(window));
 }

@@ -6,8 +6,8 @@
 void fft_radix2(double *real, double *imag, int n);
 double bin_to_hz(int bin_idx);
 double interpolate_subbin_hz(const double *mags, int bin_idx);
-double estimate_band_noise(const double *mags, double *out_p75);
-void estimate_local_band_noise(const double *mags, double *out_local,
+double estimate_band_noise(const double *mags, int nbins, double *out_p75);
+void estimate_local_band_noise(const double *mags, double *out_local, int nbins,
                                double global_fallback);
 void mask_guard_band(double *mags, int center_bin);
 

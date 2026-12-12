@@ -103,10 +103,13 @@ double interpolate_subbin_hz(const double *mags, int bin_idx) {
   return bin_to_hz(bin_idx) + delta * BIN_HZ;
 }
 
-double estimate_band_noise(const double *mags, double *out_p75) {
+double estimate_band_noise(const double *mags, int nbins, double *out_p75) {
+  if (nbins <= 0 || nbins > NUM_BINS)
+    nbins = NUM_BINS;
+  int step = 2;
   double sorted[NUM_BINS];
   int count = 0;
-  for (int i = 0; i < NUM_BINS; i += 2) {
+  for (int i = 0; i < nbins; i += step) {
     if (mags[i] > 1e-6)
       sorted[count++] = mags[i];
   }
@@ -122,14 +125,16 @@ double estimate_band_noise(const double *mags, double *out_p75) {
   return (med > 1e-4) ? med : 1e-4;
 }
 
-void estimate_local_band_noise(const double *mags, double *out_local,
+void estimate_local_band_noise(const double *mags, double *out_local, int nbins,
                                double global_fallback) {
+  if (nbins <= 0 || nbins > NUM_BINS)
+    nbins = NUM_BINS;
   const int half_win = 28;
-#pragma omp parallel for schedule(static)
-  for (int b = 0; b < NUM_BINS; b++) {
+#pragma omp parallel for schedule(static) if (nbins > 1024)
+  for (int b = 0; b < nbins; b++) {
     double win[60];
     int lo = (b > half_win) ? (b - half_win) : 0;
-    int hi = (b + half_win < NUM_BINS) ? (b + half_win) : (NUM_BINS - 1);
+    int hi = (b + half_win < nbins) ? (b + half_win) : (nbins - 1);
     int n = 0;
     for (int k = lo; k <= hi; k++) {
       if (mags[k] > 1e-6)
@@ -142,4 +147,6 @@ void estimate_local_band_noise(const double *mags, double *out_local,
       out_local[b] = (global_fallback > 1e-4) ? global_fallback : 1e-4;
     }
   }
+  for (int b = nbins; b < NUM_BINS; b++)
+    out_local[b] = out_local[b % nbins];
 }

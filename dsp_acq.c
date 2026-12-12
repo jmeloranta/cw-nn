@@ -87,22 +87,27 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
   int oldest_start = wrap_ring_idx(
       state->corr_head - WIN_SIZE - (max_rewind * HOP_SIZE), PRETRIG_RING_SIZE);
   double mags[421];
-  for (int r = 0; r <= max_rewind; r++) {
+  double onset_thresh = band_noise_floor * (effective_sql * 0.90);
+  int cold_run = 0, first_hot = max_rewind, min_eval = max_rewind;
+
+  for (int r = max_rewind; r >= 0; r--) {
     int s_idx = wrap_ring_idx(oldest_start + r * HOP_SIZE, PRETRIG_RING_SIZE);
     mags[r] = eval_ring_hop_mag(state, s_idx, dphi, dphi * (r * HOP_SIZE));
+    min_eval = r;
+    if (r + 3 <= max_rewind) {
+      if (mags[r + 3] > onset_thresh && mags[r + 2] > onset_thresh &&
+          mags[r + 1] > onset_thresh && mags[r] > onset_thresh) {
+        first_hot = r;
+        cold_run = 0;
+      } else if (++cold_run >= 160 && first_hot < max_rewind) {
+        break;
+      }
+    }
   }
 
-  double onset_thresh = band_noise_floor * (effective_sql * 0.90);
-  int cold_run = 0, first_hot = max_rewind;
-  for (int r = max_rewind; r >= 3; r--) {
-    if (mags[r] > onset_thresh && mags[r - 1] > onset_thresh &&
-        mags[r - 2] > onset_thresh && mags[r - 3] > onset_thresh) {
-      first_hot = r - 3;
-      cold_run = 0;
-    } else if (++cold_run >= 160 && first_hot < max_rewind)
-      break;
-  }
   int start_r = (first_hot >= 2) ? (first_hot - 2) : 0;
+  if (start_r < min_eval)
+    start_r = min_eval;
   if (start_r == 0 && mags[0] > onset_thresh) {
     st->p_tone = 0.85;
     st->prev_p_tone = 0.85;

@@ -256,11 +256,14 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
     }
   }
 
-  if (NN_HAS_WEIGHTS) {
-    nn->p_key_down = eval_tone_slicer(nn);
-    nn->has_key_prob = 1;
+  if (NN_HAS_WEIGHTS && (nn->qrm_collision || nh < nl * 4.5f)) {
+    if ((nn->ring_head & 1) == 0 || !nn->has_key_prob) {
+      nn->p_key_down = eval_tone_slicer(nn);
+      nn->has_key_prob = 1;
+    }
   } else {
     nn->p_key_down = f0;
+    nn->has_key_prob = 0;
   }
 }
 

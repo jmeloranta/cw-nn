@@ -26,7 +26,7 @@ static void correlate_samples(const float *buf, const double *win, int len,
     w_i = w_r * w_step_i + w_i * w_step_r;
     w_r = next_w_r;
 
-    if ((++step_cnt & 63) == 0) {
+    if ((++step_cnt & 31) == 0) {
       double inv_norm = 1.5 - 0.5 * (w_r * w_r + w_i * w_i);
       w_r *= inv_norm;
       w_i *= inv_norm;
@@ -50,8 +50,8 @@ static double eval_subhop_on_frac(const float *win_buf, double freq_hz,
   for (int s = 0; s < slices; s++) {
     int off = c0 + s * slen;
     double si = 0.0, sq = 0.0;
-    correlate_samples(win_buf, NULL, slen, off, WIN_SIZE,
-                      iq_phase - dphi * off, dphi, &si, &sq);
+    correlate_samples(win_buf, NULL, slen, off, WIN_SIZE, iq_phase - dphi * off,
+                      dphi, &si, &sq);
     double e = si * si + sq * sq;
     e_sum += e;
     mom_sum += (double)s * e;
@@ -97,8 +97,8 @@ static void build_clean_waveform(const DecoderState *state,
   for (int n = 0; n < WIN_SIZE; n += SIC_STRIDE)
     clean_buf[n] = state->sample_ring[n];
 
-  const StationTracker *cands[4] = {NULL};
-  double c_env[4] = {0.0};
+  const StationTracker *cands[2] = {NULL};
+  double c_env[2] = {0.0};
   int n_cands = 0;
 
   for (int j = 0; j < MAX_STATIONS; j++) {
@@ -106,25 +106,25 @@ static void build_clean_waveform(const DecoderState *state,
     if (qrm == st || !qrm->active || !qrm->verified)
       continue;
     double adf = fabs(qrm->kf_freq_hz - st->kf_freq_hz);
-    if (adf < 14.0 || adf > 250.0)
+    if (adf < 14.0 || adf > 220.0)
       continue;
     double min_env =
-        (adf < 25.0) ? (st->env_high * 1.15) : (st->env_high * 0.40);
+        (adf < 25.0) ? (st->env_high * 1.15) : (st->env_high * 0.55);
     if (qrm->env_high < min_env)
       continue;
 
     int pos = n_cands;
     while (pos > 0 && qrm->env_high > c_env[pos - 1]) {
-      if (pos < 4) {
+      if (pos < 2) {
         cands[pos] = cands[pos - 1];
         c_env[pos] = c_env[pos - 1];
       }
       pos--;
     }
-    if (pos < 4) {
+    if (pos < 2) {
       cands[pos] = qrm;
       c_env[pos] = qrm->env_high;
-      if (n_cands < 4)
+      if (n_cands < 2)
         n_cands++;
     }
   }

@@ -111,6 +111,7 @@ static void handle_tone_onset(DecoderState *state, StationTracker *st,
     st->current_symbol[0] = '\0';
   }
 }
+
 static void handle_element_end(DecoderState *state, StationTracker *st,
                                double raw_dur, double gap) {
   double contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
@@ -293,9 +294,11 @@ void process_station_morse(DecoderState *state, StationTracker *st,
     if (st->verified && st->log_idx >= 4 && st->silence_ms >= 2200.0)
       flush_station_log(state, st);
   }
+  double verified_to =
+      (TRACKER_TIMEOUT_MS < 12000.0) ? TRACKER_TIMEOUT_MS : 12000.0;
   double timeout_ms =
       st->verified
-          ? TRACKER_TIMEOUT_MS
+          ? verified_to
           : ((st->early_buf_len == 0)
                  ? 220.0
                  : ((st->early_buf_len >= 4) ? 2800.0 : CANDIDATE_TIMEOUT_MS));

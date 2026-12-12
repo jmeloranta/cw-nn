@@ -175,8 +175,9 @@ void mon_out_start(DecoderState *state) {
   cfg.playback.format = ma_format_f32;
   cfg.playback.channels = 1;
   cfg.sampleRate = MON_RATE;
-  cfg.periodSizeInMilliseconds = 40;
+  cfg.periodSizeInMilliseconds = 60;
   cfg.periods = 4;
+  cfg.performanceProfile = ma_performance_profile_conservative;
   cfg.dataCallback = mon_cb;
 
   if (ma_device_init(NULL, &cfg, &g_dev) != MA_SUCCESS) {

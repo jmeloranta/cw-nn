@@ -187,6 +187,7 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
   st->viterbi_lead_gap_ms = lead_gap;
   st->early_redecoded = 1;
 }
+
 static int is_sidelobe_dit_chatter(const char *w) {
   size_t len = strlen(w), dits = 0;
   if (len < 7 || strchr(w, ' ') != NULL)
@@ -292,29 +293,30 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
     }
   }
   nn_morse_bind_viterbi(NULL);
-
   if (state->use_nn_decoder && nn_morse_ctc_weights_loaded() &&
       st->early_redecoded && st->viterbi_len >= 3 && st->nn.ctc_len < 245) {
-    char ctc_word[64];
-    float ctc_conf = 0.0f;
-    int clen =
-        nn_morse_ctc_decode(&st->nn, ctc_word, sizeof(ctc_word), &ctc_conf);
-    if (clen >= 2 && !has_bad_qmark(ctc_word) &&
-        !is_sidelobe_dit_chatter(ctc_word)) {
-      int vit_known =
-          is_valid_cw_abbrev(decoded_word) ||
-          (has_callsign_shape(decoded_word) && calldb_exists(decoded_word));
-      int ctc_known = is_valid_cw_abbrev(ctc_word) ||
-                      (has_callsign_shape(ctc_word) && calldb_exists(ctc_word));
-      if ((ctc_known && !vit_known && ctc_conf >= 0.72f) ||
-          (!vit_known && !ctc_known && ctc_conf >= 0.88f &&
-           (needs_nn_viterbi || heavy_bug_w))) {
-        snprintf(decoded_word, sizeof(decoded_word), "%s", ctc_word);
+    int vit_known =
+        is_valid_cw_abbrev(decoded_word) ||
+        (has_callsign_shape(decoded_word) && calldb_exists(decoded_word));
+    if (!vit_known) {
+      char ctc_word[64];
+      float ctc_conf = 0.0f;
+      int clen =
+          nn_morse_ctc_decode(&st->nn, ctc_word, sizeof(ctc_word), &ctc_conf);
+      if (clen >= 2 && !has_bad_qmark(ctc_word) &&
+          !is_sidelobe_dit_chatter(ctc_word)) {
+        int ctc_known =
+            is_valid_cw_abbrev(ctc_word) ||
+            (has_callsign_shape(ctc_word) && calldb_exists(ctc_word));
+        if ((ctc_known && ctc_conf >= 0.72f) ||
+            (!ctc_known && ctc_conf >= 0.88f &&
+             (needs_nn_viterbi || heavy_bug_w))) {
+          snprintf(decoded_word, sizeof(decoded_word), "%s", ctc_word);
+        }
       }
     }
   }
   nn_morse_ctc_reset(&st->nn);
-
   if (st->viterbi_len >= 4) {
     double ref_dot =
         (st->locked_dot_ms > 1.0) ? st->locked_dot_ms : st->est_dot_ms;

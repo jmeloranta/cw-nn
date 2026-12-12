@@ -79,7 +79,7 @@ static void step_station_group(DecoderState *state, const double *raw_mags,
   double snap_mags[NUM_BINS];
   memcpy(snap_mags, residual_mags, sizeof(snap_mags));
 
-#pragma omp parallel for schedule(static) if (active_cnt >= 4)
+#pragma omp parallel for schedule(static) if (active_cnt >= 24)
   for (int k = 0; k < active_cnt; k++) {
     int i = active_idx[k];
     StationTracker *st = &state->stations[i];
@@ -184,8 +184,8 @@ void process_fft_frame(DecoderState *state, double step_ms) {
     mags[b] = mags[b % nbins];
 
   double instant_local[NUM_BINS];
-  double instant_noise = estimate_band_noise(mags, NULL);
-  estimate_local_band_noise(mags, instant_local, instant_noise);
+  double instant_noise = estimate_band_noise(mags, nbins, NULL);
+  estimate_local_band_noise(mags, instant_local, nbins, instant_noise);
 
   if (state->avg_noise_floor == 0.0) {
     state->avg_noise_floor = instant_noise;
@@ -247,7 +247,7 @@ void process_fft_frame(DecoderState *state, double step_ms) {
                      state->fail_count, 0, effective_sql, step_ms, dt_s);
 
   double res_p75 = 0.0,
-         res_noise = estimate_band_noise(residual_mags, &res_p75);
+         res_noise = estimate_band_noise(residual_mags, nbins, &res_p75);
   double safe_rn = (res_noise > 1e-6) ? res_noise : 1e-6;
   double target_offset = ((res_p75 / safe_rn) - 1.75) * 1.1;
   if (target_offset < 0.0)

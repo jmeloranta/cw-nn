@@ -201,7 +201,7 @@ static void on_draw_spectrum(GtkDrawingArea *area, cairo_t *cr, int width,
     cairo_scale(cr, (double)width / sp->nbins, (double)wf_h / WF_ROWS);
     cairo_set_source_surface(cr, sp->wf_surface, 0, 0);
     cairo_pattern_set_extend(cairo_get_source(cr), CAIRO_EXTEND_PAD);
-    cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
+    cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_FAST);
     cairo_paint(cr);
     cairo_restore(cr);
   }
