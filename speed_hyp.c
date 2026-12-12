@@ -48,7 +48,7 @@ double find_bimodal_timing(const double *durs, int count, double min_dot,
     }
     double singleton_pen = (split == 1 || split == n - 1) ? 0.12 : 0.0;
     double score =
-        (var / n) + (ratio - 3.0) * (ratio - 3.0) * 0.22 + singleton_pen;
+        (var / n) + (ratio - 3.0) * (ratio - 3.0) * 0.06 + singleton_pen;
     if (score < best_score) {
       best_score = score;
       best_dot = mean_d;
@@ -99,7 +99,8 @@ void decode_with_speed_hypotheses(const double *durs, const double *gaps, int n,
     num_cands++;
   }
   if (ratio > 3.25 || (min_d >= 24.0 && max_d / min_d >= 3.45)) {
-    double bug_dot = (min_d >= 24.0 && min_d < base_dot * 1.05) ? min_d : base_dot;
+    double bug_dot =
+        (min_d >= 24.0 && min_d < base_dot * 1.05) ? min_d : base_dot;
     cand_dots[num_cands] = bug_dot;
     cand_dahs[num_cands] = bug_dot * 4.05;
     num_cands++;

@@ -166,16 +166,24 @@ static int try_itu_prefix_rescue(const char *w, char *out, size_t cap) {
     return 0;
   char cand[16], best[16] = {0};
   snprintf(cand, sizeof(cand), "%s", w);
-  int hits = 0;
+  int hits = 0, best_dist = 3;
   for (int pos = 0; pos < 2; pos++) {
     char orig = cand[pos];
     for (char c = 'A'; c <= 'Z'; c++) {
-      if (c == orig || morse_char_dist(orig, c) != 1)
+      if (c == orig)
+        continue;
+      int d = morse_char_dist(orig, c);
+      if (d > best_dist)
         continue;
       cand[pos] = c;
       if (is_valid_itu_2letter_prefix(cand) && has_callsign_shape(cand)) {
-        snprintf(best, sizeof(best), "%s", cand);
-        hits++;
+        if (d < best_dist) {
+          best_dist = d;
+          snprintf(best, sizeof(best), "%s", cand);
+          hits = 1;
+        } else if (d == best_dist) {
+          hits++;
+        }
       }
     }
     cand[pos] = orig;
