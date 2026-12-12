@@ -1,3 +1,4 @@
+// Trained on 204800 utterances (1600 steps x 128 batch)
 #ifndef NN_RERANK_WEIGHTS_H
 #define NN_RERANK_WEIGHTS_H
 #define NNR_WEIGHTS_VERSION 1
