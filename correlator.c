@@ -69,7 +69,7 @@ double eval_station_correlator_snr(const DecoderState *state,
     int hot_nb = 0;
     for (int d = -max_d; d <= max_d; d++) {
       int nb = b_idx + d;
-      if ((d < -2 || d > 2) && nb >= 0 && nb < NUM_BINS &&
+      if ((d < -4 || d > 4) && nb >= 0 && nb < NUM_BINS &&
           state->display_spectrum[nb] > band_noise_floor * 4.5 &&
           state->display_spectrum[nb] > st->env_high * 0.50) {
         hot_nb++;
@@ -78,7 +78,6 @@ double eval_station_correlator_snr(const DecoderState *state,
     if (hot_nb >= 1 && hot_nb <= 8)
       close_qrm = 1;
   }
-
   if (close_qrm)
     st->qrm_collision = 1;
 
@@ -88,7 +87,7 @@ double eval_station_correlator_snr(const DecoderState *state,
   double long_thresh = st->prev_long_win ? 70.0 : 80.0;
   int use_long_win = (st->verified && st->early_redecoded &&
                       (st->est_dot_ms >= long_thresh || is_weak_sig ||
-                       (close_qrm && st->est_dot_ms >= 36.0)));
+                       (close_qrm && st->est_dot_ms >= 58.0)));
   if (use_long_win != st->prev_long_win) {
     st->has_prev_iq = 0;
     st->prev_long_win = use_long_win;
