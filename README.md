@@ -1,133 +1,114 @@
-# CW-NN Skimmer
+# CW Skimmer (`cw-nn`)
 
-A real-time, multi-channel **CW (Morse Code) Skimmer** written in pure C11 with a GTK4 waterfall/spectrum UI, Bayesian + Kalman multi-station tracking, Successive Interference Cancellation (SIC) for contest pileups, Viterbi sequence decoding, and an optional **zero-dependency pure-C11/OpenMP 1D-CNN (`vit+nn`)** neural decoder.
-
----
-
-## Key Features
-
-* **Multi-Channel Wideband DSP (`192 kHz` IF Pipeline)**
-  * Tracks up to **128 simultaneous stations** across passbands from **2 kHz to 85 kHz** (`11.72 Hz/bin` zero-padded 16384-pt FFT at `5 ms` hop rate).
-  * **Pre-Trigger Ring Replay (`1.36 s`)**: Rewinds audio upon signal acquisition so the opening `CQ` or first callsign letters are never clipped.
-  * **2-State Kalman AFC & Sub-Bin Tracking**: Tracks drifting signals (`DRF`) while locking verified contest Run stations on-frequency against off-frequency pileup callers.
-* **Contest Pileup & Noise Resilience**
-  * **Coherent SIC Nulling + Adaptive 40 ms Matched Filter**: Cancels spectral leakage from adjacent strong stations (`25–220 Hz` away) during `QRM` collisions.
-  * **Dual-Envelope QSB Slicer & Wideband QRN Blanker**: Adapts to deep fading (`QSB`) and blanks atmospheric static crashes (`QRN`).
-  * **Bimodal WPM & Run/Caller Turn-Over Tracking**: Locks onto operator keying speeds (`12–45+ WPM`) and re-snaps rapidly when a slower or faster S&P caller answers a Run station.
-* **Hybrid Viterbi + Pure-C11 Neural Decoder (`vit` / `vit+nn`)**
-  * **Dynamic Programming Viterbi Segmenter**: Evaluates character timing, gap ratios, callsign grammar states, and element split/merge repairs.
-  * **Pure-C11 Dilated Conv1D + Squeeze-and-Excitation CNN**: Trained and inferred entirely in C11 + OpenMP (no Python/PyTorch required). Uses 10-feature speed-normalized windows (including inter-frame phase coherence and 5-bin spectral context) to assist character scoring and `WORD_GAP` segmentation.
-* **Contest Spotter & Callsign Verification (`MASTER.SCP`)**
-  * Verifies callsigns against `MASTER.SCP` (1-character and Morse-element edit-distance rescue, plus multi-send consensus voting).
-  * Automatically spots Run stations (`CQ`, `TEST`, `QRZ?`, `<CALL> TEST`) to the UI banner, `cw_skimmer_log.txt`, and `cw_spots.csv` while filtering out transient S&P callers.
-* **Flexible Audio & SDR Inputs + Click-to-Monitor**
-  * Supports **Stereo I/Q WAV**, **Mono Audio WAV**, **Soundcard/Microphone Capture**, **RTL-SDR (`librtlsdr`)**, **`rtl_tcp`**, and **KiwiSDR** network streams.
-  * Clicking any trace on the GTK4 spectrum/waterfall tunes a complex BFO + `440 Hz` CW bandpass filter onto that station at a `650 Hz` sidetone.
+A real-time, multi-channel Morse code (CW) skimmer written in pure C11 with a GTK4 waterfall/spectrum GUI, headless CLI/telnet DX spotter, and an integrated OpenMP neural network stack (tone slicer, element/gap classifier, WPM estimator, and frame-level Conv1D + BiGRU + CTC word decoder).
 
 ---
 
-## Requirements
+## Features
 
-* **Compiler**: `gcc` (C11 with OpenMP `-fopenmp`)
-* **Libraries**:
+* **Wideband Multi-Channel Tracking:** Simultaneously tracks and decodes up to dozens of CW signals across a `50–5000 Hz` audio passband (or baseband I/Q) using sub-bin Goertzel/phasor correlators, Kalman frequency/drift tracking, and Successive Interference Cancellation (SIC) for adjacent-channel QRM (`70–220 Hz`).
+* **Hybrid Bayesian + Neural Signal Processing (`--nn`):**
+  * **Tone Slicer & Element/Gap CNN (`nn_morse.c` / `nn_weights.h`):** Dilated 1D CNN evaluating 12 spectro-temporal features (envelope, derivative, phase coherence, SNR, 5-bin local spectrum, `±9 Hz` spatial probes, and speed prior) to guide Bayesian tone detection and Viterbi decoding.
+  * **Neural WPM Estimator (`nn_wpm.c` / `nn_wpm_weights.h`):** Predicts dot/dash timing directly from element and gap distributions across `12–45 WPM`, including Farnsworth spacing and heavy bug weighting.
+  * **Frame-Level CRNN + CTC Word Decoder (`nn_morse_ctc_decode` / `nn_ctc_weights.h`):** A 2-layer dilated Conv1D + Bidirectional GRU trained with Connectionist Temporal Classification (CTC) over speed-normalized spectro-temporal frames (`A–Z`, `0–9`, `/`, `?`) to rescue QSK-clipped words, heavy bug fists, and multipath-faded callsigns alongside Viterbi.
+* **Callsign Verification & Contest Spotter (`calldb.c`, `morse_callcorr.c`, `spots.c`):**
+  * Validates decoded callsigns against `MASTER.SCP`, resolves 1-character Morse neighbors and clipped prefixes, splits glued contest exchanges (`5NN` + zone, `TEST`, `TU`), and emits deduplicated DX spots (`[SPOT*]` / `[SPOT]`) to stdout, CSV, log files, and local Telnet clients.
+* **Flexible Audio & SDR Inputs:**
+  * Live soundcard audio via `miniaudio`
+  * Pre-recorded mono/stereo or I/Q `.wav` files (`--iq`)
+  * Direct RTL-SDR (`librtlsdr`), `rtl_tcp`, and KiwiSDR network streams
+* **Interactive GTK4 UI & Headless Mode (`-q`):**
+  * Real-time spectrum display, waterfall with tracked carrier markers, per-channel live text view, and QSO/spot export—or `-q` for headless CLI/skimmer operation.
+
+---
+
+## Dependencies
+
+* **Compiler:** GCC or Clang with C11 and OpenMP support (`-fopenmp`)
+* **Libraries:**
   * `gtk4` (`pkg-config --cflags --libs gtk4`)
-  * `librtlsdr` *(optional, auto-detected via `pkg-config` for `--rtlsdr` support)*
-  * Standard POSIX math/pthread/dl libraries (`-lm -lpthread -ldl`)
-* **Callsign Database** *(optional)*: Place `MASTER.SCP` in the working directory (or pass `-d /path/to/MASTER.SCP`).
+  * `libm`, `libpthread`, `libdl`
+  * *Optional:* `librtlsdr` (`pkg-config --exists librtlsdr`) for direct RTL-SDR USB dongle support
+* **Data:** Place `MASTER.SCP` in the working directory for callsign database verification and `SPOT*` tagging.
 
 ---
 
-## Building & Training
+## Building
 
 ```bash
-# Train the pure-C11 CNN (if nn_weights.h is missing) and build skimmer + benchmark generators
 make
-
-# Force-regenerate synthetic training data and retrain the neural network from scratch
-make train
-
-# Verify all source files adhere to the <= 200 lines/file rule
-make check-lines
-
-# Run synthetic regression benchmarks (pure Viterbi vs. Hybrid NN+Viterbi)
-make tests
-make nn-tests
 ```
+
+This builds the `./skimmer` executable using existing pre-trained weight headers (`nn_weights.h`, `nn_wpm_weights.h`, `nn_rerank_weights.h`, and `nn_ctc_weights.h` if present).
+
+### Build & Maintenance Targets
+
+| Target | Description |
+| :--- | :--- |
+| `make` | Build `./skimmer` |
+| `make tests` | Generate synthetic test tracks `1–6` and run Viterbi-only (`--no-nn`) |
+| `make nn-tests` | Generate synthetic test tracks `1–6` and run full NN + CTC (`--nn`) |
+| `make contest-test` | Generate `test_contest.wav` and run Viterbi-only (`--no-nn`) |
+| `make nn-contest-test` | Generate `test_contest.wav` and run full NN + CTC (`--nn`) |
+| `make train-ctc` | Generate `24,000` Watterson HF multipath + off-air noise words and train `nn_ctc_weights.h` |
+| `make train` | Regenerate element/tone/WPM/rerank datasets and retrain `nn_weights.h`, `nn_wpm_weights.h`, `nn_rerank_weights.h` |
+| `make clean` | Remove object files, binaries, and generated test `.wav` / `.bin` files |
+| `make distclean` | Run `clean` and remove all generated `nn_*_weights.h` headers |
 
 ---
 
 ## Usage
 
-```bash
-./skimmer [options] [input.wav]
-```
-
-### Common Examples
+### Run on a WAV File (Headless CLI)
 
 ```bash
-# Decode a stereo I/Q WAV recording on 40m with debug element logs and CSV spots
-./skimmer -f 7020.0 -c cw_spots.csv --iq recording_7020kHz.wav
+# Standard mono/stereo audio WAV
+./skimmer -q --nn test_contest.wav
 
-# Run headless (-q) with Hybrid NN+Viterbi (--nn) enabled
-./skimmer -q --nn --iq -c spots.csv -l decode.log recording_7020kHz.wav
+# Complex I/Q WAV recording (e.g., Winrad / SDR recording)
+./skimmer -q --nn --iq Winrad_20090913_202519Z_7020kHz.wav
 
-# Live RTL-SDR capture on 7020 kHz with 40 kHz skimmer passband
-./skimmer --rtlsdr 0 -f 7020.0 -w 40.0
-
-# Live KiwiSDR stream
-./skimmer --kiwisdr https://kiwisdr.com -f 14025.0
+# Compare against pure Viterbi without neural networks
+./skimmer -q --no-nn --iq Winrad_20090913_202519Z_7020kHz.wav
 ```
 
-### CLI Options
+### Run with Live Audio or SDR (GTK4 GUI)
 
-| Option | Description |
-| :--- | :--- |
-| `-s, --squelch <snr>` | Base detection SNR threshold (default: `3.8`) |
-| `--no-auto` | Disable dynamic auto-squelch on startup |
-| `-f, --freq <khz>` | USB VFO / I/Q center frequency in kHz (e.g., `7020.0`) |
-| `-w, --width <khz>` | Decoder passband width in kHz (`2.0`–`85.0`, default: `5.0`) |
-| `-d, --db <file>` | Path to `MASTER.SCP` callsign database (default: `MASTER.SCP`) |
-| `--strict-db` | Only emit DX spots verified in `MASTER.SCP` |
-| `--nn` / `--no-nn` | Enable or disable the Hybrid `vit+nn` decoder on startup |
-| `--iq` | Treat stereo WAV input as quadrature I/Q (`+1500 Hz` IF shift + AGC) |
-| `--iq-offset <khz>` | Pan I/Q baseband offset in kHz (`-40.0` to `+40.0`) |
-| `--rtlsdr [idx]` | Capture live I/Q from RTL-SDR device index (default: `0`) |
-| `--rtltcp <host[:port]>` | Capture live I/Q from a remote `rtl_tcp` server (default port `1234`) |
-| `--kiwisdr <host[:port]> [pwd]` | Capture live HF I/Q from a KiwiSDR server (default port `8073`) |
-| `--rtlsdr-gain <db>` | Set RTL-SDR/Kiwi manual gain in dB (default: auto) |
-| `--rtlsdr-direct <mode>` | RTL-SDR direct sampling: `0`=off, `1`=I-ADC, `2`=Q-ADC (HF) |
-| `--tuner-bw <khz>` | Analog tuner IF filter bandwidth in kHz (`0`=auto) |
-| `--ppm <err>` | Crystal frequency correction in PPM (default: `0`) |
-| `--upconverter <khz>` | HF upconverter LO frequency in kHz (e.g., `125000.0`) |
-| `--monitor` / `--no-monitor` | Enable or disable speaker/headphone CW monitor audio |
-| `-l, --log <file>` | Decoded text output log file (default: `cw_skimmer_log.txt`) |
-| `-c, --csv <file>` | DX spot output log file (default: `cw_spots.csv`) |
-| `-q, --quiet` | Headless mode (no GTK4 GUI; print spots to stdout) |
-| `--debug-elements` | Print element timings and acquisition diagnostics to stderr/log |
+```bash
+# Default soundcard input with GUI
+./skimmer --nn
+
+# Log decoded tracks and spots to file
+./skimmer -q --nn --iq -l session.log Winrad_20090913_202519Z_7020kHz.wav
+```
 
 ---
 
-## GTK4 Interface Controls
+## Neural Network Training Pipeline
 
-* **Waterfall & Spectrum**: Click anywhere on the spectrum or waterfall to tune the narrowband CW monitor receiver (`650 Hz` pitch) onto that frequency.
-* **Toolbar**:
-  * **Device / Band / Freq / Gain / Width**: Select input source, amateur band preset, VFO frequency, RF gain, and passband width (`5k`–`80k`).
-  * **Squelch Slider & `Auto SQL`**: Adjust base SNR threshold or let auto-squelch adapt to band noise.
-  * **`vit` / `vit+nn` Toggle**: Switch live between pure Viterbi and Hybrid Neural+Viterbi decoding.
-  * **`Clear` / `Export Info`**: Clear active channel text buffers or export decoded logs and spots.
-* **Channel Table**: Displays active verified channels with frequency, WPM, live `TX` keying indicator, channel condition badge (`CLR`, `QRM`, `QRN`, `DRF`, `QSB`), current Morse symbol, and syntax-highlighted decoded text (`×` drops a track).
+All training data generators and trainers are written in pure OpenMP C—no Python runtime is required.
+
+1. **Frame-Level CTC CRNN (`gen_ctc_data.c` + `train_nn_ctc.c`):**
+   * Synthesizes words drawn from `MASTER.SCP`, contest abbreviations, and alphanumeric strings across `14–42 WPM`.
+   * Applies a **2-path ITU-R Watterson HF ionospheric Rayleigh fading channel** (`0.5–3.0 ms` differential delay, `0.3–3.5 Hz` Doppler spread), QSK first-element clipping, variable dash-to-dot weighting (`2.75–4.15×`), adjacent-channel QRM (`45–220 Hz`), and background noise sampled from `Winrad*.wav`.
+   * Trains a 2-layer Conv1D + Bidirectional GRU (`48` hidden units per direction) with forward-backward CTC loss and exports `nn_ctc_weights.h`.
+
+   ```bash
+   make train-ctc && make
+   ```
+
+2. **Element, Tone Slicer & WPM Networks (`gen_nn_data.c`, `train_nn_morse.c`, `gen_wpm_data.c`, `train_nn_wpm.c`):**
+
+   ```bash
+   make train
+   ```
 
 ---
 
 ## Project Layout
 
-* **`main.c`, `skimmer.h`**: CLI parsing, lifecycle, and shared `DecoderState` / `StationTracker` definitions.
-* **`dsp.c`, `dsp_acq.c`, `fft.c`, `tracker.c`**: FFT framing, noise-floor estimation, pre-trigger acquisition, and Kalman AFC.
-* **`correlator.c`, `correlator_probe.c`**: Coherent complex correlator, dual-envelope QSB slicer, and SIC QRM nulling.
-* **`morse.c`, `morse_table.c`, `speed_lock.c`, `speed_hyp.c`**: Adaptive WPM estimation, bimodal timing, and turn-over tracking.
-* **`viterbi*.c`**: Dynamic programming Morse sequence decoder, callsign state machine, and element repair.
-* **`morse_emit.c`, `morse_tokens.c`, `morse_callcorr.c`**: Token segmentation, glued exchange splitting, and `MASTER.SCP` rescue.
-* **`nn_morse.c`, `gen_nn_data.c`, `train_nn_morse.c`**: Pure-C11/OpenMP neural network data generator, trainer, and inference engine.
-* **`spots.c`, `spot_validate.c`, `calldb.c`**: Run-station spot extraction, deduplication, and `MASTER.SCP` binary search.
-* **`audio*.c`, `mon_out.c`, `rtlsdr_in.c`, `rtltcp_in.c`, `kiwisdr_in.c`**: Audio/SDR capture backends and click-to-tune CW audio monitor.
-* **`ui*.c`**: Modular GTK4 dark-mode interface (toolbar, spectrum/waterfall, channel list, and export dialog).
+* **DSP & Tracking:** `dsp.c`, `dsp_acq.c`, `fft.c`, `tracker.c`, `correlator.c`, `correlator_probe.c`
+* **Morse Timing & Viterbi:** `morse.c`, `morse_table.c`, `speed_lock.c`, `speed_hyp.c`, `viterbi.c`, `viterbi_helper.c`, `viterbi_score.c`, `viterbi_repair.c`
+* **Neural Networks & Training:** `nn_morse.c`, `nn_wpm.c`, `nn_rerank.c`, `gen_nn_data.c`, `train_nn_morse.c`, `gen_wpm_data.c`, `train_nn_wpm.c`, `train_nn_rerank.c`, `gen_ctc_data.c`, `train_nn_ctc.c`
+* **Callsign Correction & Spotter:** `calldb.c`, `morse_emit.c`, `morse_tokens.c`, `morse_callcorr.c`, `spots.c`, `spot_validate.c`, `telnet_spot.c`
+* **Audio / SDR I/O & UI:** `audio.c`, `audio_wav.c`, `rtlsdr_in.c`, `rtltcp_in.c`, `kiwisdr_in.c`, `main.c`, `mon_out.c`, `ui*.c`
