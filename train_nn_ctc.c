@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define CTC_MAX_FRAMES 320
+#define CTC_MAX_FRAMES 256
 #define CTC_T CTC_MAX_FRAMES
 #define CTC_MAX_LABEL 12
 #define CTC_C1 24
@@ -182,8 +182,8 @@ static int ctc_fwd(const CtcNet *m,
     for (int c = 0; c < CTC_CLASSES; c++) {
       float a = m->bo[c];
       for (int h = 0; h < CTC_GRU_H; h++)
-        a += m->wo[c][h] * ca->hf[t][h] +
-             m->wo[c][CTC_GRU_H + h] * ca->hb[t][h];
+        a +=
+            m->wo[c][h] * ca->hf[t][h] + m->wo[c][CTC_GRU_H + h] * ca->hb[t][h];
       ca->logp[t][c] = a;
       if (a > mx)
         mx = a;
@@ -293,8 +293,7 @@ static void ctc_bwd(const CtcNet *m, CtcNet *g,
         g->wfz[h][c] += dz * ca->c2[t][c];
         g->wfr[h][c] += dr * ca->c2[t][c];
         g->wfn[h][c] += dn * ca->c2[t][c];
-        dc2[t][c] +=
-            dz * m->wfz[h][c] + dr * m->wfr[h][c] + dn * m->wfn[h][c];
+        dc2[t][c] += dz * m->wfz[h][c] + dr * m->wfr[h][c] + dn * m->wfn[h][c];
       }
       if (hp) {
         dh_prev[h] += dh * z;
@@ -327,8 +326,7 @@ static void ctc_bwd(const CtcNet *m, CtcNet *g,
         g->wbz[h][c] += dz * ca->c2[t][c];
         g->wbr[h][c] += dr * ca->c2[t][c];
         g->wbn[h][c] += dn * ca->c2[t][c];
-        dc2[t][c] +=
-            dz * m->wbz[h][c] + dr * m->wbr[h][c] + dn * m->wbn[h][c];
+        dc2[t][c] += dz * m->wbz[h][c] + dr * m->wbr[h][c] + dn * m->wbn[h][c];
       }
       if (hp) {
         dh_prev[h] += dh * z;

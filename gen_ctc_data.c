@@ -20,7 +20,7 @@ int compare_doubles(const void *a, const void *b) {
 #define NOISE_TBL_SIZE 16384
 #define NOISE_TBL_MASK (NOISE_TBL_SIZE - 1)
 #define MAX_REAL_SAMPLES (SAMPLE_RATE * 24)
-#define CTC_MAX_FRAMES 320
+#define CTC_MAX_FRAMES 256
 #define CTC_MAX_LABEL 12
 
 static const char ALPHA[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/?";
@@ -179,7 +179,8 @@ static double probe_mag_at(const DecoderState *dec, int ws, double freq_hz,
   return hypot(ci * SIM_STRIDE, cq * SIM_STRIDE);
 }
 static void step_sim_frame(DecoderState *dec, StationTracker *st,
-                           double step_ms, CtcRec *rec, int record) {
+                           double step_ms, CtcRec *rec, int record,
+                           int frame_stride, int *tick_counter) {
   int ws = (dec->corr_head + PRETRIG_RING_SIZE - WIN_SIZE) % PRETRIG_RING_SIZE,
       b0 = st->tracked_bin - 2;
   b0 = (b0 < 0) ? 0 : ((b0 > NUM_BINS - 5) ? NUM_BINS - 5 : b0);
@@ -232,16 +233,18 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
   nn_morse_push_frame(&st->nn, mag, st->env_low, st->env_high, bins5, step_ms,
                       st->est_dot_ms);
   if (record && rec && rec->n_frames < CTC_MAX_FRAMES) {
-    int last = (st->nn.ring_head + NN_WIN_TICKS - 1) % NN_WIN_TICKS;
-    memcpy(rec->frames[rec->n_frames++], st->nn.ring[last],
-           sizeof(float) * NN_FEAT_DIM);
+    if (((*tick_counter)++ % frame_stride) == 0) {
+      int last = (st->nn.ring_head + NN_WIN_TICKS - 1) % NN_WIN_TICKS;
+      memcpy(rec->frames[rec->n_frames++], st->nn.ring[last],
+             sizeof(float) * NN_FEAT_DIM);
+    }
   }
 }
 
 typedef struct {
   double freq_hz, drift_hz_s, qrm_hz, qrm_ratio, sig_amp, phase, qrm_phase,
       real_gain, qsb_hz, qsb_depth, qsb_t, elapsed_s;
-  int has_qrm, qrm_on, qrm_rem, use_real;
+  int has_qrm, qrm_on, qrm_rem, use_real, frame_stride, tick_counter;
   size_t real_pos;
 } SimChan;
 
@@ -296,7 +299,8 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
       dec->corr_head -= PRETRIG_RING_SIZE;
     if ((dec->ring_fill += SIM_STRIDE) >= HOP_SIZE) {
       dec->ring_fill -= HOP_SIZE;
-      step_sim_frame(dec, st, step_ms, rec, record);
+      step_sim_frame(dec, st, step_ms, rec, record, sc->frame_stride,
+                     &sc->tick_counter);
     }
   }
   sc->qrm_phase = atan2(qp_i, qp_r);
@@ -372,6 +376,9 @@ int main(int argc, char **argv) {
       int hard = (n % 3 == 0);
       double wpm = rand_range(&rng, 14.0, 42.0);
       double dot = 1200.0 / wpm;
+      int fstride = (int)llround(dot / 16.0);
+      if (fstride < 1)
+        fstride = 1;
       double dah_ratio =
           hard ? rand_range(&rng, 2.75, 4.15) : rand_range(&rng, 2.85, 3.20);
       double jit = rand_range(&rng, 0.0, hard ? 0.13 : 0.07);
@@ -401,6 +408,8 @@ int main(int argc, char **argv) {
           .qrm_on = (rand_u(&rng) < 0.5),
           .qrm_rem = (int)(0.05 * SAMPLE_RATE),
           .use_real = use_real,
+          .frame_stride = fstride,
+          .tick_counter = 0,
           .real_pos =
               use_real
                   ? ((size_t)(rand_u(&rng) * (double)(g_real_len - 1)) & ~3u)
@@ -416,9 +425,7 @@ int main(int argc, char **argv) {
       st.verified = st.early_redecoded = st.nn.enabled = 1;
       st.est_dot_ms = dot * rand_range(&rng, 0.90, 1.12);
       st.qrm_collision = (fabs(sc.qrm_hz - fhz) <= 220.0 && sc.has_qrm);
-
-      /* Prime envelope with 3 V-characters (...-) so env_high/low match a
-      verified live tracker before the word starts /
+      /* Prime envelope with 3 V-characters (...-) /
       feed_seg(dec, &st, &rng, ntbl, &sc, 0,
       ((int)((dot * 4.0 / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
       for (int p = 0; p < 3; p++) {
@@ -436,7 +443,7 @@ int main(int argc, char **argv) {
       }
       / Word gap lead-in recorded as initial context */
       feed_seg(dec, &st, &rng, ntbl, &sc, 0,
-               ((int)((dot * 6.0 / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
+               ((int)((dot * 5.0 / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
       double eg = dot * (2.0 - (dah_ratio / 3.0));
       if (eg < dot * 0.65)
         eg = dot * 0.65;
@@ -461,7 +468,7 @@ int main(int argc, char **argv) {
           }
         }
         double cg = (c + 1 < wlen) ? (dot * rand_range(&rng, 2.80, 3.40))
-                                   : (dot * rand_range(&rng, 4.5, 5.5));
+                                   : (dot * rand_range(&rng, 4.0, 5.0));
         feed_seg(dec, &st, &rng, ntbl, &sc, 0,
                  ((int)((cg / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
       }
