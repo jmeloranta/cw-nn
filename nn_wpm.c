@@ -107,7 +107,7 @@ int nn_wpm_estimate(const double *durs, const double *gaps, int count,
     out[y] = a;
   }
   double dot = (double)clampf(expf(out[0]), 20.0f, 150.0f);
-  double ratio = (double)clampf(out[1], 2.25f, 3.85f);
+  double ratio = (double)clampf(out[1], 2.15f, 4.35f);
   if (out_dot_ms)
     *out_dot_ms = dot;
   if (out_dah_ms)

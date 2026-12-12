@@ -1,3 +1,5 @@
+#define _POSIX_C_SOURCE 200809L
+#include "calldb.h"
 #include "nn_rerank.h"
 #include <math.h>
 #include <string.h>
@@ -74,14 +76,31 @@ double nn_rerank_score_seq(const char *seq) {
   return nll / (double)(len - 1);
 }
 
+static double calldb_seq_bonus(const char *seq) {
+  if (calldb_count() <= 0 || !seq || !seq[0])
+    return 0.0;
+  char buf[72];
+  snprintf(buf, sizeof(buf), "%s", seq);
+  double bonus = 0.0;
+  char *saveptr = NULL, *tok = strtok_r(buf, " ", &saveptr);
+  while (tok) {
+    if (strlen(tok) >= 4 && calldb_exists(tok))
+      bonus -= 0.55;
+    tok = strtok_r(NULL, " ", &saveptr);
+  }
+  return bonus;
+}
+
 int nn_rerank_pick_best(const char cands[4][72], const double *costs,
                         int n_cands) {
   if (!NNR_HAS_WEIGHTS || n_cands <= 1)
     return 0;
   int best = 0;
-  double best_tot = costs[0] + 0.42 * nn_rerank_score_seq(cands[0]);
+  double best_tot =
+      costs[0] + 0.62 * nn_rerank_score_seq(cands[0]) + calldb_seq_bonus(cands[0]);
   for (int k = 1; k < n_cands; k++) {
-    double tot = costs[k] + 0.42 * nn_rerank_score_seq(cands[k]);
+    double tot = costs[k] + 0.62 * nn_rerank_score_seq(cands[k]) +
+                 calldb_seq_bonus(cands[k]);
     if (tot < best_tot) {
       best_tot = tot;
       best = k;
