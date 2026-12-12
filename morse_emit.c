@@ -254,6 +254,28 @@ static void emit_single_token(DecoderState *state, StationTracker *st,
     append_char_display(st, corrected[i]);
     append_char_log(st, corrected[i]);
   }
+  if (rejoined_call && st->log_idx >= 4) {
+    int e = st->log_idx, s = e;
+    while (s > 0 && st->log_buf[s - 1] != ' ')
+      s--;
+    int jl = e - s;
+    if (jl >= 4 && jl < 16) {
+      char jtok[16], jfix[16];
+      memcpy(jtok, st->log_buf + s, (size_t)jl);
+      jtok[jl] = '\0';
+      st->log_idx = s;
+      st->log_buf[s] = '\0';
+      if (st->text_len >= jl) {
+        st->text_len -= jl;
+        st->rolling_text[st->text_len] = '\0';
+      }
+      correct_callsign_with_db(st, jtok, jfix, sizeof(jfix));
+      for (size_t i = 0; jfix[i] != '\0'; i++) {
+        append_char_display(st, jfix[i]);
+        append_char_log(st, jfix[i]);
+      }
+    }
+  }
   if (st->verified && st->log_idx > 0)
     spotter_process_station_text(state, st);
   if (add_space) {
