@@ -29,7 +29,7 @@ DEPS = $(OBJS:.o=.d)
 
 TESTS = gen_test1 gen_test2 gen_test3 gen_test4 gen_test5 gen_test6 gen_contest_test
 WAVS = test_track1.wav test_track2.wav test_track3.wav test_track4.wav test_track5.wav test_track6.wav test_contest.wav
-NN_TOOLS = gen_nn_data train_nn_morse gen_wpm_data train_nn_wpm train_nn_rerank
+NN_TOOLS = gen_nn_data train_nn_morse gen_wpm_data train_nn_wpm train_nn_rerank gen_ctc_data train_nn_ctc
 NN_HEADERS = nn_weights.h nn_wpm_weights.h nn_rerank_weights.h
 TOOL_C = $(addsuffix .c,$(NN_TOOLS) $(TESTS))
 
@@ -84,6 +84,20 @@ nn_wpm_data.bin: gen_wpm_data
 train_nn_rerank: train_nn_rerank.c nn_rerank.h
 	$(CC) $(BASE_CFLAGS) -o $@ $< -lm
 
+gen_ctc_data: gen_ctc_data.c nn_morse.c morse_table.c tracker.c fft.c
+	$(CC) $(BASE_CFLAGS) -o $@ $^ -lm -lpthread -ldl
+
+train_nn_ctc: train_nn_ctc.c nn_morse.h
+	$(CC) $(BASE_CFLAGS) -o $@ $< -lm
+
+nn_ctc_data.bin: gen_ctc_data $(NOISE_WAV)
+	./gen_ctc_data 40000 $@.tmp $(NOISE_WAV) && mv -f $@.tmp $@
+
+nn_ctc_weights.h: train_nn_ctc nn_ctc_data.bin
+	rm -f $@ && ./train_nn_ctc nn_ctc_data.bin 20
+
+train-ctc: nn_ctc_weights.h
+
 ifneq ($(filter train $(NN_HEADERS),$(MAKECMDGOALS)),)
 
 nn_weights.h: train_nn_morse nn_train_data.bin
@@ -102,7 +116,7 @@ train: clean-weights
 	$(MAKE) $(TARGET)
 
 clean-weights:
-	rm -f nn_train_data.bin nn_wpm_data.bin $(NN_HEADERS)
+	rm -f nn_train_data.bin nn_wpm_data.bin nn_ctc_data.bin $(NN_HEADERS) nn_ctc_weights.h
 
 # --- Testing & Maintenance ---
 
@@ -130,8 +144,8 @@ format:
 	@command -v clang-format >/dev/null && clang-format -i $(APP_C) $(APP_H) $(TOOL_C) || echo "clang-format not installed"
 
 clean:
-	rm -f *.o *.d $(TARGET) $(TESTS) $(NN_TOOLS) $(WAVS) nn_train_data.bin nn_wpm_data.bin *.tmp *~
+	rm -f *.o *.d $(TARGET) $(TESTS) $(NN_TOOLS) $(WAVS) nn_train_data.bin nn_wpm_data.bin nn_ctc_data.bin *.tmp *~
 
 distclean: clean clean-weights
 
-.PHONY: all clean distclean clean-weights tests nn-tests contest-test nn-contest-test format train
+.PHONY: all clean distclean clean-weights tests nn-tests contest-test nn-contest-test format train train-ctc

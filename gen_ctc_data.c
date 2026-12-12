@@ -1,0 +1,468 @@
+#define MA_NO_ENGINE
+#define MINIAUDIO_IMPLEMENTATION
+#include "dsp_internal.h"
+#include "miniaudio.h"
+#include "nn_morse.h"
+#include <ctype.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+const char *encode_symbol(char c);
+int compare_doubles(const void *a, const void *b) {
+  double da = *(const double *)a, db = *(const double *)b;
+  return (da > db) - (da < db);
+}
+
+#define SIM_STRIDE 4
+#define NOISE_TBL_SIZE 16384
+#define NOISE_TBL_MASK (NOISE_TBL_SIZE - 1)
+#define MAX_REAL_SAMPLES (SAMPLE_RATE * 24)
+#define CTC_MAX_FRAMES 320
+#define CTC_MAX_LABEL 12
+
+static const char ALPHA[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/?";
+static double g_gz_coeff[NUM_BINS], g_gz_cos[NUM_BINS], g_gz_sin[NUM_BINS];
+static float *g_real_buf = NULL;
+static size_t g_real_len = 0;
+
+static char (*g_scp_calls)[16] = NULL;
+static int g_scp_count = 0;
+
+typedef struct {
+  int32_t n_frames;
+  int32_t label_len;
+  int32_t labels[CTC_MAX_LABEL];
+  float frames[CTC_MAX_FRAMES][NN_FEAT_DIM];
+} CtcRec;
+
+static inline uint32_t rng_next(uint32_t *s) {
+  uint32_t x = *s;
+  x ^= x << 13;
+  x ^= x >> 17;
+  x ^= x << 5;
+  return (*s = x);
+}
+static inline double rand_u(uint32_t *s) {
+  return (double)(rng_next(s) & 0xFFFFFFu) * (1.0 / 16777216.0);
+}
+static inline double rand_range(uint32_t *s, double lo, double hi) {
+  return lo + rand_u(s) * (hi - lo);
+}
+
+static int char_to_id(char c) {
+  c = (char)toupper((unsigned char)c);
+  if (c >= 'A' && c <= 'Z')
+    return c - 'A';
+  if (c >= '0' && c <= '9')
+    return 26 + (c - '0');
+  if (c == '/')
+    return 36;
+  if (c == '?')
+    return 37;
+  return -1;
+}
+
+static void load_scp_vocab(const char *path) {
+  FILE *fp = fopen(path, "r");
+  if (!fp)
+    return;
+  int cap = 65536;
+  g_scp_calls = malloc((size_t)cap * 16);
+  if (!g_scp_calls) {
+    fclose(fp);
+    return;
+  }
+  char line[64];
+  while (fgets(line, sizeof(line), fp)) {
+    char *p = line;
+    while (*p == ' ' || *p == '\t')
+      p++;
+    if (*p == '#' || *p == ';' || *p == '\r' || *p == '\n' || *p == '\0')
+      continue;
+    char norm[16] = {0};
+    size_t j = 0;
+    for (size_t i = 0; p[i] && j < 8; i++) {
+      unsigned char c = (unsigned char)p[i];
+      if (isalnum(c) || c == '/')
+        norm[j++] = (char)toupper(c);
+    }
+    if (j >= 3 && j <= 8) {
+      if (g_scp_count >= cap) {
+        cap *= 2;
+        char (*tmp)[16] = realloc(g_scp_calls, (size_t)cap * 16);
+        if (!tmp)
+          break;
+        g_scp_calls = tmp;
+      }
+      memcpy(g_scp_calls[g_scp_count++], norm, 16);
+    }
+  }
+  fclose(fp);
+  if (g_scp_count > 0)
+    printf("[GEN-CTC] Loaded %d callsigns from %s\n", g_scp_count, path);
+}
+
+static void load_real_noise_wav(const char *path) {
+  if (!path || !path[0])
+    return;
+  ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 0, SAMPLE_RATE);
+  ma_decoder dec;
+  if (ma_decoder_init_file(path, &cfg, &dec) != MA_SUCCESS)
+    return;
+  int ch = (dec.outputChannels >= 2) ? 2 : 1;
+  ma_decoder_uninit(&dec);
+  cfg = ma_decoder_config_init(ma_format_f32, (ma_uint32)ch, SAMPLE_RATE);
+  if (ma_decoder_init_file(path, &cfg, &dec) != MA_SUCCESS)
+    return;
+  g_real_buf = malloc((size_t)MAX_REAL_SAMPLES * sizeof(float));
+  if (!g_real_buf) {
+    ma_decoder_uninit(&dec);
+    return;
+  }
+  float raw[4096];
+  double dphi = (2.0 * M_PI * 1500.0) / SAMPLE_RATE, sr = cos(dphi),
+         si = sin(dphi), wr = 1.0, wi = 0.0, sum_sq = 0.0;
+  while (g_real_len < MAX_REAL_SAMPLES) {
+    ma_uint64 got = 0;
+    if (ma_decoder_read_pcm_frames(&dec, raw, 2048, &got) != MA_SUCCESS ||
+        got == 0)
+      break;
+    for (ma_uint64 i = 0; i < got && g_real_len < MAX_REAL_SAMPLES; i++) {
+      double y = (ch == 2)
+                     ? ((double)raw[2 * i] * wr - (double)raw[2 * i + 1] * wi)
+                     : (double)raw[i];
+      g_real_buf[g_real_len++] = (float)y;
+      sum_sq += y * y;
+      double nwr = wr * sr - wi * si;
+      wi = wr * si + wi * sr;
+      wr = nwr;
+    }
+  }
+  ma_decoder_uninit(&dec);
+  if (g_real_len > SAMPLE_RATE) {
+    float scale = (float)(0.04 / (sqrt(sum_sq / (double)g_real_len) + 1e-9));
+    for (size_t i = 0; i < g_real_len; i++)
+      g_real_buf[i] *= scale;
+    printf("[GEN-CTC] Loaded %.1fs off-air noise from %s\n",
+           (double)g_real_len / SAMPLE_RATE, path);
+  } else {
+    free(g_real_buf);
+    g_real_buf = NULL;
+    g_real_len = 0;
+  }
+}
+
+static double probe_mag_at(const DecoderState *dec, int ws, double freq_hz,
+                           double phase, double *oi, double *oq) {
+  double dphi = (2.0 * M_PI * freq_hz) / SAMPLE_RATE, sp = dphi * SIM_STRIDE;
+  double wsr = cos(sp), wsi = -sin(sp), wr = cos(phase), wi = sin(phase);
+  double ci = 0.0, cq = 0.0;
+  int pos = ws;
+  for (int n = 0; n < WIN_SIZE; n += SIM_STRIDE) {
+    double x = (double)dec->corr_ring[pos] * dec->hann_window[n];
+    ci += x * wr;
+    cq += x * wi;
+    double nr = wr * wsr - wi * wsi;
+    wi = wr * wsi + wi * wsr;
+    wr = nr;
+    pos += SIM_STRIDE;
+    if (pos >= PRETRIG_RING_SIZE)
+      pos -= PRETRIG_RING_SIZE;
+  }
+  if (oi)
+    *oi = ci * SIM_STRIDE;
+  if (oq)
+    *oq = cq * SIM_STRIDE;
+  return hypot(ci * SIM_STRIDE, cq * SIM_STRIDE);
+}
+static void step_sim_frame(DecoderState *dec, StationTracker *st,
+                           double step_ms, CtcRec *rec, int record) {
+  int ws = (dec->corr_head + PRETRIG_RING_SIZE - WIN_SIZE) % PRETRIG_RING_SIZE,
+      b0 = st->tracked_bin - 2;
+  b0 = (b0 < 0) ? 0 : ((b0 > NUM_BINS - 5) ? NUM_BINS - 5 : b0);
+  double bins5[5], dphi = (2.0 * M_PI * st->kf_freq_hz) / SAMPLE_RATE, ci = 0.0,
+                   cq = 0.0;
+  for (int k = 0; k < 5; k++) {
+    int idx = b0 + k, pos = ws;
+    double coeff = g_gz_coeff[idx], s1 = 0.0, s2 = 0.0;
+    for (int n = 0; n < WIN_SIZE; n += SIM_STRIDE) {
+      double s0 =
+          (double)dec->corr_ring[pos] * dec->hann_window[n] + coeff * s1 - s2;
+      s2 = s1;
+      s1 = s0;
+      pos += SIM_STRIDE;
+      if (pos >= PRETRIG_RING_SIZE)
+        pos -= PRETRIG_RING_SIZE;
+    }
+    bins5[k] = hypot(s1 - s2 * g_gz_cos[idx], s2 * g_gz_sin[idx]) * SIM_STRIDE;
+  }
+  st->iq_phase = fmod(st->iq_phase + dphi * HOP_SIZE, 2.0 * M_PI);
+  double mag_c = probe_mag_at(dec, ws, st->kf_freq_hz, st->iq_phase, &ci, &cq);
+  double mag_l = probe_mag_at(dec, ws, st->kf_freq_hz - 9.0, 0.0, NULL, NULL);
+  double mag_r = probe_mag_at(dec, ws, st->kf_freq_hz + 9.0, 0.0, NULL, NULL);
+  double mag = mag_c, nf = 2.5;
+  if (st->env_low <= 1e-6)
+    st->env_low = nf;
+  if (!st->is_tone_active && mag < nf * 1.6)
+    st->env_low = 0.94 * st->env_low + 0.06 * mag;
+  st->env_low = (st->env_low < nf * 0.92)
+                    ? nf * 0.92
+                    : ((st->env_low > nf * 2.35) ? nf * 2.35 : st->env_low);
+  if (st->env_high <= 1e-6 || mag > st->env_high)
+    st->env_high =
+        (st->env_high <= 1e-6) ? mag : (0.45 * st->env_high + 0.55 * mag);
+  else if (st->is_tone_active && mag > st->env_low * 2.1)
+    st->env_high = 0.90 * st->env_high + 0.10 * mag;
+  else
+    st->env_high *= 0.996;
+  if (st->env_high < st->env_low * 2.45)
+    st->env_high = st->env_low * 2.45;
+  double coh = (st->has_prev_iq && mag > 1e-6)
+                   ? ((ci * st->prev_iq_i + cq * st->prev_iq_q) /
+                      (mag * hypot(st->prev_iq_i, st->prev_iq_q) + 1e-9))
+                   : 0.0;
+  st->prev_iq_i = ci;
+  st->prev_iq_q = cq;
+  st->has_prev_iq = (mag / st->env_low > 2.4);
+  nn_morse_set_phase_coh(&st->nn, coh);
+  nn_morse_set_probes(&st->nn, mag_l, mag_c, mag_r);
+  nn_morse_push_frame(&st->nn, mag, st->env_low, st->env_high, bins5, step_ms,
+                      st->est_dot_ms);
+  if (record && rec && rec->n_frames < CTC_MAX_FRAMES) {
+    int last = (st->nn.ring_head + NN_WIN_TICKS - 1) % NN_WIN_TICKS;
+    memcpy(rec->frames[rec->n_frames++], st->nn.ring[last],
+           sizeof(float) * NN_FEAT_DIM);
+  }
+}
+
+typedef struct {
+  double freq_hz, drift_hz_s, qrm_hz, qrm_ratio, sig_amp, phase, qrm_phase,
+      real_gain, qsb_hz, qsb_depth, qsb_t, elapsed_s;
+  int has_qrm, qrm_on, qrm_rem, use_real;
+  size_t real_pos;
+} SimChan;
+
+static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
+                     const float *ntbl, SimChan *sc, int down, int nsamp,
+                     CtcRec *rec, int record) {
+  const double step_ms = (HOP_SIZE * 1000.0) / SAMPLE_RATE,
+               dt = (double)SIM_STRIDE / SAMPLE_RATE;
+  double qp_r = cos(sc->qrm_phase), qp_i = sin(sc->qrm_phase),
+         qd = 2.0 * M_PI * sc->qrm_hz * dt, qs_r = cos(qd), qs_i = sin(qd);
+  int ramp = (int)(0.004 * SAMPLE_RATE);
+  double qamp = sc->sig_amp * sc->qrm_ratio;
+  uint32_t ni = rng_next(rng) & NOISE_TBL_MASK;
+  st->is_tone_active = down;
+  for (int i = 0; i < nsamp; i += SIM_STRIDE) {
+    double sig = 0.0, qrm = 0.0;
+    sc->qsb_t += dt;
+    sc->elapsed_s += dt;
+    double inst_f = sc->freq_hz + sc->drift_hz_s * sc->elapsed_s;
+    sc->phase = fmod(sc->phase + 2.0 * M_PI * inst_f * dt, 2.0 * M_PI);
+    if (down) {
+      double e = (i < ramp) ? (0.5 * (1.0 - cos(M_PI * i / (double)ramp)))
+                            : ((i >= nsamp - ramp)
+                                   ? (0.5 * (1.0 - cos(M_PI * (nsamp - 1 - i) /
+                                                       (double)ramp)))
+                                   : 1.0);
+      double qsb = 1.0 - sc->qsb_depth * 0.5 *
+                             (1.0 - cos(2.0 * M_PI * sc->qsb_hz * sc->qsb_t));
+      sig = sc->sig_amp * qsb * e * sin(sc->phase);
+    }
+    if (sc->has_qrm) {
+      if ((sc->qrm_rem -= SIM_STRIDE) <= 0) {
+        sc->qrm_on = !sc->qrm_on;
+        sc->qrm_rem = (int)(rand_range(rng, 0.02, 0.12) * SAMPLE_RATE);
+      }
+      if (sc->qrm_on) {
+        qrm = qamp * qp_i;
+        double nr = qp_r * qs_r - qp_i * qs_i;
+        qp_i = qp_r * qs_i + qp_i * qs_r;
+        qp_r = nr;
+      }
+    }
+    double bg = (sc->use_real && g_real_buf)
+                    ? (sc->real_gain * (double)g_real_buf[sc->real_pos])
+                    : (0.04 * (double)ntbl[ni]);
+    if (sc->use_real && g_real_len > 0 &&
+        (sc->real_pos += SIM_STRIDE) >= g_real_len)
+      sc->real_pos -= g_real_len;
+    dec->corr_ring[dec->corr_head] = (float)(sig + qrm + bg);
+    ni = (ni + 1u) & NOISE_TBL_MASK;
+    if ((dec->corr_head += SIM_STRIDE) >= PRETRIG_RING_SIZE)
+      dec->corr_head -= PRETRIG_RING_SIZE;
+    if ((dec->ring_fill += SIM_STRIDE) >= HOP_SIZE) {
+      dec->ring_fill -= HOP_SIZE;
+      step_sim_frame(dec, st, step_ms, rec, record);
+    }
+  }
+  sc->qrm_phase = atan2(qp_i, qp_r);
+}
+
+static void pick_word(uint32_t *rng, char out[16]) {
+  static const char *const KW[] = {
+      "CQ",   "TEST", "5NN",  "599",  "579",  "QRZ?", "POTA", "SOTA", "IOTA",
+      "DE",   "TU",   "73",   "AGN",  "PSE",  "BK",   "SK",   "AR",   "WW",
+      "WPX",  "NY",   "IL",   "DX",   "SRAL", "PZK",  "CRC",  "HQ",   "K"};
+  uint32_t r = rng_next(rng);
+  if ((r % 10) < 3) {
+    snprintf(out, 16, "%s", KW[(r >> 4) % (sizeof(KW) / sizeof(KW[0]))]);
+    return;
+  }
+  if (g_scp_count > 0 && (r % 10) < 8) {
+    snprintf(out, 16, "%s", g_scp_calls[(r >> 4) % (uint32_t)g_scp_count]);
+    size_t l = strlen(out);
+    if (l <= 6 && (r % 11) == 0 && strchr(out, '/') == NULL) {
+      const char *sfx[] = {"/P", "/M", "/4", "/QRP"};
+      strncat(out, sfx[(r >> 12) % 4], 15 - l);
+    }
+    return;
+  }
+  int len = 3 + (int)((r >> 4) % 5);
+  for (int i = 0; i < len; i++)
+    out[i] = ALPHA[rng_next(rng) % 36u];
+  out[len] = '\0';
+}
+
+int main(int argc, char **argv) {
+  int total = (argc > 1) ? atoi(argv[1]) : 40000;
+  if (total < 100)
+    total = 100;
+  const char *out_path = (argc > 2) ? argv[2] : "nn_ctc_data.bin";
+  if (argc > 3)
+    load_real_noise_wav(argv[3]);
+  load_scp_vocab("MASTER.SCP");
+
+  CtcRec *recs = calloc((size_t)total, sizeof(CtcRec));
+  FILE *fp = fopen(out_path, "wb");
+  if (!recs || !fp)
+    return 1;
+  double dummy[NUM_BINS];
+  for (int b = 0; b < NUM_BINS; b++) {
+    dummy[b] = 2.5;
+    double dphi = (2.0 * M_PI * (MIN_BIN + b) * SIM_STRIDE) / FFT_SIZE;
+    g_gz_cos[b] = cos(dphi);
+    g_gz_sin[b] = sin(dphi);
+    g_gz_coeff[b] = 2.0 * g_gz_cos[b];
+  }
+
+#pragma omp parallel
+  {
+    DecoderState *dec = calloc(1, sizeof(DecoderState));
+    float *ntbl = malloc(NOISE_TBL_SIZE * sizeof(float));
+    uint32_t ir = 0x517CC1B7u ^ (uint32_t)(uintptr_t)&dec;
+    for (int i = 0; i < NOISE_TBL_SIZE; i++)
+      ntbl[i] = (float)(rand_u(&ir) + rand_u(&ir) + rand_u(&ir) - 1.5) * 2.0f;
+    for (int i = 0; i < WIN_SIZE; i++)
+      dec->hann_window[i] =
+          0.5 * (1.0 - cos((2.0 * M_PI * i) / (WIN_SIZE - 1)));
+
+#pragma omp for schedule(static, 32)
+    for (int n = 0; n < total; n++) {
+      uint32_t rng = 0xA5A51234u ^ (uint32_t)(n * 2654435761u);
+      char word[16];
+      pick_word(&rng, word);
+      int wlen = (int)strlen(word);
+      if (wlen > CTC_MAX_LABEL)
+        wlen = CTC_MAX_LABEL;
+
+      int hard = (n % 3 == 0);
+      double wpm = rand_range(&rng, 14.0, 44.0);
+      double dot = 1200.0 / wpm;
+      double dah_ratio =
+          hard ? rand_range(&rng, 2.7, 4.2) : rand_range(&rng, 2.85, 3.25);
+      double jit = rand_range(&rng, 0.0, hard ? 0.15 : 0.08);
+      double qsk_clip =
+          (hard && rand_u(&rng) < 0.40) ? rand_range(&rng, 6.0, 17.0) : 0.0;
+      double fhz = rand_range(&rng, 240.0, 4600.0);
+      double snr = rand_range(&rng, 3.0, 32.0);
+      int use_real = (g_real_buf != NULL && rand_u(&rng) < 0.65);
+
+      SimChan sc = {
+          .freq_hz = fhz,
+          .drift_hz_s = hard ? rand_range(&rng, -3.5, 3.5) : 0.0,
+          .qrm_hz = fhz + ((rand_u(&rng) < 0.5) ? -1.0 : 1.0) *
+                              rand_range(&rng, 25.0, 220.0),
+          .qrm_ratio = rand_range(&rng, 0.4, hard ? 2.4 : 1.5),
+          .sig_amp = 0.04 * pow(10.0, snr / 20.0) * 0.25,
+          .phase = rand_range(&rng, 0.0, 6.28),
+          .qrm_phase = rand_range(&rng, 0.0, 6.28),
+          .real_gain = rand_range(&rng, 0.6, 1.4),
+          .qsb_hz = (hard && rand_u(&rng) < 0.4) ? rand_range(&rng, 2.0, 4.5)
+                                                 : 0.25,
+          .qsb_depth =
+              (hard && rand_u(&rng) < 0.4) ? rand_range(&rng, 0.30, 0.60) : 0.0,
+          .qsb_t = rand_range(&rng, 0.0, 6.28),
+          .has_qrm = (rand_u(&rng) < 0.55),
+          .qrm_on = (rand_u(&rng) < 0.5),
+          .qrm_rem = (int)(0.05 * SAMPLE_RATE),
+          .use_real = use_real,
+          .real_pos =
+              use_real
+                  ? ((size_t)(rand_u(&rng) * (double)(g_real_len - 1)) & ~3u)
+                  : 0};
+
+      int bin = (int)llround((fhz / BIN_HZ) - MIN_BIN);
+      bin = (bin < 5) ? 5 : ((bin >= NUM_BINS - 5) ? NUM_BINS - 6 : bin);
+      dec->ring_fill = dec->corr_head = 0;
+      memset(dec->corr_ring, 0, sizeof(dec->corr_ring));
+      StationTracker st;
+      init_tracker(&st, 1, bin, dummy);
+      st.kf_freq_hz = fhz + rand_range(&rng, -9.0, 9.0);
+      st.verified = st.early_redecoded = st.nn.enabled = 1;
+      st.est_dot_ms = dot * rand_range(&rng, 0.85, 1.18);
+      st.qrm_collision = (fabs(sc.qrm_hz - fhz) <= 220.0 && sc.has_qrm);
+
+      /* Prime envelope with a short lead-in character, then word space */
+feed_seg(dec, &st, &rng, ntbl, &sc, 0,
+((int)((dot * 4.0 / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
+feed_seg(dec, &st, &rng, ntbl, &sc, 1,
+((int)((dot * 3.0 / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
+feed_seg(dec, &st, &rng, ntbl, &sc, 0,
+((int)((dot * 6.5 / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
+double eg = dot * (2.0 - (dah_ratio / 3.0));
+if (eg < dot * 0.65)
+eg = dot * 0.65;
+int lcnt = 0;
+for (int c = 0; c < wlen; c++) {
+int cid = char_to_id(word[c]);
+const char *pat = encode_symbol(word[c]);
+if (cid < 0 || !pat)
+continue;
+recs[n].labels[lcnt++] = cid;
+for (int k = 0; pat[k]; k++) {
+double d = ((pat[k] == '-') ? (dot * dah_ratio) : dot) *
+rand_range(&rng, 1.0 - jit, 1.0 + jit);
+if (c == 0 && k == 0 && qsk_clip > 0.0 && d - qsk_clip >= 14.0)
+d -= qsk_clip;
+feed_seg(dec, &st, &rng, ntbl, &sc, 1,
+((int)((d / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
+if (pat[k + 1]) {
+double g = eg * rand_range(&rng, 0.85, 1.20);
+feed_seg(dec, &st, &rng, ntbl, &sc, 0,
+((int)((g / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
+}
+}
+double cg = (c + 1 < wlen) ? (dot * rand_range(&rng, 2.75, 3.45))
+: (dot * rand_range(&rng, 4.5, 6.0));
+feed_seg(dec, &st, &rng, ntbl, &sc, 0,
+((int)((cg / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
+}
+recs[n].label_len = lcnt;
+}
+free(ntbl);
+free(dec);
+}
+uint32_t hdr[3] = {(uint32_t)total, CTC_MAX_FRAMES, NN_FEAT_DIM};
+fwrite(hdr, sizeof(uint32_t), 3, fp);
+fwrite(recs, sizeof(CtcRec), (size_t)total, fp);
+fclose(fp);
+free(recs);
+free(g_scp_calls);
+free(g_real_buf);
+printf("[GEN-CTC] Wrote %d word sequences to %s\n", total, out_path);
+return 0;
+}
