@@ -3,7 +3,7 @@ ARCH_FLAGS ?= -march=native
 BASE_CFLAGS = -O3 $(ARCH_FLAGS) -Wall -Wextra -std=c11 -fopenmp
 CFLAGS = $(BASE_CFLAGS) $(shell pkg-config --cflags gtk4)
 LDFLAGS = -lm -lpthread -ldl -fopenmp $(shell pkg-config --libs gtk4)
-NOISE_WAV := Winrad_20090913_202519Z_7020kHz.wav
+NOISE_WAV := $(wildcard Winrad*.wav)
 
 ifeq ($(shell pkg-config --exists librtlsdr && echo 1),1)
     CFLAGS += -DHAVE_LIBRTLSDR $(shell pkg-config --cflags librtlsdr)
@@ -70,7 +70,7 @@ train_nn_morse: train_nn_morse.c nn_morse.h
 	$(CC) $(BASE_CFLAGS) -o $@ $< -lm
 
 nn_train_data.bin: gen_nn_data $(NOISE_WAV)
-	./gen_nn_data 192000 $@.tmp $(NOISE_WAV) && mv -f $@.tmp $@
+	./gen_nn_data 192000 $@.tmp $(firstword $(NOISE_WAV)) && mv -f $@.tmp $@
 
 gen_wpm_data: gen_wpm_data.c nn_wpm.c morse_table.c
 	$(CC) $(BASE_CFLAGS) -o $@ $^ -lm

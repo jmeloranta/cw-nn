@@ -304,9 +304,8 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
       int vit_known =
           is_valid_cw_abbrev(decoded_word) ||
           (has_callsign_shape(decoded_word) && calldb_exists(decoded_word));
-      int ctc_known =
-          is_valid_cw_abbrev(ctc_word) ||
-          (has_callsign_shape(ctc_word) && calldb_exists(ctc_word));
+      int ctc_known = is_valid_cw_abbrev(ctc_word) ||
+                      (has_callsign_shape(ctc_word) && calldb_exists(ctc_word));
       if ((ctc_known && !vit_known && ctc_conf >= 0.72f) ||
           (!vit_known && !ctc_known && ctc_conf >= 0.88f &&
            (needs_nn_viterbi || heavy_bug_w))) {

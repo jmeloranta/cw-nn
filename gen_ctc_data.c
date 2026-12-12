@@ -19,9 +19,10 @@ int compare_doubles(const void *a, const void *b) {
 #define SIM_STRIDE 4
 #define NOISE_TBL_SIZE 16384
 #define NOISE_TBL_MASK (NOISE_TBL_SIZE - 1)
-#define MAX_REAL_SAMPLES (SAMPLE_RATE * 24)
+#define MAX_REAL_SAMPLES (SAMPLE_RATE * 96)
 #define CTC_MAX_FRAMES 256
 #define CTC_MAX_LABEL 12
+#define WATTERSON_DELAY_MAX 64
 
 static const char ALPHA[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/?";
 static double g_gz_coeff[NUM_BINS], g_gz_cos[NUM_BINS], g_gz_sin[NUM_BINS];
@@ -50,6 +51,10 @@ static inline double rand_u(uint32_t *s) {
 }
 static inline double rand_range(uint32_t *s, double lo, double hi) {
   return lo + rand_u(s) * (hi - lo);
+}
+static inline double rand_gauss(uint32_t *s) {
+  double u1 = rand_u(s) + 1e-12, u2 = rand_u(s);
+  return sqrt(-2.0 * log(u1)) * cos(2.0 * M_PI * u2);
 }
 
 static int char_to_id(char c) {
@@ -105,8 +110,8 @@ static void load_scp_vocab(const char *path) {
     printf("[GEN-CTC] Loaded %d callsigns from %s\n", g_scp_count, path);
 }
 
-static void load_real_noise_wav(const char *path) {
-  if (!path || !path[0])
+static void append_real_noise_wav(const char *path) {
+  if (!path || !path[0] || g_real_len >= MAX_REAL_SAMPLES)
     return;
   ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 0, SAMPLE_RATE);
   ma_decoder dec;
@@ -117,20 +122,25 @@ static void load_real_noise_wav(const char *path) {
   cfg = ma_decoder_config_init(ma_format_f32, (ma_uint32)ch, SAMPLE_RATE);
   if (ma_decoder_init_file(path, &cfg, &dec) != MA_SUCCESS)
     return;
-  g_real_buf = malloc((size_t)MAX_REAL_SAMPLES * sizeof(float));
   if (!g_real_buf) {
-    ma_decoder_uninit(&dec);
-    return;
+    g_real_buf = malloc((size_t)MAX_REAL_SAMPLES * sizeof(float));
+    if (!g_real_buf) {
+      ma_decoder_uninit(&dec);
+      return;
+    }
   }
+  size_t start = g_real_len, max_per_file = SAMPLE_RATE * 24;
   float raw[4096];
   double dphi = (2.0 * M_PI * 1500.0) / SAMPLE_RATE, sr = cos(dphi),
          si = sin(dphi), wr = 1.0, wi = 0.0, sum_sq = 0.0;
-  while (g_real_len < MAX_REAL_SAMPLES) {
+  while (g_real_len < MAX_REAL_SAMPLES && (g_real_len - start) < max_per_file) {
     ma_uint64 got = 0;
     if (ma_decoder_read_pcm_frames(&dec, raw, 2048, &got) != MA_SUCCESS ||
         got == 0)
       break;
-    for (ma_uint64 i = 0; i < got && g_real_len < MAX_REAL_SAMPLES; i++) {
+    for (ma_uint64 i = 0; i < got && g_real_len < MAX_REAL_SAMPLES &&
+                          (g_real_len - start) < max_per_file;
+         i++) {
       double y = (ch == 2)
                      ? ((double)raw[2 * i] * wr - (double)raw[2 * i + 1] * wi)
                      : (double)raw[i];
@@ -142,16 +152,15 @@ static void load_real_noise_wav(const char *path) {
     }
   }
   ma_decoder_uninit(&dec);
-  if (g_real_len > SAMPLE_RATE) {
-    float scale = (float)(0.04 / (sqrt(sum_sq / (double)g_real_len) + 1e-9));
-    for (size_t i = 0; i < g_real_len; i++)
+  size_t added = g_real_len - start;
+  if (added > SAMPLE_RATE) {
+    float scale = (float)(0.04 / (sqrt(sum_sq / (double)added) + 1e-9));
+    for (size_t i = start; i < g_real_len; i++)
       g_real_buf[i] *= scale;
-    printf("[GEN-CTC] Loaded %.1fs off-air noise from %s\n",
-           (double)g_real_len / SAMPLE_RATE, path);
+    printf("[GEN-CTC] Added %.1fs off-air noise from %s (total %.1fs)\n",
+           (double)added / SAMPLE_RATE, path, (double)g_real_len / SAMPLE_RATE);
   } else {
-    free(g_real_buf);
-    g_real_buf = NULL;
-    g_real_len = 0;
+    g_real_len = start;
   }
 }
 
@@ -243,7 +252,12 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
 
 typedef struct {
   double freq_hz, drift_hz_s, qrm_hz, qrm_ratio, sig_amp, phase, qrm_phase,
-      real_gain, qsb_hz, qsb_depth, qsb_t, elapsed_s;
+      real_gain, elapsed_s;
+  /* 2-path Watterson ionospheric Rayleigh fading state */
+  int use_watterson, delay_taps, d_head;
+  double watt_alpha, watt_beta, path2_gain;
+  double g1_i, g1_q, g2_i, g2_q;
+  double dline_i[WATTERSON_DELAY_MAX], dline_q[WATTERSON_DELAY_MAX];
   int has_qrm, qrm_on, qrm_rem, use_real, frame_stride, tick_counter;
   size_t real_pos;
 } SimChan;
@@ -261,19 +275,37 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
   st->is_tone_active = down;
   for (int i = 0; i < nsamp; i += SIM_STRIDE) {
     double sig = 0.0, qrm = 0.0;
-    sc->qsb_t += dt;
     sc->elapsed_s += dt;
     double inst_f = sc->freq_hz + sc->drift_hz_s * sc->elapsed_s;
     sc->phase = fmod(sc->phase + 2.0 * M_PI * inst_f * dt, 2.0 * M_PI);
+    double env = 0.0;
     if (down) {
-      double e = (i < ramp) ? (0.5 * (1.0 - cos(M_PI * i / (double)ramp)))
-                            : ((i >= nsamp - ramp)
-                                   ? (0.5 * (1.0 - cos(M_PI * (nsamp - 1 - i) /
-                                                       (double)ramp)))
-                                   : 1.0);
-      double qsb = 1.0 - sc->qsb_depth * 0.5 *
-                             (1.0 - cos(2.0 * M_PI * sc->qsb_hz * sc->qsb_t));
-      sig = sc->sig_amp * qsb * e * sin(sc->phase);
+      env = (i < ramp)
+                ? (0.5 * (1.0 - cos(M_PI * i / (double)ramp)))
+                : ((i >= nsamp - ramp)
+                       ? (0.5 *
+                          (1.0 - cos(M_PI * (nsamp - 1 - i) / (double)ramp)))
+                       : 1.0);
+    }
+    double bb_i = sc->sig_amp * env * cos(sc->phase);
+    double bb_q = sc->sig_amp * env * sin(sc->phase);
+    if (sc->use_watterson) {
+      /* Advance 2 independent complex Gaussian Doppler processes */
+      sc->g1_i = sc->watt_alpha * sc->g1_i + sc->watt_beta * rand_gauss(rng);
+      sc->g1_q = sc->watt_alpha * sc->g1_q + sc->watt_beta * rand_gauss(rng);
+      sc->g2_i = sc->watt_alpha * sc->g2_i + sc->watt_beta * rand_gauss(rng);
+      sc->g2_q = sc->watt_alpha * sc->g2_q + sc->watt_beta * rand_gauss(rng);
+      sc->dline_i[sc->d_head] = bb_i;
+      sc->dline_q[sc->d_head] = bb_q;
+      int tap2 = (sc->d_head + WATTERSON_DELAY_MAX - sc->delay_taps) %
+                 WATTERSON_DELAY_MAX;
+      sc->d_head = (sc->d_head + 1) % WATTERSON_DELAY_MAX;
+      double p1_q = sc->g1_i * bb_q + sc->g1_q * bb_i;
+      double p2_q = sc->path2_gain * (sc->g2_i * sc->dline_q[tap2] +
+                                      sc->g2_q * sc->dline_i[tap2]);
+      sig = 0.75 * (p1_q + p2_q);
+    } else {
+      sig = bb_q;
     }
     if (sc->has_qrm) {
       if ((sc->qrm_rem -= SIM_STRIDE) <= 0) {
@@ -336,8 +368,8 @@ int main(int argc, char **argv) {
   if (total < 100)
     total = 100;
   const char *out_path = (argc > 2) ? argv[2] : "nn_ctc_data.bin";
-  if (argc > 3)
-    load_real_noise_wav(argv[3]);
+  for (int a = 3; a < argc; a++)
+    append_real_noise_wav(argv[a]);
   load_scp_vocab("MASTER.SCP");
 
   CtcRec *recs = calloc((size_t)total, sizeof(CtcRec));
@@ -388,6 +420,18 @@ int main(int argc, char **argv) {
       double snr = rand_range(&rng, 6.0, 32.0);
       int use_real = (g_real_buf != NULL && rand_u(&rng) < 0.65);
 
+      /* Configure 2-path Watterson HF multipath fading on 45% of examples */
+      int use_watt = (rand_u(&rng) < 0.45);
+      double doppler_hz =
+          hard ? rand_range(&rng, 1.2, 3.5) : rand_range(&rng, 0.3, 1.4);
+      double dt_step = (double)SIM_STRIDE / SAMPLE_RATE;
+      double alpha = exp(-M_PI * doppler_hz * dt_step);
+      double beta = sqrt(1.0 - alpha * alpha) * 0.70710678;
+      int delay_taps = (int)llround(rand_range(&rng, 0.0005, 0.0030) / dt_step);
+      if (delay_taps < 1)
+        delay_taps = 1;
+      if (delay_taps >= WATTERSON_DELAY_MAX)
+        delay_taps = WATTERSON_DELAY_MAX - 1;
       SimChan sc = {
           .freq_hz = fhz,
           .drift_hz_s = hard ? rand_range(&rng, -3.0, 3.0) : 0.0,
@@ -398,12 +442,15 @@ int main(int argc, char **argv) {
           .phase = rand_range(&rng, 0.0, 6.28),
           .qrm_phase = rand_range(&rng, 0.0, 6.28),
           .real_gain = rand_range(&rng, 0.5, 1.2),
-          .qsb_hz =
-              (hard && rand_u(&rng) < 0.35) ? rand_range(&rng, 2.0, 4.0) : 0.25,
-          .qsb_depth = (hard && rand_u(&rng) < 0.35)
-                           ? rand_range(&rng, 0.25, 0.50)
-                           : 0.0,
-          .qsb_t = rand_range(&rng, 0.0, 6.28),
+          .use_watterson = use_watt,
+          .delay_taps = delay_taps,
+          .watt_alpha = alpha,
+          .watt_beta = beta,
+          .path2_gain = rand_range(&rng, 0.35, 0.85),
+          .g1_i = 0.7 + 0.3 * rand_gauss(&rng),
+          .g1_q = 0.3 * rand_gauss(&rng),
+          .g2_i = 0.5 * rand_gauss(&rng),
+          .g2_q = 0.5 * rand_gauss(&rng),
           .has_qrm = (rand_u(&rng) < 0.45),
           .qrm_on = (rand_u(&rng) < 0.5),
           .qrm_rem = (int)(0.05 * SAMPLE_RATE),
@@ -414,7 +461,6 @@ int main(int argc, char **argv) {
               use_real
                   ? ((size_t)(rand_u(&rng) * (double)(g_real_len - 1)) & ~3u)
                   : 0};
-
       int bin = (int)llround((fhz / BIN_HZ) - MIN_BIN);
       bin = (bin < 5) ? 5 : ((bin >= NUM_BINS - 5) ? NUM_BINS - 6 : bin);
       dec->ring_fill = dec->corr_head = 0;
@@ -425,23 +471,21 @@ int main(int argc, char **argv) {
       st.verified = st.early_redecoded = st.nn.enabled = 1;
       st.est_dot_ms = dot * rand_range(&rng, 0.90, 1.12);
       st.qrm_collision = (fabs(sc.qrm_hz - fhz) <= 220.0 && sc.has_qrm);
-      /* Prime envelope with 3 V-characters (...-) /
       feed_seg(dec, &st, &rng, ntbl, &sc, 0,
-      ((int)((dot * 4.0 / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
+               ((int)((dot * 4.0 / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
       for (int p = 0; p < 3; p++) {
-      for (int e = 0; e < 3; e++) {
-      feed_seg(dec, &st, &rng, ntbl, &sc, 1,
-      ((int)((dot / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
-      feed_seg(dec, &st, &rng, ntbl, &sc, 0,
-      ((int)((dot / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
+        for (int e = 0; e < 3; e++) {
+          feed_seg(dec, &st, &rng, ntbl, &sc, 1,
+                   ((int)((dot / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
+          feed_seg(dec, &st, &rng, ntbl, &sc, 0,
+                   ((int)((dot / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
+        }
+        feed_seg(dec, &st, &rng, ntbl, &sc, 1,
+                 ((int)((dot * 3.0 / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
+        if (p < 2)
+          feed_seg(dec, &st, &rng, ntbl, &sc, 0,
+                   ((int)((dot * 3.0 / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
       }
-      feed_seg(dec, &st, &rng, ntbl, &sc, 1,
-      ((int)((dot * 3.0 / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
-      if (p < 2)
-      feed_seg(dec, &st, &rng, ntbl, &sc, 0,
-      ((int)((dot * 3.0 / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
-      }
-      / Word gap lead-in recorded as initial context */
       feed_seg(dec, &st, &rng, ntbl, &sc, 0,
                ((int)((dot * 5.0 / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
       double eg = dot * (2.0 - (dah_ratio / 3.0));
