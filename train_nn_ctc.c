@@ -83,14 +83,15 @@ static void init_ctc_net(CtcNet *m, uint32_t *rng) {
     p[i] = rand_n(rng) * 0.08f;
   memset(m->bc1, 0, sizeof(m->bc1));
   memset(m->bc2, 0, sizeof(m->bc2));
-  memset(m->bfz, 0, sizeof(m->bfz));
   memset(m->bfr, 0, sizeof(m->bfr));
   memset(m->bfn, 0, sizeof(m->bfn));
-  memset(m->bbz, 0, sizeof(m->bbz));
   memset(m->bbr, 0, sizeof(m->bbr));
   memset(m->bbn, 0, sizeof(m->bbn));
   memset(m->bo, 0, sizeof(m->bo));
-  m->bo[CTC_BLANK] = 1.5f;
+  for (int h = 0; h < CTC_GRU_H; h++) {
+    m->bfz[h] = 1.5f;
+    m->bbz[h] = 1.5f;
+  }
 }
 
 static int ctc_fwd(const CtcNet *m,
@@ -474,7 +475,7 @@ int main(int argc, char **argv) {
           if (l > 0.0f) {
             tr_loss += l;
             ctc_bwd(&net, &lg, r->frames, r->n_frames, T, &ca, dlogits,
-                    1.0f / ((float)bs * 16.0f));
+                    1.0f / (float)bs);
           }
         }
 #pragma omp critical
@@ -482,7 +483,7 @@ int main(int argc, char **argv) {
           g[p] += ((float *)&lg)[p];
       }
       step++;
-      float lr = 2e-4f + 0.5f * (4.0e-3f - 2e-4f) *
+      float lr = 2e-4f + 0.5f * (3.0e-3f - 2e-4f) *
                              (1.0f + cosf((float)M_PI * (float)step /
                                           (float)(steps > 1 ? steps : 1)));
       float bc1 = 1.0f - powf(0.9f, (float)step),
@@ -491,7 +492,7 @@ int main(int argc, char **argv) {
       for (int p = 0; p < CTC_N_PARAMS; p++)
         gnorm += g[p] * g[p];
       gnorm = sqrtf(gnorm);
-      float gscale = (gnorm > 20.0f) ? (20.0f / gnorm) : 1.0f;
+      float gscale = (gnorm > 10.0f) ? (10.0f / gnorm) : 1.0f;
       for (int p = 0; p < CTC_N_PARAMS; p++) {
         float gp = g[p] * gscale;
         w[p] *= (1.0f - lr * 1e-4f);
