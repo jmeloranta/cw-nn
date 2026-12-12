@@ -123,15 +123,15 @@ static int resolve_repeat_callsign(const StationTracker *st, const char *w,
                                    int after_tu, char *out, size_t cap) {
   if (!st)
     return 0;
-  if (after_tu && st->runner_callsign[0] != '\0' &&
-      strcmp(st->runner_callsign, w) != 0 &&
+  int w_elems = morse_elem_count(w), w_in_db = calldb_exists(w);
+  if (st->runner_callsign[0] != '\0' && strcmp(st->runner_callsign, w) != 0 &&
+      (after_tu || !w_in_db) &&
       word_morse_dist(st->runner_callsign, w) <= 5) {
     snprintf(out, cap, "%s", st->runner_callsign);
     return 1;
   }
   if (st->text_len < 4 && st->log_idx < 4)
     return 0;
-  int w_elems = morse_elem_count(w), w_in_db = calldb_exists(w);
   char buf[sizeof(st->log_buf)];
   if (st->log_idx >= 4) {
     memcpy(buf, st->log_buf, (size_t)st->log_idx);
