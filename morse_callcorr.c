@@ -28,7 +28,7 @@ static int word_morse_dist(const char *a, const char *b) {
   int d = 0;
   for (size_t i = 0; i < la; i++) {
     d += morse_char_dist(a[i], b[i]);
-    if (d > 4)
+    if (d > 5)
       return d;
   }
   return d;
@@ -136,7 +136,7 @@ static int resolve_repeat_callsign(const StationTracker *st, const char *w,
   char *saveptr = NULL, *tok = strtok_r(buf, " ", &saveptr);
   while (tok) {
     int tok_in_db = calldb_exists(tok);
-    int max_d = (after_tu || (tok_in_db && !w_in_db)) ? 4 : 3;
+    int max_d = after_tu ? 5 : ((tok_in_db && !w_in_db) ? 4 : 3);
     if (strcmp(tok, w) != 0 && has_callsign_shape(tok) &&
         (tok_in_db || morse_elem_count(tok) >= w_elems) &&
         word_morse_dist(tok, w) <= max_d) {
@@ -293,12 +293,12 @@ static void retro_rescue_target_before_de(StationTracker *st) {
 void update_last_callsign(StationTracker *st, const char *w) {
   if (!st || !w || !has_callsign_shape(w))
     return;
+  if ((calldb_count() > 0 && calldb_exists(w)) || strlen(w) >= 5)
+    retro_fix_prev_callsign(st, w);
   if (calldb_count() > 0 && !calldb_exists(w) && st->last_callsign[0] != '\0' &&
       calldb_exists(st->last_callsign))
     return;
   snprintf(st->last_callsign, sizeof(st->last_callsign), "%s", w);
-  if ((calldb_count() > 0 && calldb_exists(w)) || strlen(w) >= 5)
-    retro_fix_prev_callsign(st, w);
 }
 
 void correct_callsign_with_db(StationTracker *st, const char *in_word,
