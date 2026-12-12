@@ -338,10 +338,10 @@ double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
       const float *glp = g_bound_nn->elem_gap_logp[k];
       float non_intra = (glp[1] > glp[2]) ? glp[1] : glp[2];
       float diff = glp[0] - non_intra;
-      if (diff > 0.6f)
-        cost += clampf(-0.16f * diff, -0.22f, 0.0f);
-      else if (diff < -1.0f)
-        cost += clampf(-0.22f * (diff + 1.0f), 0.0f, 0.40f);
+      if (diff > 0.8f)
+        cost += clampf(-0.08f * diff, -0.12f, 0.0f);
+      else if (diff < -1.1f)
+        cost += clampf(-0.18f * (diff + 1.1f), 0.0f, 0.35f);
     }
   }
   int next_idx = end_elem_idx + 1;
@@ -349,10 +349,10 @@ double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
     const float *glp = g_bound_nn->elem_gap_logp[next_idx];
     float non_intra = (glp[1] > glp[2]) ? glp[1] : glp[2];
     float diff = glp[0] - non_intra;
-    if (diff > 1.1f)
-      cost += clampf(0.24f * (diff - 1.1f), 0.0f, 0.35f);
+    if (diff > 1.2f)
+      cost += clampf(0.12f * (diff - 1.2f), 0.0f, 0.22f);
   }
-  return (double)clampf(cost, -0.55f, 0.65f);
+  return (double)clampf(cost, -0.35f, 0.55f);
 }
 
 double nn_morse_viterbi_word_bonus(int elem_idx) {
