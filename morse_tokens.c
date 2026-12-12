@@ -105,7 +105,8 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
     snprintf(out_word, out_cap, "CQ TEST");
     return;
   }
-  if (len >= 6 && (len % 2) == 0 && !has_callsign_shape(in_word)) {
+  if (len >= 6 && (len % 2) == 0 &&
+      (calldb_count() <= 0 || !calldb_exists(in_word))) {
     size_t half = len / 2;
     char left[16] = {0}, right[16] = {0};
     if (half < sizeof(left)) {
@@ -141,6 +142,16 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
     const char *rest = strip_stray_call_prefix(in_word + 4);
     snprintf(out_word, out_cap, "%.2s TU %s", in_word, rest);
     return;
+  }
+  const char *mid_tu = (len >= 8) ? strstr(in_word + 2, "TU") : NULL;
+  if (mid_tu && (calldb_count() <= 0 || !calldb_exists(in_word)) &&
+      strlen(mid_tu + 2) >= 4) {
+    const char *rest = strip_stray_call_prefix(mid_tu + 2);
+    if (has_callsign_shape(rest)) {
+      snprintf(out_word, out_cap, "%.*s TU %s", (int)(mid_tu - in_word),
+               in_word, rest);
+      return;
+    }
   }
   if (calldb_count() > 0 && len == 4 && isalpha((unsigned char)in_word[0]) &&
       in_word[1] == 'A' && in_word[2] == 'A' &&
