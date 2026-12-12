@@ -7,19 +7,22 @@
 #include <string.h>
 #include <time.h>
 
+const char *encode_symbol(char c);
+
 #define D_W1 (NN_C1_CH * 3 * NN_FEAT_DIM)
 #define D_W2 (NN_C2_CH * 3 * NN_C1_CH)
 #define D_W3 (NN_C3_CH * 3 * NN_C2_CH)
 #define D_WH (NN_HID_DIM * NN_POOL_DIM)
 #define D_WM (NN_MARK_CLASSES * NN_HID_DIM)
 #define D_WG (NN_GAP_CLASSES * NN_HID_DIM)
+#define D_WC (NN_CHAR_CLASSES * NN_HID_DIM)
 #define D_WTC1 (NN_TONE_CH * 3 * NN_FEAT_DIM)
 #define D_WTC2 (NN_TONE_CH * 3 * NN_TONE_CH)
 #define D_WTO (NN_TONE_CH * 2)
 #define N_PARAMS                                                               \
   (D_W1 + NN_C1_CH + D_W2 + NN_C2_CH + D_W3 + NN_C3_CH + D_WH + NN_HID_DIM +   \
-   D_WM + NN_MARK_CLASSES + D_WG + NN_GAP_CLASSES + D_WTC1 + NN_TONE_CH +      \
-   D_WTC2 + NN_TONE_CH + D_WTO + 1)
+   D_WM + NN_MARK_CLASSES + D_WG + NN_GAP_CLASSES + D_WC + NN_CHAR_CLASSES +   \
+   D_WTC1 + NN_TONE_CH + D_WTC2 + NN_TONE_CH + D_WTO + 1)
 
 typedef struct {
   int32_t mark_y, gap_y, tone_y;
@@ -34,6 +37,7 @@ typedef struct {
       wh[NN_HID_DIM][NN_POOL_DIM], bh[NN_HID_DIM],
       wm[NN_MARK_CLASSES][NN_HID_DIM], bm[NN_MARK_CLASSES],
       wg[NN_GAP_CLASSES][NN_HID_DIM], bg[NN_GAP_CLASSES],
+      wc[NN_CHAR_CLASSES][NN_HID_DIM], bc[NN_CHAR_CLASSES],
       wtc1[NN_TONE_CH][3][NN_FEAT_DIM], btc1[NN_TONE_CH],
       wtc2[NN_TONE_CH][3][NN_TONE_CH], btc2[NN_TONE_CH], wto[NN_TONE_CH * 2],
       bto;
@@ -45,6 +49,16 @@ typedef struct {
       c3[NN_WIN_TICKS][NN_C3_CH], pool[NN_POOL_DIM], hid[NN_HID_DIM];
   int mx_t[NN_C3_CH];
 } Cache;
+
+static const char CHAR_ALPHA[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/?";
+static char g_char_pats[NN_CHAR_CLASSES][8];
+
+static void init_char_pats(void) {
+  for (int c = 0; c < NN_CHAR_CLASSES; c++) {
+    const char *p = encode_symbol(CHAR_ALPHA[c]);
+    snprintf(g_char_pats[c], sizeof(g_char_pats[c]), "%s", p ? p : "");
+  }
+}
 
 static inline uint32_t rng_next(uint32_t *s) {
   uint32_t x = *s;
@@ -76,6 +90,8 @@ static void init_net(Net *m, uint32_t *rng) {
     ((float *)m->wm)[i] = rand_n(rng) * sqrtf(1.0f / NN_HID_DIM);
   for (int i = 0; i < D_WG; i++)
     ((float *)m->wg)[i] = rand_n(rng) * sqrtf(1.0f / NN_HID_DIM);
+  for (int i = 0; i < D_WC; i++)
+    ((float *)m->wc)[i] = rand_n(rng) * sqrtf(1.0f / NN_HID_DIM);
   for (int i = 0; i < D_WTC1; i++)
     ((float *)m->wtc1)[i] = rand_n(rng) * sqrtf(2.0f / (3 * NN_FEAT_DIM));
   for (int i = 0; i < D_WTC2; i++)
@@ -94,6 +110,35 @@ static void softmax_lp(float *lp, int n) {
   float lz = mx + logf(se + 1e-12f);
   for (int i = 0; i < n; i++)
     lp[i] -= lz;
+}
+
+static int infer_char_target(const float tf[NN_TIMING_DIM], int mark_y) {
+  if (mark_y == 2)
+    return -1;
+  float dah_th = 0.66f;
+  char pat[8] = {0};
+  int elems = 0;
+  for (int k = 5; k >= 0; k--) {
+    float d = tf[2 + 2 * k];
+    if (d <= 0.05f)
+      continue;
+    if (elems > 0) {
+      float g = tf[2 + 2 * k + 1];
+      if (g > 0.42f) {
+        elems = 0;
+        memset(pat, 0, sizeof(pat));
+      }
+    }
+    if (elems < 6)
+      pat[elems++] = (d >= dah_th) ? '-' : '.';
+  }
+  if (elems < 1 || elems > 6)
+    return -1;
+  for (int c = 0; c < NN_CHAR_CLASSES; c++) {
+    if (strcmp(g_char_pats[c], pat) == 0)
+      return c;
+  }
+  return -1;
 }
 
 static void fwd_head(const Net *m, const float x[NN_WIN_TICKS][NN_FEAT_DIM],
@@ -161,6 +206,18 @@ static void fwd_head(const Net *m, const float x[NN_WIN_TICKS][NN_FEAT_DIM],
   }
   softmax_lp(out_lp, n_cls);
 }
+
+static void fwd_cls_from_hid(const float hid[NN_HID_DIM], const float *wh_cls,
+                             const float *bh_cls, int n_cls, float *out_lp) {
+  for (int c = 0; c < n_cls; c++) {
+    float a = bh_cls[c];
+    for (int h = 0; h < NN_HID_DIM; h++)
+      a += wh_cls[c * NN_HID_DIM + h] * hid[h];
+    out_lp[c] = a;
+  }
+  softmax_lp(out_lp, n_cls);
+}
+
 static float fwd_tone(const Net *m, const float x[NN_TONE_WIN][NN_FEAT_DIM],
                       float h1[NN_TONE_WIN][NN_TONE_CH],
                       float h2[NN_TONE_WIN][NN_TONE_CH]) {
@@ -197,17 +254,30 @@ static float fwd_tone(const Net *m, const float x[NN_TONE_WIN][NN_FEAT_DIM],
   return 1.0f / (1.0f + expf(-z));
 }
 
-static void bwd_head(const Net *m, Net *g,
-                     const float x[NN_WIN_TICKS][NN_FEAT_DIM], const Cache *ca,
-                     const float *lp, int tgt, const float *m_w_cls,
-                     float *g_w_cls, float *b_cls, int n_cls, float inv_bs) {
+static void bwd_head_joint(const Net *m, Net *g,
+                           const float x[NN_WIN_TICKS][NN_FEAT_DIM],
+                           const Cache *ca, const float *lp1, int tgt1,
+                           const float *m_w1, float *g_w1, float *g_b1,
+                           int n_cls1, float scale1, const float *lp2, int tgt2,
+                           const float *m_w2, float *g_w2, float *g_b2,
+                           int n_cls2, float scale2) {
   float dhid[NN_HID_DIM] = {0}, dpool[NN_POOL_DIM] = {0};
-  for (int c = 0; c < n_cls; c++) {
-    float dl = (expf(lp[c]) - (c == tgt ? 1.0f : 0.0f)) * inv_bs;
-    b_cls[c] += dl;
+  for (int c = 0; c < n_cls1; c++) {
+    float dl = (expf(lp1[c]) - (c == tgt1 ? 1.0f : 0.0f)) * scale1;
+    g_b1[c] += dl;
     for (int h = 0; h < NN_HID_DIM; h++) {
-      g_w_cls[c * NN_HID_DIM + h] += dl * ca->hid[h];
-      dhid[h] += dl * m_w_cls[c * NN_HID_DIM + h];
+      g_w1[c * NN_HID_DIM + h] += dl * ca->hid[h];
+      dhid[h] += dl * m_w1[c * NN_HID_DIM + h];
+    }
+  }
+  if (lp2 && tgt2 >= 0 && tgt2 < n_cls2) {
+    for (int c = 0; c < n_cls2; c++) {
+      float dl = (expf(lp2[c]) - (c == tgt2 ? 1.0f : 0.0f)) * scale2;
+      g_b2[c] += dl;
+      for (int h = 0; h < NN_HID_DIM; h++) {
+        g_w2[c * NN_HID_DIM + h] += dl * ca->hid[h];
+        dhid[h] += dl * m_w2[c * NN_HID_DIM + h];
+      }
     }
   }
   for (int h = 0; h < NN_HID_DIM; h++) {
@@ -266,7 +336,6 @@ static void bwd_head(const Net *m, Net *g,
       }
     }
 }
-
 static void step_sample(const Net *m, Net *g, const ElemRec *r, uint32_t *rng,
                         float inv_bs) {
   float xm[NN_WIN_TICKS][NN_FEAT_DIM], xg[NN_WIN_TICKS][NN_FEAT_DIM],
@@ -279,6 +348,7 @@ static void step_sample(const Net *m, Net *g, const ElemRec *r, uint32_t *rng,
   for (int t = 0; t < NN_TONE_WIN; t++)
     for (int c = 0; c < NN_FEAT_DIM; c++)
       xt[t][c] = r->x_tone[t][c] + rand_n(rng) * 0.015f;
+  int char_y = infer_char_target(r->tf_mark, r->mark_y);
   for (int i = 0; i < NN_TIMING_DIM; i++) {
     tfm[i] = r->tf_mark[i] + ((i >= 2) ? rand_n(rng) * 0.012f : 0.0f);
     tfg[i] = r->tf_gap[i] +
@@ -292,16 +362,21 @@ static void step_sample(const Net *m, Net *g, const ElemRec *r, uint32_t *rng,
     tfg[3] = g0;
   }
   Cache ca;
-  float mlp[NN_MARK_CLASSES], glp[NN_GAP_CLASSES], h1[NN_TONE_WIN][NN_TONE_CH],
-      h2[NN_TONE_WIN][NN_TONE_CH];
+  float mlp[NN_MARK_CLASSES], glp[NN_GAP_CLASSES], clp[NN_CHAR_CLASSES],
+      h1[NN_TONE_WIN][NN_TONE_CH], h2[NN_TONE_WIN][NN_TONE_CH];
   float mw = (r->mark_y == 2) ? 1.25f : 1.0f;
   float gw = (r->gap_y == 2) ? 1.20f : 1.0f;
   fwd_head(m, xm, tfm, (const float *)m->wm, m->bm, NN_MARK_CLASSES, &ca, mlp);
-  bwd_head(m, g, xm, &ca, mlp, r->mark_y, (const float *)m->wm, (float *)g->wm,
-           g->bm, NN_MARK_CLASSES, inv_bs * mw);
+  if (char_y >= 0)
+    fwd_cls_from_hid(ca.hid, (const float *)m->wc, m->bc, NN_CHAR_CLASSES, clp);
+  bwd_head_joint(m, g, xm, &ca, mlp, r->mark_y, (const float *)m->wm,
+                 (float *)g->wm, g->bm, NN_MARK_CLASSES, inv_bs * mw,
+                 (char_y >= 0) ? clp : NULL, char_y, (const float *)m->wc,
+                 (float *)g->wc, g->bc, NN_CHAR_CLASSES, inv_bs * 0.45f);
   fwd_head(m, xg, tfg, (const float *)m->wg, m->bg, NN_GAP_CLASSES, &ca, glp);
-  bwd_head(m, g, xg, &ca, glp, r->gap_y, (const float *)m->wg, (float *)g->wg,
-           g->bg, NN_GAP_CLASSES, inv_bs * gw);
+  bwd_head_joint(m, g, xg, &ca, glp, r->gap_y, (const float *)m->wg,
+                 (float *)g->wg, g->bg, NN_GAP_CLASSES, inv_bs * gw, NULL, -1,
+                 NULL, NULL, NULL, 0, 0.0f);
   float pt = fwd_tone(m, xt, h1, h2), dz = (pt - (float)r->tone_y) * inv_bs;
   g->bto += dz;
   float dh2[NN_TONE_WIN][NN_TONE_CH] = {{0}},
@@ -337,28 +412,27 @@ static void step_sample(const Net *m, Net *g, const ElemRec *r, uint32_t *rng,
       }
     }
 }
-
 static void export_arr(FILE *fp, const char *decl, const float *a, int n) {
   fprintf(fp, "%s = {", decl);
   for (int i = 0; i < n; i++)
     fprintf(fp, "%.6ff%s", a[i], i + 1 < n ? "," : "");
   fprintf(fp, "};\n");
 }
-
 static void export_header(const Net *m, const char *path, int n_tot, int epochs,
-                          double tone_acc, double mark_acc, double gap_acc) {
+                          double tone_acc, double mark_acc, double gap_acc,
+                          double char_acc) {
   FILE *fp = fopen(path, "w");
   if (!fp)
     return;
   char d[128];
   fprintf(fp,
           "// Trained on %d samples (%d epochs) | val: tone=%.2f%% "
-          "mark=%.2f%% gap=%.2f%%\n"
+          "mark=%.2f%% gap=%.2f%% char=%.2f%%\n"
           "#ifndef NN_WEIGHTS_H\n#define NN_WEIGHTS_H\n#define "
-          "NN_WEIGHTS_VERSION 8\n#pragma GCC diagnostic push\n#pragma GCC "
+          "NN_WEIGHTS_VERSION 9\n#pragma GCC diagnostic push\n#pragma GCC "
           "diagnostic ignored %c-Wmissing-braces%c\n\nstatic const int "
           "NN_HAS_WEIGHTS = 1;\n",
-          n_tot, epochs, tone_acc, mark_acc, gap_acc, '"', '"');
+          n_tot, epochs, tone_acc, mark_acc, gap_acc, char_acc, '"', '"');
   snprintf(d, sizeof(d), "static const float W_C1[%d][3][%d]", NN_C1_CH,
            NN_FEAT_DIM);
   export_arr(fp, d, (const float *)m->w1, D_W1);
@@ -389,6 +463,11 @@ static void export_header(const Net *m, const char *path, int n_tot, int epochs,
   export_arr(fp, d, (const float *)m->wg, D_WG);
   snprintf(d, sizeof(d), "static const float B_G[%d]", NN_GAP_CLASSES);
   export_arr(fp, d, m->bg, NN_GAP_CLASSES);
+  snprintf(d, sizeof(d), "static const float W_C[%d][%d]", NN_CHAR_CLASSES,
+           NN_HID_DIM);
+  export_arr(fp, d, (const float *)m->wc, D_WC);
+  snprintf(d, sizeof(d), "static const float B_C[%d]", NN_CHAR_CLASSES);
+  export_arr(fp, d, m->bc, NN_CHAR_CLASSES);
   snprintf(d, sizeof(d), "static const float W_TC1[%d][3][%d]", NN_TONE_CH,
            NN_FEAT_DIM);
   export_arr(fp, d, (const float *)m->wtc1, D_WTC1);
@@ -404,10 +483,10 @@ static void export_header(const Net *m, const char *path, int n_tot, int epochs,
   fprintf(fp, "static const float B_TO = %.6ff;\n", m->bto);
   fprintf(fp, "\n#pragma GCC diagnostic pop\n#endif\n");
   fclose(fp);
-  printf("[TRAIN] Exported v8 3-layer dilated weights to %s\n", path);
+  printf("[TRAIN] Exported v9 3-layer + char-head weights to %s\n", path);
 }
-
 int main(int argc, char **argv) {
+  init_char_pats();
   const char *data_path = (argc > 1) ? argv[1] : "nn_train_data.bin";
   int epochs = (argc > 2) ? atoi(argv[2]) : 28, bs = 128;
   FILE *fp = fopen(data_path, "rb");
@@ -438,7 +517,7 @@ int main(int argc, char **argv) {
   float *w = (float *)&net, *g = (float *)&grad,
         *m1 = calloc(N_PARAMS, sizeof(float)),
         *m2 = calloc(N_PARAMS, sizeof(float)), best_acc = -1.0f;
-  double best_t = 0.0, best_m = 0.0, best_g = 0.0;
+  double best_t = 0.0, best_m = 0.0, best_g = 0.0, best_c = 0.0;
   for (int ep = 1; ep <= epochs; ep++) {
     for (int i = n_tr - 1; i > 0; i--) {
       int j = (int)(rng_next(&rng) % (uint32_t)(i + 1));
@@ -473,14 +552,26 @@ int main(int argc, char **argv) {
         w[p] -= lr * (m1[p] / bc1) / (sqrtf(m2[p] / bc2) + 1e-8f);
       }
     }
-    int m_ok = 0, g_ok = 0, t_ok = 0;
-#pragma omp parallel for reduction(+ : m_ok, g_ok, t_ok)
+    int m_ok = 0, g_ok = 0, t_ok = 0, c_ok = 0, c_tot = 0;
+#pragma omp parallel for reduction(+ : m_ok, g_ok, t_ok, c_ok, c_tot)
     for (int i = 0; i < n_val; i++) {
       Cache ca;
-      float mlp[NN_MARK_CLASSES], glp[NN_GAP_CLASSES],
+      float mlp[NN_MARK_CLASSES], glp[NN_GAP_CLASSES], clp[NN_CHAR_CLASSES],
           h1[NN_TONE_WIN][NN_TONE_CH], h2[NN_TONE_WIN][NN_TONE_CH];
       fwd_head(&net, recs[perm[i]].x_mark, recs[perm[i]].tf_mark,
                (const float *)net.wm, net.bm, NN_MARK_CLASSES, &ca, mlp);
+      int cy = infer_char_target(recs[perm[i]].tf_mark, recs[perm[i]].mark_y);
+      if (cy >= 0) {
+        fwd_cls_from_hid(ca.hid, (const float *)net.wc, net.bc, NN_CHAR_CLASSES,
+                         clp);
+        int bc = 0;
+        for (int c = 1; c < NN_CHAR_CLASSES; c++)
+          if (clp[c] > clp[bc])
+            bc = c;
+        if (bc == cy)
+          c_ok++;
+        c_tot++;
+      }
       fwd_head(&net, recs[perm[i]].x_gap, recs[perm[i]].tf_gap,
                (const float *)net.wg, net.bg, NN_GAP_CLASSES, &ca, glp);
       float pt = fwd_tone(&net, recs[perm[i]].x_tone, h1, h2);
@@ -497,21 +588,23 @@ int main(int argc, char **argv) {
       if ((pt >= 0.5f ? 1 : 0) == recs[perm[i]].tone_y)
         t_ok++;
     }
-    float acc = (float)(m_ok + g_ok + t_ok);
+    double c_pct = (c_tot > 0) ? (100.0 * c_ok / c_tot) : 0.0;
+    float acc = (float)(m_ok + g_ok + t_ok) + 0.5f * (float)c_ok;
     if (acc > best_acc) {
       best_acc = acc;
       best_net = net;
       best_t = 100.0 * t_ok / n_val;
       best_m = 100.0 * m_ok / n_val;
       best_g = 100.0 * g_ok / n_val;
+      best_c = c_pct;
     }
-    printf("Epoch %2d/%d | tone_acc = %.2f%% | mark_acc = %.2f%% | gap_acc = "
-           "%.2f%%\n",
+    printf("Epoch %2d/%d | tone=%.2f%% | mark=%.2f%% | gap=%.2f%% | "
+           "char=%.2f%%\n",
            ep, epochs, 100.0 * t_ok / n_val, 100.0 * m_ok / n_val,
-           100.0 * g_ok / n_val);
+           100.0 * g_ok / n_val, c_pct);
   }
   export_header(&best_net, "nn_weights.h", n_tot, epochs, best_t, best_m,
-                best_g);
+                best_g, best_c);
   free(m1);
   free(m2);
   free(perm);

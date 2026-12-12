@@ -241,14 +241,14 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
 }
 
 typedef struct {
-  int32_t mark_y, gap_y, tone_y;
+  int32_t mark_y, gap_y, tone_y, char_y;
   float tf_mark[NN_TIMING_DIM], tf_gap[NN_TIMING_DIM];
   float x_mark[NN_WIN_TICKS][NN_FEAT_DIM], x_gap[NN_WIN_TICKS][NN_FEAT_DIM];
   float x_tone[NN_TONE_WIN][NN_FEAT_DIM];
 } ElemRec;
 
 int main(int argc, char **argv) {
-  int total = (argc > 1) ? atoi(argv[1]) : 120000;
+  int total = (argc > 1) ? atoi(argv[1]) : 192000;
   if (total < 100)
     total = 100;
   const char *out_path = (argc > 2) ? argv[2] : "nn_train_data.bin";
@@ -279,7 +279,12 @@ int main(int argc, char **argv) {
 #pragma omp for schedule(static, 64)
     for (int n = 0; n < total; n++) {
       uint32_t rng = 0x9E3779B9u ^ (uint32_t)(n * 2654435761u);
-      int tgt_m = (n % 5 == 4) ? 2 : (n & 1), tgt_g = n % NN_GAP_CLASSES;
+      int tgt_c = (int)((uint32_t)n % (uint32_t)NN_CHAR_CLASSES);
+      const char *cpat = encode_symbol(ALPHA[tgt_c]);
+      int cplen = (int)strlen(cpat);
+      int is_glitch = (n % 5 == 4);
+      int tgt_m = is_glitch ? 2 : ((cpat[cplen - 1] == '-') ? 1 : 0);
+      int tgt_g = n % NN_GAP_CLASSES;
       int hard_contest = (n % 3 == 0);
       double wpm = rand_range(&rng, 11.0, 48.0), dot = 1200.0 / wpm;
       double farn_mult =
@@ -334,21 +339,16 @@ int main(int argc, char **argv) {
       if (eg < dot * 0.65)
         eg = dot * 0.65;
       int cnt = 0;
-      for (int w = 0; w < 2 && cnt < 10; w++) {
-        const char *pat = encode_symbol(ALPHA[rng_next(&rng) % 38u]);
-        for (int k = 0; pat[k] && cnt < 10; k++) {
-          double d = (pat[k] == '-' ? dot * dah_ratio : dot) * kwt *
-                     rand_range(&rng, 1.0 - jit, 1.0 + jit);
-          if (w == 0 && k == 0 && hard_contest && rand_u(&rng) < 0.35) {
-            double clip = rand_range(&rng, 6.0, 15.0);
-            if (d - clip >= 16.0)
-              d -= clip;
-          }
-          feed_seg(dec, &st, &rng, ntbl, &sc, 1,
-                   ((int)((d / 1000.0) * SAMPLE_RATE)) & ~3);
-          durs[cnt] = d;
-          gaps[cnt++] = ng;
-          ng = pat[k + 1] ? eg : (space_dot * rand_range(&rng, 2.8, 3.4));
+      const char *prev_pat = encode_symbol(ALPHA[rng_next(&rng) % 38u]);
+      for (int k = 0; prev_pat[k] && cnt < 6; k++) {
+        double d = (prev_pat[k] == '-' ? dot * dah_ratio : dot) * kwt *
+                   rand_range(&rng, 1.0 - jit, 1.0 + jit);
+        feed_seg(dec, &st, &rng, ntbl, &sc, 1,
+                 ((int)((d / 1000.0) * SAMPLE_RATE)) & ~3);
+        durs[cnt] = d;
+        gaps[cnt++] = ng;
+        ng = prev_pat[k + 1] ? eg : (space_dot * rand_range(&rng, 2.8, 3.4));
+        if (prev_pat[k + 1]) {
           feed_seg(dec, &st, &rng, ntbl, &sc, 0,
                    ((int)((ng / 1000.0) * SAMPLE_RATE)) & ~3);
         }
@@ -387,10 +387,36 @@ int main(int argc, char **argv) {
           recs[n].tf_gap[2 + 2 * k + 1] =
               fminf(1.8f, (float)gaps[cnt - 1 - k] * inv_d * 0.20f);
       }
+
+      double cur_g = fg;
+      for (int k = 0; k < cplen - 1 && cnt < 11; k++) {
+        double d = (cpat[k] == '-' ? dot * dah_ratio : dot) * kwt *
+                   rand_range(&rng, 1.0 - jit, 1.0 + jit);
+        if (k == 0 && tgt_g == 2 && hard_contest && rand_u(&rng) < 0.35) {
+          double clip = rand_range(&rng, 6.0, 15.0);
+          if (d - clip >= 16.0)
+            d -= clip;
+        }
+        if (k == 0) {
+          int rem0 = (((int)((d / 1000.0) * SAMPLE_RATE)) & ~3) - HOP_SIZE;
+          if (rem0 > 0)
+            feed_seg(dec, &st, &rng, ntbl, &sc, 1, rem0);
+        } else {
+          feed_seg(dec, &st, &rng, ntbl, &sc, 1,
+                   ((int)((d / 1000.0) * SAMPLE_RATE)) & ~3);
+        }
+        durs[cnt] = d;
+        gaps[cnt++] = cur_g;
+        cur_g = eg * rand_range(&rng, 0.85, 1.25);
+        feed_seg(dec, &st, &rng, ntbl, &sc, 0,
+                 ((int)((cur_g / 1000.0) * SAMPLE_RATE)) & ~3);
+      }
+
       double fd = (tgt_m == 2) ? rand_range(&rng, 14.0, 30.0)
                                : ((tgt_m == 1 ? dot * dah_ratio : dot) * kwt *
                                   rand_range(&rng, 1.0 - jit, 1.0 + jit));
-      if (tgt_m != 2 && tgt_g == 2 && hard_contest && rand_u(&rng) < 0.30) {
+      if (tgt_m != 2 && cplen == 1 && tgt_g == 2 && hard_contest &&
+          rand_u(&rng) < 0.30) {
         double clip = rand_range(&rng, 6.0, 15.0);
         if (fd - clip >= 16.0)
           fd -= clip;
@@ -407,17 +433,23 @@ int main(int argc, char **argv) {
       } else if (glitch_mode == 2) {
         sc.fade_gain = rand_range(&rng, 0.30, 0.55);
       }
-      int rem_s = (((int)((fd / 1000.0) * SAMPLE_RATE)) & ~3) - HOP_SIZE;
-      if (rem_s > 0) {
-        if (tgt_m == 1 && rand_u(&rng) < 0.35 && rem_s > HOP_SIZE * 4) {
-          int h1 = rem_s / 3;
-          feed_seg(dec, &st, &rng, ntbl, &sc, 1, h1);
-          sc.fade_gain = rand_range(&rng, 0.32, 0.58);
-          feed_seg(dec, &st, &rng, ntbl, &sc, 1, HOP_SIZE * 2);
-          sc.fade_gain = 1.0;
-          feed_seg(dec, &st, &rng, ntbl, &sc, 1, rem_s - h1 - HOP_SIZE * 2);
-        } else {
-          feed_seg(dec, &st, &rng, ntbl, &sc, 1, rem_s);
+      int fd_s = ((int)((fd / 1000.0) * SAMPLE_RATE)) & ~3;
+      if (cplen > 1) {
+        if (fd_s > 0)
+          feed_seg(dec, &st, &rng, ntbl, &sc, 1, fd_s);
+      } else {
+        int rem_s = fd_s - HOP_SIZE;
+        if (rem_s > 0) {
+          if (tgt_m == 1 && rand_u(&rng) < 0.35 && rem_s > HOP_SIZE * 4) {
+            int h1 = rem_s / 3;
+            feed_seg(dec, &st, &rng, ntbl, &sc, 1, h1);
+            sc.fade_gain = rand_range(&rng, 0.32, 0.58);
+            feed_seg(dec, &st, &rng, ntbl, &sc, 1, HOP_SIZE * 2);
+            sc.fade_gain = 1.0;
+            feed_seg(dec, &st, &rng, ntbl, &sc, 1, rem_s - h1 - HOP_SIZE * 2);
+          } else {
+            feed_seg(dec, &st, &rng, ntbl, &sc, 1, rem_s);
+          }
         }
       }
       sc.qrn_imp_rem = 0;
@@ -428,9 +460,10 @@ int main(int argc, char **argv) {
       }
       feed_seg(dec, &st, &rng, ntbl, &sc, 0, HOP_SIZE);
       durs[cnt] = fd;
-      gaps[cnt++] = fg;
+      gaps[cnt++] = cur_g;
       recs[n].mark_y = tgt_m;
       recs[n].gap_y = tgt_g;
+      recs[n].char_y = is_glitch ? -1 : tgt_c;
       nn_morse_export_window(&st.nn, recs[n].x_mark);
       recs[n].tf_mark[0] = logf((float)st.est_dot_ms) - 3.9f;
       recs[n].tf_mark[1] = st.qrm_collision ? 1.0f : 0.0f;
@@ -450,7 +483,7 @@ int main(int argc, char **argv) {
   fclose(fp);
   free(recs);
   free(g_real_buf);
-  printf("[GEN-NN] Wrote %d 3-probe+tone+onset windows to %s\n", total,
+  printf("[GEN-NN] Wrote %d 3-probe+tone+onset+char windows to %s\n", total,
          out_path);
   return 0;
 }

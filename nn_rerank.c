@@ -1,6 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
-#include "calldb.h"
 #include "nn_rerank.h"
+#include "calldb.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -97,8 +97,8 @@ int nn_rerank_pick_best(const char cands[4][72], const double *costs,
   if (!NNR_HAS_WEIGHTS || n_cands <= 1)
     return 0;
   int best = 0;
-  double best_tot =
-      costs[0] + 0.42 * nn_rerank_score_seq(cands[0]) + calldb_seq_bonus(cands[0]);
+  double best_tot = costs[0] + 0.42 * nn_rerank_score_seq(cands[0]) +
+                    calldb_seq_bonus(cands[0]);
   for (int k = 1; k < n_cands; k++) {
     double tot = costs[k] + 0.42 * nn_rerank_score_seq(cands[k]) +
                  calldb_seq_bonus(cands[k]);

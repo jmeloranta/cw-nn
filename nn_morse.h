@@ -14,6 +14,7 @@
 #define NN_HID_DIM 64
 #define NN_MARK_CLASSES 3
 #define NN_GAP_CLASSES 3
+#define NN_CHAR_CLASSES 38
 #define NN_TONE_WIN 16
 #define NN_TONE_CH 16
 
@@ -30,9 +31,10 @@ typedef struct {
   float elem_mark_logp[32][NN_MARK_CLASSES];
   float elem_gap_logp[32][NN_GAP_CLASSES];
   float elem_wgap_prob[32];
-  float elem_logp[32][38];
+  float elem_logp[32][NN_CHAR_CLASSES];
   int elem_valid[32];
   int gap_valid[32];
+  int char_valid[32];
   float p_key_down;
   float p_char_gap;
   float p_word_gap;
