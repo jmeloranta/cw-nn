@@ -132,6 +132,7 @@ static void append_real_noise_wav(const char *path) {
   float raw[4096];
   double dphi = (2.0 * M_PI * 1500.0) / SAMPLE_RATE, sr = cos(dphi),
          si = sin(dphi), wr = 1.0, wi = 0.0, sum_sq = 0.0;
+
   while (g_real_len < MAX_REAL_SAMPLES && (g_real_len - start) < max_per_file) {
     ma_uint64 got = 0;
     if (ma_decoder_read_pcm_frames(&dec, raw, 2048, &got) != MA_SUCCESS ||
@@ -249,6 +250,7 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
     }
   }
 }
+
 typedef struct {
   double freq_hz, drift_hz_s, qrm_hz, qrm_ratio, sig_amp, phase, qrm_phase,
       real_gain, elapsed_s;
@@ -361,6 +363,7 @@ static void pick_word(uint32_t *rng, char out[16]) {
     out[i] = ALPHA[rng_next(rng) % 36u];
   out[len] = '\0';
 }
+
 int main(int argc, char **argv) {
   int total = (argc > 1) ? atoi(argv[1]) : 24000;
   if (total < 100)
@@ -404,9 +407,11 @@ int main(int argc, char **argv) {
         wlen = CTC_MAX_LABEL;
 
       int hard = (n % 3 == 0);
+      int speed_jump = (n % 4 == 0);
       double wpm = rand_range(&rng, 14.0, 42.0);
       double dot = 1200.0 / wpm;
-      double est_dot = dot * rand_range(&rng, 0.90, 1.12);
+      double est_dot = speed_jump ? (dot * rand_range(&rng, 0.60, 1.65))
+                                  : (dot * rand_range(&rng, 0.90, 1.12));
       int fstride = (est_dot > 10.0) ? (int)llround(est_dot / 16.0) : 3;
       if (fstride < 1)
         fstride = 1;
@@ -421,7 +426,6 @@ int main(int argc, char **argv) {
       double snr = rand_range(&rng, 6.0, 32.0);
       int use_real = (g_real_buf != NULL && rand_u(&rng) < 0.65);
 
-      /* Configure 2-path Watterson HF multipath fading on 45% of examples */
       int use_watt = (rand_u(&rng) < 0.45);
       double doppler_hz =
           hard ? rand_range(&rng, 1.2, 3.5) : rand_range(&rng, 0.3, 1.4);
@@ -490,31 +494,39 @@ int main(int argc, char **argv) {
       }
       feed_seg(dec, &st, &rng, ntbl, &sc, 0,
                ((int)((dot * 5.0 / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
-      double eg = dot * (2.0 - (dah_ratio / 3.0));
-      if (eg < dot * 0.65)
-        eg = dot * 0.65;
+      double wpm_slope = (hard && rand_u(&rng) < 0.25)
+                             ? rand_range(&rng, -0.04, 0.04)
+                             : 0.0;
       int lcnt = 0;
       for (int c = 0; c < wlen; c++) {
         int cid = char_to_id(word[c]);
         const char *pat = encode_symbol(word[c]);
         if (cid < 0 || !pat)
           continue;
+        double cur_dot = dot * (1.0 + wpm_slope * c);
+        if (cur_dot < 24.0)
+          cur_dot = 24.0;
+        if (cur_dot > 110.0)
+          cur_dot = 110.0;
+        double cur_eg = cur_dot * (2.0 - (dah_ratio / 3.0));
+        if (cur_eg < cur_dot * 0.65)
+          cur_eg = cur_dot * 0.65;
         recs[n].labels[lcnt++] = cid;
         for (int k = 0; pat[k]; k++) {
-          double d = ((pat[k] == '-') ? (dot * dah_ratio) : dot) *
+          double d = ((pat[k] == '-') ? (cur_dot * dah_ratio) : cur_dot) *
                      rand_range(&rng, 1.0 - jit, 1.0 + jit);
           if (c == 0 && k == 0 && qsk_frac > 0.0)
             d *= (1.0 - qsk_frac);
           feed_seg(dec, &st, &rng, ntbl, &sc, 1,
                    ((int)((d / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
           if (pat[k + 1]) {
-            double g = eg * rand_range(&rng, 0.85, 1.20);
+            double g = cur_eg * rand_range(&rng, 0.85, 1.20);
             feed_seg(dec, &st, &rng, ntbl, &sc, 0,
                      ((int)((g / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
           }
         }
-        double cg = (c + 1 < wlen) ? (dot * rand_range(&rng, 2.80, 3.40))
-                                   : (dot * rand_range(&rng, 4.0, 5.0));
+        double cg = (c + 1 < wlen) ? (cur_dot * rand_range(&rng, 2.80, 3.40))
+                                   : (cur_dot * rand_range(&rng, 4.0, 5.0));
         feed_seg(dec, &st, &rng, ntbl, &sc, 0,
                  ((int)((cg / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
       }

@@ -43,6 +43,7 @@ int main(int argc, char **argv) {
   for (int n = 0; n < total; n++) {
     uint32_t rng = 0xA5A51234u ^ (uint32_t)(n * 2654435761u);
     int hard = (n % 3 == 0);
+    int mid_shift = (n % 4 == 0);
     double wpm = rand_range(&rng, 10.0, 50.0), dot = 1200.0 / wpm;
     double dah_r =
         hard ? rand_range(&rng, 2.55, 4.30) : rand_range(&rng, 2.75, 3.35);
@@ -51,12 +52,23 @@ int main(int argc, char **argv) {
     double farn = (rand_u(&rng) < 0.30) ? rand_range(&rng, 1.15, 1.85) : 1.0;
     double stretch = rand_range(&rng, -3.5, 4.5);
     double durs[NN_WPM_WIN], gaps[NN_WPM_WIN];
-    int cnt = 0, word_start = 1;
+    int cnt = 0, word_start = 1, shifted = 0;
     double cur_gap = dot * rand_range(&rng, 4.5, 9.0) * farn;
     while (cnt < NN_WPM_WIN) {
       if (cnt > 4 && rand_u(&rng) < 0.18) {
         cur_gap = dot * rand_range(&rng, 5.2, 10.0) * farn;
         word_start = 1;
+        if (mid_shift && !shifted && cnt >= 6 && cnt <= 14) {
+          double mult = (rand_u(&rng) < 0.5) ? rand_range(&rng, 1.30, 1.65)
+                                             : rand_range(&rng, 0.60, 0.78);
+          wpm *= mult;
+          if (wpm < 10.0)
+            wpm = 10.0;
+          if (wpm > 50.0)
+            wpm = 50.0;
+          dot = 1200.0 / wpm;
+          shifted = 1;
+        }
       }
       const char *pat = encode_symbol(ALPHA[rng_next(&rng) % 38u]);
       for (int k = 0; pat[k] && cnt < NN_WPM_WIN; k++) {
@@ -95,3 +107,4 @@ int main(int argc, char **argv) {
   printf("[GEN-WPM] Wrote %d WPM windows to %s\n", total, out_path);
   return 0;
 }
+

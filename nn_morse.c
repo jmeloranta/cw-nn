@@ -253,15 +253,13 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
 
   if (NN_CTC_HAS_WEIGHTS) {
     if (nn->ctc_stride <= 0) {
-      int fs = (est_dot_ms > 10.0) ? (int)llround(est_dot_ms / 16.0) : 3;
-      nn->ctc_stride = (fs < 1) ? 1 : ((fs > 8) ? 8 : fs);
+      nn->ctc_stride = (est_dot_ms >= 68.0) ? 2 : 1;
     }
     if ((nn->ctc_tick++ % nn->ctc_stride) == 0 &&
         nn->ctc_len < NN_CTC_BUF_FRAMES) {
       memcpy(nn->ctc_frames[nn->ctc_len++], feat, sizeof(float) * NN_FEAT_DIM);
     }
   }
-
   if (NN_HAS_WEIGHTS && (nn->qrm_collision || nh < nl * 4.5f)) {
     if ((nn->ring_head & 1) == 0 || !nn->has_key_prob) {
       nn->p_key_down = eval_tone_slicer(nn);
@@ -381,7 +379,6 @@ void nn_morse_on_element_end(NNMorseState *nn, int viterbi_slot,
   softmax_logp(cl, NN_CHAR_CLASSES, nn->elem_logp[viterbi_slot]);
   nn->char_valid[viterbi_slot] = 1;
 }
-
 void nn_morse_on_tone_onset(NNMorseState *nn, int next_viterbi_slot,
                             const double *durs, const double *gaps,
                             double gap_ms, double est_dot_ms) {
@@ -414,8 +411,9 @@ void nn_morse_on_tone_onset(NNMorseState *nn, int next_viterbi_slot,
   nn->gap_valid[next_viterbi_slot] = 1;
 }
 
-int nn_morse_ctc_decode(const NNMorseState *nn, char *out_word, size_t out_cap,
-                        float *out_conf) {
+int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
+                               char *out_word, size_t out_cap,
+                               float *out_conf) {
   if (out_word && out_cap > 0)
     out_word[0] = '\0';
   if (out_conf)
@@ -432,9 +430,25 @@ int nn_morse_ctc_decode(const NNMorseState *nn, char *out_word, size_t out_cap,
   }
   const NNCtcView *m = &m_cache;
 
-  int T = nn->ctc_len;
-  if (T > NN_CTC_T)
-    T = NN_CTC_T;
+  int cap_stride = (nn->ctc_stride > 0) ? nn->ctc_stride : 1;
+  int desired_stride =
+      (target_dot_ms > 10.0) ? (int)llround(target_dot_ms / 16.0) : cap_stride;
+  if (desired_stride < 1)
+    desired_stride = 1;
+  if (desired_stride > 8)
+    desired_stride = 8;
+
+  int decimate = (desired_stride + cap_stride / 2) / cap_stride;
+  if (decimate < 1)
+    decimate = 1;
+
+  static _Thread_local float frames_in[NN_CTC_T][NN_FEAT_DIM];
+  int T = 0;
+  for (int i = 0; i < nn->ctc_len && T < NN_CTC_T; i += decimate) {
+    memcpy(frames_in[T++], nn->ctc_frames[i], sizeof(float) * NN_FEAT_DIM);
+  }
+  if (T < 12)
+    return 0;
 
   static _Thread_local float c1[NN_CTC_T][NN_CTC_C1], c2[NN_CTC_T][NN_CTC_C2];
   static _Thread_local float hf[NN_CTC_T][NN_CTC_GRU_H],
@@ -447,7 +461,7 @@ int nn_morse_ctc_decode(const NNMorseState *nn, char *out_word, size_t out_cap,
         int si = t + k - 2;
         if ((unsigned)si < (unsigned)T)
           for (int c = 0; c < NN_FEAT_DIM; c++)
-            a += m->wc1[o][k][c] * nn->ctc_frames[si][c];
+            a += m->wc1[o][k][c] * frames_in[si][c];
       }
       c1[t][o] = lrelu(a);
     }
@@ -534,6 +548,11 @@ int nn_morse_ctc_decode(const NNMorseState *nn, char *out_word, size_t out_cap,
   if (out_conf && wlen > 0)
     *out_conf = prob_sum / (float)wlen;
   return (int)wlen;
+}
+
+int nn_morse_ctc_decode(const NNMorseState *nn, char *out_word, size_t out_cap,
+                        float *out_conf) {
+  return nn_morse_ctc_decode_scaled(nn, 0.0, out_word, out_cap, out_conf);
 }
 
 void nn_morse_bind_viterbi(const NNMorseState *nn) {

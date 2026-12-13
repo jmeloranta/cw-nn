@@ -81,10 +81,14 @@ void decode_with_speed_hypotheses(const double *durs, const double *gaps, int n,
   }
 
   double ratio = (base_dot > 1.0) ? (base_dah / base_dot) : 3.0;
-  double cand_dots[4] = {base_dot * 0.84, base_dot * 1.18, 0.0, 0.0};
-  double cand_dahs[4] = {base_dah * 0.84, base_dah * 1.18, 0.0, 0.0};
-  double cand_bias[4] = {0.35, 0.35, 0.30, 0.18};
-  int num_cands = 2;
+  double cand_dots[7] = {
+      base_dot * 0.84, base_dot * 1.18, base_dot * 0.62, base_dot * 1.42,
+      0.0,             0.0,             0.0};
+  double cand_dahs[7] = {
+      base_dah * 0.84, base_dah * 1.18, base_dah * 0.62, base_dah * 1.42,
+      0.0,             0.0,             0.0};
+  double cand_bias[7] = {0.35, 0.35, 0.48, 0.48, 0.38, 0.30, 0.18};
+  int num_cands = 4;
 
   double min_d = 1e9, max_d = 0.0;
   for (int i = 0; i < n; i++) {
@@ -92,6 +96,11 @@ void decode_with_speed_hypotheses(const double *durs, const double *gaps, int n,
       min_d = durs[i];
     if (durs[i] > max_d)
       max_d = durs[i];
+  }
+  if (min_d >= 24.0 && min_d < base_dot * 0.78) {
+    cand_dots[num_cands] = min_d;
+    cand_dahs[num_cands] = min_d * ratio;
+    num_cands++;
   }
   if (min_d >= 24.0 && min_d <= 85.0 && max_d / min_d >= 3.35) {
     cand_dots[num_cands] = min_d;
