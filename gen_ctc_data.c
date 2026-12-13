@@ -407,7 +407,6 @@ int main(int argc, char **argv) {
         wlen = CTC_MAX_LABEL;
 
       int hard = (n % 3 == 0);
-      int speed_jump = (n % 4 == 0);
       double wpm = rand_range(&rng, 14.0, 42.0);
       double dot = 1200.0 / wpm;
       double est_dot = dot * rand_range(&rng, 0.88, 1.15);
