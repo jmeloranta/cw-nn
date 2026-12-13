@@ -126,18 +126,45 @@ tests: $(TARGET) $(WAVS)
 	done
 
 nn-tests: $(TARGET) $(WAVS)
-	@set -e; for i in 1 2 3 4 5 6 7; do \
-		echo "=== test_track$$i.wav (NN) ==="; \
-		./$(TARGET) -q --nn test_track$$i.wav; \
-	done
+	@set -e; \
+	check_has() { echo "$$1" | grep -Fq "$$2" || { echo "FAIL: expected '$$2'"; exit 1; }; }; \
+	echo "=== test_track1.wav (NN) ==="; \
+	out1=$$(./$(TARGET) -q --nn test_track1.wav); echo "$$out1"; \
+	check_has "$$out1" "W1AW/4"; \
+	echo "=== test_track2.wav (NN) ==="; \
+	out2=$$(./$(TARGET) -q --nn test_track2.wav); echo "$$out2"; \
+	check_has "$$out2" "K5XYZ"; check_has "$$out2" "DL1ABC"; check_has "$$out2" "VE3DEF"; \
+	echo "=== test_track3.wav (NN) ==="; \
+	out3=$$(./$(TARGET) -q --nn test_track3.wav); echo "$$out3"; \
+	check_has "$$out3" "K1TTT"; check_has "$$out3" "W7ABC/P"; \
+	echo "=== test_track4.wav (NN) ==="; \
+	out4=$$(./$(TARGET) -q --nn test_track4.wav); echo "$$out4"; \
+	check_has "$$out4" "N2AA"; check_has "$$out4" "DL4MM"; check_has "$$out4" "VE7BC"; check_has "$$out4" "G3XYZ"; check_has "$$out4" "K0USA/P"; \
+	echo "=== test_track5.wav (NN) ==="; \
+	out5=$$(./$(TARGET) -q --nn test_track5.wav); echo "$$out5"; \
+	check_has "$$out5" "K3LR"; check_has "$$out5" "W9XY"; check_has "$$out5" "OH2BH"; check_has "$$out5" "ZL1AA"; \
+	echo "=== test_track6.wav (NN) ==="; \
+	out6=$$(./$(TARGET) -q --nn test_track6.wav); echo "$$out6"; \
+	check_has "$$out6" "VP8LP"; \
+	echo "=== test_track7.wav (NN) ==="; \
+	out7=$$(./$(TARGET) -q --nn test_track7.wav); echo "$$out7"; \
+	check_has "$$out7" "K1TTT"; check_has "$$out7" "JA1XYZ"; \
+	echo "ALL 7 NN REGRESSION TRACKS PASSED"
 
 contest-test: $(TARGET) test_contest.wav
 	@echo "=== test_contest.wav (Viterbi) ==="
 	./$(TARGET) -q --no-nn test_contest.wav
 
 nn-contest-test: $(TARGET) test_contest.wav
-	@echo "=== test_contest.wav (NN) ==="
-	./$(TARGET) -q --nn test_contest.wav
+	@set -e; \
+	echo "=== test_contest.wav (NN) ==="; \
+	out=$$(./$(TARGET) -q --nn test_contest.wav); echo "$$out"; \
+	echo "$$out" | grep -Eq '\[SPOT\*\] K3LR .* (3[0-9]|4[0-9]) dB SNR' || { echo "FAIL: K3LR SNR < 30 dB or missing"; exit 1; }; \
+	echo "$$out" | grep -Fq "[SPOT*] OH2BH" || { echo "FAIL: missing OH2BH spot"; exit 1; }; \
+	echo "$$out" | grep -Fq "[SPOT*] G3XYZ" || { echo "FAIL: missing G3XYZ spot"; exit 1; }; \
+	echo "$$out" | grep -Fq "VP8LP" || { echo "FAIL: missing VP8LP spot"; exit 1; }; \
+	if echo "$$out" | grep -Eq '\[SPOT.?\] W4AA '; then echo "FAIL: false worked-station spot W4AA"; exit 1; fi; \
+	echo "CONTEST REGRESSION TEST PASSED"
 
 format:
 	@command -v clang-format >/dev/null && clang-format -i $(APP_C) $(APP_H) $(TOOL_C) || echo "clang-format not installed"
