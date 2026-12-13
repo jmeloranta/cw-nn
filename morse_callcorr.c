@@ -457,9 +457,12 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
     return;
   char cand[16], consensus[16];
   snprintf(cand, sizeof(cand), "%s", out_word);
+  double snr_ratio =
+      (st && st->env_low > 1e-6) ? (st->env_high / st->env_low) : 0.0;
+  int strong_clean = (st && !st->qrm_collision && snr_ratio >= 6.0);
+  int weak_or_qrm = (!st || st->qrm_collision || snr_ratio < 4.5);
   if (has_callsign_shape(cand) && calldb_count() > 0 && !calldb_exists(cand) &&
-      has_valid_itu_prefix(cand) && st && st->env_low > 1e-6 &&
-      (st->env_high / st->env_low) >= 3.2 &&
+      (strong_clean || (has_valid_itu_prefix(cand) && snr_ratio >= 3.2)) &&
       (st->runner_callsign[0] == '\0' ||
        strcmp(st->runner_callsign, cand) == 0 ||
        !calldb_exists(st->runner_callsign))) {
@@ -496,6 +499,10 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
     update_last_callsign(st, out_word);
     return;
   }
+  if (valid_shape && strong_clean) {
+    update_last_callsign(st, cand);
+    return;
+  }
   if (resolve_repeat_callsign(st, cand, after_tu, consensus,
                               sizeof(consensus))) {
     snprintf(out_word, out_cap, "%s", consensus);
@@ -509,8 +516,6 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
     return;
   }
   int in_ctx = rolling_ends_with_call_context(st);
-  int weak_or_qrm = (!st || st->qrm_collision || st->env_low <= 1e-6 ||
-                     (st->env_high / st->env_low) < 4.5);
   if (valid_shape && !weak_or_qrm) {
     update_last_callsign(st, cand);
     return;
