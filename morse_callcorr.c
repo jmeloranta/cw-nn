@@ -119,6 +119,7 @@ static int try_morse_2char_db_rescue(const char *w, char *out, size_t cap) {
   }
   return 0;
 }
+
 static int try_itu_prefix_rescue(const char *w, char *out, size_t cap) {
   if (!w || calldb_count() <= 0 || strlen(w) < 4 ||
       !isalpha((unsigned char)w[0]) || !isalpha((unsigned char)w[1]) ||
@@ -226,6 +227,7 @@ static int ends_with_tu_token(const StationTracker *st) {
     return 1;
   return 0;
 }
+
 static int resolve_repeat_callsign(const StationTracker *st, const char *w,
                                    int after_tu, char *out, size_t cap) {
   if (!st)
@@ -379,7 +381,6 @@ static int rolling_ends_with_call_context(const StationTracker *st) {
           strcmp(prev, "TU") == 0 || strcmp(prev, "TEST") == 0 ||
           strcmp(prev, "QRZ?") == 0 || has_callsign_shape(prev));
 }
-
 static void retro_rescue_clipped_call(StationTracker *st) {
   if (!st || calldb_count() <= 0 || st->log_idx < 4 ||
       st->log_buf[st->log_idx - 1] != ' ')
@@ -431,12 +432,10 @@ static void retro_rescue_clipped_call(StationTracker *st) {
     }
   }
 }
-
 static int is_rst_report(const char *w) {
   return (strcmp(w, "5NN") == 0 || strcmp(w, "599") == 0 ||
           strcmp(w, "579") == 0 || strcmp(w, "559") == 0);
 }
-
 void update_last_callsign(StationTracker *st, const char *w) {
   if (!st || !w || !has_callsign_shape(w))
     return;
@@ -451,7 +450,6 @@ void update_last_callsign(StationTracker *st, const char *w) {
     return;
   snprintf(st->last_callsign, sizeof(st->last_callsign), "%s", w);
 }
-
 void correct_callsign_with_db(StationTracker *st, const char *in_word,
                               char *out_word, size_t out_cap) {
   split_glued_contest_tokens(st, in_word, out_word, out_cap);
@@ -517,7 +515,8 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
     update_last_callsign(st, cand);
     return;
   }
-  if (calldb_suggest_1char(cand, best, sizeof(best)) &&
+  if ((weak_or_qrm || !valid_shape) &&
+      calldb_suggest_1char(cand, best, sizeof(best)) &&
       has_callsign_shape(best) &&
       (in_ctx || weak_or_qrm ||
        (st && st->last_callsign[0] != '\0' &&
@@ -526,9 +525,10 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
     update_last_callsign(st, out_word);
     return;
   }
-  if (in_ctx && (calldb_suggest_morse(cand, best, sizeof(best)) ||
-                 (st && st->qrm_collision &&
-                  try_morse_2char_db_rescue(cand, best, sizeof(best))))) {
+  if (in_ctx && (weak_or_qrm || !valid_shape) &&
+      (calldb_suggest_morse(cand, best, sizeof(best)) ||
+       (st && st->qrm_collision &&
+        try_morse_2char_db_rescue(cand, best, sizeof(best))))) {
     snprintf(out_word, out_cap, "%s", best);
     update_last_callsign(st, out_word);
   } else if (valid_shape) {
