@@ -1,43 +1,38 @@
-CWSkimmer (Neural Network & Multi-Channel CW Decoder)
+# CWSkimmer (Neural Network & Multi-Channel CW Decoder)
 
 A high-performance, real-time, multi-channel Morse code (CW) skimmer written in C11 with a GTK4 waterfall/spectrum UI, DX Cluster Telnet server, and an embedded neural network + CTC/Viterbi decoding pipeline.
 
-Features
+## Features
+- **Wideband Multi-Channel Tracking:** Simultaneously acquires, tracks, and decodes dozens of CW signals across audio WAVs, RTL-SDR / `rtl_tcp` I/Q streams, or KiwiSDR receivers.
+- **Hybrid Neural Network & Viterbi Decoding:** Combines a 2D spectro-temporal + envelope neural network (`nn_morse.c`) with CTC beam/Viterbi path decoding, neural WPM tracking (`nn_wpm.c`), and neural candidate reranking (`nn_rerank.c`).
+- **Steady-State Plateau SNR & Clean Spotting:** Measures signal strength from steady-state key-down plateaus (immune to rising/falling edge dips and key-click splatter) and filters out worked-station exchanges (`<CALL> 5NN ...`) and weak image duplicates.
+- **Zero Python Dependencies:** Data generation (including Watterson HF fading/multipath simulation) and model training are implemented in pure OpenMP-accelerated C.
+- **DX Cluster & Logging:** Built-in Telnet DX spot server, CSV spot logging, and `MASTER.SCP` callsign database validation.
 
-• Wideband Multi-Channel Tracking: Simultaneously acquires, tracks, and decodes dozens of CW signals across audio WAVs, RTL-SDR / rtl_tcp I/Q streams, or KiwiSDR receivers.
-• Hybrid Neural Network & Viterbi Decoding: Combines a 2D spectro-temporal + envelope neural network (nn_morse.c) with CTC beam/Viterbi path decoding, neural WPM tracking (nn_wpm.c), and neural candidate reranking (nn_rerank.c).
-• Steady-State Plateau SNR & Clean Spotting: Measures signal strength from steady-state key-down plateaus (immune to rising/falling edge dips and key-click splatter) and filters out worked-station exchanges (<CALL> 5NN ...) and weak image duplicates.
-• Zero Python Dependencies: Data generation (including Watterson HF fading/multipath simulation) and model training are implemented in pure OpenMP-accelerated C.
-• DX Cluster & Logging: Built-in Telnet DX spot server, CSV spot logging, and MASTER.SCP callsign database validation.
+## Dependencies
+- **Compiler & Build:** `gcc` (with `-std=c11` and `-fopenmp`), `make`, `pkg-config`
+- **Libraries:** `gtk4` (`libgtk-4-dev`), `libm`, `libpthread`, `libdl`
+- **Optional Hardware Support:** `librtlsdr` (`librtlsdr-dev`) for direct RTL-SDR USB dongle capture
+- **Optional Formatting:** `clang-format`
 
-Dependencies
+## Building
 
-• Compiler & Build: gcc (with -std=c11 and -fopenmp), make, pkg-config
-• Libraries: gtk4 (libgtk-4-dev), libm, libpthread, libdl
-• Optional Hardware Support: librtlsdr (librtlsdr-dev) for direct RTL-SDR USB dongle capture
-• Optional Formatting: clang-format
-
-Building
-
-
-Option A: Standard Build (Using Pre-Trained Weights)
-
-If nn_weights.h, nn_wpm_weights.h, nn_rerank_weights.h, and nn_ctc_weights.h are already present in the repository:
-bash
+### Option A: Standard Build (Using Pre-Trained Weights)
+If `nn_weights.h`, `nn_wpm_weights.h`, `nn_rerank_weights.h`, and `nn_ctc_weights.h` are already present in the repository:
+```bash
 make
-Use code with caution.
+```
 
-Option B: Full Training & Build from Scratch
-
-Training is isolated from regular make builds and only runs when explicitly requested. If any Winrad*.wav I/Q recordings are present in the project directory, gen_nn_data samples background noise from the first matching file and gen_ctc_data samples across all matching files:
-bash
+### Option B: Full Training & Build from Scratch
+Training is isolated from regular `make` builds and only runs when explicitly requested. If any `Winrad*.wav` I/Q recordings are present in the project directory, `gen_nn_data` samples background noise from the first matching file and `gen_ctc_data` samples across all matching files:
+```bash
 make train
-Use code with caution.
-(To retrain only the CTC model without regenerating the other headers, run make train-ctc && make.)
+```
+*(To retrain only the CTC model without regenerating the other headers, run `make train-ctc && make`.)*
 
-Usage
+## Usage
 
-bash
+```bash
 # Headless / quiet mode on a WAV file using the neural network decoder
 ./skimmer -q --nn test_contest.wav
 
@@ -46,12 +41,12 @@ bash
 
 # Launch the GTK4 graphical waterfall & channel monitor
 ./skimmer
-Use code with caution.
+```
 
-Regression Tests
+## Regression Tests
+The `Makefile` includes synthetic multi-station test generators covering QSB fading, VFO drift, QRN static bursts, speed shifts, and dense contest pileups:
 
-The Makefile includes synthetic multi-station test generators covering QSB fading, VFO drift, QRN static bursts, speed shifts, and dense contest pileups:
-bash
+```bash
 # Run automated NN regression assertions across all 7 synthetic tracks
 make nn-tests
 
@@ -60,17 +55,15 @@ make nn-contest-test
 
 # Run classical Viterbi decoding across the synthetic tracks
 make tests contest-test
-Use code with caution.
+```
 
-Code Formatting
-
-Format all C source and header files (APP_C, APP_H, and TOOL_C) using clang-format:
-bash
+## Code Formatting
+Format all C source and header files (`APP_C`, `APP_H`, and `TOOL_C`) using `clang-format`:
+```bash
 make format
-Use code with caution.
+```
 
-Cleaning Build Artifacts
-
-• make clean: Removes object files, binaries, and generated test WAVs (preserves trained nn_*_weights.h headers).
-• make clean-weights: Removes generated training .bin datasets and nn_*_weights.h headers.
-• make distclean: Runs both clean and clean-weights.
+## Cleaning Build Artifacts
+- `make clean`: Removes object files, binaries, and generated test WAVs (preserves trained `nn_*_weights.h` headers).
+- `make clean-weights`: Removes generated training `.bin` datasets and `nn_*_weights.h` headers.
+- `make distclean`: Runs both `clean` and `clean-weights`.
