@@ -374,7 +374,7 @@ static void step_sample(const Net *m, Net *g, const ElemRec *r, uint32_t *rng,
     tfg[i] = r->tf_gap[i] +
              ((i >= 2 && r->tf_gap[i] > 0.0f) ? rand_n(rng) * 0.012f : 0.0f);
   }
-  if (rand_u(rng) < 0.20f)
+  if (rand_u(rng) < 0.08f)
     memset(tfm + 2, 0, sizeof(float) * (NN_TIMING_DIM - 2));
   if (rand_u(rng) < 0.20f) {
     float g0 = tfg[3];
@@ -392,7 +392,7 @@ static void step_sample(const Net *m, Net *g, const ElemRec *r, uint32_t *rng,
   bwd_head_joint(m, g, xm, &ca, mlp, r->mark_y, (const float *)m->wm,
                  (float *)g->wm, g->bm, NN_MARK_CLASSES, inv_bs * mw,
                  (char_y >= 0) ? clp : NULL, char_y, (const float *)m->wc,
-                 (float *)g->wc, g->bc, NN_CHAR_CLASSES, inv_bs * 0.45f);
+                 (float *)g->wc, g->bc, NN_CHAR_CLASSES, inv_bs * 0.85f);
   fwd_head(m, xg, tfg, (const float *)m->wg, m->bg, NN_GAP_CLASSES, &ca, glp);
   bwd_head_joint(m, g, xg, &ca, glp, r->gap_y, (const float *)m->wg,
                  (float *)g->wg, g->bg, NN_GAP_CLASSES, inv_bs * gw, NULL, -1,
