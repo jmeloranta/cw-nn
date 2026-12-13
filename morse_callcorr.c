@@ -246,8 +246,8 @@ static int resolve_repeat_callsign(const StationTracker *st, const char *w,
 
   char *saveptr = NULL, *tok = strtok_r(buf, " ", &saveptr);
   while (tok) {
-    if (w_in_db && flat_morse_dist(tok, w) >= 2 &&
-        (!after_tu || st->qrm_collision)) {
+    if (w_in_db && strcmp(tok, w) != 0 &&
+        (!after_tu || st->qrm_collision || flat_morse_dist(tok, w) >= 2)) {
       tok = strtok_r(NULL, " ", &saveptr);
       continue;
     }
@@ -266,7 +266,8 @@ static int resolve_repeat_callsign(const StationTracker *st, const char *w,
     }
     tok = strtok_r(NULL, " ", &saveptr);
   }
-  if (st->last_callsign[0] != '\0' && strcmp(st->last_callsign, w) != 0 &&
+  if (!w_in_db && st->last_callsign[0] != '\0' &&
+      strcmp(st->last_callsign, w) != 0 &&
       strlen(st->last_callsign) == strlen(w) &&
       (calldb_exists(st->last_callsign) ||
        morse_elem_count(st->last_callsign) >= w_elems) &&
