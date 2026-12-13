@@ -165,7 +165,7 @@ static void record_spot(DecoderState *state, const StationTracker *st,
     if (spot_times[i] > 0 && (now - spot_times[i]) > SPOT_EXPIRY_SEC)
       continue;
     double df = fabs(state->spots[i].freq_hz - freq_hz);
-    if (strcmp(state->spots[i].callsign, call) == 0 && df < 150.0) {
+    if (strcmp(state->spots[i].callsign, call) == 0 && df < 260.0) {
       state->spots[i].snr_db = snr_db;
       state->spots[i].wpm = wpm;
       snprintf(state->spots[i].time_str, sizeof(state->spots[i].time_str), "%s",
