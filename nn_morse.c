@@ -651,8 +651,8 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
   }
 
   const int blank = NN_CTC_CLASSES - 1;
-  const int BEAM_W = 8;
-  CtcBeam beams[8], next_beams[32];
+  const int BEAM_W = 12;
+  CtcBeam beams[12], next_beams[48];
   int n_beams = 1;
   memset(&beams[0], 0, sizeof(beams[0]));
   beams[0].pb = 0.0f;
@@ -684,7 +684,7 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
     for (int bi = 0; bi < n_beams; bi++) {
       const CtcBeam *b = &beams[bi];
       float p_tot = log_add_f(b->pb, b->pnb);
-      ctc_beam_insert(next_beams, &n_next, 32, b->seq, b->len,
+      ctc_beam_insert(next_beams, &n_next, 48, b->seq, b->len,
                       p_tot + logp[blank], -1e30f, b->lm);
 
       for (int ki = 0; ki < 4; ki++) {
@@ -696,7 +696,7 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
           continue;
 
         if (b->len > 0 && b->seq[b->len - 1] == ch) {
-          ctc_beam_insert(next_beams, &n_next, 32, b->seq, b->len, -1e30f,
+          ctc_beam_insert(next_beams, &n_next, 48, b->seq, b->len, -1e30f,
                           b->pnb + logp[c], b->lm);
           if (b->pb > -1e20f && b->len + 1 < 23) {
             char nseq[24];
@@ -704,7 +704,7 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
             nseq[b->len] = ch;
             nseq[b->len + 1] = '\0';
             float nlm = b->lm + ctc_prefix_lm_bonus(nseq, b->len + 1);
-            ctc_beam_insert(next_beams, &n_next, 32, nseq, b->len + 1, -1e30f,
+            ctc_beam_insert(next_beams, &n_next, 48, nseq, b->len + 1, -1e30f,
                             b->pb + logp[c], nlm);
           }
         } else if (b->len + 1 < 23) {
@@ -713,7 +713,7 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
           nseq[b->len] = ch;
           nseq[b->len + 1] = '\0';
           float nlm = b->lm + ctc_prefix_lm_bonus(nseq, b->len + 1);
-          ctc_beam_insert(next_beams, &n_next, 32, nseq, b->len + 1, -1e30f,
+          ctc_beam_insert(next_beams, &n_next, 48, nseq, b->len + 1, -1e30f,
                           p_tot + logp[c], nlm);
         }
       }

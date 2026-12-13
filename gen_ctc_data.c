@@ -24,7 +24,6 @@ int compare_doubles(const void *a, const void *b) {
 #define CTC_MAX_LABEL 12
 #define WATTERSON_DELAY_MAX 64
 
-static const char ALPHA[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/?";
 static double g_gz_coeff[NUM_BINS], g_gz_cos[NUM_BINS], g_gz_sin[NUM_BINS];
 static float *g_real_buf = NULL;
 static size_t g_real_len = 0;
@@ -344,12 +343,28 @@ static void pick_word(uint32_t *rng, char out[16]) {
       "CQ",  "TEST", "5NN", "599", "579",  "QRZ?", "POTA", "SOTA", "IOTA",
       "DE",  "TU",   "73",  "AGN", "PSE",  "BK",   "SK",   "AR",   "WW",
       "WPX", "NY",   "IL",  "DX",  "SRAL", "PZK",  "CRC",  "HQ",   "K"};
+  static const char *const ZONES[] = {"04", "05", "14", "15", "16", "20",
+                                      "25", "28", "29", "33", "NY", "IL",
+                                      "CA", "TX", "ON", "DL", "JA", "EU"};
   uint32_t r = rng_next(rng);
-  if ((r % 10) < 3) {
+  uint32_t bucket = r % 20;
+  if (bucket < 4) {
     snprintf(out, 16, "%s", KW[(r >> 4) % (sizeof(KW) / sizeof(KW[0]))]);
     return;
   }
-  if (g_scp_count > 0 && (r % 10) < 8) {
+  if (bucket < 7) {
+    uint32_t v = r >> 5;
+    if ((v % 3) == 0) {
+      snprintf(out, 16, "%03u", (unsigned)((v >> 2) % 999u) + 1u);
+    } else if ((v % 3) == 1) {
+      snprintf(out, 16, "5NN%s",
+               ZONES[(v >> 2) % (sizeof(ZONES) / sizeof(ZONES[0]))]);
+    } else {
+      snprintf(out, 16, "5NN%03u", (unsigned)((v >> 2) % 250u) + 1u);
+    }
+    return;
+  }
+  if (g_scp_count > 0 && bucket < 17) {
     snprintf(out, 16, "%s", g_scp_calls[(r >> 4) % (uint32_t)g_scp_count]);
     size_t l = strlen(out);
     if (l <= 6 && (r % 11) == 0 && strchr(out, '/') == NULL) {
@@ -358,10 +373,15 @@ static void pick_word(uint32_t *rng, char out[16]) {
     }
     return;
   }
-  int len = 3 + (int)((r >> 4) % 5);
-  for (int i = 0; i < len; i++)
-    out[i] = ALPHA[rng_next(rng) % 36u];
-  out[len] = '\0';
+  int pfx_len = 1 + (int)((r >> 4) % 2);
+  int sfx_len = 2 + (int)((r >> 6) % 2);
+  int pos = 0;
+  for (int i = 0; i < pfx_len; i++)
+    out[pos++] = (char)('A' + (rng_next(rng) % 26u));
+  out[pos++] = (char)('0' + (rng_next(rng) % 10u));
+  for (int i = 0; i < sfx_len; i++)
+    out[pos++] = (char)('A' + (rng_next(rng) % 26u));
+  out[pos] = '\0';
 }
 
 int main(int argc, char **argv) {
