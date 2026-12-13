@@ -237,9 +237,8 @@ static int try_split_digit_delete(const char *cand, size_t len, char *out_call,
       memset(del, 0, sizeof(del));
       memcpy(del, cand, pos);
       memcpy(del + pos, cand + pos + 2, len - pos - 2);
-      if (strlen(del) >= 4 &&
-          bsearch(del, db_calls, (size_t)db_count, MAX_CALL_LEN, cmp_calls) !=
-              NULL) {
+      if (strlen(del) >= 4 && bsearch(del, db_calls, (size_t)db_count,
+                                      MAX_CALL_LEN, cmp_calls) != NULL) {
         if (++hits == 1)
           memcpy(best, del, MAX_CALL_LEN);
         else if (strcmp(best, del) != 0)

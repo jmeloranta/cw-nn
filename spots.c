@@ -176,7 +176,7 @@ static void record_spot(DecoderState *state, const StationTracker *st,
     int both_distinct_db = (in_db && state->spots[i].in_db &&
                             strcmp(state->spots[i].callsign, call) != 0);
     if ((df < 45.0 && is_near_duplicate_call(state->spots[i].callsign, call)) ||
-        same_pfx || (!both_distinct_db && df < 18.0)) {
+        (!both_distinct_db && same_pfx) || (!both_distinct_db && df < 18.0)) {
       if (in_db && new_l > old_l &&
           (!state->spots[i].in_db || (same_pfx && old_l == 4 && new_l >= 5))) {
         upgrade_slot = i;
@@ -260,7 +260,7 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st) {
           hits++;
       if ((strcmp(tokens[i + 1], "TEST") == 0 ||
            strcmp(tokens[i + 1], "QRZ?") == 0) &&
-          ((in_db && (strlen(tokens[i]) >= 5 || hits >= 2)) ||
+          ((in_db && (strlen(tokens[i]) >= 4 || hits >= 2)) ||
            (!in_db && hits >= 2))) {
         record_spot(state, st, tokens[i], "TEST", 1);
         continue;

@@ -6,6 +6,23 @@
 #include <time.h>
 #include <unistd.h>
 
+static void detect_iq_wav_width(DecoderState *state, const char *wav_path) {
+  if (!state || !state->iq_mode || state->active_bins > 0 || !wav_path)
+    return;
+  ma_decoder_config probe_cfg = ma_decoder_config_init(ma_format_f32, 0, 0);
+  ma_decoder probe;
+  double native_rate = SAMPLE_RATE;
+  if (ma_decoder_init_file(wav_path, &probe_cfg, &probe) == MA_SUCCESS) {
+    if (probe.outputSampleRate >= 8000)
+      native_rate = (double)probe.outputSampleRate;
+    ma_decoder_uninit(&probe);
+  }
+  double w_hz = fmin(85000.0, fmax(2000.0, native_rate * 0.5));
+  int bins = (int)llround(w_hz / BIN_HZ) - MIN_BIN + 1;
+  state->active_bins =
+      (bins < 160) ? 160 : ((bins > NUM_BINS) ? NUM_BINS : bins);
+}
+
 void mix_iq_to_if(const float *iq_in, float *mono_out, ma_uint32 frames,
                   double offset_khz, double *phase, double *agc_peak) {
   const double shift_hz = 1500.0 - (offset_khz * 1000.0);
@@ -110,6 +127,7 @@ static int session_active(void *ctx) {
 static int flag_active(void *ctx) { return *(volatile sig_atomic_t *)ctx != 0; }
 
 void wav_worker_run(AudioSession *sess) {
+  detect_iq_wav_width(sess->state, sess->wav_path);
   ma_uint32 ch = sess->state->iq_mode ? 2 : 1;
   ma_decoder_config dec_cfg =
       ma_decoder_config_init(ma_format_f32, ch, SAMPLE_RATE);
@@ -128,6 +146,7 @@ int run_wav_playback_quiet(DecoderState *state, const char *wav_path,
   state->is_wav_mode = 1;
   snprintf(state->source_name, sizeof(state->source_name), "%s: %s",
            state->iq_mode ? "IQ WAV" : "WAV", wav_path);
+  detect_iq_wav_width(state, wav_path);
 
   ma_uint32 ch = state->iq_mode ? 2 : 1;
   ma_decoder_config dec_cfg =

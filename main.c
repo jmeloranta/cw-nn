@@ -82,7 +82,7 @@ static void print_usage(const char *prog) {
 }
 
 static int parse_args(int argc, char **argv, DecoderState *state,
-                      const char **wav_path) {
+                      const char **wav_path, int *width_explicit) {
   for (int i = 1; i < argc; i++) {
     const char *a = argv[i];
     int has_val = (i + 1 < argc), iv = 0;
@@ -101,6 +101,8 @@ static int parse_args(int argc, char **argv, DecoderState *state,
       int bins = (int)llround((w_khz * 1000.0) / BIN_HZ) - MIN_BIN + 1;
       state->active_bins =
           (bins < 160) ? 160 : ((bins > NUM_BINS) ? NUM_BINS : bins);
+      if (width_explicit)
+        *width_explicit = 1;
     } else if ((strcmp(a, "-d") == 0 || strcmp(a, "--db") == 0) && has_val) {
       snprintf(state->db_path, sizeof(state->db_path), "%s", argv[++i]);
     } else if (strcmp(a, "--strict-db") == 0) {
@@ -223,13 +225,16 @@ int main(int argc, char **argv) {
   snprintf(state->last_spot_banner, sizeof(state->last_spot_banner),
            "Listening for CQ / QRZ / Callsigns...");
   const char *wav_path = NULL;
-  int arg_rc = parse_args(argc, argv, state, &wav_path);
+  int width_explicit = 0;
+  int arg_rc = parse_args(argc, argv, state, &wav_path, &width_explicit);
   if (arg_rc != 0) {
     free(state);
     return arg_rc > 0 ? 0 : 1;
   }
   if (state->quiet_mode)
     state->monitor_audio = 0;
+  if (state->iq_mode && !width_explicit)
+    state->active_bins = state->rtlsdr_mode ? 4101 : 0;
   if (state->rtlsdr_mode && state->dial_khz <= 0.0)
     state->dial_khz = 7020.0;
   if (state->iq_mode && state->dial_khz > 1.5)
