@@ -130,8 +130,8 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
       double local_dah = st->est_dah_ms, local_dot = st->est_dot_ms;
       if (wlen >= 6)
         local_dot = find_bimodal_timing(
-            word_durs + 1, wlen - 1, st->est_dot_ms * 0.50,
-            st->est_dot_ms * 1.50, st->est_dot_ms, &local_dah);
+            word_durs + 1, wlen - 1, st->est_dot_ms * 0.72,
+            st->est_dot_ms * 1.32, st->est_dot_ms, &local_dah);
       double local_cgap = (st->est_char_gap_ms > local_dot * 3.4)
                               ? st->est_char_gap_ms
                               : (local_dot * 3.0);
