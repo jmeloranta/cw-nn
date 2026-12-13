@@ -16,12 +16,14 @@ A real-time, multi-channel Morse code (CW) skimmer written in pure C11 with a GT
   * **Frame-Level CRNN + CTC Word Decoder (`nn_morse_ctc_decode` / `nn_ctc_weights.h`):** A 2-layer dilated Conv1D + Bidirectional GRU trained with Connectionist Temporal Classification (CTC) over speed-normalized spectro-temporal frames (`A–Z`, `0–9`, `/`, `?`) to rescue QSK-clipped words, heavy bug fists, and multipath-faded callsigns alongside 2-word Viterbi segmentation (`speed_lock.c`).
 * **Callsign Verification & Contest Spotter (`calldb.c`, `morse_callcorr.c`, `spots.c`):**
   * Validates decoded callsigns against `MASTER.SCP` (with automatic `/` portable/prefix base lookup), preserves high-SNR special-event ITU callsigns, resolves 1-character Morse neighbors and double-digit split artifacts, splits glued contest exchanges (`5NN` + zone, `TEST`, `TU`), and emits deduplicated DX spots (`[SPOT*]` / `[SPOT]`) to stdout, CSV, log files, and local Telnet clients.
-* **Flexible Audio & SDR Inputs:**
+* **Flexible Audio & SDR Inputs (CLI or Live GUI Switching):**
   * Live soundcard audio via `miniaudio`
   * Pre-recorded mono/stereo or complex I/Q `.wav` files (`--iq`)
   * Direct RTL-SDR (`librtlsdr`), `rtl_tcp`, and KiwiSDR network streams
 * **Interactive GTK4 UI & Silent Headless Mode (`-q`):**
-  * Real-time spectrum display, smooth waterfall with tracked carrier markers, per-channel live text view, monitor audio (`--monitor`), and QSO/spot export—or `-q` for fast, completely silent headless skimmer operation.
+  * Real-time spectrum display and smooth waterfall with tracked carrier markers.
+  * **Split Active Channels & DX Spots View (`ui_channels.c`):** Live channel decode rows on the left alongside a scrollable **DX Spots** panel on the right (**green** with `*` for `MASTER.SCP` matches, **blue** for unverified calls). Clicking any spot immediately tunes monitor audio (`monitor_hz`) to that station's frequency.
+  * **Live Toolbar Controls (`ui_toolbar.c`):** Hot-swap audio/SDR sources via the **Source** menu (`Audio`, `WAV` file browser, `RTL-SDR`, `rtl_tcp`, `KiwiSDR`), toggle decoders (`vit+nn`, `wpm+nn`, `Auto SQL`), adjust squelch, export spots/QSOs, and configure **Monitor Audio**, **Strict `MASTER.SCP`**, **VFO Frequency**, **Passband Width**, **I/Q Offset**, **Telnet DX Server**, and **Callsign DB reload** live in **Settings**—or use `-q` for fast, silent headless operation.
 
 ---
 
@@ -97,6 +99,19 @@ make nn-tests nn-contest-test
 
 ## Usage
 
+### Run with Live Audio or SDR (GTK4 GUI)
+
+```bash
+# Launch GUI (switch between Soundcard, WAV, RTL-SDR, rtl_tcp, or KiwiSDR via the Source button)
+./skimmer --nn
+
+# Open a complex I/Q WAV directly in the GTK4 waterfall + DX Spots GUI
+./skimmer --nn --iq -f 7020 Winrad_20090913_202519Z_7020kHz.wav
+
+# Connect directly to a remote KiwiSDR HF receiver
+./skimmer --nn --kiwisdr https://example.com -f 7020
+```
+
 ### Run on a WAV File (Silent Headless CLI)
 
 ```bash
@@ -111,19 +126,6 @@ make nn-tests nn-contest-test
 
 # Compare against pure Viterbi without neural networks
 ./skimmer -q --no-nn --iq Winrad_20090913_202519Z_7020kHz.wav
-```
-
-### Run with Live Audio or SDR (GTK4 GUI)
-
-```bash
-# Default soundcard input with GUI
-./skimmer --nn
-
-# Open a complex I/Q WAV in the GTK4 waterfall GUI with monitor audio
-./skimmer --nn --iq -f 7020 Winrad_20090913_202519Z_7020kHz.wav
-
-# Connect to a remote KiwiSDR HF receiver
-./skimmer --nn --kiwisdr https://example.com -f 7020
 ```
 
 ---
@@ -145,4 +147,4 @@ make nn-tests nn-contest-test
 * **Morse Timing & Viterbi:** `morse.c`, `morse_table.c`, `speed_lock.c`, `speed_hyp.c`, `viterbi.c`, `viterbi_helper.c`, `viterbi_score.c`, `viterbi_repair.c`
 * **Neural Networks & Training:** `nn_morse.c`, `nn_wpm.c`, `nn_rerank.c`, `gen_nn_data.c`, `train_nn_morse.c`, `gen_wpm_data.c`, `train_nn_wpm.c`, `train_nn_rerank.c`, `gen_ctc_data.c`, `train_nn_ctc.c`
 * **Callsign Correction & Spotter:** `calldb.c`, `morse_emit.c`, `morse_tokens.c`, `morse_callcorr.c`, `spots.c`, `spot_validate.c`, `telnet_spot.c`
-* **Audio / SDR I/O & UI:** `audio.c`, `audio_wav.c`, `rtlsdr_in.c`, `rtltcp_in.c`, `kiwisdr_in.c`, `main.c`, `mon_out.c`, `ui*.c`
+* **Audio / SDR I/O & UI:** `audio.c`, `audio_wav.c`, `rtlsdr_in.c`, `rtltcp_in.c`, `kiwisdr_in.c`, `main.c`, `mon_out.c`, `ui.c`, `ui_toolbar.c`, `ui_spectrum.c`, `ui_waterfall.c`, `ui_channels.c`, `ui_markup.c`, `ui_export.c`
