@@ -103,8 +103,10 @@ double eval_station_correlator_snr(const DecoderState *state,
   update_envelope_slicer(st, mag, band_noise_floor, dt_s);
 
   if (st->is_tone_active && st->active_ms >= 20.0) {
-    if (mag > st->peak_mag)
-      st->peak_mag = mag;
+    double max_plateau = st->env_high * 1.45;
+    double clamped_mag = (mag < max_plateau) ? mag : max_plateau;
+    if (clamped_mag > st->peak_mag)
+      st->peak_mag = clamped_mag;
   } else {
     st->peak_mag *= 0.9995;
   }

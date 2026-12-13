@@ -177,8 +177,9 @@ static int rejoin_split_tokens(StationTracker *st, const char *corrected,
     int prev_complete = (calldb_count() > 0 && calldb_exists(prev));
     int clipped_macro =
         (strcmp(corrected, "EST") == 0 || strcmp(corrected, "NN") == 0);
-    int stray_1char_suffix = (wlen == 1 && isalpha((unsigned char)corrected[0]) &&
-                              prev_len == 4 && is_all_alpha(prev + 2));
+    int stray_1char_suffix =
+        (wlen == 1 && isalpha((unsigned char)corrected[0]) && prev_len == 4 &&
+         is_all_alpha(prev + 2));
     int split_2x3 = (!clipped_macro && (!prev_complete || stray_1char_suffix) &&
                      prev_len <= 4 && wlen <= 3 && is_all_alpha(corrected) &&
                      has_callsign_shape(prev) && has_callsign_shape(joined) &&

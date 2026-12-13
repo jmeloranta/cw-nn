@@ -1,5 +1,6 @@
 #include "calldb.h"
 #include "morse_emit_internal.h"
+#include "nn_rerank.h"
 #include "nn_wpm.h"
 #include "speed_lock_internal.h"
 #include "viterbi_grid.h"
@@ -258,6 +259,7 @@ static int try_split_two_word_viterbi(const StationTracker *st, double win_dot,
   snprintf(out_pair, out_cap, "%s %s", w1, w2);
   return 1;
 }
+
 void flush_viterbi_window(DecoderState *state, StationTracker *st,
                           int add_word_space) {
   if (st->viterbi_len <= 0) {
@@ -418,22 +420,38 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
             (alen >= 2) &&
             (is_valid_cw_abbrev(ctc_alt) ||
              (has_callsign_shape(ctc_alt) && calldb_exists(ctc_alt)));
-        if ((alt_known && !cur_known) ||
-            (alt_known == cur_known && alen >= 2 &&
-             alt_conf > ctc_conf + 0.05f)) {
+        if ((alt_known && !cur_known) || (alt_known == cur_known && alen >= 2 &&
+                                          alt_conf > ctc_conf + 0.05f)) {
           snprintf(ctc_word, sizeof(ctc_word), "%s", ctc_alt);
           ctc_conf = alt_conf;
           clen = alen;
         }
       }
       if (clen >= 2 && !has_bad_qmark(ctc_word) &&
-          !is_sidelobe_dit_chatter(ctc_word)) {
+          !is_sidelobe_dit_chatter(ctc_word) &&
+          strcmp(ctc_word, decoded_word) != 0) {
         int ctc_known =
             is_valid_cw_abbrev(ctc_word) ||
             (has_callsign_shape(ctc_word) && calldb_exists(ctc_word));
-        if ((ctc_known && ctc_conf >= 0.72f) ||
-            (!ctc_known && ctc_conf >= 0.88f &&
-             (needs_nn_viterbi || heavy_bug_w))) {
+        int high_conf_ctc = (ctc_known && ctc_conf >= 0.72f) ||
+                            (!ctc_known && ctc_conf >= 0.88f &&
+                             (needs_nn_viterbi || heavy_bug_w));
+        if (high_conf_ctc && nn_rerank_weights_loaded()) {
+          char vit_tmp[64];
+          double vit_cost = viterbi_segment_elements(
+              st->viterbi_durs, st->viterbi_gaps, st->viterbi_len, win_dot,
+              win_dah, word_cgap, st->viterbi_lead_gap_ms, vit_tmp,
+              sizeof(vit_tmp));
+          char cands[4][72] = {{0}};
+          double costs[4] = {0.0};
+          snprintf(cands[0], sizeof(cands[0]), "%s", decoded_word);
+          snprintf(cands[1], sizeof(cands[1]), "%s", ctc_word);
+          costs[0] = vit_cost;
+          double safe_conf = (ctc_conf > 0.05f) ? (double)ctc_conf : 0.05;
+          costs[1] = -log(safe_conf) * (double)clen;
+          int pick = nn_rerank_pick_best(cands, costs, 2);
+          snprintf(decoded_word, sizeof(decoded_word), "%s", cands[pick]);
+        } else if (high_conf_ctc) {
           snprintf(decoded_word, sizeof(decoded_word), "%s", ctc_word);
         }
       }

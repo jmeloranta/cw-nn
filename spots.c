@@ -141,8 +141,8 @@ static void record_spot(DecoderState *state, const StationTracker *st,
   double freq_hz = st->kf_freq_hz;
   int wpm = (st->est_dot_ms > 1.0) ? (int)(1200.0 / st->est_dot_ms + 0.5) : 20;
   double sig = (st->peak_mag > st->env_high) ? st->peak_mag : st->env_high;
-  double nf = (state->avg_noise_floor > 1e-6) ? state->avg_noise_floor
-                                              : st->env_low;
+  double nf =
+      (state->avg_noise_floor > 1e-6) ? state->avg_noise_floor : st->env_low;
   double snr_ratio = (nf > 1e-6) ? (sig / nf) : 1.0;
   int snr_db =
       (snr_ratio > 1.0) ? (int)(20.0 * log10(snr_ratio) - 12.0 + 0.5) : 1;
@@ -282,9 +282,8 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st) {
         record_spot(state, st, tokens[i], "TEST", 1);
         continue;
       }
-      int followed_by_rst =
-          (strncmp(tokens[i + 1], "5NN", 3) == 0 ||
-           strncmp(tokens[i + 1], "599", 3) == 0);
+      int followed_by_rst = (strncmp(tokens[i + 1], "5NN", 3) == 0 ||
+                             strncmp(tokens[i + 1], "599", 3) == 0);
       if (in_db && hits >= 2 && !followed_by_rst &&
           (i == start_tok || strcmp(tokens[i - 1], "DE") != 0) &&
           !has_nearby_spot(state, st->kf_freq_hz, 32.0)) {
@@ -377,17 +376,17 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st) {
       if (hits >= 2 || (cand_idx == n_tok - 1 && at_word_end) ||
           (i > start_tok && (strcmp(tokens[i - 1], "TU") == 0 ||
                              strcmp(tokens[i - 1], "R") == 0)))
-	confirmed = 1;
+        confirmed = 1;
     }
     if (confirmed) {
       record_spot(state, st, cand, tag,
-		  (has_de && has_end) || (prog && at_word_end));
+                  (has_de && has_end) || (prog && at_word_end));
     } else if (cand_idx + 2 < n_tok &&
-	       spot_is_valid_callsign(tokens[cand_idx + 1]) &&
-	       is_cq_end_tok(tokens[cand_idx + 2]) &&
-	       (call_in_db_or_base(tokens[cand_idx + 1]) ||
-		(has_de &&
-		 is_near_duplicate_call(cand, tokens[cand_idx + 1])))) {
+               spot_is_valid_callsign(tokens[cand_idx + 1]) &&
+               is_cq_end_tok(tokens[cand_idx + 2]) &&
+               (call_in_db_or_base(tokens[cand_idx + 1]) ||
+                (has_de &&
+                 is_near_duplicate_call(cand, tokens[cand_idx + 1])))) {
       record_spot(state, st, tokens[cand_idx + 1], tag, 1);
     }
   }

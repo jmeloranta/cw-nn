@@ -78,8 +78,7 @@ double nn_morse_viterbi_word_bonus(int elem_idx);
 int nn_morse_ctc_decode(const NNMorseState *nn, char *out_word, size_t out_cap,
                         float *out_conf);
 int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
-                               char *out_word, size_t out_cap,
-                               float *out_conf);
+                               char *out_word, size_t out_cap, float *out_conf);
 int nn_morse_viterbi_active(void);
 
 #endif

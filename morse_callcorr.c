@@ -533,4 +533,3 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
     update_last_callsign(st, cand);
   }
 }
-

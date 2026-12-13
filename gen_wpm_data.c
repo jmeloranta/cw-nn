@@ -107,4 +107,3 @@ int main(int argc, char **argv) {
   printf("[GEN-WPM] Wrote %d WPM windows to %s\n", total, out_path);
   return 0;
 }
-

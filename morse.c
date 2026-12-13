@@ -72,10 +72,17 @@ static void handle_tone_onset(DecoderState *state, StationTracker *st,
                               double step_ms) {
   double on_ms = step_ms * interpolate_edge_fraction(st, 1);
   double micro_gap = st->silence_ms + (step_ms - on_ms);
-  if (st->active_ms > 0.0 && micro_gap < st->est_dot_ms * 0.38 &&
-      micro_gap <= 18.0) {
+  double max_notch =
+      (st->est_dot_ms * 0.12 < 4.5) ? (st->est_dot_ms * 0.12) : 4.5;
+  if (st->verified && st->early_redecoded && st->viterbi_len > 0 &&
+      micro_gap > 0.0 && micro_gap <= max_notch) {
     st->is_tone_active = 1;
-    st->active_ms += micro_gap + on_ms;
+    st->active_ms = st->viterbi_durs[st->viterbi_len - 1] + micro_gap + on_ms;
+    st->pending_gap_ms = st->viterbi_gaps[st->viterbi_len - 1];
+    st->viterbi_len--;
+    st->nn.elem_valid[st->viterbi_len] = 0;
+    st->nn.gap_valid[st->viterbi_len] = 0;
+    st->nn.char_valid[st->viterbi_len] = 0;
     st->silence_ms = 0.0;
     return;
   }

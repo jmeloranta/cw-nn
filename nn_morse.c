@@ -1,6 +1,6 @@
 #include "nn_morse.h"
-#include <stdio.h>
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 const char *encode_symbol(char c);
@@ -427,10 +427,10 @@ static inline float log_add_f(float a, float b) {
 
 static int is_cw_lex_prefix_or_exact(const char *s, int exact) {
   static const char *CW_LEX[] = {
-      "CQ",  "DE",   "TEST", "CONTEST", "QRZ", "QRZ?", "AGN",  "PSE",
-      "TU",  "TNX",  "5NN",  "599",     "579", "559",  "ENN",  "RST",
-      "UR",  "73",   "88",   "BK",      "SK",  "AR",   "KN",   "RR",
-      "CFM", "QSL",  "QTH",  "POTA",    "SOTA", "IOTA", "WW",  "DX"};
+      "CQ",  "DE",  "TEST", "CONTEST", "QRZ",  "QRZ?", "AGN", "PSE",
+      "TU",  "TNX", "5NN",  "599",     "579",  "559",  "ENN", "RST",
+      "UR",  "73",  "88",   "BK",      "SK",   "AR",   "KN",  "RR",
+      "CFM", "QSL", "QTH",  "POTA",    "SOTA", "IOTA", "WW",  "DX"};
   size_t len = strlen(s);
   if (len == 0)
     return 0;
@@ -697,11 +697,11 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
 
     for (int i = 0; i < n_next - 1; i++) {
       int best = i;
-      float bs = log_add_f(next_beams[i].pb, next_beams[i].pnb) +
-                 next_beams[i].lm;
+      float bs =
+          log_add_f(next_beams[i].pb, next_beams[i].pnb) + next_beams[i].lm;
       for (int j = i + 1; j < n_next; j++) {
-        float js = log_add_f(next_beams[j].pb, next_beams[j].pnb) +
-                   next_beams[j].lm;
+        float js =
+            log_add_f(next_beams[j].pb, next_beams[j].pnb) + next_beams[j].lm;
         if (js > bs) {
           bs = js;
           best = j;

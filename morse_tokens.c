@@ -272,8 +272,8 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
        strncmp(in_word, "599", 3) == 0) &&
       len >= 5 && len <= 6 && isdigit((unsigned char)in_word[3]) &&
       isdigit((unsigned char)in_word[4]) && in_word[5] == '\0') {
-    snprintf(out_word, out_cap, "%s %.2s",
-             (in_word[1] == '9') ? "599" : "5NN", in_word + 3);
+    snprintf(out_word, out_cap, "%s %.2s", (in_word[1] == '9') ? "599" : "5NN",
+             in_word + 3);
     return;
   }
   if (calldb_count() > 0 && len >= 9 && !calldb_exists(in_word)) {

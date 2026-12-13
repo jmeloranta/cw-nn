@@ -492,9 +492,8 @@ int main(int argc, char **argv) {
       }
       feed_seg(dec, &st, &rng, ntbl, &sc, 0,
                ((int)((dot * 5.0 / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
-      double wpm_slope = (hard && rand_u(&rng) < 0.25)
-                             ? rand_range(&rng, -0.04, 0.04)
-                             : 0.0;
+      double wpm_slope =
+          (hard && rand_u(&rng) < 0.25) ? rand_range(&rng, -0.04, 0.04) : 0.0;
       int lcnt = 0;
       for (int c = 0; c < wlen; c++) {
         int cid = char_to_id(word[c]);
