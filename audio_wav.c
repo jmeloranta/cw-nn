@@ -61,6 +61,7 @@ void mix_iq_to_if(const float *iq_in, float *mono_out, ma_uint32 frames,
   if (*phase < 0.0)
     *phase += 2.0 * M_PI;
 }
+
 static void feed_wav_decoder(DecoderState *state, ma_decoder *decoder,
                              int throttle, int (*should_continue)(void *),
                              void *ctx) {
@@ -98,7 +99,7 @@ static void feed_wav_decoder(DecoderState *state, ma_decoder *decoder,
         }
         paced_frames += frames_read;
         if (cur_mon) {
-          while (should_continue(ctx) && mon_out_buffered() > 115000)
+          while (should_continue(ctx) && mon_out_buffered() > 4800)
             usleep(2000);
         } else {
           struct timespec now;

@@ -23,6 +23,7 @@ static atomic_uint g_head = 0;
 static atomic_uint g_tail = 0;
 static float g_last_sample = 0.0f;
 
+static double g_prev_mon_hz = 0.0;
 static double g_lo_phase = 0.0;
 static double g_bfo_phase = 0.0;
 static double g_lpf1_i = 0.0, g_lpf1_q = 0.0;
@@ -53,7 +54,7 @@ static void mon_cb(ma_device *dev, void *pOut, const void *pIn,
   unsigned int avail = h - t;
 
   if (!atomic_load_explicit(&g_started, memory_order_relaxed)) {
-    if (avail < 8192) {
+    if (avail < 2048) {
       memset(out, 0, frameCount * sizeof(float));
       return;
     }
@@ -79,6 +80,7 @@ static void mon_cb(ma_device *dev, void *pOut, const void *pIn,
   g_last_sample = out[frameCount - 1];
   atomic_store_explicit(&g_tail, t + frameCount, memory_order_release);
 }
+
 static void mon_out_start_locked(DecoderState *state) {
   if (atomic_load(&g_open) || !state || !state->monitor_audio ||
       state->quiet_mode)
@@ -87,6 +89,7 @@ static void mon_out_start_locked(DecoderState *state) {
   atomic_store(&g_tail, 0);
   atomic_store(&g_started, 0);
   g_last_sample = 0.0f;
+  g_prev_mon_hz = 0.0;
   g_lo_phase = 0.0;
   g_bfo_phase = 0.0;
   g_lpf1_i = 0.0;
@@ -102,9 +105,9 @@ static void mon_out_start_locked(DecoderState *state) {
   cfg.playback.format = ma_format_f32;
   cfg.playback.channels = 1;
   cfg.sampleRate = MON_RATE;
-  cfg.periodSizeInMilliseconds = 60;
-  cfg.periods = 4;
-  cfg.performanceProfile = ma_performance_profile_conservative;
+  cfg.periodSizeInMilliseconds = 20;
+  cfg.periods = 3;
+  cfg.performanceProfile = ma_performance_profile_low_latency;
   cfg.dataCallback = mon_cb;
 
   if (ma_device_init(NULL, &cfg, &g_dev) != MA_SUCCESS) {
@@ -141,6 +144,15 @@ void mon_out_push(const DecoderState *state, const float *samples,
   double mon_hz = (state->monitor_hz >= 150.0 && state->monitor_hz <= 85000.0)
                       ? state->monitor_hz
                       : 1500.0;
+  if (g_prev_mon_hz > 0.0 && fabs(mon_hz - g_prev_mon_hz) > 1.0) {
+    t = h;
+    atomic_store_explicit(&g_tail, h, memory_order_release);
+    g_lpf1_i = g_lpf1_q = g_lpf2_i = g_lpf2_q = 0.0;
+    g_acc_i = g_acc_q = 0.0;
+    g_cnt = 0;
+  }
+  g_prev_mon_hz = mon_hz;
+
   double dphi = (2.0 * M_PI * mon_hz) / SAMPLE_RATE;
   double step_r = cos(dphi), step_i = sin(dphi);
   double wr = cos(g_lo_phase), wi = sin(g_lo_phase);
