@@ -1,4 +1,5 @@
 #include "nn_morse.h"
+#include <stdio.h>
 #include <math.h>
 #include <string.h>
 
@@ -411,6 +412,112 @@ void nn_morse_on_tone_onset(NNMorseState *nn, int next_viterbi_slot,
   nn->gap_valid[next_viterbi_slot] = 1;
 }
 
+__attribute__((weak)) int calldb_has_prefix(const char *prefix);
+__attribute__((weak)) int calldb_exists(const char *callsign);
+__attribute__((weak)) int calldb_count(void);
+
+static inline float log_add_f(float a, float b) {
+  if (a <= -1e20f)
+    return b;
+  if (b <= -1e20f)
+    return a;
+  float m = (a > b) ? a : b;
+  return m + logf(expf(a - m) + expf(b - m));
+}
+
+static int is_cw_lex_prefix_or_exact(const char *s, int exact) {
+  static const char *CW_LEX[] = {
+      "CQ",  "DE",   "TEST", "CONTEST", "QRZ", "QRZ?", "AGN",  "PSE",
+      "TU",  "TNX",  "5NN",  "599",     "579", "559",  "ENN",  "RST",
+      "UR",  "73",   "88",   "BK",      "SK",  "AR",   "KN",   "RR",
+      "CFM", "QSL",  "QTH",  "POTA",    "SOTA", "IOTA", "WW",  "DX"};
+  size_t len = strlen(s);
+  if (len == 0)
+    return 0;
+  for (size_t i = 0; i < sizeof(CW_LEX) / sizeof(CW_LEX[0]); i++) {
+    if (exact) {
+      if (strcmp(s, CW_LEX[i]) == 0)
+        return 1;
+    } else {
+      if (strncmp(s, CW_LEX[i], len) == 0)
+        return 1;
+    }
+  }
+  return 0;
+}
+
+static float ctc_prefix_lm_bonus(const char *s, int len) {
+  if (len < 2)
+    return 0.0f;
+  if (is_cw_lex_prefix_or_exact(s, 0))
+    return 0.25f;
+  if (len >= 3 && calldb_count && calldb_has_prefix && calldb_count() > 0 &&
+      calldb_has_prefix(s))
+    return 0.25f;
+  return 0.0f;
+}
+
+static float ctc_final_lm_bonus(const char *s, int len) {
+  if (len < 2)
+    return 0.0f;
+  if (is_cw_lex_prefix_or_exact(s, 1))
+    return 1.10f;
+  if (len >= 4 && calldb_count && calldb_exists && calldb_count() > 0 &&
+      calldb_exists(s))
+    return 1.10f;
+  return 0.0f;
+}
+
+typedef struct {
+  char seq[24];
+  int len;
+  float pb;
+  float pnb;
+  float lm;
+} CtcBeam;
+
+static void ctc_beam_insert(CtcBeam *arr, int *cnt, int cap, const char *seq,
+                            int len, float pb, float pnb, float lm) {
+  for (int i = 0; i < *cnt; i++) {
+    if (arr[i].len == len && memcmp(arr[i].seq, seq, (size_t)len) == 0) {
+      arr[i].pb = log_add_f(arr[i].pb, pb);
+      arr[i].pnb = log_add_f(arr[i].pnb, pnb);
+      if (lm > arr[i].lm)
+        arr[i].lm = lm;
+      return;
+    }
+  }
+  float tot = log_add_f(pb, pnb) + lm;
+  if (*cnt < cap) {
+    CtcBeam *b = &arr[(*cnt)++];
+    memcpy(b->seq, seq, (size_t)len);
+    b->seq[len] = '\0';
+    b->len = len;
+    b->pb = pb;
+    b->pnb = pnb;
+    b->lm = lm;
+    return;
+  }
+  int worst = 0;
+  float worst_tot = log_add_f(arr[0].pb, arr[0].pnb) + arr[0].lm;
+  for (int i = 1; i < *cnt; i++) {
+    float it = log_add_f(arr[i].pb, arr[i].pnb) + arr[i].lm;
+    if (it < worst_tot) {
+      worst_tot = it;
+      worst = i;
+    }
+  }
+  if (tot > worst_tot) {
+    CtcBeam *b = &arr[worst];
+    memcpy(b->seq, seq, (size_t)len);
+    b->seq[len] = '\0';
+    b->len = len;
+    b->pb = pb;
+    b->pnb = pnb;
+    b->lm = lm;
+  }
+}
+
 int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
                                char *out_word, size_t out_cap,
                                float *out_conf) {
@@ -518,36 +625,124 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
       hb[t][h] = (1.0f - z) * n + (hp ? z * hp[h] : 0.0f);
     }
   }
-  int blank = NN_CTC_CLASSES - 1, prev = blank;
-  size_t wlen = 0;
-  float prob_sum = 0.0f;
+
+  const int blank = NN_CTC_CLASSES - 1;
+  const int BEAM_W = 8;
+  CtcBeam beams[8], next_beams[32];
+  int n_beams = 1;
+  memset(&beams[0], 0, sizeof(beams[0]));
+  beams[0].pb = 0.0f;
+  beams[0].pnb = -1e30f;
+
   for (int t = 0; t < T; t++) {
-    float logits[NN_CTC_CLASSES], mx = -1e30f, se = 0.0f;
-    int bc = 0;
+    float logits[NN_CTC_CLASSES], logp[NN_CTC_CLASSES];
     for (int c = 0; c < NN_CTC_CLASSES; c++) {
       float a = m->bo[c];
       for (int h = 0; h < NN_CTC_GRU_H; h++)
         a += m->wo[c][h] * hf[t][h] + m->wo[c][NN_CTC_GRU_H + h] * hb[t][h];
       logits[c] = a;
-      if (a > mx) {
-        mx = a;
-        bc = c;
+    }
+    softmax_logp(logits, NN_CTC_CLASSES, logp);
+
+    int top_c[4] = {0, 1, 2, 3};
+    for (int c = 0; c < blank; c++) {
+      for (int k = 0; k < 4; k++) {
+        if (logp[c] > logp[top_c[k]]) {
+          for (int s = 3; s > k; s--)
+            top_c[s] = top_c[s - 1];
+          top_c[k] = c;
+          break;
+        }
       }
     }
-    if (bc != blank && bc != prev && wlen + 1 < out_cap) {
-      for (int c = 0; c < NN_CTC_CLASSES; c++)
-        se += expf(logits[c] - mx);
-      prob_sum += 1.0f / (se + 1e-6f);
-      char ch = id_to_char(bc);
-      if (ch != '\0')
-        out_word[wlen++] = ch;
+
+    int n_next = 0;
+    for (int bi = 0; bi < n_beams; bi++) {
+      const CtcBeam *b = &beams[bi];
+      float p_tot = log_add_f(b->pb, b->pnb);
+      ctc_beam_insert(next_beams, &n_next, 32, b->seq, b->len,
+                      p_tot + logp[blank], -1e30f, b->lm);
+
+      for (int ki = 0; ki < 4; ki++) {
+        int c = top_c[ki];
+        if (logp[c] < -4.5f)
+          continue;
+        char ch = id_to_char(c);
+        if (ch == '\0')
+          continue;
+
+        if (b->len > 0 && b->seq[b->len - 1] == ch) {
+          ctc_beam_insert(next_beams, &n_next, 32, b->seq, b->len, -1e30f,
+                          b->pnb + logp[c], b->lm);
+          if (b->pb > -1e20f && b->len + 1 < 23) {
+            char nseq[24];
+            memcpy(nseq, b->seq, (size_t)b->len);
+            nseq[b->len] = ch;
+            nseq[b->len + 1] = '\0';
+            float nlm = b->lm + ctc_prefix_lm_bonus(nseq, b->len + 1);
+            ctc_beam_insert(next_beams, &n_next, 32, nseq, b->len + 1, -1e30f,
+                            b->pb + logp[c], nlm);
+          }
+        } else if (b->len + 1 < 23) {
+          char nseq[24];
+          memcpy(nseq, b->seq, (size_t)b->len);
+          nseq[b->len] = ch;
+          nseq[b->len + 1] = '\0';
+          float nlm = b->lm + ctc_prefix_lm_bonus(nseq, b->len + 1);
+          ctc_beam_insert(next_beams, &n_next, 32, nseq, b->len + 1, -1e30f,
+                          p_tot + logp[c], nlm);
+        }
+      }
     }
-    prev = bc;
+
+    for (int i = 0; i < n_next - 1; i++) {
+      int best = i;
+      float bs = log_add_f(next_beams[i].pb, next_beams[i].pnb) +
+                 next_beams[i].lm;
+      for (int j = i + 1; j < n_next; j++) {
+        float js = log_add_f(next_beams[j].pb, next_beams[j].pnb) +
+                   next_beams[j].lm;
+        if (js > bs) {
+          bs = js;
+          best = j;
+        }
+      }
+      if (best != i) {
+        CtcBeam tmp = next_beams[i];
+        next_beams[i] = next_beams[best];
+        next_beams[best] = tmp;
+      }
+    }
+    n_beams = (n_next < BEAM_W) ? n_next : BEAM_W;
+    memcpy(beams, next_beams, (size_t)n_beams * sizeof(CtcBeam));
   }
-  out_word[wlen] = '\0';
-  if (out_conf && wlen > 0)
-    *out_conf = prob_sum / (float)wlen;
-  return (int)wlen;
+
+  int best_i = -1;
+  float best_score = -1e30f;
+  for (int i = 0; i < n_beams; i++) {
+    if (beams[i].len == 0)
+      continue;
+    float sc = log_add_f(beams[i].pb, beams[i].pnb) + beams[i].lm +
+               ctc_final_lm_bonus(beams[i].seq, beams[i].len);
+    if (sc > best_score) {
+      best_score = sc;
+      best_i = i;
+    }
+  }
+  if (best_i < 0)
+    return 0;
+
+  snprintf(out_word, out_cap, "%s", beams[best_i].seq);
+  int wlen = (int)strlen(out_word);
+  if (out_conf && wlen > 0) {
+    float raw_lp = log_add_f(beams[best_i].pb, beams[best_i].pnb);
+    float per_char_lp = raw_lp / (float)(wlen * 3);
+    float c = expf(per_char_lp);
+    if (ctc_final_lm_bonus(out_word, wlen) <= 0.0f)
+      c *= 0.82f;
+    *out_conf = clampf(c, 0.0f, 1.0f);
+  }
+  return wlen;
 }
 
 int nn_morse_ctc_decode(const NNMorseState *nn, char *out_word, size_t out_cap,
