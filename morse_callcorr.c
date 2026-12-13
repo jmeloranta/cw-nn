@@ -233,47 +233,53 @@ static int resolve_repeat_callsign(const StationTracker *st, const char *w,
   if (!st)
     return 0;
   int w_elems = morse_elem_count(w), w_in_db = calldb_exists(w);
-  if (after_tu && st->runner_callsign[0] != '\0' &&
-      strcmp(st->runner_callsign, w) != 0 &&
-      strlen(st->runner_callsign) == strlen(w) &&
-      !(w_in_db && st->qrm_collision &&
-        flat_morse_dist(st->runner_callsign, w) >= 2) &&
-      flat_morse_dist(st->runner_callsign, w) <= 6) {
-    snprintf(out, cap, "%s", st->runner_callsign);
-    return 1;
-  }
-  if (st->text_len < 4 && st->log_idx < 4)
-    return 0;
-  char buf[sizeof(st->log_buf)];
-  if (st->log_idx >= 4) {
-    memcpy(buf, st->log_buf, (size_t)st->log_idx);
-    buf[st->log_idx] = '\0';
-  } else {
-    memcpy(buf, st->rolling_text, (size_t)st->text_len);
-    buf[st->text_len] = '\0';
-  }
-
-  char *saveptr = NULL, *tok = strtok_r(buf, " ", &saveptr);
-  while (tok) {
-    if (w_in_db && strcmp(tok, w) != 0 &&
-        (!after_tu || st->qrm_collision || flat_morse_dist(tok, w) >= 2)) {
-      tok = strtok_r(NULL, " ", &saveptr);
-      continue;
-    }
-    int tok_in_db = calldb_exists(tok);
-    int len_diff = (int)strlen(tok) - (int)strlen(w);
-    if (len_diff < 0)
-      len_diff = -len_diff;
-    int max_len_diff = (tok_in_db && !w_in_db) ? 1 : 0;
-    int max_f = after_tu ? 6 : ((tok_in_db && !w_in_db) ? 3 : 2);
-    if (strcmp(tok, w) != 0 && has_callsign_shape(tok) &&
-        len_diff <= max_len_diff &&
-        (tok_in_db || morse_elem_count(tok) >= w_elems) &&
-        flat_morse_dist(tok, w) <= max_f) {
-      snprintf(out, cap, "%s", tok);
+  if ((!w_in_db || after_tu) && st->runner_callsign[0] != '\0' &&
+      strcmp(st->runner_callsign, w) != 0) {
+    int r_in_db = calldb_exists(st->runner_callsign);
+    int r_ldiff = (int)strlen(st->runner_callsign) - (int)strlen(w);
+    if (r_ldiff < 0)
+      r_ldiff = -r_ldiff;
+    int max_r_dist = after_tu ? 6 : ((r_in_db && !w_in_db) ? 3 : 1);
+    if (r_ldiff <= ((r_in_db && !w_in_db) ? 1 : 0) &&
+        !(w_in_db && st->qrm_collision &&
+          flat_morse_dist(st->runner_callsign, w) >= 2) &&
+        flat_morse_dist(st->runner_callsign, w) <= max_r_dist) {
+      snprintf(out, cap, "%s", st->runner_callsign);
       return 1;
     }
-    tok = strtok_r(NULL, " ", &saveptr);
+  }
+  if (st->text_len >= 4 || st->log_idx >= 4) {
+    char buf[sizeof(st->log_buf)];
+    if (st->log_idx >= 4) {
+      memcpy(buf, st->log_buf, (size_t)st->log_idx);
+      buf[st->log_idx] = '\0';
+    } else {
+      memcpy(buf, st->rolling_text, (size_t)st->text_len);
+      buf[st->text_len] = '\0';
+    }
+
+    char *saveptr = NULL, *tok = strtok_r(buf, " ", &saveptr);
+    while (tok) {
+      if (w_in_db && strcmp(tok, w) != 0 &&
+          (!after_tu || st->qrm_collision || flat_morse_dist(tok, w) >= 2)) {
+        tok = strtok_r(NULL, " ", &saveptr);
+        continue;
+      }
+      int tok_in_db = calldb_exists(tok);
+      int len_diff = (int)strlen(tok) - (int)strlen(w);
+      if (len_diff < 0)
+        len_diff = -len_diff;
+      int max_len_diff = (tok_in_db && !w_in_db) ? 1 : 0;
+      int max_f = after_tu ? 6 : ((tok_in_db && !w_in_db) ? 3 : 2);
+      if (strcmp(tok, w) != 0 && has_callsign_shape(tok) &&
+          len_diff <= max_len_diff &&
+          (tok_in_db || morse_elem_count(tok) >= w_elems) &&
+          flat_morse_dist(tok, w) <= max_f) {
+        snprintf(out, cap, "%s", tok);
+        return 1;
+      }
+      tok = strtok_r(NULL, " ", &saveptr);
+    }
   }
   if (!w_in_db && st->last_callsign[0] != '\0' &&
       strcmp(st->last_callsign, w) != 0 &&
@@ -436,16 +442,26 @@ static int is_rst_report(const char *w) {
   return (strcmp(w, "5NN") == 0 || strcmp(w, "599") == 0 ||
           strcmp(w, "579") == 0 || strcmp(w, "559") == 0);
 }
+
 void update_last_callsign(StationTracker *st, const char *w) {
   if (!st || !w || !has_callsign_shape(w))
     return;
-  if ((calldb_count() > 0 && calldb_exists(w)) || strlen(w) >= 5)
+  int w_in_db = (calldb_count() > 0 && calldb_exists(w));
+  if (w_in_db || strlen(w) >= 5)
     retro_fix_prev_callsign(st, w);
-  if (st->runner_callsign[0] == '\0' &&
-      (calldb_count() <= 0 || calldb_exists(w) || has_valid_itu_prefix(w))) {
-    snprintf(st->runner_callsign, sizeof(st->runner_callsign), "%s", w);
+  if (st->runner_callsign[0] == '\0') {
+    if (calldb_count() <= 0 || w_in_db || has_valid_itu_prefix(w))
+      snprintf(st->runner_callsign, sizeof(st->runner_callsign), "%s", w);
+  } else if (strcmp(st->runner_callsign, w) != 0 && w_in_db &&
+             !ends_with_tu_token(st)) {
+    int r_ldiff = (int)strlen(st->runner_callsign) - (int)strlen(w);
+    if (r_ldiff < 0)
+      r_ldiff = -r_ldiff;
+    if (r_ldiff <= 1 && flat_morse_dist(st->runner_callsign, w) <= 3) {
+      snprintf(st->runner_callsign, sizeof(st->runner_callsign), "%s", w);
+    }
   }
-  if (calldb_count() > 0 && !calldb_exists(w) && !has_valid_itu_prefix(w) &&
+  if (calldb_count() > 0 && !w_in_db && !has_valid_itu_prefix(w) &&
       st->last_callsign[0] != '\0' && calldb_exists(st->last_callsign))
     return;
   snprintf(st->last_callsign, sizeof(st->last_callsign), "%s", w);
