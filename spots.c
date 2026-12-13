@@ -10,8 +10,46 @@
 #include <time.h>
 
 #define SPOT_EXPIRY_SEC 600
+#define RECENT_SPOT_HIST 256
+
+typedef struct {
+  char callsign[16];
+  double freq_hz;
+  time_t ts;
+} RecentSpotEntry;
 
 static time_t spot_times[MAX_SPOTS];
+static RecentSpotEntry recent_hist[RECENT_SPOT_HIST];
+static int recent_hist_head = 0;
+
+static int was_recently_spotted(const char *call, double freq_hz, time_t now) {
+  for (int i = 0; i < RECENT_SPOT_HIST; i++) {
+    if (recent_hist[i].callsign[0] == '\0')
+      continue;
+    if ((now - recent_hist[i].ts) > SPOT_EXPIRY_SEC)
+      continue;
+    if (strcmp(recent_hist[i].callsign, call) == 0 &&
+        fabs(recent_hist[i].freq_hz - freq_hz) < 260.0)
+      return 1;
+  }
+  return 0;
+}
+
+static void remember_recent_spot(const char *call, double freq_hz, time_t now) {
+  for (int i = 0; i < RECENT_SPOT_HIST; i++) {
+    if (recent_hist[i].callsign[0] != '\0' &&
+        strcmp(recent_hist[i].callsign, call) == 0 &&
+        fabs(recent_hist[i].freq_hz - freq_hz) < 260.0) {
+      recent_hist[i].ts = now;
+      return;
+    }
+  }
+  snprintf(recent_hist[recent_hist_head].callsign,
+           sizeof(recent_hist[recent_hist_head].callsign), "%s", call);
+  recent_hist[recent_hist_head].freq_hz = freq_hz;
+  recent_hist[recent_hist_head].ts = now;
+  recent_hist_head = (recent_hist_head + 1) % RECENT_SPOT_HIST;
+}
 
 static int is_near_duplicate_call(const char *a, const char *b) {
   size_t la = strlen(a), lb = strlen(b);
@@ -141,9 +179,11 @@ static void record_spot(DecoderState *state, const StationTracker *st,
   double freq_hz = st->kf_freq_hz;
   int wpm = (st->est_dot_ms > 1.0) ? (int)(1200.0 / st->est_dot_ms + 0.5) : 20;
   double sig = (st->peak_mag > st->env_high) ? st->peak_mag : st->env_high;
-  double nf =
-      (state->avg_noise_floor > 1e-6) ? state->avg_noise_floor : st->env_low;
-  double snr_ratio = (nf > 1e-6) ? (sig / nf) : 1.0;
+  double nf = (st->env_low > state->avg_noise_floor) ? st->env_low
+                                                     : state->avg_noise_floor;
+  if (nf < 1e-6)
+    nf = 1e-6;
+  double snr_ratio = sig / nf;
   int snr_db =
       (snr_ratio > 1.0) ? (int)(20.0 * log10(snr_ratio) - 12.0 + 0.5) : 1;
   if (snr_db < 1)
@@ -168,6 +208,7 @@ static void record_spot(DecoderState *state, const StationTracker *st,
       snprintf(state->spots[i].time_str, sizeof(state->spots[i].time_str), "%s",
                ts);
       spot_times[i] = now;
+      remember_recent_spot(call, freq_hz, now);
       if (strncmp(mode_tag, "5NN ", 4) == 0 || is_prog_tag(mode_tag))
         snprintf(state->spots[i].mode_tag, sizeof(state->spots[i].mode_tag),
                  "%s", mode_tag);
@@ -195,6 +236,11 @@ static void record_spot(DecoderState *state, const StationTracker *st,
     if (df < 45.0 && !in_db && state->spots[i].in_db)
       return;
   }
+  if (upgrade_slot < 0 && was_recently_spotted(call, freq_hz, now)) {
+    remember_recent_spot(call, freq_hz, now);
+    return;
+  }
+
   int slot =
       (upgrade_slot >= 0) ? upgrade_slot : (state->spot_count++ % MAX_SPOTS);
   DxSpot *sp = &state->spots[slot];
@@ -206,6 +252,7 @@ static void record_spot(DecoderState *state, const StationTracker *st,
   sp->snr_db = snr_db;
   sp->in_db = in_db;
   spot_times[slot] = now;
+  remember_recent_spot(call, freq_hz, now);
   telnet_spot_broadcast(state, sp);
 
   const char *label = in_db ? "SPOT*" : "SPOT";
@@ -257,7 +304,6 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st) {
     tokens[n_tok++] = p;
     p = strtok_r(NULL, " ", &saveptr);
   }
-
   int ended_space =
       (st->text_len > 0 && st->rolling_text[st->text_len - 1] == ' ');
   for (int i = start_tok; i < n_tok - 1; i++) {

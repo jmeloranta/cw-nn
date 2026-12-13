@@ -267,10 +267,10 @@ static int try_split_two_word_viterbi(const StationTracker *st, double win_dot,
       viterbi_segment_elements(st->viterbi_durs + best_k,
                                st->viterbi_gaps + best_k, sub_k, d2, dah2, cg2,
                                st->viterbi_gaps[best_k], w2a, sizeof(w2a));
-      viterbi_segment_elements(
-          st->viterbi_durs + best_k + sub_k, st->viterbi_gaps + best_k + sub_k,
-          rem - sub_k, d2, dah2, cg2, st->viterbi_gaps[best_k + sub_k], w2b,
-          sizeof(w2b));
+      viterbi_segment_elements(st->viterbi_durs + best_k + sub_k,
+                               st->viterbi_gaps + best_k + sub_k, rem - sub_k,
+                               d2, dah2, cg2, st->viterbi_gaps[best_k + sub_k],
+                               w2b, sizeof(w2b));
       if (w2a[0] != '\0' && w2b[0] != '\0' && !has_bad_qmark(w2a) &&
           !has_bad_qmark(w2b) && (is_known_token(w2a) || is_known_token(w2b))) {
         snprintf(out_pair, out_cap, "%s %s %s", w1, w2a, w2b);
