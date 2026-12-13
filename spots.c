@@ -91,6 +91,12 @@ static int is_prog_tag(const char *t) {
           strcmp(t, "BOTA") == 0);
 }
 
+static int is_cq_end_tok(const char *t) {
+  return (strcmp(t, "TEST") == 0 || strcmp(t, "CQ") == 0 ||
+          strcmp(t, "K") == 0 || strcmp(t, "Z") == 0 || strcmp(t, "PSE") == 0 ||
+          strcmp(t, "AR") == 0);
+}
+
 static void parse_contest_exchange(char *const *tokens, int n_tok, int idx,
                                    char out_tag[16]) {
   snprintf(out_tag, 16, "QSO");
@@ -111,6 +117,7 @@ static void parse_contest_exchange(char *const *tokens, int n_tok, int idx,
       snprintf(out_tag, 16, "5NN %s", t2);
   }
 }
+
 static void record_spot(DecoderState *state, const StationTracker *st,
                         const char *call, const char *mode_tag,
                         int strong_ctx) {
@@ -231,6 +238,7 @@ static void record_spot(DecoderState *state, const StationTracker *st,
     fflush(state->spot_file);
   }
 }
+
 void spotter_process_station_text(DecoderState *state, StationTracker *st) {
   if (!state || !st || !st->verified || st->text_len < 6)
     return;
@@ -344,12 +352,7 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st) {
     }
     if (cand_idx + 1 < n_tok && strcmp(tokens[cand_idx + 1], cand) == 0)
       confirmed = 1;
-    if (cand_idx + 1 < n_tok && (strcmp(tokens[cand_idx + 1], "TEST") == 0 ||
-                                 strcmp(tokens[cand_idx + 1], "CQ") == 0 ||
-                                 strcmp(tokens[cand_idx + 1], "K") == 0 ||
-                                 strcmp(tokens[cand_idx + 1], "Z") == 0 ||
-                                 strcmp(tokens[cand_idx + 1], "PSE") == 0 ||
-                                 strcmp(tokens[cand_idx + 1], "AR") == 0)) {
+    if (cand_idx + 1 < n_tok && is_cq_end_tok(tokens[cand_idx + 1])) {
       confirmed = 1;
       has_end = 1;
     }
@@ -372,8 +375,16 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st) {
                              strcmp(tokens[i - 1], "R") == 0)))
         confirmed = 1;
     }
-    if (confirmed)
+    if (confirmed) {
       record_spot(state, st, cand, tag,
                   (has_de && has_end) || (prog && at_word_end));
+    } else if (cand_idx + 2 < n_tok &&
+               spot_is_valid_callsign(tokens[cand_idx + 1]) &&
+               is_cq_end_tok(tokens[cand_idx + 2]) &&
+               (call_in_db_or_base(tokens[cand_idx + 1]) ||
+                (has_de &&
+                 is_near_duplicate_call(cand, tokens[cand_idx + 1])))) {
+      record_spot(state, st, tokens[cand_idx + 1], tag, 1);
+    }
   }
 }
