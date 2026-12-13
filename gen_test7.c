@@ -153,9 +153,9 @@ int main(void) {
       {1350.0, 0.0, 0.36, 3.05, 0.05, 0.0, 0.0, 0.0, 2.0, 1.2,
        "@22 DL1ABC @36 5NN 14 TU"},
       {1800.0, 0.0, 0.38, 3.0, 0.04, 0.0, 0.0, 0.0, 2.0, 0.8,
-       "@36 CQ TEST @21 VE3XYZ VE3XYZ @34 K"},
-      {2250.0, 0.4, 0.26, 3.1, 0.06, 0.25, 0.25, 8.0, 2.0, 2.0,
-       "@21 JA1XYZ @34 TEST @21 JA1XYZ"},
+       "@19 VE3XYZ @34 TEST @19 VE3XYZ @34 K"},
+      {2250.0, 0.4, 0.28, 3.1, 0.06, 0.25, 0.25, 0.0, 2.0, 2.0,
+       "@21 JA1XYZ @34 TEST @21 JA1XYZ @34 TU"},
   };
   for (size_t i = 0; i < sizeof(txs) / sizeof(txs[0]); i++)
     render_tx(buf, &txs[i]);
@@ -163,6 +163,6 @@ int main(void) {
     buf[i] += (float)(0.045 * rand_gauss());
   write_wav("test_track7.wav", buf);
   free(buf);
-  printf("Wrote test_track7.wav (18s, 48kHz, 4 speed-jump transmissions)\n");
+  printf("Wrote test_track7.wav (18s, 48kHz, 4 slow-call + fast-macro txs)\n");
   return 0;
 }
