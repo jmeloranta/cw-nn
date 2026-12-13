@@ -64,13 +64,28 @@ static void shadow_flush_word(DecoderState *state, StationTracker *st,
   if (calldb_count() == 0 || !calldb_exists(word))
     return;
 
-  double speed_diff = fabs(sh->dot_ms - st->est_dot_ms) / st->est_dot_ms;
-  if (speed_diff < 0.12 && strlen(word) < 5)
+  size_t wlen = strlen(word);
+  size_t rlen = strlen(st->runner_callsign);
+  size_t llen = strlen(st->last_callsign);
+  if ((rlen >= 3 && wlen >= 3 &&
+       strcmp(word + wlen - 3, st->runner_callsign + rlen - 3) == 0) ||
+      (llen >= 3 && wlen >= 3 &&
+       strcmp(word + wlen - 3, st->last_callsign + llen - 3) == 0))
     return;
 
-  snprintf(sh->last_spotted, sizeof(sh->last_spotted), "%s", word);
+  double speed_diff = fabs(sh->dot_ms - st->est_dot_ms) / st->est_dot_ms;
+  if (speed_diff < 0.14 && wlen < 5)
+    return;
+
+  snprintf(sh->last_spotted, sizeof(sh->last_spotted), "%.*s",
+           (int)sizeof(sh->last_spotted) - 1, word);
   double saved_dot = st->est_dot_ms;
   st->est_dot_ms = sh->dot_ms;
+  const char *prefix = "DE ";
+  for (size_t i = 0; prefix[i]; i++) {
+    append_char_display(st, prefix[i]);
+    append_char_log(st, prefix[i]);
+  }
   for (size_t i = 0; word[i]; i++) {
     append_char_display(st, word[i]);
     append_char_log(st, word[i]);
@@ -81,6 +96,7 @@ static void shadow_flush_word(DecoderState *state, StationTracker *st,
   spotter_process_station_text(state, st);
   st->est_dot_ms = saved_dot;
 }
+
 void cochannel_shadow_step(DecoderState *state, StationTracker *st,
                            double step_ms) {
   if (!state || !st || !st->active || !st->verified || !st->early_redecoded)
@@ -113,9 +129,11 @@ void cochannel_shadow_step(DecoderState *state, StationTracker *st,
 
   if (tone_on) {
     if (!sh->tone_active) {
-      if (sh->active_ms > 0.0 && sh->silence_ms < 16.0) {
+      if (sh->len > 0 && sh->silence_ms > 0.0 && sh->silence_ms <= 6.5) {
         sh->tone_active = 1;
-        sh->active_ms += sh->silence_ms + step_ms;
+        sh->len--;
+        sh->active_ms = sh->durs[sh->len] + sh->silence_ms + step_ms;
+        sh->pending_gap_ms = sh->gaps[sh->len];
         sh->silence_ms = 0.0;
         return;
       }

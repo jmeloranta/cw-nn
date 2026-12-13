@@ -223,10 +223,12 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
   float nh = (env_high > (double)cur_m) ? (float)env_high : cur_m;
   if (nh < nl * 2.1f)
     nh = nl * 2.1f;
-  float span = nh - nl, f0 = clampf((cur_m - nl) / span, 0.0f, 1.35f);
   float pc = (nn->probe_c > 1e-5f) ? nn->probe_c : cur_m;
   float pl = (nn->probe_c > 1e-5f) ? nn->probe_l : (cur_m * 0.65f);
   float pr = (nn->probe_c > 1e-5f) ? nn->probe_r : (cur_m * 0.65f);
+  float bleed = nn->qrm_collision ? (fminf(pl, pr) * 0.35f) : 0.0f;
+  float clean_m = (cur_m - bleed > nl) ? (cur_m - bleed) : nl;
+  float span = nh - nl, f0 = clampf((clean_m - nl) / span, 0.0f, 1.35f);
   float tpd = (step_ms > 0.1 && est_dot_ms > 5.0)
                   ? (float)(est_dot_ms / step_ms)
                   : 8.0f;
