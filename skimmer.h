@@ -28,8 +28,7 @@
   128 // Internal tracker pool (prevents slot starvation on wide sweeps)
 #define MAX_UI_ROWS 12 // Visible channel rows in the UI
 #define MAX_SPOTS 64   // Local ring buffer of deduplicated DX spots
-#define GUARD_BINS                                                             \
-  11 // +/- 11 bins (+/- 128.9 Hz) Hann main-lobe + first-sidelobe exclusion
+#define GUARD_BINS 11 // +/- 11 bins (+/- 128.9 Hz) Hann main-lobe + first-sidelobe exclusion
 #define TRACKER_TIMEOUT_MS                                                     \
   4800.0 // Hold track across QSB fades (4.8s) without blocking adjacent
          // channels

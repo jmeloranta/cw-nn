@@ -252,11 +252,18 @@ void dsp_lock_station_hz(DecoderState *state, double freq_hz) {
 void acquire_new_stations(DecoderState *state, double *residual_mags,
                           int *bin_cooldown, double band_max_mag,
                           double effective_sql, double step_ms) {
-  double rel_floor = band_max_mag * 0.015, sql_scale = effective_sql / 3.8;
   int def_bins = (NUM_BINS < 413) ? NUM_BINS : 413;
   int nbins = (state->active_bins >= 160 && state->active_bins <= NUM_BINS)
                   ? state->active_bins
                   : def_bins;
+  double res_max = 0.0;
+  for (int b = 5; b < nbins - 5; b++)
+    if (residual_mags[b] > res_max)
+      res_max = residual_mags[b];
+  double rel_floor = res_max * 0.015;
+  if (rel_floor < band_max_mag * 0.004)
+    rel_floor = band_max_mag * 0.004;
+  double sql_scale = effective_sql / 3.8;
 
   for (int attempt = 0; attempt < MAX_STATIONS; attempt++) {
     double best_score = 0.0;
