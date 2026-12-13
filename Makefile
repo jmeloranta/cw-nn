@@ -27,8 +27,8 @@ APP_H = skimmer.h dsp.h dsp_internal.h correlator_internal.h morse.h morse_inter
 OBJS = $(APP_C:.c=.o)
 DEPS = $(OBJS:.o=.d)
 
-TESTS = gen_test1 gen_test2 gen_test3 gen_test4 gen_test5 gen_test6 gen_contest_test
-WAVS = test_track1.wav test_track2.wav test_track3.wav test_track4.wav test_track5.wav test_track6.wav test_contest.wav
+TESTS = gen_test1 gen_test2 gen_test3 gen_test4 gen_test5 gen_test6 gen_test7 gen_contest_test
+WAVS = test_track1.wav test_track2.wav test_track3.wav test_track4.wav test_track5.wav test_track6.wav test_track7.wav test_contest.wav
 NN_TOOLS = gen_nn_data train_nn_morse gen_wpm_data train_nn_wpm train_nn_rerank gen_ctc_data train_nn_ctc
 NN_HEADERS = nn_weights.h nn_wpm_weights.h nn_rerank_weights.h
 TOOL_C = $(addsuffix .c,$(NN_TOOLS) $(TESTS))
@@ -71,7 +71,6 @@ train_nn_morse: train_nn_morse.c nn_morse.h
 
 nn_train_data.bin: gen_nn_data $(NOISE_WAV)
 	./gen_nn_data 192000 $@.tmp $(firstword $(NOISE_WAV)) && mv -f $@.tmp $@
-
 gen_wpm_data: gen_wpm_data.c nn_wpm.c morse_table.c
 	$(CC) $(BASE_CFLAGS) -o $@ $^ -lm
 
@@ -112,7 +111,7 @@ endif
 train-ctc: nn_ctc_weights.h
 
 train: clean-weights
-	$(MAKE) $(NN_HEADERS)
+	$(MAKE) $(NN_HEADERS) nn_ctc_weights.h
 	$(MAKE) $(TARGET)
 
 clean-weights:
@@ -121,13 +120,13 @@ clean-weights:
 # --- Testing & Maintenance ---
 
 tests: $(TARGET) $(WAVS)
-	@set -e; for i in 1 2 3 4 5 6; do \
+	@set -e; for i in 1 2 3 4 5 6 7; do \
 		echo "=== test_track$$i.wav (Viterbi) ==="; \
 		./$(TARGET) -q --no-nn test_track$$i.wav; \
 	done
 
 nn-tests: $(TARGET) $(WAVS)
-	@set -e; for i in 1 2 3 4 5 6; do \
+	@set -e; for i in 1 2 3 4 5 6 7; do \
 		echo "=== test_track$$i.wav (NN) ==="; \
 		./$(TARGET) -q --nn test_track$$i.wav; \
 	done
