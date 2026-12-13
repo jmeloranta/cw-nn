@@ -173,6 +173,10 @@ static void record_spot(DecoderState *state, const StationTracker *st,
                  "%s", mode_tag);
       return;
     }
+    if (strcmp(state->spots[i].callsign, call) == 0 && df >= 260.0 &&
+        state->spots[i].snr_db >= 25 && snr_db <= 10) {
+      return;
+    }
     size_t old_l = strlen(state->spots[i].callsign), new_l = strlen(call);
     int same_pfx = (df < 25.0 && old_l >= 4 && new_l >= 4 &&
                     strncmp(state->spots[i].callsign, call, 3) == 0);
@@ -278,7 +282,10 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st) {
         record_spot(state, st, tokens[i], "TEST", 1);
         continue;
       }
-      if (in_db && hits >= 2 &&
+      int followed_by_rst =
+          (strncmp(tokens[i + 1], "5NN", 3) == 0 ||
+           strncmp(tokens[i + 1], "599", 3) == 0);
+      if (in_db && hits >= 2 && !followed_by_rst &&
           (i == start_tok || strcmp(tokens[i - 1], "DE") != 0) &&
           !has_nearby_spot(state, st->kf_freq_hz, 32.0)) {
         record_spot(state, st, tokens[i], "QSO", 1);
@@ -370,17 +377,17 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st) {
       if (hits >= 2 || (cand_idx == n_tok - 1 && at_word_end) ||
           (i > start_tok && (strcmp(tokens[i - 1], "TU") == 0 ||
                              strcmp(tokens[i - 1], "R") == 0)))
-        confirmed = 1;
+	confirmed = 1;
     }
     if (confirmed) {
       record_spot(state, st, cand, tag,
-                  (has_de && has_end) || (prog && at_word_end));
+		  (has_de && has_end) || (prog && at_word_end));
     } else if (cand_idx + 2 < n_tok &&
-               spot_is_valid_callsign(tokens[cand_idx + 1]) &&
-               is_cq_end_tok(tokens[cand_idx + 2]) &&
-               (call_in_db_or_base(tokens[cand_idx + 1]) ||
-                (has_de &&
-                 is_near_duplicate_call(cand, tokens[cand_idx + 1])))) {
+	       spot_is_valid_callsign(tokens[cand_idx + 1]) &&
+	       is_cq_end_tok(tokens[cand_idx + 2]) &&
+	       (call_in_db_or_base(tokens[cand_idx + 1]) ||
+		(has_de &&
+		 is_near_duplicate_call(cand, tokens[cand_idx + 1])))) {
       record_spot(state, st, tokens[cand_idx + 1], tag, 1);
     }
   }
