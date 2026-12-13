@@ -106,6 +106,7 @@ static void handle_tone_onset(DecoderState *state, StationTracker *st,
     if (st->pending_gap_ms >= 8000.0) {
       st->last_callsign[0] = '\0';
       st->runner_callsign[0] = '\0';
+      st->peak_mag = 0.0;
       st->early_redecoded = 0;
       st->early_buf_len = 0;
       st->locked_dot_ms = 0.0;
