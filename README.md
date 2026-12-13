@@ -6,19 +6,22 @@ A real-time, multi-channel Morse code (CW) skimmer written in pure C11 with a GT
 
 ## Features
 
-* **Wideband Multi-Channel Tracking:** Simultaneously tracks and decodes up to dozens of CW signals across a `50–5000 Hz` audio passband (or baseband I/Q) using sub-bin Goertzel/phasor correlators, Kalman frequency/drift tracking, and Successive Interference Cancellation (SIC) for adjacent-channel QRM (`70–220 Hz`).
+* **Wideband Multi-Channel Tracking & Auto-Width I/Q:**
+  * Simultaneously tracks and decodes dozens of CW signals across a `5.0 kHz` default audio passband or up to **`85.0 kHz`** of baseband I/Q (`-w <khz>`).
+  * When `--iq` is used on a `.wav` recording without `-w`, the passband width automatically scales to the recording's native Nyquist bandwidth (e.g., `24 kHz` for a `48 kHz` I/Q WAV, up to `85 kHz` for `192 kHz` I/Q WAVs) in both GUI and CLI modes.
+  * Uses sub-bin Goertzel/phasor correlators, Kalman frequency/drift tracking, sub-window time-domain Successive Interference Cancellation (SIC) for adjacent-channel QRM (`10–220 Hz`), and a **Co-Channel Dual-Threshold Shadow Slicer (`cochannel_shadow.c`)** to separate overlapping pileup callers (`0.3–10 Hz` apart) at independent WPM cadences.
 * **Hybrid Bayesian + Neural Signal Processing (`--nn`):**
   * **Tone Slicer & Element/Gap CNN (`nn_morse.c` / `nn_weights.h`):** Dilated 1D CNN evaluating 12 spectro-temporal features (envelope, derivative, phase coherence, SNR, 5-bin local spectrum, `±9 Hz` spatial probes, and speed prior) to guide Bayesian tone detection and Viterbi decoding.
   * **Neural WPM Estimator (`nn_wpm.c` / `nn_wpm_weights.h`):** Predicts dot/dash timing directly from element and gap distributions across `12–45 WPM`, including Farnsworth spacing and heavy bug weighting.
-  * **Frame-Level CRNN + CTC Word Decoder (`nn_morse_ctc_decode` / `nn_ctc_weights.h`):** A 2-layer dilated Conv1D + Bidirectional GRU trained with Connectionist Temporal Classification (CTC) over speed-normalized spectro-temporal frames (`A–Z`, `0–9`, `/`, `?`) to rescue QSK-clipped words, heavy bug fists, and multipath-faded callsigns alongside Viterbi.
+  * **Frame-Level CRNN + CTC Word Decoder (`nn_morse_ctc_decode` / `nn_ctc_weights.h`):** A 2-layer dilated Conv1D + Bidirectional GRU trained with Connectionist Temporal Classification (CTC) over speed-normalized spectro-temporal frames (`A–Z`, `0–9`, `/`, `?`) to rescue QSK-clipped words, heavy bug fists, and multipath-faded callsigns alongside 2-word Viterbi segmentation (`speed_lock.c`).
 * **Callsign Verification & Contest Spotter (`calldb.c`, `morse_callcorr.c`, `spots.c`):**
-  * Validates decoded callsigns against `MASTER.SCP`, resolves 1-character Morse neighbors and clipped prefixes, splits glued contest exchanges (`5NN` + zone, `TEST`, `TU`), and emits deduplicated DX spots (`[SPOT*]` / `[SPOT]`) to stdout, CSV, log files, and local Telnet clients.
+  * Validates decoded callsigns against `MASTER.SCP` (with automatic `/` portable/prefix base lookup), preserves high-SNR special-event ITU callsigns, resolves 1-character Morse neighbors and double-digit split artifacts, splits glued contest exchanges (`5NN` + zone, `TEST`, `TU`), and emits deduplicated DX spots (`[SPOT*]` / `[SPOT]`) to stdout, CSV, log files, and local Telnet clients.
 * **Flexible Audio & SDR Inputs:**
   * Live soundcard audio via `miniaudio`
-  * Pre-recorded mono/stereo or I/Q `.wav` files (`--iq`)
+  * Pre-recorded mono/stereo or complex I/Q `.wav` files (`--iq`)
   * Direct RTL-SDR (`librtlsdr`), `rtl_tcp`, and KiwiSDR network streams
-* **Interactive GTK4 UI & Headless Mode (`-q`):**
-  * Real-time spectrum display, waterfall with tracked carrier markers, per-channel live text view, and QSO/spot export—or `-q` for headless CLI/skimmer operation.
+* **Interactive GTK4 UI & Silent Headless Mode (`-q`):**
+  * Real-time spectrum display, smooth waterfall with tracked carrier markers, per-channel live text view, monitor audio (`--monitor`), and QSO/spot export—or `-q` for fast, completely silent headless skimmer operation.
 
 ---
 
@@ -29,7 +32,7 @@ A real-time, multi-channel Morse code (CW) skimmer written in pure C11 with a GT
   * `gtk4` (`pkg-config --cflags --libs gtk4`)
   * `libm`, `libpthread`, `libdl`
   * *Optional:* `librtlsdr` (`pkg-config --exists librtlsdr`) for direct RTL-SDR USB dongle support
-* **Data:** Place `MASTER.SCP` in the working directory for callsign database verification and `SPOT*` tagging.
+* **Data:** Place `MASTER.SCP` (plain-text newline-delimited callsign list, e.g., from Super Check Partial) in the working directory for callsign database verification and `SPOT*` tagging.
 
 ---
 
@@ -59,14 +62,17 @@ This builds the `./skimmer` executable using existing pre-trained weight headers
 
 ## Usage
 
-### Run on a WAV File (Headless CLI)
+### Run on a WAV File (Silent Headless CLI)
 
 ```bash
 # Standard mono/stereo audio WAV
 ./skimmer -q --nn test_contest.wav
 
-# Complex I/Q WAV recording (e.g., Winrad / SDR recording)
+# Complex I/Q WAV recording (automatically uses full WAV Nyquist width up to 85 kHz)
 ./skimmer -q --nn --iq Winrad_20090913_202519Z_7020kHz.wav
+
+# Restrict I/Q scan width to 5 kHz and log spots/tracks to file
+./skimmer -q --nn --iq -w 5 -l session.log Winrad_20090913_202519Z_7020kHz.wav
 
 # Compare against pure Viterbi without neural networks
 ./skimmer -q --no-nn --iq Winrad_20090913_202519Z_7020kHz.wav
@@ -78,8 +84,11 @@ This builds the `./skimmer` executable using existing pre-trained weight headers
 # Default soundcard input with GUI
 ./skimmer --nn
 
-# Log decoded tracks and spots to file
-./skimmer -q --nn --iq -l session.log Winrad_20090913_202519Z_7020kHz.wav
+# Open a complex I/Q WAV in the GTK4 waterfall GUI with monitor audio
+./skimmer --nn --iq -f 7020 Winrad_20090913_202519Z_7020kHz.wav
+
+# Connect to a remote KiwiSDR HF receiver
+./skimmer --nn --kiwisdr https://example.com -f 7020
 ```
 
 ---
@@ -107,7 +116,7 @@ All training data generators and trainers are written in pure OpenMP C—no Pyth
 
 ## Project Layout
 
-* **DSP & Tracking:** `dsp.c`, `dsp_acq.c`, `fft.c`, `tracker.c`, `correlator.c`, `correlator_probe.c`
+* **DSP, Tracking & Co-Channel Separation:** `dsp.c`, `dsp_acq.c`, `fft.c`, `tracker.c`, `correlator.c`, `correlator_probe.c`, `cochannel_shadow.c`
 * **Morse Timing & Viterbi:** `morse.c`, `morse_table.c`, `speed_lock.c`, `speed_hyp.c`, `viterbi.c`, `viterbi_helper.c`, `viterbi_score.c`, `viterbi_repair.c`
 * **Neural Networks & Training:** `nn_morse.c`, `nn_wpm.c`, `nn_rerank.c`, `gen_nn_data.c`, `train_nn_morse.c`, `gen_wpm_data.c`, `train_nn_wpm.c`, `train_nn_rerank.c`, `gen_ctc_data.c`, `train_nn_ctc.c`
 * **Callsign Correction & Spotter:** `calldb.c`, `morse_emit.c`, `morse_tokens.c`, `morse_callcorr.c`, `spots.c`, `spot_validate.c`, `telnet_spot.c`
