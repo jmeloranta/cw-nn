@@ -25,36 +25,71 @@ A real-time, multi-channel Morse code (CW) skimmer written in pure C11 with a GT
 
 ---
 
-## Dependencies
+## Installation & Training
 
-* **Compiler:** GCC or Clang with C11 and OpenMP support (`-fopenmp`)
-* **Libraries:**
-  * `gtk4` (`pkg-config --cflags --libs gtk4`)
-  * `libm`, `libpthread`, `libdl`
-  * *Optional:* `librtlsdr` (`pkg-config --exists librtlsdr`) for direct RTL-SDR USB dongle support
-* **Data:** Place `MASTER.SCP` (plain-text newline-delimited callsign list, e.g., from Super Check Partial) in the working directory for callsign database verification and `SPOT*` tagging.
+### 1. Install System Dependencies
 
----
+* **Debian / Ubuntu:**
+  ```bash
+  sudo apt update
+  sudo apt install build-essential pkg-config libgtk-4-dev librtlsdr-dev
+  ```
+* **Fedora / RHEL:**
+  ```bash
+  sudo dnf install gcc make pkgconf-pkg-config gtk4-devel rtl-sdr-devel
+  ```
+* **Arch Linux:**
+  ```bash
+  sudo pacman -S base-devel pkgconf gtk4 rtl-sdr
+  ```
+*(Note: `librtlsdr` is optional; if not installed, `make` automatically builds without direct USB RTL-SDR support while keeping WAV, soundcard, `rtl_tcp`, and KiwiSDR inputs enabled.)*
 
-## Building
+### 2. Add `MASTER.SCP` (Optional, Recommended)
+
+Download the plain-text `MASTER.SCP` callsign database from [supercheckpartial.com](http://supercheckpartial.com) and place it in the repository root directory:
 
 ```bash
-make
+cp /path/to/MASTER.SCP ./MASTER.SCP
 ```
 
-This builds the `./skimmer` executable using existing pre-trained weight headers (`nn_weights.h`, `nn_wpm_weights.h`, `nn_rerank_weights.h`, and `nn_ctc_weights.h` if present).
+### 3. Train the Neural Network Weights & Compile
+
+All training data generators and trainers are written in pure OpenMP C—no Python runtime is required.
+
+* **Option A — Quick Build (if `nn_*_weights.h` headers are already present):**
+  ```bash
+  make
+  ```
+* **Option B — Full From-Scratch Neural Training + Compilation:**
+  *(If a `Winrad*.wav` off-air I/Q recording is present in the directory, the training generators automatically sample real HF band noise from it.)*
+  ```bash
+  # 1. Generate datasets & train tone slicer, element/gap CNN, WPM, and reranker networks
+  make train
+
+  # 2. Generate 24,000 Watterson HF multipath words & train the Conv1D + BiGRU + CTC decoder
+  make train-ctc
+
+  # 3. Compile ./skimmer with all trained neural network weight headers linked in
+  make
+  ```
+
+### 4. Verify the Build
+
+```bash
+make nn-tests nn-contest-test
+```
 
 ### Build & Maintenance Targets
 
 | Target | Description |
 | :--- | :--- |
 | `make` | Build `./skimmer` |
+| `make train` | Regenerate element/tone/WPM/rerank datasets and retrain `nn_weights.h`, `nn_wpm_weights.h`, `nn_rerank_weights.h` |
+| `make train-ctc` | Generate `24,000` Watterson HF multipath + off-air noise words and train `nn_ctc_weights.h` |
 | `make tests` | Generate synthetic test tracks `1–6` and run Viterbi-only (`--no-nn`) |
 | `make nn-tests` | Generate synthetic test tracks `1–6` and run full NN + CTC (`--nn`) |
 | `make contest-test` | Generate `test_contest.wav` and run Viterbi-only (`--no-nn`) |
 | `make nn-contest-test` | Generate `test_contest.wav` and run full NN + CTC (`--nn`) |
-| `make train-ctc` | Generate `24,000` Watterson HF multipath + off-air noise words and train `nn_ctc_weights.h` |
-| `make train` | Regenerate element/tone/WPM/rerank datasets and retrain `nn_weights.h`, `nn_wpm_weights.h`, `nn_rerank_weights.h` |
 | `make clean` | Remove object files, binaries, and generated test `.wav` / `.bin` files |
 | `make distclean` | Run `clean` and remove all generated `nn_*_weights.h` headers |
 
@@ -93,24 +128,14 @@ This builds the `./skimmer` executable using existing pre-trained weight headers
 
 ---
 
-## Neural Network Training Pipeline
-
-All training data generators and trainers are written in pure OpenMP C—no Python runtime is required.
+## Neural Network Architecture
 
 1. **Frame-Level CTC CRNN (`gen_ctc_data.c` + `train_nn_ctc.c`):**
    * Synthesizes words drawn from `MASTER.SCP`, contest abbreviations, and alphanumeric strings across `14–42 WPM`.
    * Applies a **2-path ITU-R Watterson HF ionospheric Rayleigh fading channel** (`0.5–3.0 ms` differential delay, `0.3–3.5 Hz` Doppler spread), QSK first-element clipping, variable dash-to-dot weighting (`2.75–4.15×`), adjacent-channel QRM (`45–220 Hz`), and background noise sampled from `Winrad*.wav`.
    * Trains a 2-layer Conv1D + Bidirectional GRU (`48` hidden units per direction) with forward-backward CTC loss and exports `nn_ctc_weights.h`.
-
-   ```bash
-   make train-ctc && make
-   ```
-
 2. **Element, Tone Slicer & WPM Networks (`gen_nn_data.c`, `train_nn_morse.c`, `gen_wpm_data.c`, `train_nn_wpm.c`):**
-
-   ```bash
-   make train
-   ```
+   * Exports `nn_weights.h`, `nn_wpm_weights.h`, and `nn_rerank_weights.h` for real-time frame slicing, timing estimation, and candidate reranking.
 
 ---
 
