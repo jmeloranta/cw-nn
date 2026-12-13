@@ -82,7 +82,8 @@ void decode_with_speed_hypotheses(const double *durs, const double *gaps, int n,
 
   double ratio = (base_dot > 1.0) ? (base_dah / base_dot) : 3.0;
   double cand_dots[7] = {
-      base_dot * 0.84, base_dot * 1.18, base_dot * 0.62, base_dot * 1.70,
+      base_dot * 0.84, base_dot * 1.18,
+      (base_dot >= 44.0) ? (base_dot * 0.62) : 0.0, base_dot * 1.70,
       0.0,             0.0,             0.0};
   double cand_dahs[7] = {
       base_dah * 0.84, base_dah * 1.18, base_dah * 0.62, base_dah * 1.70,
