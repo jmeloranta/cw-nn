@@ -125,6 +125,7 @@ typedef struct {
   int consec_et;
 
   double last_frame_snr;
+  double peak_mag;
   NNMorseState nn;
 } StationTracker;
 

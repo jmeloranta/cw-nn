@@ -140,13 +140,10 @@ static void record_spot(DecoderState *state, const StationTracker *st,
 
   double freq_hz = st->kf_freq_hz;
   int wpm = (st->est_dot_ms > 1.0) ? (int)(1200.0 / st->est_dot_ms + 0.5) : 20;
-  int b_idx = (st->tracked_bin >= 0 && st->tracked_bin < NUM_BINS)
-                  ? st->tracked_bin
-                  : 0;
-  double nf = (state->local_noise_floor[b_idx] > 1e-6)
-                  ? state->local_noise_floor[b_idx]
-                  : st->env_low;
-  double snr_ratio = (nf > 1e-6) ? (st->env_high / nf) : 1.0;
+  double sig = (st->peak_mag > st->env_high) ? st->peak_mag : st->env_high;
+  double nf = (state->avg_noise_floor > 1e-6) ? state->avg_noise_floor
+                                              : st->env_low;
+  double snr_ratio = (nf > 1e-6) ? (sig / nf) : 1.0;
   int snr_db =
       (snr_ratio > 1.0) ? (int)(20.0 * log10(snr_ratio) - 12.0 + 0.5) : 1;
   if (snr_db < 1)

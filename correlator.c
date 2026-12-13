@@ -102,6 +102,13 @@ double eval_station_correlator_snr(const DecoderState *state,
 
   update_envelope_slicer(st, mag, band_noise_floor, dt_s);
 
+  if (st->is_tone_active && st->active_ms >= 20.0) {
+    if (mag > st->peak_mag)
+      st->peak_mag = mag;
+  } else {
+    st->peak_mag *= 0.9995;
+  }
+
   double det_mag = mag, coh = 0.0;
   if (st->has_prev_iq && mag > 1e-6) {
     double prev_mag = hypot(st->prev_iq_i, st->prev_iq_q);
