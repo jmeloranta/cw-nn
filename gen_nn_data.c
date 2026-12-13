@@ -166,6 +166,7 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
   nn_morse_push_frame(&st->nn, mag, st->env_low, st->env_high, bins5, step_ms,
                       st->est_dot_ms);
 }
+
 typedef struct {
   double freq_hz, qrm_hz, qrm_ratio, sig_amp, phase, qrm_phase, real_gain,
       fade_gain, qrn_imp_amp, qsb_hz, qsb_depth, qsb_t;
@@ -331,6 +332,7 @@ int main(int argc, char **argv) {
       st.est_dot_ms = dot * (hard_contest ? rand_range(&rng, 0.74, 1.35)
                                           : rand_range(&rng, 0.90, 1.12));
       st.qrm_collision = (fabs(sc.qrm_hz - fhz) <= 220.0 && sc.has_qrm);
+      nn_morse_set_qrm(&st.nn, st.qrm_collision);
       feed_seg(dec, &st, &rng, ntbl, &sc, 0,
                ((int)((space_dot * 5.0 / 1000.0) * SAMPLE_RATE)) & ~3);
       double durs[16], gaps[16], ng = space_dot * 3.0;

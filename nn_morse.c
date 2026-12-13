@@ -78,6 +78,11 @@ typedef struct {
   float wo[NN_CTC_CLASSES][NN_CTC_GRU_H * 2], bo[NN_CTC_CLASSES];
 } NNCtcView;
 
+#ifndef NN_DISABLE_STALE_CTC
+_Static_assert(sizeof(NN_CTC_BLOB) == sizeof(NNCtcView),
+               "NN_CTC_BLOB size mismatch with NNCtcView");
+#endif
+
 static _Thread_local const NNMorseState *g_bound_nn = NULL;
 static inline float clampf(float x, float lo, float hi) {
   return (x < lo) ? lo : ((x > hi) ? hi : x);
@@ -174,6 +179,7 @@ void nn_morse_export_tone_win(const NNMorseState *nn,
     memcpy(out_seq[t], nn->ring[(start + t) % NN_WIN_TICKS],
            sizeof(float) * NN_FEAT_DIM);
 }
+
 static float eval_tone_slicer(const NNMorseState *nn) {
   float seq[NN_TONE_WIN][NN_FEAT_DIM], h1[NN_TONE_WIN][NN_TONE_CH],
       h2[NN_TONE_WIN][NN_TONE_CH];
@@ -418,13 +424,21 @@ int nn_morse_ctc_decode(const NNMorseState *nn, char *out_word, size_t out_cap,
       !out_word || out_cap < 2)
     return 0;
 
-  const NNCtcView *m = (const NNCtcView *)(const void *)NN_CTC_BLOB;
+  static _Thread_local NNCtcView m_cache;
+  static _Thread_local int m_loaded = 0;
+  if (!m_loaded) {
+    memcpy(&m_cache, NN_CTC_BLOB, sizeof(m_cache));
+    m_loaded = 1;
+  }
+  const NNCtcView *m = &m_cache;
+
   int T = nn->ctc_len;
   if (T > NN_CTC_T)
     T = NN_CTC_T;
 
-  float c1[NN_CTC_T][NN_CTC_C1], c2[NN_CTC_T][NN_CTC_C2];
-  float hf[NN_CTC_T][NN_CTC_GRU_H], hb[NN_CTC_T][NN_CTC_GRU_H];
+  static _Thread_local float c1[NN_CTC_T][NN_CTC_C1], c2[NN_CTC_T][NN_CTC_C2];
+  static _Thread_local float hf[NN_CTC_T][NN_CTC_GRU_H],
+      hb[NN_CTC_T][NN_CTC_GRU_H];
 
   for (int t = 0; t < T; t++) {
     for (int o = 0; o < NN_CTC_C1; o++) {
@@ -521,6 +535,7 @@ int nn_morse_ctc_decode(const NNMorseState *nn, char *out_word, size_t out_cap,
     *out_conf = prob_sum / (float)wlen;
   return (int)wlen;
 }
+
 void nn_morse_bind_viterbi(const NNMorseState *nn) {
   g_bound_nn = (nn && nn->enabled && NN_HAS_WEIGHTS) ? nn : NULL;
 }

@@ -71,7 +71,7 @@ static double eval_probe_mag_buf(const DecoderState *state,
   double sum_i = 0.0, sum_q = 0.0;
 
   if (use_long_win) {
-    double start_phase = iq_phase + dphi * (CORR_WIN_SIZE - WIN_SIZE);
+    double start_phase = iq_phase - dphi * (CORR_WIN_SIZE - WIN_SIZE);
     int start_idx = (state->corr_head + PRETRIG_RING_SIZE - CORR_WIN_SIZE) %
                     PRETRIG_RING_SIZE;
     correlate_samples(state->corr_ring, state->corr_hann_window, CORR_WIN_SIZE,
@@ -94,8 +94,7 @@ static double eval_probe_mag_buf(const DecoderState *state,
 static void build_clean_waveform(const DecoderState *state,
                                  const StationTracker *st,
                                  float clean_buf[WIN_SIZE]) {
-  for (int n = 0; n < WIN_SIZE; n += SIC_STRIDE)
-    clean_buf[n] = state->sample_ring[n];
+  memcpy(clean_buf, state->sample_ring, sizeof(float) * WIN_SIZE);
 
   const StationTracker *cands[2] = {NULL};
   double c_env[2] = {0.0};
@@ -128,7 +127,6 @@ static void build_clean_waveform(const DecoderState *state,
         n_cands++;
     }
   }
-
   const double sub_scale = 2.0 / (double)SIC_SUB_LEN;
   for (int c = 0; c < n_cands; c++) {
     const StationTracker *qrm = cands[c];
@@ -151,7 +149,7 @@ static void build_clean_waveform(const DecoderState *state,
       double amp_q = qq * sub_scale;
       double wr = cos(p0), wi = sin(p0);
       for (int n = 0; n < SIC_SUB_LEN; n += SIC_STRIDE) {
-        clean_buf[off + n] -= (float)(amp_i * wr + amp_q * wi);
+        clean_buf[off + n] -= (float)(amp_i * wr - amp_q * wi);
         double nr = wr * w_step_r - wi * w_step_i;
         wi = wr * w_step_i + wi * w_step_r;
         wr = nr;

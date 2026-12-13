@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -16,6 +17,7 @@
 
 #define MAX_TELNET_CLIENTS 16
 
+static pthread_mutex_t g_telnet_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_srv_fd = -1;
 static int g_clients[MAX_TELNET_CLIENTS];
 
@@ -29,34 +31,7 @@ static void set_nonblock(int fd) {
 #endif
 }
 
-int telnet_spot_start(int port) {
-  telnet_spot_stop();
-  if (port <= 0)
-    return 0;
-  for (int i = 0; i < MAX_TELNET_CLIENTS; i++)
-    g_clients[i] = -1;
-
-  int fd = socket(AF_INET, SOCK_STREAM, 0);
-  if (fd < 0)
-    return -1;
-  int yes = 1;
-  setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
-  set_nonblock(fd);
-
-  struct sockaddr_in addr = {0};
-  addr.sin_family = AF_INET;
-  addr.sin_addr.s_addr = htonl(INADDR_ANY);
-  addr.sin_port = htons((uint16_t)port);
-  if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0 ||
-      listen(fd, 8) < 0) {
-    close(fd);
-    return -1;
-  }
-  g_srv_fd = fd;
-  return 0;
-}
-
-void telnet_spot_poll(void) {
+static void telnet_poll_locked(void) {
   if (g_srv_fd < 0)
     return;
   for (;;) {
@@ -90,10 +65,45 @@ void telnet_spot_poll(void) {
   }
 }
 
+int telnet_spot_start(int port) {
+  telnet_spot_stop();
+  if (port <= 0)
+    return 0;
+
+  int fd = socket(AF_INET, SOCK_STREAM, 0);
+  if (fd < 0)
+    return -1;
+  int yes = 1;
+  setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+  set_nonblock(fd);
+
+  struct sockaddr_in addr = {0};
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_ANY);
+  addr.sin_port = htons((uint16_t)port);
+  if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0 ||
+      listen(fd, 8) < 0) {
+    close(fd);
+    return -1;
+  }
+
+  pthread_mutex_lock(&g_telnet_lock);
+  for (int i = 0; i < MAX_TELNET_CLIENTS; i++)
+    g_clients[i] = -1;
+  g_srv_fd = fd;
+  pthread_mutex_unlock(&g_telnet_lock);
+  return 0;
+}
+
+void telnet_spot_poll(void) {
+  pthread_mutex_lock(&g_telnet_lock);
+  telnet_poll_locked();
+  pthread_mutex_unlock(&g_telnet_lock);
+}
+
 void telnet_spot_broadcast(const DecoderState *state, const DxSpot *sp) {
-  if (g_srv_fd < 0 || !state || !sp)
+  if (!state || !sp)
     return;
-  telnet_spot_poll();
 
   time_t now = time(NULL);
   struct tm utc_buf;
@@ -111,18 +121,24 @@ void telnet_spot_broadcast(const DecoderState *state, const DxSpot *sp) {
   if (len <= 0)
     return;
 
-  for (int i = 0; i < MAX_TELNET_CLIENTS; i++) {
-    if (g_clients[i] >= 0) {
-      if (send(g_clients[i], line, (size_t)len, MSG_NOSIGNAL) < 0 &&
-          errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
-        close(g_clients[i]);
-        g_clients[i] = -1;
+  pthread_mutex_lock(&g_telnet_lock);
+  if (g_srv_fd >= 0) {
+    telnet_poll_locked();
+    for (int i = 0; i < MAX_TELNET_CLIENTS; i++) {
+      if (g_clients[i] >= 0) {
+        if (send(g_clients[i], line, (size_t)len, MSG_NOSIGNAL) < 0 &&
+            errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+          close(g_clients[i]);
+          g_clients[i] = -1;
+        }
       }
     }
   }
+  pthread_mutex_unlock(&g_telnet_lock);
 }
 
 void telnet_spot_stop(void) {
+  pthread_mutex_lock(&g_telnet_lock);
   for (int i = 0; i < MAX_TELNET_CLIENTS; i++) {
     if (g_clients[i] >= 0) {
       close(g_clients[i]);
@@ -133,4 +149,5 @@ void telnet_spot_stop(void) {
     close(g_srv_fd);
     g_srv_fd = -1;
   }
+  pthread_mutex_unlock(&g_telnet_lock);
 }

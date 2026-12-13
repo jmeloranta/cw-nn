@@ -1,6 +1,7 @@
 #include "cochannel_shadow.h"
 #include "calldb.h"
 #include "morse_emit_internal.h"
+#include "nn_morse.h"
 #include "speed_lock_internal.h"
 #include "viterbi_grid.h"
 #include <math.h>
@@ -48,6 +49,7 @@ static void shadow_flush_word(DecoderState *state, StationTracker *st,
   }
 
   char word[64];
+  nn_morse_bind_viterbi(NULL);
   viterbi_segment_elements(sh->durs, sh->gaps, sh->len, sh->dot_ms, sh->dah_ms,
                            sh->dot_ms * 3.0, sh->lead_gap_ms, word,
                            sizeof(word));
@@ -79,7 +81,6 @@ static void shadow_flush_word(DecoderState *state, StationTracker *st,
   spotter_process_station_text(state, st);
   st->est_dot_ms = saved_dot;
 }
-
 void cochannel_shadow_step(DecoderState *state, StationTracker *st,
                            double step_ms) {
   if (!state || !st || !st->active || !st->verified || !st->early_redecoded)

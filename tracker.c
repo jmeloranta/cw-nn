@@ -12,7 +12,9 @@ void init_tracker(StationTracker *st, int track_id, int bin_idx,
   st->tracked_bin = bin_idx;
   st->anchor_bin = bin_idx;
 
-  double init_hz = interpolate_subbin_hz(mags, bin_idx);
+  int safe_bin =
+      (bin_idx < 1) ? 1 : ((bin_idx >= NUM_BINS - 1) ? NUM_BINS - 2 : bin_idx);
+  double init_hz = interpolate_subbin_hz(mags, safe_bin);
   st->kf_freq_hz = init_hz;
   st->kf_drift_hz_s = 0.0;
   st->kf_p00 = 25.0;
@@ -108,6 +110,10 @@ void update_station_frequency(StationTracker *st, const double *mags,
     best_bin = st->anchor_bin + max_bin_shift;
   if (bin_diff < -max_bin_shift)
     best_bin = st->anchor_bin - max_bin_shift;
+  if (best_bin < 0)
+    best_bin = 0;
+  if (best_bin >= NUM_BINS)
+    best_bin = NUM_BINS - 1;
 
   double nf =
       (local_nf && local_nf[best_bin] > 1e-4) ? local_nf[best_bin] : 1e-4;
@@ -118,7 +124,10 @@ void update_station_frequency(StationTracker *st, const double *mags,
   double max_hz_leash = run_locked ? 11.5 : (st->verified ? 18.0 : 35.0);
   if ((st->is_tone_active || st->p_tone > 0.65) && snr > 3.6 &&
       best_mag > MIN_ABS_MAG * 0.14) {
-    double z_hz = interpolate_subbin_hz(mags, best_bin);
+    int interp_bin =
+        (best_bin < 1) ? 1
+                       : ((best_bin >= NUM_BINS - 1) ? NUM_BINS - 2 : best_bin);
+    double z_hz = interpolate_subbin_hz(mags, interp_bin);
     double anchor_hz = bin_to_hz(st->anchor_bin);
     if (fabs(z_hz - anchor_hz) <= max_hz_leash) {
       kalman_update_freq(st, z_hz, dt_s);

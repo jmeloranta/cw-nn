@@ -128,7 +128,6 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
   if (st->iq_phase < 0.0)
     st->iq_phase += 2.0 * M_PI;
 }
-
 static int find_best_peak_bin(const DecoderState *state,
                               const double *residual_mags,
                               const int *bin_cooldown, int nbins,
@@ -216,9 +215,10 @@ static int alloc_station_slot(DecoderState *state, int *bin_cooldown,
 void dsp_lock_station_hz(DecoderState *state, double freq_hz) {
   if (!state)
     return;
+  int def_bins = (NUM_BINS < 413) ? NUM_BINS : 413;
   int nbins = (state->active_bins >= 160 && state->active_bins <= NUM_BINS)
                   ? state->active_bins
-                  : 413;
+                  : def_bins;
   int base_bin = (int)llround((freq_hz / BIN_HZ) - MIN_BIN);
   if (base_bin < 5)
     base_bin = 5;
@@ -242,7 +242,6 @@ void dsp_lock_station_hz(DecoderState *state, double freq_hz) {
   init_tracker(st, state->next_track_id++, best_bin, state->display_spectrum);
   if (state->use_nn_decoder && nn_morse_weights_loaded())
     nn_morse_init(&st->nn);
-  st->verified = 1;
   replay_pretrigger_history(state, st, state->display_spectrum[best_bin],
                             (HOP_SIZE * 1000.0) / SAMPLE_RATE,
                             state->squelch_snr);
@@ -254,9 +253,10 @@ void acquire_new_stations(DecoderState *state, double *residual_mags,
                           int *bin_cooldown, double band_max_mag,
                           double effective_sql, double step_ms) {
   double rel_floor = band_max_mag * 0.015, sql_scale = effective_sql / 3.8;
+  int def_bins = (NUM_BINS < 413) ? NUM_BINS : 413;
   int nbins = (state->active_bins >= 160 && state->active_bins <= NUM_BINS)
                   ? state->active_bins
-                  : 413;
+                  : def_bins;
 
   for (int attempt = 0; attempt < MAX_STATIONS; attempt++) {
     double best_score = 0.0;

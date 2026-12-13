@@ -118,13 +118,13 @@ void flush_station_log(DecoderState *state, StationTracker *st) {
   st->log_idx = 0;
   st->log_buf[0] = '\0';
 }
-
 static int is_all_alpha(const char *s) {
   for (size_t i = 0; s[i] != '\0'; i++)
     if (!isalpha((unsigned char)s[i]))
       return 0;
   return s[0] != '\0';
 }
+
 static int trailing_token_repeats(const StationTracker *st, const char *tok) {
   if (!st || !tok || tok[0] == '\0' || st->log_idx <= 0)
     return 0;
@@ -153,8 +153,13 @@ static int rejoin_split_tokens(StationTracker *st, const char *corrected,
   int p = st->log_idx - 2;
   while (p > 0 && st->log_buf[p - 1] != ' ')
     p--;
-  char prev[16] = {0};
-  snprintf(prev, sizeof(prev), "%.*s", (st->log_idx - 1) - p, st->log_buf + p);
+  int prev_len = (st->log_idx - 1) - p;
+  if (prev_len <= 0 || prev_len >= 16)
+    return 0;
+  char prev[16];
+  memcpy(prev, st->log_buf + p, (size_t)prev_len);
+  prev[prev_len] = '\0';
+
   int should_join = 0, formed_call = 0;
   if (wlen <= 4 && strchr(corrected, '/') != NULL && has_callsign_shape(prev))
     should_join = 1;
@@ -164,14 +169,14 @@ static int rejoin_split_tokens(StationTracker *st, const char *corrected,
             strcmp(prev, "IO") == 0 || strcmp(prev, "BO") == 0) &&
            strcmp(corrected, "TA") == 0)
     should_join = 1;
-  else if (wlen >= 1 && wlen <= 3 && strlen(prev) >= 3 && strlen(prev) <= 5 &&
+  else if (wlen >= 1 && wlen <= 3 && prev_len >= 3 && prev_len <= 5 &&
            !is_valid_cw_abbrev(prev) && !is_valid_cw_abbrev(corrected)) {
     char joined[24];
     snprintf(joined, sizeof(joined), "%s%s", prev, corrected);
     int scp_hit = (calldb_count() > 0 && calldb_exists(joined));
-    int split_2x3 = (strlen(prev) <= 4 && wlen <= 3 &&
-                     is_all_alpha(corrected) && has_callsign_shape(prev) &&
-                     has_callsign_shape(joined) && strlen(joined) <= 6);
+    int split_2x3 = (prev_len <= 4 && wlen <= 3 && is_all_alpha(corrected) &&
+                     has_callsign_shape(prev) && has_callsign_shape(joined) &&
+                     strlen(joined) <= 6);
     if (has_callsign_shape(joined) && (scp_hit || split_2x3)) {
       should_join = 1;
       formed_call = 1;
@@ -185,7 +190,7 @@ static int rejoin_split_tokens(StationTracker *st, const char *corrected,
       st->rolling_text[--st->text_len] = '\0';
     return formed_call;
   } else if (calldb_count() > 0 && p >= 2 && st->log_buf[p - 1] == ' ' &&
-             strlen(prev) == 1 && wlen == 1) {
+             prev_len == 1 && wlen == 1) {
     int p2 = p - 2;
     while (p2 > 0 && st->log_buf[p2 - 1] != ' ')
       p2--;
@@ -215,7 +220,6 @@ static int rejoin_split_tokens(StationTracker *st, const char *corrected,
   }
   return 0;
 }
-
 static void emit_single_token(DecoderState *state, StationTracker *st,
                               const char *tok, int add_space) {
   char corrected[64];

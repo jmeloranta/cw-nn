@@ -129,7 +129,6 @@ static void refresh_source_bar(UiToolbar *tb, int default_dev) {
     if (count == 0)
       gtk_string_list_append(dev_list, "No Capture Devices");
   }
-
   tb->updating = 1;
   gtk_drop_down_set_model(GTK_DROP_DOWN(tb->device_dropdown),
                           G_LIST_MODEL(dev_list));
@@ -272,13 +271,13 @@ static void on_clear_clicked(GtkButton *btn, gpointer user_data) {
     }
   ma_mutex_unlock(&tb->state->state_mutex);
 }
-
 /* --- Source Switcher Popover Callbacks --- */
 static void on_src_soundcard_clicked(GtkButton *btn, gpointer user_data) {
   (void)btn;
   UiToolbar *tb = (UiToolbar *)user_data;
   if (!tb || !tb->state || !tb->session)
     return;
+  audio_session_stop(tb->session);
   DecoderState *st = tb->state;
   st->rtlsdr_mode = 0;
   st->rtltcp_mode = 0;
@@ -289,6 +288,7 @@ static void on_src_soundcard_clicked(GtkButton *btn, gpointer user_data) {
   refresh_source_bar(tb, -1);
   gtk_popover_popdown(GTK_POPOVER(tb->source_popover));
 }
+
 static void on_wav_file_selected(GObject *src, GAsyncResult *res,
                                  gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
@@ -304,14 +304,15 @@ static void on_wav_file_selected(GObject *src, GAsyncResult *res,
     g_object_unref(file);
   }
 }
+
 static void on_wav_browse_clicked(GtkButton *btn, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
   GtkFileDialog *dlg = gtk_file_dialog_new();
   gtk_file_dialog_set_title(dlg, "Select CW / I/Q WAV File");
   GtkFileFilter *flt = gtk_file_filter_new();
-  gtk_file_filter_set_name(flt, "WAV Audio (.wav)");
-  gtk_file_filter_add_pattern(flt, ".wav");
-  gtk_file_filter_add_pattern(flt, ".WAV");
+  gtk_file_filter_set_name(flt, "WAV Audio (*.wav)");
+  gtk_file_filter_add_pattern(flt, "*.wav");
+  gtk_file_filter_add_pattern(flt, "*.WAV");
   GListStore *filters = g_list_store_new(GTK_TYPE_FILE_FILTER);
   g_list_store_append(filters, flt);
   gtk_file_dialog_set_filters(dlg, G_LIST_MODEL(filters));
@@ -322,6 +323,7 @@ static void on_wav_browse_clicked(GtkButton *btn, gpointer user_data) {
                        on_wav_file_selected, tb);
   g_object_unref(dlg);
 }
+
 static void on_src_wav_open_clicked(GtkButton *btn, gpointer user_data) {
   (void)btn;
   UiToolbar *tb = (UiToolbar *)user_data;
@@ -330,6 +332,7 @@ static void on_src_wav_open_clicked(GtkButton *btn, gpointer user_data) {
   const char *path = gtk_editable_get_text(GTK_EDITABLE(tb->wav_path_entry));
   if (!path || path[0] == '\0')
     return;
+  audio_session_stop(tb->session);
   DecoderState *st = tb->state;
   int iq =
       gtk_check_button_get_active(GTK_CHECK_BUTTON(tb->wav_iq_check)) ? 1 : 0;
@@ -347,11 +350,13 @@ static void on_src_wav_open_clicked(GtkButton *btn, gpointer user_data) {
   refresh_source_bar(tb, 0);
   gtk_popover_popdown(GTK_POPOVER(tb->source_popover));
 }
+
 static void on_src_rtlsdr_clicked(GtkButton *btn, gpointer user_data) {
   (void)btn;
   UiToolbar *tb = (UiToolbar *)user_data;
   if (!tb || !tb->state || !tb->session)
     return;
+  audio_session_stop(tb->session);
   DecoderState *st = tb->state;
   st->rtlsdr_mode = 1;
   st->rtltcp_mode = 0;
@@ -369,6 +374,7 @@ static void on_src_rtlsdr_clicked(GtkButton *btn, gpointer user_data) {
   refresh_source_bar(tb, 0);
   gtk_popover_popdown(GTK_POPOVER(tb->source_popover));
 }
+
 static void on_src_rtltcp_clicked(GtkButton *btn, gpointer user_data) {
   (void)btn;
   UiToolbar *tb = (UiToolbar *)user_data;
@@ -377,6 +383,7 @@ static void on_src_rtltcp_clicked(GtkButton *btn, gpointer user_data) {
   const char *host = gtk_editable_get_text(GTK_EDITABLE(tb->rtltcp_entry));
   if (!host || host[0] == '\0')
     return;
+  audio_session_stop(tb->session);
   DecoderState *st = tb->state;
   st->rtlsdr_mode = 1;
   st->rtltcp_mode = 1;
@@ -389,6 +396,7 @@ static void on_src_rtltcp_clicked(GtkButton *btn, gpointer user_data) {
   refresh_source_bar(tb, 0);
   gtk_popover_popdown(GTK_POPOVER(tb->source_popover));
 }
+
 static void on_src_kiwisdr_clicked(GtkButton *btn, gpointer user_data) {
   (void)btn;
   UiToolbar *tb = (UiToolbar *)user_data;
@@ -401,6 +409,7 @@ static void on_src_kiwisdr_clicked(GtkButton *btn, gpointer user_data) {
       tb->kiwi_pwd_entry
           ? gtk_editable_get_text(GTK_EDITABLE(tb->kiwi_pwd_entry))
           : "";
+  audio_session_stop(tb->session);
   DecoderState *st = tb->state;
   st->rtlsdr_mode = 1;
   st->rtltcp_mode = 0;
@@ -544,6 +553,7 @@ static void on_mon_toggled(GtkCheckButton *btn, gpointer user_data) {
   else
     mon_out_stop();
 }
+
 static void on_mon_hz_changed(GtkSpinButton *spin, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
   if (!tb || tb->updating || !tb->state)
@@ -552,6 +562,7 @@ static void on_mon_hz_changed(GtkSpinButton *spin, gpointer user_data) {
   tb->state->monitor_hz = gtk_spin_button_get_value(spin);
   ma_mutex_unlock(&tb->state->state_mutex);
 }
+
 static void on_strict_toggled(GtkCheckButton *btn, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
   if (!tb || tb->updating || !tb->state)
@@ -561,6 +572,7 @@ static void on_strict_toggled(GtkCheckButton *btn, gpointer user_data) {
   tb->state->strict_db = on;
   ma_mutex_unlock(&tb->state->state_mutex);
 }
+
 static void on_vfo_spin_changed(GtkSpinButton *spin, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
   if (!tb || tb->updating || !tb->state)
@@ -574,12 +586,14 @@ static void on_vfo_spin_changed(GtkSpinButton *spin, gpointer user_data) {
     ma_mutex_unlock(&tb->state->state_mutex);
   }
 }
+
 static void on_width_spin_changed(GtkSpinButton *spin, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
   if (!tb || tb->updating || !tb->state)
     return;
   apply_width_khz(tb->state, gtk_spin_button_get_value(spin));
 }
+
 static void on_iq_offset_changed(GtkSpinButton *spin, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
   if (!tb || tb->updating || !tb->state)
@@ -588,6 +602,7 @@ static void on_iq_offset_changed(GtkSpinButton *spin, gpointer user_data) {
   tb->state->iq_offset_khz = gtk_spin_button_get_value(spin);
   ma_mutex_unlock(&tb->state->state_mutex);
 }
+
 static void on_telnet_toggled(GtkToggleButton *btn, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
   if (!tb || tb->updating || !tb->state)
@@ -613,6 +628,7 @@ static void on_telnet_toggled(GtkToggleButton *btn, gpointer user_data) {
     gtk_widget_set_sensitive(tb->telnet_port_spin, TRUE);
   }
 }
+
 static void on_db_reload_clicked(GtkButton *btn, gpointer user_data) {
   (void)btn;
   UiToolbar *tb = (UiToolbar *)user_data;
@@ -632,6 +648,7 @@ static void on_db_reload_clicked(GtkButton *btn, gpointer user_data) {
     snprintf(sbuf, sizeof(sbuf), "Not found");
   gtk_label_set_text(GTK_LABEL(tb->db_status), sbuf);
 }
+
 static void sync_settings_popover(UiToolbar *tb) {
   if (!tb || !tb->state)
     return;
@@ -664,6 +681,7 @@ static void sync_settings_popover(UiToolbar *tb) {
   gtk_widget_set_sensitive(tb->telnet_port_spin, tport <= 0);
   tb->updating = 0;
 }
+
 static void on_settings_popover_shown(GtkWidget *popover, gpointer user_data) {
   (void)popover;
   sync_settings_popover((UiToolbar *)user_data);
@@ -750,6 +768,7 @@ static GtkWidget *build_settings_button(UiToolbar *tb) {
   sync_settings_popover(tb);
   return menu_btn;
 }
+
 UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
                              AudioSession *session, int *out_default_dev) {
   UiToolbar *tb = g_new0(UiToolbar, 1);
@@ -861,6 +880,7 @@ UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
   gtk_box_append(GTK_BOX(bar), build_settings_button(tb));
   return tb;
 }
+
 void ui_toolbar_update(UiToolbar *tb) {
   if (!tb || !tb->state)
     return;

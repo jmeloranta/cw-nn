@@ -129,6 +129,7 @@ void estimate_local_band_noise(const double *mags, double *out_local, int nbins,
                                double global_fallback) {
   if (nbins <= 0 || nbins > NUM_BINS)
     nbins = NUM_BINS;
+  double safe_fb = (global_fallback > 1e-4) ? global_fallback : 1e-4;
   const int half_win = 28;
 #pragma omp parallel for schedule(static) if (nbins > 1024)
   for (int b = 0; b < nbins; b++) {
@@ -144,9 +145,9 @@ void estimate_local_band_noise(const double *mags, double *out_local, int nbins,
       double est = select_kth(win, n, (n * 28) / 100);
       out_local[b] = (est > 1e-4) ? est : 1e-4;
     } else {
-      out_local[b] = (global_fallback > 1e-4) ? global_fallback : 1e-4;
+      out_local[b] = safe_fb;
     }
   }
   for (int b = nbins; b < NUM_BINS; b++)
-    out_local[b] = out_local[b % nbins];
+    out_local[b] = safe_fb;
 }

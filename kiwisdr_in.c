@@ -190,6 +190,7 @@ void kiwisdr_in_set_freq_khz(KiwiSdrSession *kiwi, double user_khz) {
     kiwi->state->dial_khz = new_dial;
   }
   double rf_khz = user_khz + 5.0 + kiwi->state->upconverter_khz;
+  int gain_tenths = kiwi->state->rtlsdr_gain_tenths;
   ma_mutex_unlock(&kiwi->state->state_mutex);
   if (changed) {
     atomic_store(&kiwi->flush_req, 1);
@@ -200,9 +201,7 @@ void kiwisdr_in_set_freq_khz(KiwiSdrSession *kiwi, double user_khz) {
   snprintf(cmd, sizeof(cmd), "SET mod=iq low_cut=-5000 high_cut=5000 freq=%.3f",
            rf_khz);
   ws_send_text(kiwi, &kiwi->sock_fd, cmd);
-  int idx = (kiwi->state->rtlsdr_gain_tenths >= 0)
-                ? ((kiwi->state->rtlsdr_gain_tenths / 10 - 50) / 5)
-                : 3;
+  int idx = (gain_tenths >= 0) ? ((gain_tenths / 10 - 50) / 5) : 3;
   kiwisdr_in_set_gain_index(kiwi, idx);
 }
 
@@ -243,7 +242,6 @@ static inline double catmull(double p0, double p1, double p2, double p3,
                 (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * a * a +
                 (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * a * a * a);
 }
-
 static void push_kiwi_iq(KiwiSdrSession *k, const uint8_t *pkt, size_t len) {
   if (!(pkt[3] & 0x08u) || len <= 20 || ((len - 20) & 3u) != 0)
     return;
@@ -309,6 +307,7 @@ static void push_kiwi_iq(KiwiSdrSession *k, const uint8_t *pkt, size_t len) {
     ring_push(k, mono, out_n);
   }
 }
+
 static void *kiwisdr_playout(void *p) {
   KiwiSdrSession *k = (KiwiSdrSession *)p;
   float blk[HOP_SIZE] = {0};
@@ -386,7 +385,6 @@ static int connect_with_timeout(int fd, const struct sockaddr *addr,
   fcntl(fd, F_SETFL, flags);
   return rc;
 }
-
 static int open_kiwi_ws(KiwiSdrSession *k, const char *prefix, long long ts,
                         const char *ep) {
   if (atomic_load(&k->stop_flag))
@@ -507,7 +505,8 @@ static int kiwi_connect_pair(KiwiSdrSession *k, double user_khz) {
 
 static void *kiwisdr_worker(void *p) {
   KiwiSdrSession *k = (KiwiSdrSession *)p;
-  uint8_t msg[65536], wfb[4096];
+  static _Thread_local uint8_t msg[65536];
+  uint8_t wfb[4096];
   size_t len = 0, wlen = 0;
   uint64_t last_ka = now_ns();
   if (kiwi_connect_pair(k, get_user_khz_locked(k->state)) < 0) {
@@ -517,12 +516,17 @@ static void *kiwisdr_worker(void *p) {
     return NULL;
   }
   while (!atomic_load(&k->stop_flag)) {
-    struct pollfd pfds[2] = {{.fd = k->sock_fd, .events = POLLIN},
-                             {.fd = k->wf_fd, .events = POLLIN}};
-    if (poll(pfds, (k->wf_fd >= 0) ? 2 : 1, 200) < 0)
+    pthread_mutex_lock(&k->tx_lock);
+    int sfd = k->sock_fd, wfd = k->wf_fd;
+    pthread_mutex_unlock(&k->tx_lock);
+    if (sfd < 0)
       break;
-    if (k->wf_fd >= 0 && (pfds[1].revents & (POLLIN | POLLHUP | POLLERR))) {
-      int wop = ws_recv_frame(k->wf_fd, wfb, sizeof(wfb), &wlen);
+    struct pollfd pfds[2] = {{.fd = sfd, .events = POLLIN},
+                             {.fd = wfd, .events = POLLIN}};
+    if (poll(pfds, (wfd >= 0) ? 2 : 1, 200) < 0)
+      break;
+    if (wfd >= 0 && (pfds[1].revents & (POLLIN | POLLHUP | POLLERR))) {
+      int wop = ws_recv_frame(wfd, wfb, sizeof(wfb), &wlen);
       if (wop == 9)
         ws_send_fd(k, &k->wf_fd, 0x0A, wfb, wlen);
       else if (wop < 0 || wop == 8) {
@@ -535,7 +539,7 @@ static void *kiwisdr_worker(void *p) {
       }
     }
     if (pfds[0].revents & (POLLIN | POLLHUP | POLLERR)) {
-      int op = ws_recv_frame(k->sock_fd, msg, sizeof(msg) - 1, &len);
+      int op = ws_recv_frame(sfd, msg, sizeof(msg) - 1, &len);
       if (op < 0 || op == 8) {
         if (atomic_load(&k->stop_flag))
           break;
@@ -570,7 +574,7 @@ static void *kiwisdr_worker(void *p) {
     uint64_t now = now_ns();
     if (now - last_ka >= 1000000000ull) {
       ws_send_text(k, &k->sock_fd, "SET keepalive");
-      if (k->wf_fd >= 0)
+      if (wfd >= 0)
         ws_send_text(k, &k->wf_fd, "SET keepalive");
       last_ka = now;
     }
@@ -646,6 +650,7 @@ void kiwisdr_in_stop(KiwiSdrSession *k) {
           k->state->nb_blanked_frames);
   free(k);
 }
+
 int run_kiwisdr_quiet(DecoderState *state,
                       volatile sig_atomic_t *keep_running) {
   KiwiSdrSession *k = kiwisdr_in_start(state);

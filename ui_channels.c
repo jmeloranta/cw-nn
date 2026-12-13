@@ -356,7 +356,8 @@ void ui_channels_update(UiChannels *ch) {
         const char *col = (snr_db >= 15)
                               ? "#79c0ff"
                               : ((snr_db >= 6) ? "#c9d1d9" : "#d29922");
-        snprintf(sbuf, sizeof(sbuf), "<span foreground='%s'>%2d dB</span>", col, snr_db);
+        snprintf(sbuf, sizeof(sbuf), "<span foreground='%s'>%2d dB</span>", col,
+                 snr_db);
         gtk_label_set_markup(GTK_LABEL(ch->snr[i]), sbuf);
         rc->last_snr = snr_db;
       }

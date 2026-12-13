@@ -123,7 +123,6 @@ void rtltcp_in_set_gain_index(RtlTcpSession *tcp, int index) {
     send_cmd(tcp, 0x04, (uint32_t)g);
   }
 }
-
 void rtltcp_in_set_freq_khz(RtlTcpSession *tcp, double user_khz) {
   if (!tcp || !tcp->state)
     return;
@@ -143,6 +142,7 @@ void rtltcp_in_set_freq_khz(RtlTcpSession *tcp, double user_khz) {
   ma_mutex_unlock(&tcp->state->state_mutex);
   send_cmd(tcp, 0x01, (uint32_t)llround((user_khz + up_khz) * 1000.0));
 }
+
 static void *rtltcp_worker(void *p) {
   RtlTcpSession *tcp = (RtlTcpSession *)p;
   uint8_t buf[32768];
@@ -171,6 +171,8 @@ static void *rtltcp_worker(void *p) {
       tcp->resamp_acc += SAMPLE_RATE;
       if (tcp->resamp_acc >= tcp->fs_hz) {
         tcp->resamp_acc -= tcp->fs_hz;
+        if (tcp->count_in == 0)
+          continue;
         double inv_c = 1.0 / (double)tcp->count_in, d1_i = tcp->acc_i * inv_c,
                d1_q = tcp->acc_q * inv_c;
         tcp->acc_i = 0.0;
@@ -229,7 +231,6 @@ static int connect_host(const char *spec) {
   freeaddrinfo(res);
   return fd;
 }
-
 RtlTcpSession *rtltcp_in_start(DecoderState *state, int rate_index) {
   if (!state || !state->rtltcp_host[0])
     return NULL;

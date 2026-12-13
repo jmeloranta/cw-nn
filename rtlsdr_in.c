@@ -109,6 +109,7 @@ void rtlsdr_in_set_freq_khz(RtlSdrSession *rtl, double user_khz) {
   rtlsdr_set_center_freq(rtl->dev,
                          (uint32_t)llround((user_khz + up_khz) * 1000.0));
 }
+
 static void rtlsdr_rx_cb(unsigned char *buf, uint32_t len, void *ctx) {
   RtlSdrSession *rtl = (RtlSdrSession *)ctx;
   if (!rtl || !rtl->dev || !rtl->state)
@@ -135,6 +136,8 @@ static void rtlsdr_rx_cb(unsigned char *buf, uint32_t len, void *ctx) {
     rtl->resamp_acc += SAMPLE_RATE;
     if (rtl->resamp_acc >= rtl->fs_hz) {
       rtl->resamp_acc -= rtl->fs_hz;
+      if (rtl->count_in == 0)
+        continue;
       double inv_c = 1.0 / (double)rtl->count_in;
       double d1_i = rtl->acc_i * inv_c, d1_q = rtl->acc_q * inv_c;
       rtl->acc_i = 0.0;
@@ -158,7 +161,6 @@ static void rtlsdr_rx_cb(unsigned char *buf, uint32_t len, void *ctx) {
     audio_process_chunk(rtl->state, mono, out_n, step_ms);
   }
 }
-
 static void *rtlsdr_worker(void *p) {
   RtlSdrSession *rtl = (RtlSdrSession *)p;
   if (!atomic_load(&rtl->stop_flag))

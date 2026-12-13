@@ -51,10 +51,16 @@ void mix_iq_to_if(const float *iq_in, float *mono_out, ma_uint32 frames,
     double nwr = wr * step_r - wi * step_i;
     wi = wr * step_i + wi * step_r;
     wr = nwr;
+    if ((i & 63) == 63) {
+      double inv_norm = 1.5 - 0.5 * (wr * wr + wi * wi);
+      wr *= inv_norm;
+      wi *= inv_norm;
+    }
   }
   *phase = fmod(*phase + dphi * frames, 2.0 * M_PI);
+  if (*phase < 0.0)
+    *phase += 2.0 * M_PI;
 }
-
 static void feed_wav_decoder(DecoderState *state, ma_decoder *decoder,
                              int throttle, int (*should_continue)(void *),
                              void *ctx) {

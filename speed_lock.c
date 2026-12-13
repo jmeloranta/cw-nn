@@ -22,9 +22,10 @@ static int has_qrm_chatter(const double *durs, int count) {
 
 static int estimate_bimodal_dot_speed(const DecoderState *state,
                                       StationTracker *st, const double *durs,
-                                      int count) {
+                                      const double *gaps, int count) {
   if (count >= 6) {
     durs++;
+    gaps++;
     count--;
   }
   if (count < 4)
@@ -38,7 +39,6 @@ static int estimate_bimodal_dot_speed(const DecoderState *state,
     return 1;
   }
   double nn_dot = 0.0, nn_dah = 0.0;
-  const double *gaps = st->early_elem_gaps + (st->early_buf_len - count);
   if (st->verified && state->use_nn_wpm && count >= 5 && !st->qrm_collision &&
       st->est_dot_ms < 68.0 && !has_qrm_chatter(durs, count) &&
       nn_wpm_estimate(durs, gaps, count, &nn_dot, &nn_dah)) {
@@ -95,7 +95,7 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
   if (!st || st->early_redecoded || st->early_buf_len < 6)
     return;
   int firm = estimate_bimodal_dot_speed(state, st, st->early_elem_durs,
-                                        st->early_buf_len);
+                                        st->early_elem_gaps, st->early_buf_len);
   estimate_early_char_gap(st);
   st->locked_dot_ms =
       (firm || !state->use_nn_wpm || !st->verified) ? st->est_dot_ms : 0.0;
@@ -229,7 +229,6 @@ static int try_split_two_word_viterbi(const StationTracker *st, double win_dot,
   double cg1 = (word_cgap > d1 * 3.4) ? word_cgap : (d1 * 3.0);
   viterbi_segment_elements(st->viterbi_durs, st->viterbi_gaps, best_k, d1, dah1,
                            cg1, st->viterbi_lead_gap_ms, w1, sizeof(w1));
-
   int rem = st->viterbi_len - best_k;
   double d2 = d1, dah2 = dah1;
   if (rem >= 5) {

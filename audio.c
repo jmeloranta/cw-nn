@@ -134,7 +134,6 @@ const char *audio_session_get_device_name(AudioSession *sess, int index,
     *is_default = sess->capture_infos[index].isDefault;
   return sess->capture_infos[index].name;
 }
-
 static ma_thread_result MA_THREADCALL wav_worker_thread(void *pUserData) {
   wav_worker_run((AudioSession *)pUserData);
   return (ma_thread_result)0;
@@ -212,6 +211,8 @@ int audio_session_switch_source(AudioSession *sess, const char *wav_path,
   memset(st->corr_ring, 0, sizeof(st->corr_ring));
   memset(st->acq_accum, 0, sizeof(st->acq_accum));
   memset(st->bin_cooldown, 0, sizeof(st->bin_cooldown));
+  if (wav_path != NULL && wav_path[0] != '\0' && st->iq_mode)
+    st->active_bins = 0;
   ma_mutex_unlock(&st->state_mutex);
 
   if (wav_path != NULL && wav_path[0] != '\0') {
@@ -245,7 +246,6 @@ int audio_session_switch_source(AudioSession *sess, const char *wav_path,
   }
   return audio_session_start(sess, dev);
 }
-
 void audio_session_set_freq_khz(AudioSession *sess, double user_khz) {
   if (!sess || !sess->state)
     return;
@@ -292,6 +292,7 @@ void audio_session_set_gain_index(AudioSession *sess, int index) {
   else if (sess && sess->rtl_sess)
     rtlsdr_in_set_gain_index(sess->rtl_sess, index);
 }
+
 void audio_session_stop(AudioSession *sess) {
   if (!sess)
     return;
@@ -318,6 +319,7 @@ void audio_session_stop(AudioSession *sess) {
   }
   mon_out_stop();
 }
+
 void audio_session_destroy(AudioSession *sess) {
   if (!sess)
     return;

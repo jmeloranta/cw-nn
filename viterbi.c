@@ -11,7 +11,7 @@ static int is_rst_token(const char *w) {
 
 static int next_is_slash_elem(const double *durs, int start, int n,
                               double dot_ms, double dah_ms) {
-  if (start + 5 > n)
+  if (start < 0 || start + 5 > n)
     return 0;
   double thresh = (dot_ms + dah_ms) * 0.48;
   return (durs[start] >= thresh && durs[start + 1] < thresh &&
@@ -23,7 +23,7 @@ static int slash_within_one_char(const double *durs, int pos, int n,
                                  double dot_ms, double dah_ms) {
   if (next_is_slash_elem(durs, pos, n, dot_ms, dah_ms))
     return 1;
-  for (int skip = 1; skip <= 4; skip++)
+  for (int skip = 1; skip <= 4 && (pos + skip + 5) <= n; skip++)
     if (next_is_slash_elem(durs, pos + skip, n, dot_ms, dah_ms))
       return 1;
   return 0;

@@ -13,11 +13,12 @@ void mask_guard_band(double *mags, int center_bin) {
   }
 }
 
-static int detect_adjacent_station_qrm(const DecoderState *state, int idx) {
-  const StationTracker *st = &state->stations[idx];
+static int detect_adjacent_station_qrm(const DecoderState *state,
+                                       const double *snap_freq, int idx) {
+  double my_freq = snap_freq[idx];
   for (int j = 0; j < MAX_STATIONS; j++) {
     if (j != idx && state->stations[j].active && state->stations[j].verified &&
-        fabs(state->stations[j].kf_freq_hz - st->kf_freq_hz) < 200.0)
+        fabs(snap_freq[j] - my_freq) < 200.0)
       return 1;
   }
   return 0;
@@ -63,11 +64,13 @@ static void prune_duplicate_stations(DecoderState *state, int *bin_cooldown) {
 
 static void step_station_group(DecoderState *state, const double *raw_mags,
                                double *residual_mags, int *bin_cooldown,
-                               uint8_t *fail_count, int verified_pass,
-                               double effective_sql, double step_ms,
-                               double dt_s) {
+                               uint8_t *fail_count, int nbins,
+                               int verified_pass, double effective_sql,
+                               double step_ms, double dt_s) {
   int active_idx[MAX_STATIONS], active_cnt = 0;
+  double snap_freq[MAX_STATIONS];
   for (int i = 0; i < MAX_STATIONS; i++) {
+    snap_freq[i] = state->stations[i].kf_freq_hz;
     if (state->stations[i].active &&
         (state->stations[i].verified != 0) == verified_pass)
       active_idx[active_cnt++] = i;
@@ -87,7 +90,7 @@ static void step_station_group(DecoderState *state, const double *raw_mags,
     double fft_snr = 0.0;
     update_station_frequency(st, snap_mags, state->local_noise_floor, dt_s,
                              &fft_snr);
-    if (detect_adjacent_station_qrm(state, i))
+    if (detect_adjacent_station_qrm(state, snap_freq, i))
       st->qrm_collision = 1;
     double corr_snr = eval_station_correlator_snr(state, st, dt_s);
     if (nn_active && (st->nn.enabled ||
@@ -97,8 +100,8 @@ static void step_station_group(DecoderState *state, const double *raw_mags,
       int b0 = st->tracked_bin - 2;
       if (b0 < 0)
         b0 = 0;
-      if (b0 > NUM_BINS - 5)
-        b0 = NUM_BINS - 5;
+      if (b0 > nbins - 5)
+        b0 = nbins - 5;
       nn_morse_push_frame(&st->nn, st->last_corr_mag, st->env_low, st->env_high,
                           &raw_mags[b0], step_ms, st->est_dot_ms);
     }
@@ -106,7 +109,6 @@ static void step_station_group(DecoderState *state, const double *raw_mags,
     if (tone_det[i] || st->last_frame_snr == 0.0)
       st->last_frame_snr = corr_snr;
   }
-
   for (int k = 0; k < active_cnt; k++) {
     int i = active_idx[k];
     StationTracker *st = &state->stations[i];
@@ -149,9 +151,10 @@ static void step_station_group(DecoderState *state, const double *raw_mags,
 }
 
 void process_fft_frame(DecoderState *state, double step_ms) {
+  int def_bins = (NUM_BINS < 413) ? NUM_BINS : 413;
   int nbins = (state->active_bins >= 160 && state->active_bins <= NUM_BINS)
                   ? state->active_bins
-                  : 413;
+                  : def_bins;
   state->frame_count++;
   if (state->qrn_hold_frames > 0)
     state->qrn_hold_frames--;
@@ -184,7 +187,7 @@ void process_fft_frame(DecoderState *state, double step_ms) {
             : ((0.72 * state->display_spectrum[b]) + (0.28 * mags[b]));
   }
   for (int b = nbins; b < NUM_BINS; b++)
-    mags[b] = mags[b % nbins];
+    mags[b] = 0.0;
 
   double instant_local[NUM_BINS];
   double instant_noise = estimate_band_noise(mags, nbins, NULL);
@@ -245,9 +248,9 @@ void process_fft_frame(DecoderState *state, double step_ms) {
 
   double dt_s = step_ms / 1000.0;
   step_station_group(state, mags, residual_mags, state->bin_cooldown,
-                     state->fail_count, 1, effective_sql, step_ms, dt_s);
+                     state->fail_count, nbins, 1, effective_sql, step_ms, dt_s);
   step_station_group(state, mags, residual_mags, state->bin_cooldown,
-                     state->fail_count, 0, effective_sql, step_ms, dt_s);
+                     state->fail_count, nbins, 0, effective_sql, step_ms, dt_s);
 
   double res_p75 = 0.0,
          res_noise = estimate_band_noise(residual_mags, nbins, &res_p75);

@@ -6,6 +6,12 @@
 #define HANN_STRETCH_SHORT_MS 7.0
 #define HANN_STRETCH_LONG_MS 10.0
 
+static void clear_nn_valid(NNMorseState *nn) {
+  memset(nn->elem_valid, 0, sizeof(nn->elem_valid));
+  memset(nn->gap_valid, 0, sizeof(nn->gap_valid));
+  memset(nn->char_valid, 0, sizeof(nn->char_valid));
+}
+
 static double interpolate_edge_fraction(const StationTracker *st, int rising) {
   double denom =
       rising ? (st->p_tone - st->prev_p_tone) : (st->prev_p_tone - st->p_tone);
@@ -90,12 +96,13 @@ static void handle_tone_onset(DecoderState *state, StationTracker *st,
     st->env_high *= (st->pending_gap_ms >= 900.0) ? 0.40 : 0.55;
     st->env_hold_frames = 25;
     st->nn.prev_f0 = 0.0f;
-    memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
-    memset(st->nn.gap_valid, 0, sizeof(st->nn.gap_valid));
+    clear_nn_valid(&st->nn);
   }
   if (st->verified && st->early_redecoded && st->pending_gap_ms >= 1400.0) {
-    if (st->viterbi_len > 0)
+    if (st->viterbi_len > 0) {
       flush_viterbi_window(state, st, 1);
+      clear_nn_valid(&st->nn);
+    }
     if (st->pending_gap_ms >= 8000.0) {
       st->last_callsign[0] = '\0';
       st->runner_callsign[0] = '\0';
@@ -193,16 +200,13 @@ static void handle_element_end(DecoderState *state, StationTracker *st,
                       gap < word_gap_thresh * 1.45);
     if (st->viterbi_len > 0 && gap >= word_gap_thresh && !hold_2word) {
       flush_viterbi_window(state, st, 1);
-      memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
-      memset(st->nn.gap_valid, 0, sizeof(st->nn.gap_valid));
+      clear_nn_valid(&st->nn);
     } else if (st->viterbi_len >= 24 && gap >= st->est_dot_ms * 2.25) {
       flush_viterbi_window(state, st, 0);
-      memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
-      memset(st->nn.gap_valid, 0, sizeof(st->nn.gap_valid));
+      clear_nn_valid(&st->nn);
     } else if (st->viterbi_len >= 31) {
       flush_viterbi_window(state, st, 0);
-      memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
-      memset(st->nn.gap_valid, 0, sizeof(st->nn.gap_valid));
+      clear_nn_valid(&st->nn);
     }
     if (st->viterbi_len == 0)
       st->viterbi_lead_gap_ms = gap;
@@ -271,6 +275,7 @@ void process_station_morse(DecoderState *state, StationTracker *st,
         st->viterbi_len--;
         st->nn.elem_valid[st->viterbi_len] = 0;
         st->nn.gap_valid[st->viterbi_len] = 0;
+        st->nn.char_valid[st->viterbi_len] = 0;
       }
       if (st->verified && st->viterbi_len >= 3 &&
           st->viterbi_durs[0] < st->est_dot_ms * 0.72) {
@@ -280,7 +285,9 @@ void process_station_morse(DecoderState *state, StationTracker *st,
         memmove(st->viterbi_gaps, st->viterbi_gaps + 1, rem * sizeof(double));
         memmove(st->nn.elem_valid, st->nn.elem_valid + 1, rem * sizeof(int));
         memmove(st->nn.gap_valid, st->nn.gap_valid + 1, rem * sizeof(int));
-        st->nn.elem_valid[rem] = st->nn.gap_valid[rem] = 0;
+        memmove(st->nn.char_valid, st->nn.char_valid + 1, rem * sizeof(int));
+        st->nn.elem_valid[rem] = st->nn.gap_valid[rem] =
+            st->nn.char_valid[rem] = 0;
         st->viterbi_len--;
       }
       if (st->viterbi_len > 1 || (st->verified && st->viterbi_len == 1 &&
@@ -288,8 +295,7 @@ void process_station_morse(DecoderState *state, StationTracker *st,
         flush_viterbi_window(state, st, 1);
       else
         st->viterbi_len = 0;
-      memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
-      memset(st->nn.gap_valid, 0, sizeof(st->nn.gap_valid));
+      clear_nn_valid(&st->nn);
     }
     if (st->verified && st->log_idx >= 4 && st->silence_ms >= 2200.0)
       flush_station_log(state, st);

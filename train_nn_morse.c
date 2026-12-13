@@ -117,7 +117,6 @@ static void init_net(Net *m, uint32_t *rng) {
   for (int i = 0; i < D_WTO; i++)
     m->wto[i] = rand_n(rng) * sqrtf(1.0f / D_WTO);
 }
-
 static void softmax_lp(float *lp, int n) {
   float mx = lp[0], se = 0.0f;
   for (int i = 1; i < n; i++)
@@ -130,18 +129,22 @@ static void softmax_lp(float *lp, int n) {
     lp[i] -= lz;
 }
 
-static int infer_char_target(const float tf[NN_TIMING_DIM], int mark_y) {
-  if (mark_y == 2)
+static int resolve_char_target(const ElemRec *r) {
+  if (r->mark_y == 2)
+    return -1;
+  if (r->char_y >= 0 && r->char_y < NN_CHAR_CLASSES)
+    return r->char_y;
+  if (r->char_y == -1)
     return -1;
   float dah_th = 0.66f;
   char pat[8] = {0};
   int elems = 0;
   for (int k = 5; k >= 0; k--) {
-    float d = tf[2 + 2 * k];
+    float d = r->tf_mark[2 + 2 * k];
     if (d <= 0.05f)
       continue;
     if (elems > 0) {
-      float g = tf[2 + 2 * k + 1];
+      float g = r->tf_mark[2 + 2 * k + 1];
       if (g > 0.42f) {
         elems = 0;
         memset(pat, 0, sizeof(pat));
@@ -235,7 +238,6 @@ static void fwd_cls_from_hid(const float hid[NN_HID_DIM], const float *wh_cls,
   }
   softmax_lp(out_lp, n_cls);
 }
-
 static float fwd_tone(const Net *m, const float x[NN_TONE_WIN][NN_FEAT_DIM],
                       float h1[NN_TONE_WIN][NN_TONE_CH],
                       float h2[NN_TONE_WIN][NN_TONE_CH]) {
@@ -366,7 +368,7 @@ static void step_sample(const Net *m, Net *g, const ElemRec *r, uint32_t *rng,
   for (int t = 0; t < NN_TONE_WIN; t++)
     for (int c = 0; c < NN_FEAT_DIM; c++)
       xt[t][c] = r->x_tone[t][c] + rand_n(rng) * 0.015f;
-  int char_y = infer_char_target(r->tf_mark, r->mark_y);
+  int char_y = resolve_char_target(r);
   for (int i = 0; i < NN_TIMING_DIM; i++) {
     tfm[i] = r->tf_mark[i] + ((i >= 2) ? rand_n(rng) * 0.012f : 0.0f);
     tfg[i] = r->tf_gap[i] +
@@ -430,12 +432,14 @@ static void step_sample(const Net *m, Net *g, const ElemRec *r, uint32_t *rng,
       }
     }
 }
+
 static void export_arr(FILE *fp, const char *decl, const float *a, int n) {
   fprintf(fp, "%s = {", decl);
   for (int i = 0; i < n; i++)
     fprintf(fp, "%.6ff%s", a[i], i + 1 < n ? "," : "");
   fprintf(fp, "};\n");
 }
+
 static void export_header(const Net *m, const char *path, int n_tot, int epochs,
                           double tone_acc, double mark_acc, double gap_acc,
                           double char_acc) {
@@ -503,6 +507,7 @@ static void export_header(const Net *m, const char *path, int n_tot, int epochs,
   fclose(fp);
   printf("[TRAIN] Exported v9 3-layer + char-head weights to %s\n", path);
 }
+
 int main(int argc, char **argv) {
   init_char_pats();
   const char *data_path = (argc > 1) ? argv[1] : "nn_train_data.bin";
@@ -578,7 +583,7 @@ int main(int argc, char **argv) {
           h1[NN_TONE_WIN][NN_TONE_CH], h2[NN_TONE_WIN][NN_TONE_CH];
       fwd_head(&net, recs[perm[i]].x_mark, recs[perm[i]].tf_mark,
                (const float *)net.wm, net.bm, NN_MARK_CLASSES, &ca, mlp);
-      int cy = infer_char_target(recs[perm[i]].tf_mark, recs[perm[i]].mark_y);
+      int cy = resolve_char_target(&recs[perm[i]]);
       if (cy >= 0) {
         fwd_cls_from_hid(ca.hid, (const float *)net.wc, net.bc, NN_CHAR_CLASSES,
                          clp);

@@ -130,7 +130,6 @@ int calldb_load(const char *path) {
     db_cap = 0;
     return -1;
   }
-
   char line[128];
   while (fgets(line, sizeof(line), fp)) {
     char *p = line;
@@ -252,9 +251,8 @@ static int try_split_digit_delete(const char *cand, size_t len, char *out_call,
   }
   return 0;
 }
-
 int calldb_suggest_1char(const char *call, char *out_call, size_t cap) {
-  if (!db_calls || db_count <= 0 || !call || !out_call || cap < MAX_CALL_LEN)
+  if (!db_calls || db_count <= 0 || !call || !out_call || cap < 2)
     return 0;
   char cand[MAX_CALL_LEN] = {0};
   normalize_call(call, cand, sizeof(cand));
@@ -296,7 +294,7 @@ int calldb_suggest_1char(const char *call, char *out_call, size_t cap) {
 }
 
 int calldb_suggest_morse(const char *call, char *out_call, size_t cap) {
-  if (!db_calls || db_count <= 0 || !call || !out_call || cap < MAX_CALL_LEN)
+  if (!db_calls || db_count <= 0 || !call || !out_call || cap < 2)
     return 0;
   char cand[MAX_CALL_LEN] = {0}, m_in[48], m_db[48], best[MAX_CALL_LEN] = {0};
   normalize_call(call, cand, sizeof(cand));

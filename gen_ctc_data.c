@@ -109,7 +109,6 @@ static void load_scp_vocab(const char *path) {
   if (g_scp_count > 0)
     printf("[GEN-CTC] Loaded %d callsigns from %s\n", g_scp_count, path);
 }
-
 static void append_real_noise_wav(const char *path) {
   if (!path || !path[0] || g_real_len >= MAX_REAL_SAMPLES)
     return;
@@ -187,6 +186,7 @@ static double probe_mag_at(const DecoderState *dec, int ws, double freq_hz,
     *oq = cq * SIM_STRIDE;
   return hypot(ci * SIM_STRIDE, cq * SIM_STRIDE);
 }
+
 static void step_sim_frame(DecoderState *dec, StationTracker *st,
                            double step_ms, CtcRec *rec, int record,
                            int frame_stride, int *tick_counter) {
@@ -249,7 +249,6 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
     }
   }
 }
-
 typedef struct {
   double freq_hz, drift_hz_s, qrm_hz, qrm_ratio, sig_amp, phase, qrm_phase,
       real_gain, elapsed_s;
@@ -362,7 +361,6 @@ static void pick_word(uint32_t *rng, char out[16]) {
     out[i] = ALPHA[rng_next(rng) % 36u];
   out[len] = '\0';
 }
-
 int main(int argc, char **argv) {
   int total = (argc > 1) ? atoi(argv[1]) : 24000;
   if (total < 100)
@@ -408,9 +406,12 @@ int main(int argc, char **argv) {
       int hard = (n % 3 == 0);
       double wpm = rand_range(&rng, 14.0, 42.0);
       double dot = 1200.0 / wpm;
-      int fstride = (int)llround(dot / 16.0);
+      double est_dot = dot * rand_range(&rng, 0.90, 1.12);
+      int fstride = (est_dot > 10.0) ? (int)llround(est_dot / 16.0) : 3;
       if (fstride < 1)
         fstride = 1;
+      if (fstride > 8)
+        fstride = 8;
       double dah_ratio =
           hard ? rand_range(&rng, 2.75, 4.15) : rand_range(&rng, 2.85, 3.20);
       double jit = rand_range(&rng, 0.0, hard ? 0.13 : 0.07);
@@ -469,8 +470,9 @@ int main(int argc, char **argv) {
       init_tracker(&st, 1, bin, dummy);
       st.kf_freq_hz = fhz + rand_range(&rng, -7.0, 7.0);
       st.verified = st.early_redecoded = st.nn.enabled = 1;
-      st.est_dot_ms = dot * rand_range(&rng, 0.90, 1.12);
+      st.est_dot_ms = est_dot;
       st.qrm_collision = (fabs(sc.qrm_hz - fhz) <= 220.0 && sc.has_qrm);
+      nn_morse_set_qrm(&st.nn, st.qrm_collision);
       feed_seg(dec, &st, &rng, ntbl, &sc, 0,
                ((int)((dot * 4.0 / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
       for (int p = 0; p < 3; p++) {
