@@ -180,7 +180,7 @@ int bayesian_tone_detect(StationTracker *st, double snr, double squelch_snr) {
     int heavy_bug =
         (st->est_dot_ms > 1.0 && st->est_dah_ms > st->est_dot_ms * 3.55);
     double nn_w =
-        heavy_bug
+        (heavy_bug || contrast >= 7.5)
             ? 0.0
             : (st->qrm_collision ? 0.52 : ((contrast < 3.8) ? 0.36 : 0.0));
     if (nn_w > 0.0)

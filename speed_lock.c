@@ -452,9 +452,9 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
             (has_callsign_shape(ctc_word) && calldb_exists(ctc_word));
         int high_conf_ctc =
             (ctc_known && ctc_conf >= 0.72f) ||
-            (!ctc_known && ctc_conf >= 0.88f &&
+            (!ctc_known && clen >= 3 && ctc_conf >= 0.88f &&
              (needs_nn_viterbi || heavy_bug_w));
-        if (high_conf_ctc && nn_rerank_weights_loaded()) {
+	if (high_conf_ctc && nn_rerank_weights_loaded()) {
           char vit_tmp[64];
           double vit_cost = viterbi_segment_elements(
               st->viterbi_durs, st->viterbi_gaps, st->viterbi_len, win_dot,

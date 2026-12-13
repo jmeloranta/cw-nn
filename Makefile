@@ -1,6 +1,7 @@
 CC = gcc
-ARCH_FLAGS ?= -march=native
+ARCH_FLAGS ?= $(shell $(CC) -march=native -mtune=native -E - </dev/null >/dev/null 2>&1 && echo "-march=native -mtune=native")
 BASE_CFLAGS = -O3 $(ARCH_FLAGS) -Wall -Wextra -std=c11 -fopenmp
+TRAIN_CFLAGS = $(BASE_CFLAGS) -ffast-math -fno-math-errno
 CFLAGS = $(BASE_CFLAGS) $(shell pkg-config --cflags gtk4)
 LDFLAGS = -lm -lpthread -ldl -fopenmp $(shell pkg-config --libs gtk4)
 NOISE_WAV := $(wildcard Winrad*.wav)
@@ -61,35 +62,36 @@ gen_contest_test: gen_contest_test.c
 test_contest.wav: gen_contest_test
 	./$<
 
-# --- Neural Network Data & Training ---
+# --- Neural Network Data & Training (Manual Only) ---
+
+ifneq ($(filter train train-ctc $(NN_HEADERS) nn_ctc_weights.h,$(MAKECMDGOALS)),)
 
 gen_nn_data: gen_nn_data.c nn_morse.c morse_table.c tracker.c fft.c
-	$(CC) $(BASE_CFLAGS) -o $@ $^ -lm -lpthread -ldl
+	$(CC) $(TRAIN_CFLAGS) -o $@ $^ -lm -lpthread -ldl
 
 train_nn_morse: train_nn_morse.c nn_morse.h
-	$(CC) $(BASE_CFLAGS) -o $@ $< -lm
+	$(CC) $(TRAIN_CFLAGS) -o $@ $< -lm
 
 nn_train_data.bin: gen_nn_data $(NOISE_WAV)
 	./gen_nn_data 192000 $@.tmp $(firstword $(NOISE_WAV)) && mv -f $@.tmp $@
+
 gen_wpm_data: gen_wpm_data.c nn_wpm.c morse_table.c
-	$(CC) $(BASE_CFLAGS) -o $@ $^ -lm
+	$(CC) $(TRAIN_CFLAGS) -o $@ $^ -lm
 
 train_nn_wpm: train_nn_wpm.c nn_wpm.h
-	$(CC) $(BASE_CFLAGS) -o $@ $< -lm
+	$(CC) $(TRAIN_CFLAGS) -o $@ $< -lm
 
 nn_wpm_data.bin: gen_wpm_data
 	./gen_wpm_data 240000 $@.tmp && mv -f $@.tmp $@
 
 train_nn_rerank: train_nn_rerank.c nn_rerank.h
-	$(CC) $(BASE_CFLAGS) -o $@ $< -lm
+	$(CC) $(TRAIN_CFLAGS) -o $@ $< -lm
 
 gen_ctc_data: gen_ctc_data.c nn_morse.c morse_table.c tracker.c fft.c
-	$(CC) $(BASE_CFLAGS) -o $@ $^ -lm -lpthread -ldl
+	$(CC) $(TRAIN_CFLAGS) -o $@ $^ -lm -lpthread -ldl
 
 train_nn_ctc: train_nn_ctc.c nn_morse.h
-	$(CC) $(BASE_CFLAGS) -o $@ $< -lm
-
-ifneq ($(filter train train-ctc $(NN_HEADERS) nn_ctc_weights.h,$(MAKECMDGOALS)),)
+	$(CC) $(TRAIN_CFLAGS) -o $@ $< -lm
 
 nn_weights.h: train_nn_morse nn_train_data.bin
 	rm -f $@ && ./train_nn_morse nn_train_data.bin 24
@@ -108,7 +110,9 @@ nn_ctc_weights.h: train_nn_ctc nn_ctc_data.bin
 
 endif
 
-train-ctc: nn_ctc_weights.h
+train-ctc:
+	$(MAKE) nn_ctc_weights.h
+	$(MAKE) $(TARGET)
 
 train: clean-weights
 	$(MAKE) $(NN_HEADERS) nn_ctc_weights.h
