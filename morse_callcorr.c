@@ -450,6 +450,7 @@ void update_last_callsign(StationTracker *st, const char *w) {
     return;
   snprintf(st->last_callsign, sizeof(st->last_callsign), "%s", w);
 }
+
 void correct_callsign_with_db(StationTracker *st, const char *in_word,
                               char *out_word, size_t out_cap) {
   split_glued_contest_tokens(st, in_word, out_word, out_cap);
@@ -461,14 +462,6 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
       (st && st->env_low > 1e-6) ? (st->env_high / st->env_low) : 0.0;
   int strong_clean = (st && !st->qrm_collision && snr_ratio >= 6.0);
   int weak_or_qrm = (!st || st->qrm_collision || snr_ratio < 4.5);
-  if (has_callsign_shape(cand) && calldb_count() > 0 && !calldb_exists(cand) &&
-      (strong_clean || (has_valid_itu_prefix(cand) && snr_ratio >= 3.2)) &&
-      (st->runner_callsign[0] == '\0' ||
-       strcmp(st->runner_callsign, cand) == 0 ||
-       !calldb_exists(st->runner_callsign))) {
-    update_last_callsign(st, cand);
-    return;
-  }
   int after_tu = ends_with_tu_token(st);
   if (after_tu && calldb_count() > 0 &&
       resolve_repeat_callsign(st, cand, 1, consensus, sizeof(consensus))) {
@@ -499,10 +492,6 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
     update_last_callsign(st, out_word);
     return;
   }
-  if (valid_shape && strong_clean) {
-    update_last_callsign(st, cand);
-    return;
-  }
   if (resolve_repeat_callsign(st, cand, after_tu, consensus,
                               sizeof(consensus))) {
     snprintf(out_word, out_cap, "%s", consensus);
@@ -516,11 +505,7 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
     return;
   }
   int in_ctx = rolling_ends_with_call_context(st);
-  if (valid_shape && !weak_or_qrm) {
-    update_last_callsign(st, cand);
-    return;
-  }
-  if ((weak_or_qrm || !valid_shape) &&
+  if ((weak_or_qrm || !valid_shape || in_ctx) &&
       calldb_suggest_1char(cand, best, sizeof(best)) &&
       has_callsign_shape(best) &&
       (in_ctx || weak_or_qrm ||
@@ -528,6 +513,14 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
         strcmp(st->last_callsign, cand) == 0))) {
     snprintf(out_word, out_cap, "%s", best);
     update_last_callsign(st, out_word);
+    return;
+  }
+  if (valid_shape && strong_clean) {
+    update_last_callsign(st, cand);
+    return;
+  }
+  if (valid_shape && !weak_or_qrm) {
+    update_last_callsign(st, cand);
     return;
   }
   if (in_ctx && (weak_or_qrm || !valid_shape) &&
@@ -540,3 +533,4 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
     update_last_callsign(st, cand);
   }
 }
+
