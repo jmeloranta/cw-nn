@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 #define NN_WIN_TICKS 32
-#define NN_FEAT_DIM 12
+#define NN_FEAT_DIM 16
 #define NN_C1_CH 20
 #define NN_C2_CH 24
 #define NN_C3_CH 28
@@ -27,6 +27,8 @@ typedef struct {
   float probe_c;
   float probe_r;
   float prev_f0;
+  float prev_df0;
+  float fast_env;
   float ring[NN_WIN_TICKS][NN_FEAT_DIM];
   int ring_head;
   float elem_mark_logp[32][NN_MARK_CLASSES];

@@ -7,7 +7,7 @@ const char *encode_symbol(char c);
 
 #if __has_include("nn_weights.h")
 #include "nn_weights.h"
-#if !defined(NN_WEIGHTS_VERSION) || NN_WEIGHTS_VERSION != 9
+#if !defined(NN_WEIGHTS_VERSION) || NN_WEIGHTS_VERSION != 10
 #warning "nn_weights.h is out of date — disabling Morse NN (run 'make train')"
 #define NN_DISABLE_STALE_WEIGHTS 1
 #endif
@@ -17,7 +17,7 @@ const char *encode_symbol(char c);
 
 #if __has_include("nn_ctc_weights.h")
 #include "nn_ctc_weights.h"
-#if !defined(NN_CTC_WEIGHTS_VERSION) || NN_CTC_WEIGHTS_VERSION != 1
+#if !defined(NN_CTC_WEIGHTS_VERSION) || NN_CTC_WEIGHTS_VERSION != 2
 #warning                                                                       \
     "nn_ctc_weights.h is out of date — disabling CTC NN (run 'make train-ctc')"
 #define NN_DISABLE_STALE_CTC 1
@@ -229,28 +229,47 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
   float bleed = nn->qrm_collision ? (fminf(pl, pr) * 0.35f) : 0.0f;
   float clean_m = (cur_m - bleed > nl) ? (cur_m - bleed) : nl;
   float span = nh - nl, f0 = clampf((clean_m - nl) / span, 0.0f, 1.35f);
+  float df0 = f0 - nn->prev_f0;
+  float ddf0 = clampf(df0 - nn->prev_df0, -1.5f, 1.5f);
+  if (nn->fast_env < nl)
+    nn->fast_env = nl;
+  if (clean_m > nn->fast_env)
+    nn->fast_env = 0.55f * nn->fast_env + 0.45f * clean_m;
+  else
+    nn->fast_env = 0.92f * nn->fast_env + 0.08f * nl;
+  float fe_span = (nn->fast_env - nl > nl * 0.8f) ? (nn->fast_env - nl)
+                                                  : (nl * 0.8f);
+  float f_fast = clampf((clean_m - nl) / fe_span, 0.0f, 1.35f);
+  float coh_pos = clampf(nn->cur_coh, 0.0f, 1.0f);
+  float p_avg = 0.5f * (pl + pr);
   float tpd = (step_ms > 0.1 && est_dot_ms > 5.0)
                   ? (float)(est_dot_ms / step_ms)
                   : 8.0f;
   const float inv_ln = 1.0f / 1.6094379f;
-  float feat[NN_FEAT_DIM] = {f0,
-                             f0 - nn->prev_f0,
-                             nn->cur_coh,
-                             tanhf(logf((nh / nl) + 1e-4f) * 0.50f),
-                             0,
-                             0,
-                             0,
-                             0,
-                             0,
-                             tanhf(((pc - pl) / (pc + pl + 1e-4f)) * 2.5f),
-                             tanhf(((pc - pr) / (pc + pr + 1e-4f)) * 2.5f),
-                             clampf((logf(tpd) - 2.1f) * 0.8f, -1.2f, 1.5f)};
+  float feat[NN_FEAT_DIM] = {
+      f0,
+      df0,
+      nn->cur_coh,
+      tanhf(logf((nh / nl) + 1e-4f) * 0.50f),
+      0,
+      0,
+      0,
+      0,
+      0,
+      tanhf(((pc - pl) / (pc + pl + 1e-4f)) * 2.5f),
+      tanhf(((pc - pr) / (pc + pr + 1e-4f)) * 2.5f),
+      clampf((logf(tpd) - 2.1f) * 0.8f, -1.2f, 1.5f),
+      ddf0,
+      f0 * coh_pos,
+      tanhf(((pc - p_avg) / (pc + p_avg + 1e-4f)) * 3.0f),
+      f_fast};
   for (int b = 0; b < 5; b++) {
     float bm = bins5 ? (float)bins5[b] : nl,
           rel = (bm > nl) ? ((bm - nl) / span) : 0.0f;
     feat[4 + b] = clampf(log1pf(rel) * inv_ln, 0.0f, 1.35f);
   }
   nn->prev_f0 = f0;
+  nn->prev_df0 = df0;
   memcpy(nn->ring[nn->ring_head], feat, sizeof(float) * NN_FEAT_DIM);
   nn->ring_head = (nn->ring_head + 1) % NN_WIN_TICKS;
 

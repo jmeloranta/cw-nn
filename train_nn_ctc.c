@@ -390,7 +390,7 @@ static void export_ctc_header(const CtcNet *m, const char *path, int n_tot,
   fprintf(fp,
           "// CTC CRNN trained on %d words (%d epochs) | val word_acc=%.2f%%\n"
           "#ifndef NN_CTC_WEIGHTS_H\n#define NN_CTC_WEIGHTS_H\n"
-          "#define NN_CTC_WEIGHTS_VERSION 1\n"
+          "#define NN_CTC_WEIGHTS_VERSION 2\n"
           "#define NN_CTC_MAX_FRAMES %d\n#define NN_CTC_T %d\n"
           "#define NN_CTC_C1 %d\n#define NN_CTC_C2 %d\n"
           "#define NN_CTC_GRU_H %d\n#define NN_CTC_CLASSES %d\n"
