@@ -181,8 +181,8 @@ static void record_spot(DecoderState *state, const StationTracker *st,
   double sig = (st->peak_mag > st->env_high) ? st->peak_mag : st->env_high;
   double nf = (st->env_low > state->avg_noise_floor) ? st->env_low
                                                      : state->avg_noise_floor;
-  if (nf < 1e-6)
-    nf = 1e-6;
+  if (nf < 0.25)
+    nf = 0.25;
   double snr_ratio = sig / nf;
   int snr_db =
       (snr_ratio > 1.0) ? (int)(20.0 * log10(snr_ratio) - 12.0 + 0.5) : 1;
