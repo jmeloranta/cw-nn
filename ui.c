@@ -80,22 +80,31 @@ static gboolean on_window_close_request(GtkWindow *win, gpointer user_data) {
 }
 
 static void apply_dark_css(void) {
+  GtkSettings *settings = gtk_settings_get_default();
+  if (settings) {
+    g_object_set(settings, "gtk-application-prefer-dark-theme", TRUE, NULL);
+  }
+
   GtkCssProvider *provider = gtk_css_provider_new();
   const char *css =
-      "window { background-color: #0d1117; color: #e6edf3; font-family: "
-      "Monospace; }"
+      ".skimmer-main { background-color: #0d1117; color: #e6edf3; "
+      "font-family: Monospace; }"
       ".toolbar { background-color: #161b22; padding: 8px; border-bottom: 1px "
       "solid #30363d; }"
-      ".toolbar button, .toolbar togglebutton { background-color: #21262d; "
-      "color: #e6edf3; border: 1px solid "
-      "#30363d; border-radius: 5px; padding: 4px 10px; }"
-      ".toolbar button:hover, .toolbar togglebutton:hover { background-color: "
-      "#30363d; }"
-      ".toolbar togglebutton:checked { background-color: #1f6feb; color: "
-      "#ffffff; border-color: #388bfd; "
-      "font-weight: bold; }"
+      ".toolbar button, .toolbar togglebutton, .toolbar menubutton > button { "
+      "background-color: #21262d; color: #e6edf3; border: 1px solid #30363d; "
+      "border-radius: 5px; padding: 4px 10px; }"
+      ".toolbar button:hover, .toolbar togglebutton:hover, "
+      ".toolbar menubutton > button:hover { background-color: #30363d; "
+      "color: #ffffff; }"
+      ".toolbar togglebutton:checked { background-color: #1f6feb; "
+      "color: #ffffff; border-color: #388bfd; font-weight: bold; }"
       ".channel-row { background-color: #161b22; border: 1px solid #21262d; "
       "border-radius: 6px; padding: 4px 10px; }"
+      ".spots-panel { background-color: #161b22; border: 1px solid #30363d; "
+      "border-radius: 6px; padding: 6px; }"
+      ".spots-header { padding: 2px 4px 6px 4px; border-bottom: 1px solid "
+      "#30363d; font-weight: bold; color: #79c0ff; }"
       ".status-bar { background-color: #161b22; padding: 6px 10px; border-top: "
       "1px solid #30363d; }";
   gtk_css_provider_load_from_string(provider, css);
@@ -110,9 +119,10 @@ static void on_app_activate(GtkApplication *app, gpointer user_data) {
   apply_dark_css();
 
   GtkWidget *window = gtk_application_window_new(app);
+  gtk_widget_add_css_class(window, "skimmer-main");
   gtk_window_set_title(GTK_WINDOW(window),
                        "Multi-Channel CW Skimmer (50 Hz – 5000 Hz)");
-  gtk_window_set_default_size(GTK_WINDOW(window), 1080, 740);
+  gtk_window_set_default_size(GTK_WINDOW(window), 1120, 760);
   g_signal_connect(window, "close-request", G_CALLBACK(on_window_close_request),
                    NULL);
 

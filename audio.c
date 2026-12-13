@@ -9,6 +9,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+static char g_switched_wav[512];
+
 void audio_process_chunk(DecoderState *state, const float *samples,
                          ma_uint32 frame_count, double step_ms) {
   mon_out_push(state, samples, frame_count);
@@ -67,6 +69,18 @@ static void capture_data_callback(ma_device *pDevice, void *pOutput,
   }
 }
 
+static void ensure_capture_context(AudioSession *sess) {
+  if (!sess || sess->has_context)
+    return;
+  if (ma_context_init(NULL, 0, NULL, &sess->context) == MA_SUCCESS) {
+    sess->has_context = 1;
+    ma_device_info *pPlayback = NULL;
+    ma_uint32 playbackCount = 0;
+    ma_context_get_devices(&sess->context, &pPlayback, &playbackCount,
+                           &sess->capture_infos, &sess->capture_count);
+  }
+}
+
 AudioSession *audio_session_create(DecoderState *state, const char *wav_path) {
   AudioSession *sess = calloc(1, sizeof(AudioSession));
   if (!sess)
@@ -85,13 +99,7 @@ AudioSession *audio_session_create(DecoderState *state, const char *wav_path) {
     return sess;
   }
   state->is_wav_mode = 0;
-  if (ma_context_init(NULL, 0, NULL, &sess->context) == MA_SUCCESS) {
-    sess->has_context = 1;
-    ma_device_info *pPlayback = NULL;
-    ma_uint32 playbackCount = 0;
-    ma_context_get_devices(&sess->context, &pPlayback, &playbackCount,
-                           &sess->capture_infos, &sess->capture_count);
-  }
+  ensure_capture_context(sess);
   return sess;
 }
 
@@ -102,6 +110,8 @@ int audio_session_get_device_count(AudioSession *sess) {
     return 1;
   if (sess->state && (sess->state->rtlsdr_mode || sess->state->rtltcp_mode))
     return rtlsdr_in_get_rate_count();
+  if (!sess->has_context)
+    ensure_capture_context(sess);
   return (int)sess->capture_count;
 }
 
@@ -116,12 +126,15 @@ const char *audio_session_get_device_name(AudioSession *sess, int index,
   }
   if (sess->state && (sess->state->rtlsdr_mode || sess->state->rtltcp_mode))
     return rtlsdr_in_get_rate_label(index, is_default);
+  if (!sess->has_context)
+    ensure_capture_context(sess);
   if (index < 0 || (ma_uint32)index >= sess->capture_count)
     return NULL;
   if (is_default)
     *is_default = sess->capture_infos[index].isDefault;
   return sess->capture_infos[index].name;
 }
+
 static ma_thread_result MA_THREADCALL wav_worker_thread(void *pUserData) {
   wav_worker_run((AudioSession *)pUserData);
   return (ma_thread_result)0;
@@ -154,6 +167,7 @@ int audio_session_start(AudioSession *sess, int device_index) {
     sess->wav_thread_running = 1;
     return 1;
   }
+  ensure_capture_context(sess);
   if (!sess->has_context || sess->capture_count == 0)
     return 0;
   ma_device_config dev_cfg = ma_device_config_init(ma_device_type_capture);
@@ -179,6 +193,57 @@ int audio_session_start(AudioSession *sess, int device_index) {
   }
   sess->device_open = 1;
   return 1;
+}
+
+int audio_session_switch_source(AudioSession *sess, const char *wav_path,
+                                int device_index) {
+  if (!sess || !sess->state)
+    return 0;
+  audio_session_stop(sess);
+
+  DecoderState *st = sess->state;
+  ma_mutex_lock(&st->state_mutex);
+  for (int i = 0; i < MAX_STATIONS; i++)
+    st->stations[i].active = 0;
+  st->next_track_id = 1;
+  st->ring_fill = WIN_SIZE / 2;
+  st->corr_head = 0;
+  memset(st->sample_ring, 0, sizeof(st->sample_ring));
+  memset(st->corr_ring, 0, sizeof(st->corr_ring));
+  memset(st->acq_accum, 0, sizeof(st->acq_accum));
+  memset(st->bin_cooldown, 0, sizeof(st->bin_cooldown));
+  ma_mutex_unlock(&st->state_mutex);
+
+  if (wav_path != NULL && wav_path[0] != '\0') {
+    snprintf(g_switched_wav, sizeof(g_switched_wav), "%s", wav_path);
+    sess->wav_path = g_switched_wav;
+    st->is_wav_mode = 1;
+    snprintf(st->source_name, sizeof(st->source_name), "%s: %s",
+             st->iq_mode ? "IQ WAV" : "WAV", g_switched_wav);
+    return audio_session_start(sess, -1);
+  }
+
+  sess->wav_path = NULL;
+  st->is_wav_mode = 0;
+  if (st->rtlsdr_mode || st->rtltcp_mode || st->kiwisdr_mode)
+    return audio_session_start(sess, device_index);
+
+  ensure_capture_context(sess);
+  int dev = device_index;
+  if (dev < 0) {
+    int cnt = audio_session_get_device_count(sess);
+    for (int i = 0; i < cnt; i++) {
+      int def = 0;
+      audio_session_get_device_name(sess, i, &def);
+      if (def) {
+        dev = i;
+        break;
+      }
+    }
+    if (dev < 0)
+      dev = 0;
+  }
+  return audio_session_start(sess, dev);
 }
 
 void audio_session_set_freq_khz(AudioSession *sess, double user_khz) {
@@ -227,7 +292,6 @@ void audio_session_set_gain_index(AudioSession *sess, int index) {
   else if (sess && sess->rtl_sess)
     rtlsdr_in_set_gain_index(sess->rtl_sess, index);
 }
-
 void audio_session_stop(AudioSession *sess) {
   if (!sess)
     return;
@@ -254,7 +318,6 @@ void audio_session_stop(AudioSession *sess) {
   }
   mon_out_stop();
 }
-
 void audio_session_destroy(AudioSession *sess) {
   if (!sess)
     return;

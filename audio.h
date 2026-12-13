@@ -17,6 +17,8 @@ int audio_session_get_device_count(AudioSession *sess);
 const char *audio_session_get_device_name(AudioSession *sess, int index,
                                           int *is_default);
 int audio_session_start(AudioSession *sess, int device_index);
+int audio_session_switch_source(AudioSession *sess, const char *wav_path,
+                                int device_index);
 void audio_session_set_freq_khz(AudioSession *sess, double user_khz);
 int audio_session_get_gain_count(AudioSession *sess);
 const char *audio_session_get_gain_label(AudioSession *sess, int index,

@@ -9,6 +9,7 @@ typedef struct {
   UiChannels *owner;
   int row;
 } DropSlotCtx;
+
 typedef struct {
   int was_active, last_has_rf, last_wpm, last_snr, last_tx, last_cond;
   long long last_freq_key;
@@ -23,6 +24,11 @@ struct UiChannels {
   int station_idx[MAX_UI_ROWS];
   DropSlotCtx slot_ctx[MAX_UI_ROWS];
   RowCache cache[MAX_UI_ROWS];
+
+  GtkWidget *spots_list;
+  GtkWidget *spots_count_lbl;
+  int last_spot_sig;
+  int last_spot_has_rf;
 };
 
 static void on_drop_track_clicked(GtkButton *btn, gpointer user_data) {
@@ -40,14 +46,163 @@ static void on_drop_track_clicked(GtkButton *btn, gpointer user_data) {
   ma_mutex_unlock(&ch->state->state_mutex);
 }
 
+static void on_spot_row_activated(GtkListBox *box, GtkListBoxRow *row,
+                                  gpointer user_data) {
+  (void)box;
+  UiChannels *ch = (UiChannels *)user_data;
+  if (!ch || !ch->state || !row)
+    return;
+  int idx = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(row), "spot-idx"));
+  if (idx < 0 || idx >= MAX_SPOTS)
+    return;
+
+  ma_mutex_lock(&ch->state->state_mutex);
+  double hz = ch->state->spots[idx].freq_hz;
+  if (hz >= 150.0 && hz <= 85000.0) {
+    ch->state->monitor_hz = hz;
+    if (ch->state->dial_khz > 0.0) {
+      snprintf(ch->state->last_spot_banner, sizeof(ch->state->last_spot_banner),
+               "Tuned Monitor -> %s @ %.2f kHz", ch->state->spots[idx].callsign,
+               ch->state->dial_khz + (hz / 1000.0));
+    } else {
+      snprintf(ch->state->last_spot_banner, sizeof(ch->state->last_spot_banner),
+               "Tuned Monitor -> %s @ %.1f Hz", ch->state->spots[idx].callsign,
+               hz);
+    }
+  }
+  ma_mutex_unlock(&ch->state->state_mutex);
+}
+
+static void on_clear_spots_clicked(GtkButton *btn, gpointer user_data) {
+  (void)btn;
+  UiChannels *ch = (UiChannels *)user_data;
+  if (!ch || !ch->state)
+    return;
+  ma_mutex_lock(&ch->state->state_mutex);
+  ch->state->spot_count = 0;
+  memset(ch->state->spots, 0, sizeof(ch->state->spots));
+  ma_mutex_unlock(&ch->state->state_mutex);
+  ch->last_spot_sig = -1;
+}
+
+static int compute_spots_sig(const DecoderState *state) {
+  int limit = (state->spot_count < MAX_SPOTS) ? state->spot_count : MAX_SPOTS;
+  unsigned int h = (unsigned int)state->spot_count * 1315423911u;
+  for (int i = 0; i < limit; i++) {
+    const DxSpot *sp = &state->spots[i];
+    for (const char *p = sp->callsign; *p; p++)
+      h = h * 33u + (unsigned char)*p;
+    for (const char *p = sp->time_str; *p; p++)
+      h = h * 33u + (unsigned char)*p;
+    for (const char *p = sp->mode_tag; *p; p++)
+      h = h * 33u + (unsigned char)*p;
+    h = h * 33u + (unsigned int)sp->wpm;
+    h = h * 33u + (unsigned int)sp->snr_db;
+  }
+  return (int)(h & 0x7fffffff);
+}
+
+static void rebuild_spots_panel(UiChannels *ch, int has_rf) {
+  DecoderState *state = ch->state;
+  int total = state->spot_count;
+  int limit = (total < MAX_SPOTS) ? total : MAX_SPOTS;
+
+  DxSpot copy[MAX_SPOTS];
+  int order[MAX_SPOTS];
+  for (int k = 0; k < limit; k++) {
+    int slot =
+        (total <= MAX_SPOTS) ? (limit - 1 - k) : ((total - 1 - k) % MAX_SPOTS);
+    if (slot < 0)
+      slot += MAX_SPOTS;
+    copy[k] = state->spots[slot];
+    order[k] = slot;
+  }
+
+  GtkWidget *child;
+  while ((child = gtk_widget_get_first_child(ch->spots_list)) != NULL)
+    gtk_list_box_remove(GTK_LIST_BOX(ch->spots_list), child);
+
+  char hdr_buf[32];
+  snprintf(hdr_buf, sizeof(hdr_buf), "DX Spots (%d)", limit);
+  gtk_label_set_text(GTK_LABEL(ch->spots_count_lbl), hdr_buf);
+
+  for (int k = 0; k < limit; k++) {
+    const DxSpot *sp = &copy[k];
+    if (sp->callsign[0] == '\0')
+      continue;
+
+    GtkWidget *row_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    gtk_widget_set_margin_start(row_box, 6);
+    gtk_widget_set_margin_end(row_box, 6);
+    gtk_widget_set_margin_top(row_box, 2);
+    gtk_widget_set_margin_bottom(row_box, 2);
+
+    char *esc_call = g_markup_escape_text(sp->callsign, -1);
+    char *esc_mode = g_markup_escape_text(sp->mode_tag, -1);
+    char *esc_time = g_markup_escape_text(sp->time_str, -1);
+
+    char freq_str[24];
+    if (has_rf)
+      snprintf(freq_str, sizeof(freq_str), "%8.2f",
+               state->dial_khz + (sp->freq_hz / 1000.0));
+    else
+      snprintf(freq_str, sizeof(freq_str), "%6.1f", sp->freq_hz);
+
+    char markup[256];
+    const char *call_col = sp->in_db ? "#7ee787" : "#79c0ff";
+    const char *star = sp->in_db ? "*" : " ";
+    snprintf(markup, sizeof(markup),
+             "<span foreground='#8b949e'>%s</span> "
+             "<span foreground='%s' weight='bold'>%-9s%s</span> "
+             "<span foreground='#e6edf3'>%s</span> "
+             "<span foreground='#d29922'>%2dW</span> "
+             "<span foreground='#a5d6ff'>%s</span>",
+             esc_time, call_col, esc_call, star, freq_str, sp->wpm, esc_mode);
+
+    g_free(esc_call);
+    g_free(esc_mode);
+    g_free(esc_time);
+
+    GtkWidget *lbl = gtk_label_new(NULL);
+    gtk_label_set_markup(GTK_LABEL(lbl), markup);
+    gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+    gtk_widget_set_hexpand(lbl, TRUE);
+    gtk_box_append(GTK_BOX(row_box), lbl);
+
+    GtkWidget *list_row = gtk_list_box_row_new();
+    gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(list_row), row_box);
+    g_object_set_data(G_OBJECT(list_row), "spot-idx",
+                      GINT_TO_POINTER(order[k]));
+    gtk_list_box_append(GTK_LIST_BOX(ch->spots_list), list_row);
+  }
+}
+
 UiChannels *ui_channels_create(GtkWidget *parent, DecoderState *state) {
   UiChannels *ch = g_new0(UiChannels, 1);
   ch->state = state;
+  ch->last_spot_sig = -1;
+  ch->last_spot_has_rf = -1;
+
+  GtkWidget *paned = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
+  gtk_widget_set_vexpand(paned, TRUE);
+  gtk_widget_set_margin_start(paned, 8);
+  gtk_widget_set_margin_end(paned, 8);
+  gtk_paned_set_position(GTK_PANED(paned), 720);
+  g_object_set_data_full(G_OBJECT(paned), "ch-data", ch, g_free);
+  gtk_box_append(GTK_BOX(parent), paned);
+
+  GtkWidget *left_scroll = gtk_scrolled_window_new();
+  gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(left_scroll),
+                                 GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+  gtk_widget_set_hexpand(left_scroll, TRUE);
+  gtk_widget_set_vexpand(left_scroll, TRUE);
+  gtk_paned_set_start_child(GTK_PANED(paned), left_scroll);
+  gtk_paned_set_resize_start_child(GTK_PANED(paned), TRUE);
+  gtk_paned_set_shrink_start_child(GTK_PANED(paned), FALSE);
+
   GtkWidget *rows_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-  gtk_widget_set_margin_start(rows_box, 8);
-  gtk_widget_set_margin_end(rows_box, 8);
-  g_object_set_data_full(G_OBJECT(rows_box), "ch-data", ch, g_free);
-  gtk_box_append(GTK_BOX(parent), rows_box);
+  gtk_widget_set_margin_end(rows_box, 6);
+  gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(left_scroll), rows_box);
 
   for (int i = 0; i < MAX_UI_ROWS; i++) {
     ch->station_idx[i] = -1;
@@ -98,6 +253,42 @@ UiChannels *ui_channels_create(GtkWidget *parent, DecoderState *state) {
     gtk_box_append(GTK_BOX(row), ch->drop[i]);
     gtk_box_append(GTK_BOX(rows_box), row);
   }
+
+  GtkWidget *spots_frame = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+  gtk_widget_add_css_class(spots_frame, "spots-panel");
+  gtk_widget_set_size_request(spots_frame, 290, -1);
+  gtk_widget_set_margin_start(spots_frame, 6);
+  gtk_paned_set_end_child(GTK_PANED(paned), spots_frame);
+  gtk_paned_set_resize_end_child(GTK_PANED(paned), FALSE);
+  gtk_paned_set_shrink_end_child(GTK_PANED(paned), FALSE);
+
+  GtkWidget *spots_hdr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+  gtk_widget_add_css_class(spots_hdr, "spots-header");
+  ch->spots_count_lbl = gtk_label_new("DX Spots (0)");
+  gtk_label_set_xalign(GTK_LABEL(ch->spots_count_lbl), 0.0f);
+  gtk_widget_set_hexpand(ch->spots_count_lbl, TRUE);
+  gtk_box_append(GTK_BOX(spots_hdr), ch->spots_count_lbl);
+
+  GtkWidget *clear_spots_btn = gtk_button_new_with_label("Clear");
+  gtk_widget_set_tooltip_text(clear_spots_btn, "Clear DX spots list");
+  g_signal_connect(clear_spots_btn, "clicked",
+                   G_CALLBACK(on_clear_spots_clicked), ch);
+  gtk_box_append(GTK_BOX(spots_hdr), clear_spots_btn);
+  gtk_box_append(GTK_BOX(spots_frame), spots_hdr);
+  GtkWidget *spots_scroll = gtk_scrolled_window_new();
+  gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(spots_scroll),
+                                 GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
+  gtk_widget_set_vexpand(spots_scroll, TRUE);
+  gtk_box_append(GTK_BOX(spots_frame), spots_scroll);
+  ch->spots_list = gtk_list_box_new();
+  gtk_list_box_set_selection_mode(GTK_LIST_BOX(ch->spots_list),
+                                  GTK_SELECTION_SINGLE);
+  gtk_widget_set_tooltip_text(ch->spots_list,
+                              "Click any spot to tune monitor audio");
+  g_signal_connect(ch->spots_list, "row-activated",
+                   G_CALLBACK(on_spot_row_activated), ch);
+  gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(spots_scroll),
+                                ch->spots_list);
   return ch;
 }
 void ui_channels_update(UiChannels *ch) {
@@ -106,14 +297,12 @@ void ui_channels_update(UiChannels *ch) {
   DecoderState *state = ch->state;
   int has_rf = (state->dial_khz > 0.0), sorted_idx[MAX_STATIONS];
   int active_count = get_sorted_verified_stations(state, sorted_idx);
-
   for (int i = 0; i < MAX_UI_ROWS; i++) {
     RowCache *rc = &ch->cache[i];
     if (i < active_count) {
       int st_idx = sorted_idx[i];
       ch->station_idx[i] = st_idx;
       const StationTracker *st = &state->stations[st_idx];
-
       double rf_khz = state->dial_khz + (st->kf_freq_hz / 1000.0);
       long long freq_key =
           has_rf ? llround(rf_khz * 100.0) : llround(st->kf_freq_hz * 10.0);
@@ -146,7 +335,6 @@ void ui_channels_update(UiChannels *ch) {
                                            st->last_frame_snr < contrast * 0.45)
                                               ? 3
                                               : 0)));
-
       if (rc->was_active != 1 || rc->last_has_rf != has_rf ||
           rc->last_freq_key != freq_key) {
         char fbuf[40];
@@ -168,26 +356,17 @@ void ui_channels_update(UiChannels *ch) {
         const char *col = (snr_db >= 15)
                               ? "#79c0ff"
                               : ((snr_db >= 6) ? "#c9d1d9" : "#d29922");
-        snprintf(sbuf, sizeof(sbuf), "<span foreground=\"%s\">%2d dB</span>",
-                 col, snr_db);
+        snprintf(sbuf, sizeof(sbuf), "<span foreground='%s'>%2d dB</span>", col, snr_db);
         gtk_label_set_markup(GTK_LABEL(ch->snr[i]), sbuf);
         rc->last_snr = snr_db;
       }
       if (rc->was_active != 1 || rc->last_tx != st->is_tone_active) {
-        gtk_label_set_markup(
-            GTK_LABEL(ch->tx[i]),
-            st->is_tone_active
-                ? "<span foreground=\"#3fb950\" weight=\"bold\">● TX</span>"
-                : "<span foreground=\"#484f58\">○ --</span>");
+        gtk_label_set_markup(GTK_LABEL(ch->tx[i]),
+                             st->is_tone_active ? "● TX" : "○ --");
         rc->last_tx = st->is_tone_active;
       }
       if (rc->was_active != 1 || rc->last_cond != cond) {
-        static const char *k_cm[5] = {
-            "<span foreground=\"#7ee787\">CLR</span>",
-            "<span foreground=\"#ff7b72\" weight=\"bold\">QRM</span>",
-            "<span foreground=\"#f2cc60\" weight=\"bold\">DRF</span>",
-            "<span foreground=\"#d2a8ff\" weight=\"bold\">QSB</span>",
-            "<span foreground=\"#ffa657\" weight=\"bold\">QRN</span>"};
+        static const char *k_cm[5] = {"CLR", "QRM", "DRF", "QSB", "QRN"};
         gtk_label_set_markup(GTK_LABEL(ch->cond[i]), k_cm[cond]);
         rc->last_cond = cond;
       }
@@ -213,12 +392,9 @@ void ui_channels_update(UiChannels *ch) {
                has_rf ? "[%d]  ----.-- kHz" : "[%d]  ---.- Hz", i + 1);
       gtk_label_set_text(GTK_LABEL(ch->freq[i]), fbuf);
       gtk_label_set_text(GTK_LABEL(ch->wpm[i]), "-- WPM");
-      gtk_label_set_markup(GTK_LABEL(ch->snr[i]),
-                           "<span foreground=\"#484f58\">-- dB</span>");
-      gtk_label_set_markup(GTK_LABEL(ch->tx[i]),
-                           "<span foreground=\"#484f58\">○ --</span>");
-      gtk_label_set_markup(GTK_LABEL(ch->cond[i]),
-                           "<span foreground=\"#484f58\">---</span>");
+      gtk_label_set_markup(GTK_LABEL(ch->snr[i]), "-- dB");
+      gtk_label_set_markup(GTK_LABEL(ch->tx[i]), "○ --");
+      gtk_label_set_markup(GTK_LABEL(ch->cond[i]), "---");
       gtk_label_set_text(GTK_LABEL(ch->sym[i]), "");
       gtk_label_set_text(GTK_LABEL(ch->text[i]), "");
       gtk_widget_set_sensitive(ch->drop[i], FALSE);
@@ -227,5 +403,11 @@ void ui_channels_update(UiChannels *ch) {
       rc->last_has_rf = has_rf;
       rc->was_active = 0;
     }
+  }
+  int sig = compute_spots_sig(state);
+  if (sig != ch->last_spot_sig || has_rf != ch->last_spot_has_rf) {
+    rebuild_spots_panel(ch, has_rf);
+    ch->last_spot_sig = sig;
+    ch->last_spot_has_rf = has_rf;
   }
 }
