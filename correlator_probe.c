@@ -39,6 +39,44 @@ static void correlate_samples(const float *buf, const double *win, int len,
   *out_q = sum_q * stride;
 }
 
+static int find_qrm_interferers(const DecoderState *state,
+                                const StationTracker *st,
+                                const StationTracker *cands[2]) {
+  double c_env[2] = {0.0};
+  int n_cands = 0;
+  cands[0] = cands[1] = NULL;
+
+  for (int j = 0; j < MAX_STATIONS; j++) {
+    const StationTracker *qrm = &state->stations[j];
+    if (qrm == st || !qrm->active || !qrm->verified)
+      continue;
+    double adf = fabs(qrm->kf_freq_hz - st->kf_freq_hz);
+    if (adf < 8.0 || adf > 220.0)
+      continue;
+    double min_env = (adf < 14.0) ? (st->env_high * 1.35)
+                                  : ((adf < 25.0) ? (st->env_high * 1.15)
+                                                  : (st->env_high * 0.55));
+    if (qrm->env_high < min_env)
+      continue;
+
+    int pos = n_cands;
+    while (pos > 0 && qrm->env_high > c_env[pos - 1]) {
+      if (pos < 2) {
+        cands[pos] = cands[pos - 1];
+        c_env[pos] = c_env[pos - 1];
+      }
+      pos--;
+    }
+    if (pos < 2) {
+      cands[pos] = qrm;
+      c_env[pos] = qrm->env_high;
+      if (n_cands < 2)
+        n_cands++;
+    }
+  }
+  return n_cands;
+}
+
 static double eval_subhop_on_frac(const float *win_buf, double freq_hz,
                                   double iq_phase, int was_active) {
   const int slices = 8;
@@ -63,10 +101,53 @@ static double eval_subhop_on_frac(const float *win_buf, double freq_hz,
   return (frac < 0.08) ? 0.08 : ((frac > 0.92) ? 0.92 : frac);
 }
 
+static void subtract_long_win_qrm(const DecoderState *state,
+                                  const StationTracker *st, int start_idx,
+                                  double target_dphi, double target_p0,
+                                  double *sum_i, double *sum_q) {
+  const StationTracker *cands[2];
+  int n_cands = find_qrm_interferers(state, st, cands);
+  if (n_cands <= 0)
+    return;
+
+  const double amp_scale = 4.0 / (double)CORR_WIN_SIZE;
+  for (int c = 0; c < n_cands; c++) {
+    const StationTracker *qrm = cands[c];
+    double q_dphi = (2.0 * M_PI * qrm->kf_freq_hz) / SAMPLE_RATE;
+    double q_p0 = qrm->iq_phase - q_dphi * (CORR_WIN_SIZE - WIN_SIZE);
+    double qi = 0.0, qq = 0.0;
+    correlate_samples(state->corr_ring, state->corr_hann_window, CORR_WIN_SIZE,
+                      start_idx, PRETRIG_RING_SIZE, q_p0, q_dphi, &qi, &qq);
+    if (hypot(qi, qq) <= qrm->env_low * 0.65)
+      continue;
+
+    double amp_i = qi * amp_scale;
+    double amp_q = qq * amp_scale;
+    double delta_dphi = q_dphi - target_dphi;
+    double step_phi = delta_dphi * SIC_STRIDE;
+    double c_step_r = cos(step_phi), c_step_i = sin(step_phi);
+    double cr = cos(q_p0 - target_p0), ci = sin(q_p0 - target_p0);
+    double kr = 0.0, ki = 0.0;
+    for (int n = 0; n < CORR_WIN_SIZE; n += SIC_STRIDE) {
+      double w = state->corr_hann_window[n];
+      kr += w * cr;
+      ki += w * ci;
+      double ncr = cr * c_step_r - ci * c_step_i;
+      ci = cr * c_step_i + ci * c_step_r;
+      cr = ncr;
+    }
+    kr *= (double)SIC_STRIDE * 0.5;
+    ki *= (double)SIC_STRIDE * 0.5;
+    *sum_i -= (amp_i * kr - amp_q * ki);
+    *sum_q -= (amp_i * ki + amp_q * kr);
+  }
+}
+
 static double eval_probe_mag_buf(const DecoderState *state,
+                                 const StationTracker *st,
                                  const float *short_buf, int use_long_win,
-                                 double freq_hz, double iq_phase, double *out_i,
-                                 double *out_q) {
+                                 int close_qrm, double freq_hz, double iq_phase,
+                                 double *out_i, double *out_q) {
   double dphi = (2.0 * M_PI * freq_hz) / SAMPLE_RATE;
   double sum_i = 0.0, sum_q = 0.0;
 
@@ -77,6 +158,9 @@ static double eval_probe_mag_buf(const DecoderState *state,
     correlate_samples(state->corr_ring, state->corr_hann_window, CORR_WIN_SIZE,
                       start_idx, PRETRIG_RING_SIZE, start_phase, dphi, &sum_i,
                       &sum_q);
+    if (close_qrm)
+      subtract_long_win_qrm(state, st, start_idx, dphi, start_phase, &sum_i,
+                            &sum_q);
     double scale = (double)WIN_SIZE / (double)CORR_WIN_SIZE;
     sum_i *= scale;
     sum_q *= scale;
@@ -96,37 +180,8 @@ static void build_clean_waveform(const DecoderState *state,
                                  float clean_buf[WIN_SIZE]) {
   memcpy(clean_buf, state->sample_ring, sizeof(float) * WIN_SIZE);
 
-  const StationTracker *cands[2] = {NULL};
-  double c_env[2] = {0.0};
-  int n_cands = 0;
-
-  for (int j = 0; j < MAX_STATIONS; j++) {
-    const StationTracker *qrm = &state->stations[j];
-    if (qrm == st || !qrm->active || !qrm->verified)
-      continue;
-    double adf = fabs(qrm->kf_freq_hz - st->kf_freq_hz);
-    if (adf < 14.0 || adf > 220.0)
-      continue;
-    double min_env =
-        (adf < 25.0) ? (st->env_high * 1.15) : (st->env_high * 0.55);
-    if (qrm->env_high < min_env)
-      continue;
-
-    int pos = n_cands;
-    while (pos > 0 && qrm->env_high > c_env[pos - 1]) {
-      if (pos < 2) {
-        cands[pos] = cands[pos - 1];
-        c_env[pos] = c_env[pos - 1];
-      }
-      pos--;
-    }
-    if (pos < 2) {
-      cands[pos] = qrm;
-      c_env[pos] = qrm->env_high;
-      if (n_cands < 2)
-        n_cands++;
-    }
-  }
+  const StationTracker *cands[2];
+  int n_cands = find_qrm_interferers(state, st, cands);
   const double sub_scale = 2.0 / (double)SIC_SUB_LEN;
   for (int c = 0; c < n_cands; c++) {
     const StationTracker *qrm = cands[c];
@@ -170,7 +225,7 @@ double correlator_eval_3probe(const DecoderState *state, StationTracker *st,
   }
 
   double ci = 0.0, cq = 0.0;
-  double mag_c = eval_probe_mag_buf(state, win_buf, use_long_win,
+  double mag_c = eval_probe_mag_buf(state, st, win_buf, use_long_win, close_qrm,
                                     st->kf_freq_hz, st->iq_phase, &ci, &cq);
   if (out_i)
     *out_i = ci;
@@ -181,10 +236,10 @@ double correlator_eval_3probe(const DecoderState *state, StationTracker *st,
   st->sub_edge_frac = 0.5;
 
   if (st->verified) {
-    mag_l = eval_probe_mag_buf(state, win_buf, use_long_win,
+    mag_l = eval_probe_mag_buf(state, st, win_buf, use_long_win, close_qrm,
                                st->kf_freq_hz - PROBE_DF_HZ, st->iq_phase, NULL,
                                NULL);
-    mag_r = eval_probe_mag_buf(state, win_buf, use_long_win,
+    mag_r = eval_probe_mag_buf(state, st, win_buf, use_long_win, close_qrm,
                                st->kf_freq_hz + PROBE_DF_HZ, st->iq_phase, NULL,
                                NULL);
 

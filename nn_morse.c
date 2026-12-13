@@ -227,9 +227,9 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
   float pl = (nn->probe_c > 1e-5f) ? nn->probe_l : (cur_m * 0.65f);
   float pr = (nn->probe_c > 1e-5f) ? nn->probe_r : (cur_m * 0.65f);
   float side_max = fmaxf(pl, pr);
-  float bleed =
-      (nn->qrm_collision && side_max > pc * 0.90f) ? (fminf(pl, pr) * 0.35f)
-                                                   : 0.0f;
+  float bleed = (nn->qrm_collision && side_max > pc * 0.90f)
+                    ? (fminf(pl, pr) * 0.35f)
+                    : 0.0f;
   float clean_m = (cur_m - bleed > nl) ? (cur_m - bleed) : nl;
   float span = nh - nl, f0 = clampf((clean_m - nl) / span, 0.0f, 1.35f);
   float df0 = f0 - nn->prev_f0;
@@ -240,8 +240,8 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
     nn->fast_env = 0.55f * nn->fast_env + 0.45f * clean_m;
   else
     nn->fast_env = 0.92f * nn->fast_env + 0.08f * nl;
-  float fe_span = (nn->fast_env - nl > nl * 0.8f) ? (nn->fast_env - nl)
-                                                  : (nl * 0.8f);
+  float fe_span =
+      (nn->fast_env - nl > nl * 0.8f) ? (nn->fast_env - nl) : (nl * 0.8f);
   float f_fast = clampf((clean_m - nl) / fe_span, 0.0f, 1.35f);
   float coh_pos = clampf(nn->cur_coh, 0.0f, 1.0f);
   float p_avg = 0.5f * (pl + pr);
