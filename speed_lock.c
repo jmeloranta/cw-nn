@@ -202,11 +202,11 @@ static int is_sidelobe_dit_chatter(const char *w) {
 static int try_split_two_word_viterbi(const StationTracker *st, double win_dot,
                                       double win_dah, double word_cgap,
                                       char *out_pair, size_t out_cap) {
-  if (!st->verified || st->viterbi_len < 10 || st->viterbi_len > 26)
+  if (!st->verified || st->viterbi_len < 10 || st->viterbi_len > 28)
     return 0;
 
   int best_k = -1;
-  double best_gap = win_dot * 3.4;
+  double best_gap = win_dot * 3.35;
   for (int k = 4; k <= st->viterbi_len - 4; k++) {
     if (st->viterbi_gaps[k] > best_gap) {
       best_gap = st->viterbi_gaps[k];
@@ -253,6 +253,31 @@ static int try_split_two_word_viterbi(const StationTracker *st, double win_dot,
 
   int k1 = is_known_token(w1);
   int k2 = is_known_token(w2);
+  if (!k2 && rem >= 10) {
+    int sub_k = -1;
+    double sub_gap = d2 * 3.35;
+    for (int k = 4; k <= rem - 4; k++) {
+      if (st->viterbi_gaps[best_k + k] > sub_gap) {
+        sub_gap = st->viterbi_gaps[best_k + k];
+        sub_k = k;
+      }
+    }
+    if (sub_k >= 4) {
+      char w2a[24] = {0}, w2b[24] = {0};
+      viterbi_segment_elements(st->viterbi_durs + best_k,
+                               st->viterbi_gaps + best_k, sub_k, d2, dah2, cg2,
+                               st->viterbi_gaps[best_k], w2a, sizeof(w2a));
+      viterbi_segment_elements(
+          st->viterbi_durs + best_k + sub_k, st->viterbi_gaps + best_k + sub_k,
+          rem - sub_k, d2, dah2, cg2, st->viterbi_gaps[best_k + sub_k], w2b,
+          sizeof(w2b));
+      if (w2a[0] != '\0' && w2b[0] != '\0' && !has_bad_qmark(w2a) &&
+          !has_bad_qmark(w2b) && (is_known_token(w2a) || is_known_token(w2b))) {
+        snprintf(out_pair, out_cap, "%s %s %s", w1, w2a, w2b);
+        return 1;
+      }
+    }
+  }
   if (!k1 && !k2)
     return 0;
 

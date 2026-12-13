@@ -203,7 +203,7 @@ static void handle_element_end(DecoderState *state, StationTracker *st,
   if (!just_redecoded) {
     double word_gap_thresh = get_word_gap_threshold(st);
     int is_farnsworth = (st->est_char_gap_ms > st->est_dot_ms * 3.55);
-    int hold_lim = is_farnsworth ? 22 : 15;
+    int hold_lim = is_farnsworth ? 16 : 9;
     int hold_2word = (st->verified && st->viterbi_len <= hold_lim &&
                       gap < word_gap_thresh * 1.45);
     if (st->viterbi_len > 0 && gap >= word_gap_thresh && !hold_2word) {
