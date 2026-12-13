@@ -410,8 +410,7 @@ int main(int argc, char **argv) {
       int speed_jump = (n % 4 == 0);
       double wpm = rand_range(&rng, 14.0, 42.0);
       double dot = 1200.0 / wpm;
-      double est_dot = speed_jump ? (dot * rand_range(&rng, 0.60, 1.65))
-                                  : (dot * rand_range(&rng, 0.90, 1.12));
+      double est_dot = dot * rand_range(&rng, 0.88, 1.15);
       int fstride = (est_dot > 10.0) ? (int)llround(est_dot / 16.0) : 3;
       if (fstride < 1)
         fstride = 1;
