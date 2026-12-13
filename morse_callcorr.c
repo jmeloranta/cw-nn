@@ -39,6 +39,24 @@ static int is_call_candidate_loose(const char *w) {
           isalnum((unsigned char)w[0]) && isalnum((unsigned char)w[len - 1]));
 }
 
+static int has_valid_itu_prefix(const char *w) {
+  if (!w || calldb_count() <= 0 || strlen(w) < 4)
+    return 0;
+  if (isalpha((unsigned char)w[0]) && isalpha((unsigned char)w[1]) &&
+      isdigit((unsigned char)w[2]) && isdigit((unsigned char)w[3]))
+    return 0;
+  char pfx[4] = {0};
+  int p = 0;
+  for (int i = 0; w[i] && p < 3; i++) {
+    if (w[i] == '/')
+      break;
+    pfx[p++] = w[i];
+    if (isdigit((unsigned char)w[i]))
+      break;
+  }
+  return (p >= 2 && calldb_has_prefix(pfx));
+}
+
 static int try_morse_2char_db_rescue(const char *w, char *out, size_t cap) {
   static const char alpha[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
   size_t len = strlen(w);
@@ -298,6 +316,7 @@ static void retro_fix_prev_callsign(StationTracker *st, const char *good) {
     memcpy(t1, st->log_buf + s1, (size_t)l1);
     t1[l1] = '\0';
     if (strcmp(t1, good) != 0 && !is_valid_cw_abbrev(t1) &&
+        !has_valid_itu_prefix(t1) &&
         (!calldb_exists(t1) ||
          (!good_in_db && flat_morse_dist(t1, good) <= 2)) &&
         (good_in_db || !has_callsign_shape(t1) ||
@@ -409,11 +428,11 @@ void update_last_callsign(StationTracker *st, const char *w) {
   if ((calldb_count() > 0 && calldb_exists(w)) || strlen(w) >= 5)
     retro_fix_prev_callsign(st, w);
   if (st->runner_callsign[0] == '\0' &&
-      (calldb_count() <= 0 || calldb_exists(w))) {
+      (calldb_count() <= 0 || calldb_exists(w) || has_valid_itu_prefix(w))) {
     snprintf(st->runner_callsign, sizeof(st->runner_callsign), "%s", w);
   }
-  if (calldb_count() > 0 && !calldb_exists(w) && st->last_callsign[0] != '\0' &&
-      calldb_exists(st->last_callsign))
+  if (calldb_count() > 0 && !calldb_exists(w) && !has_valid_itu_prefix(w) &&
+      st->last_callsign[0] != '\0' && calldb_exists(st->last_callsign))
     return;
   snprintf(st->last_callsign, sizeof(st->last_callsign), "%s", w);
 }
@@ -424,6 +443,15 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
     return;
   char cand[16], consensus[16];
   snprintf(cand, sizeof(cand), "%s", out_word);
+  if (has_callsign_shape(cand) && calldb_count() > 0 && !calldb_exists(cand) &&
+      has_valid_itu_prefix(cand) && st && st->env_low > 1e-6 &&
+      (st->env_high / st->env_low) >= 3.2 &&
+      (st->runner_callsign[0] == '\0' ||
+       strcmp(st->runner_callsign, cand) == 0 ||
+       !calldb_exists(st->runner_callsign))) {
+    update_last_callsign(st, cand);
+    return;
+  }
   int after_tu = ends_with_tu_token(st);
   if (after_tu && calldb_count() > 0 &&
       resolve_repeat_callsign(st, cand, 1, consensus, sizeof(consensus))) {
@@ -472,7 +500,8 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
   int repeat_confirmed = (st && st->last_callsign[0] != '\0' &&
                           strcmp(st->last_callsign, cand) != 0 &&
                           flat_morse_dist(st->last_callsign, cand) <= 2);
-  if (valid_shape && !weak_or_qrm && repeat_confirmed) {
+  if (valid_shape && !weak_or_qrm &&
+      (repeat_confirmed || has_valid_itu_prefix(cand))) {
     update_last_callsign(st, cand);
     return;
   }

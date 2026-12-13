@@ -169,6 +169,7 @@ int calldb_load(const char *path) {
   }
   return db_count;
 }
+
 int calldb_exists(const char *callsign) {
   if (!db_calls || db_count <= 0 || !callsign)
     return 0;
@@ -227,6 +228,28 @@ static int try_split_digit_delete(const char *cand, size_t len, char *out_call,
   if (hits == 1) {
     snprintf(out_call, cap, "%s", best);
     return 1;
+  }
+  if (len >= 6 && isalpha((unsigned char)cand[0]) &&
+      isalpha((unsigned char)cand[1]) && isdigit((unsigned char)cand[2]) &&
+      isdigit((unsigned char)cand[3])) {
+    hits = 0;
+    for (size_t pos = 3; pos + 1 < len; pos++) {
+      memset(del, 0, sizeof(del));
+      memcpy(del, cand, pos);
+      memcpy(del + pos, cand + pos + 2, len - pos - 2);
+      if (strlen(del) >= 4 &&
+          bsearch(del, db_calls, (size_t)db_count, MAX_CALL_LEN, cmp_calls) !=
+              NULL) {
+        if (++hits == 1)
+          memcpy(best, del, MAX_CALL_LEN);
+        else if (strcmp(best, del) != 0)
+          return 0;
+      }
+    }
+    if (hits == 1) {
+      snprintf(out_call, cap, "%s", best);
+      return 1;
+    }
   }
   return 0;
 }
