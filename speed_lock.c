@@ -298,7 +298,7 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
                                         : (st->est_dot_ms * 0.80));
     double max_d = (is_turnover || soft_lock)
                        ? 120.0
-                       : (is_word_burst ? fmin(125.0, st->est_dot_ms * 1.55)
+                       : (is_word_burst ? fmin(125.0, st->est_dot_ms * 1.80)
                                         : (st->est_dot_ms * 1.18));
     const double *fit_durs =
         (st->viterbi_len >= 6) ? (st->viterbi_durs + 1) : st->viterbi_durs;
