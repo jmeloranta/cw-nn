@@ -174,11 +174,13 @@ static int rejoin_split_tokens(StationTracker *st, const char *corrected,
     char joined[24];
     snprintf(joined, sizeof(joined), "%s%s", prev, corrected);
     int scp_hit = (calldb_count() > 0 && calldb_exists(joined));
+    int prev_complete = (calldb_count() > 0 && calldb_exists(prev));
     int clipped_macro =
         (strcmp(corrected, "EST") == 0 || strcmp(corrected, "NN") == 0);
-    int split_2x3 = (!clipped_macro && prev_len <= 4 && wlen <= 3 &&
-                     is_all_alpha(corrected) && has_callsign_shape(prev) &&
-                     has_callsign_shape(joined) && strlen(joined) <= 6);
+    int split_2x3 = (!clipped_macro && !prev_complete && prev_len <= 4 &&
+                     wlen <= 3 && is_all_alpha(corrected) &&
+                     has_callsign_shape(prev) && has_callsign_shape(joined) &&
+                     strlen(joined) <= 6);
     if (has_callsign_shape(joined) && (scp_hit || split_2x3)) {
       should_join = 1;
       formed_call = 1;
@@ -222,6 +224,7 @@ static int rejoin_split_tokens(StationTracker *st, const char *corrected,
   }
   return 0;
 }
+
 static void emit_single_token(DecoderState *state, StationTracker *st,
                               const char *tok, int add_space) {
   char corrected[64];
