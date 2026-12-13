@@ -134,6 +134,7 @@ static int try_itu_prefix_rescue(const char *w, char *out, size_t cap) {
   }
   return 0;
 }
+
 static int morse_elem_count(const char *w) {
   int total = 0;
   for (size_t i = 0; w[i] != '\0'; i++) {
@@ -210,6 +211,8 @@ static int resolve_repeat_callsign(const StationTracker *st, const char *w,
   if (after_tu && st->runner_callsign[0] != '\0' &&
       strcmp(st->runner_callsign, w) != 0 &&
       strlen(st->runner_callsign) == strlen(w) &&
+      !(w_in_db && st->qrm_collision &&
+        flat_morse_dist(st->runner_callsign, w) >= 2) &&
       flat_morse_dist(st->runner_callsign, w) <= 6) {
     snprintf(out, cap, "%s", st->runner_callsign);
     return 1;
@@ -227,6 +230,11 @@ static int resolve_repeat_callsign(const StationTracker *st, const char *w,
 
   char *saveptr = NULL, *tok = strtok_r(buf, " ", &saveptr);
   while (tok) {
+    if (w_in_db && flat_morse_dist(tok, w) >= 2 &&
+        (!after_tu || st->qrm_collision)) {
+      tok = strtok_r(NULL, " ", &saveptr);
+      continue;
+    }
     int tok_in_db = calldb_exists(tok);
     int len_diff = (int)strlen(tok) - (int)strlen(w);
     if (len_diff < 0)
@@ -276,6 +284,7 @@ static void retro_replace_tail(StationTracker *st, int span_len,
     }
   }
 }
+
 static void retro_fix_prev_callsign(StationTracker *st, const char *good) {
   if (!st || !good || st->log_idx < 4 || st->log_buf[st->log_idx - 1] != ' ')
     return;
@@ -320,7 +329,6 @@ static void retro_fix_prev_callsign(StationTracker *st, const char *good) {
     }
   }
 }
-
 static int rolling_ends_with_call_context(const StationTracker *st) {
   if (!st || st->text_len < 2)
     return 0;
@@ -340,7 +348,6 @@ static int rolling_ends_with_call_context(const StationTracker *st) {
           strcmp(prev, "TU") == 0 || strcmp(prev, "TEST") == 0 ||
           strcmp(prev, "QRZ?") == 0 || has_callsign_shape(prev));
 }
-
 static void retro_rescue_clipped_call(StationTracker *st) {
   if (!st || calldb_count() <= 0 || st->log_idx < 4 ||
       st->log_buf[st->log_idx - 1] != ' ')
@@ -392,12 +399,10 @@ static void retro_rescue_clipped_call(StationTracker *st) {
     }
   }
 }
-
 static int is_rst_report(const char *w) {
   return (strcmp(w, "5NN") == 0 || strcmp(w, "599") == 0 ||
           strcmp(w, "579") == 0 || strcmp(w, "559") == 0);
 }
-
 void update_last_callsign(StationTracker *st, const char *w) {
   if (!st || !w || !has_callsign_shape(w))
     return;
@@ -412,13 +417,11 @@ void update_last_callsign(StationTracker *st, const char *w) {
     return;
   snprintf(st->last_callsign, sizeof(st->last_callsign), "%s", w);
 }
-
 void correct_callsign_with_db(StationTracker *st, const char *in_word,
                               char *out_word, size_t out_cap) {
   split_glued_contest_tokens(st, in_word, out_word, out_cap);
   if (strchr(out_word, ' ') != NULL)
     return;
-
   char cand[16], consensus[16];
   snprintf(cand, sizeof(cand), "%s", out_word);
   int after_tu = ends_with_tu_token(st);
@@ -428,7 +431,6 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
     update_last_callsign(st, out_word);
     return;
   }
-
   if (snap_contest_keyword(st, out_word, out_cap)) {
     if (is_rst_report(out_word))
       retro_rescue_clipped_call(st);
@@ -438,13 +440,11 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
     retro_rescue_clipped_call(st);
     return;
   }
-
   snprintf(cand, sizeof(cand), "%s", out_word);
   if (is_valid_cw_abbrev(cand) || calldb_count() <= 0)
     return;
   if (!is_call_candidate_loose(cand))
     return;
-
   int valid_shape = has_callsign_shape(cand);
   if (valid_shape && calldb_exists(cand)) {
     if (resolve_repeat_callsign(st, cand, after_tu, consensus,
@@ -454,7 +454,6 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
     update_last_callsign(st, out_word);
     return;
   }
-
   if (resolve_repeat_callsign(st, cand, after_tu, consensus,
                               sizeof(consensus))) {
     snprintf(out_word, out_cap, "%s", consensus);

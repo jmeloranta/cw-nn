@@ -198,6 +198,68 @@ static int is_sidelobe_dit_chatter(const char *w) {
   return (dits * 10 >= len * 9);
 }
 
+static int try_split_two_word_viterbi(const StationTracker *st, double win_dot,
+                                      double win_dah, double word_cgap,
+                                      char *out_pair, size_t out_cap) {
+  if (!st->verified || st->viterbi_len < 10 || st->viterbi_len > 26)
+    return 0;
+
+  int best_k = -1;
+  double best_gap = win_dot * 3.4;
+  for (int k = 4; k <= st->viterbi_len - 4; k++) {
+    if (st->viterbi_gaps[k] > best_gap) {
+      best_gap = st->viterbi_gaps[k];
+      best_k = k;
+    }
+  }
+  if (best_k < 4)
+    return 0;
+
+  char w1[32] = {0}, w2[32] = {0};
+  double d1 = win_dot, dah1 = win_dah;
+  if (best_k >= 6) {
+    double c_dah = win_dah;
+    double c_dot = find_bimodal_timing(st->viterbi_durs, best_k, 24.0, 120.0,
+                                       -1.0, &c_dah);
+    if (c_dot > 0.0) {
+      d1 = c_dot;
+      dah1 = c_dah;
+    }
+  }
+  double cg1 = (word_cgap > d1 * 3.4) ? word_cgap : (d1 * 3.0);
+  viterbi_segment_elements(st->viterbi_durs, st->viterbi_gaps, best_k, d1, dah1,
+                           cg1, st->viterbi_lead_gap_ms, w1, sizeof(w1));
+
+  int rem = st->viterbi_len - best_k;
+  double d2 = d1, dah2 = dah1;
+  if (rem >= 5) {
+    double c_dah = dah1;
+    double c_dot = find_bimodal_timing(st->viterbi_durs + best_k, rem, 24.0,
+                                       120.0, -1.0, &c_dah);
+    if (c_dot > 0.0) {
+      d2 = c_dot;
+      dah2 = c_dah;
+    }
+  }
+  double cg2 = (word_cgap > d2 * 3.4) ? word_cgap : (d2 * 3.0);
+  viterbi_segment_elements(st->viterbi_durs + best_k, st->viterbi_gaps + best_k,
+                           rem, d2, dah2, cg2, st->viterbi_gaps[best_k], w2,
+                           sizeof(w2));
+
+  if (w1[0] == '\0' || w2[0] == '\0' || has_bad_qmark(w1) ||
+      has_bad_qmark(w2) || is_sidelobe_dit_chatter(w1) ||
+      is_sidelobe_dit_chatter(w2))
+    return 0;
+
+  int k1 = is_known_token(w1);
+  int k2 = is_known_token(w2);
+  if (!k1 && !k2)
+    return 0;
+
+  snprintf(out_pair, out_cap, "%s %s", w1, w2);
+  return 1;
+}
+
 void flush_viterbi_window(DecoderState *state, StationTracker *st,
                           int add_word_space) {
   if (st->viterbi_len <= 0) {
@@ -293,9 +355,6 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
     }
   }
   nn_morse_bind_viterbi(NULL);
-  /* Co-channel caller-speed hypothesis: check if a slower/faster tail-end
-  caller (e.g., 26 WPM OM6A answering 36 WPM OT6M) decodes to a verified
-  MASTER.SCP callsign or CW keyword without unlocking the runner's speed. */
   int used_caller_hyp = 0;
   if (st->verified && st->viterbi_len >= 5 && !is_known_token(decoded_word)) {
     double alt_dah = 0.0;
@@ -313,8 +372,17 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
       }
     }
   }
+  if (!used_caller_hyp && !is_known_token(decoded_word)) {
+    char split_pair[64];
+    if (try_split_two_word_viterbi(st, win_dot, win_dah, word_cgap, split_pair,
+                                   sizeof(split_pair))) {
+      snprintf(decoded_word, sizeof(decoded_word), "%s", split_pair);
+      used_caller_hyp = 1;
+    }
+  }
   if (state->use_nn_decoder && nn_morse_ctc_weights_loaded() &&
-      st->early_redecoded && st->viterbi_len >= 3 && st->nn.ctc_len < 245) {
+      st->early_redecoded && st->viterbi_len >= 3 && st->nn.ctc_len < 245 &&
+      strchr(decoded_word, ' ') == NULL) {
     int vit_known =
         is_valid_cw_abbrev(decoded_word) ||
         (has_callsign_shape(decoded_word) && calldb_exists(decoded_word));
