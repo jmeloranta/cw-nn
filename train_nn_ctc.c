@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
 #define CTC_MAX_FRAMES 256
 #define CTC_T CTC_MAX_FRAMES
 #define CTC_MAX_LABEL 24
@@ -13,14 +14,16 @@
 #define CTC_GRU_H 48
 #define CTC_CLASSES NN_CTC_CLASSES
 #define CTC_BLANK NN_CTC_BLANK_ID
+
 typedef struct {
   int32_t n_frames;
   int32_t label_len;
   int32_t labels[CTC_MAX_LABEL];
-  float frames[CTC_MAX_FRAMES][NN_FEAT_DIM];
+  float frames[CTC_MAX_FRAMES][NN_CTC_FEAT_DIM];
 } CtcRec;
+
 typedef struct {
-  float wc1[CTC_C1][5][NN_FEAT_DIM], bc1[CTC_C1];
+  float wc1[CTC_C1][5][NN_CTC_FEAT_DIM], bc1[CTC_C1];
   float wc2[CTC_C2][3][CTC_C1], bc2[CTC_C2];
   float wfz[CTC_GRU_H][CTC_C2], ufz[CTC_GRU_H][CTC_GRU_H], bfz[CTC_GRU_H];
   float wfr[CTC_GRU_H][CTC_C2], ufr[CTC_GRU_H][CTC_GRU_H], bfr[CTC_GRU_H];
@@ -30,7 +33,9 @@ typedef struct {
   float wbn[CTC_GRU_H][CTC_C2], ubn[CTC_GRU_H][CTC_GRU_H], bbn[CTC_GRU_H];
   float wo[CTC_CLASSES][CTC_GRU_H * 2], bo[CTC_CLASSES];
 } CtcNet;
+
 #define CTC_N_PARAMS ((int)(sizeof(CtcNet) / sizeof(float)))
+
 typedef struct {
   float c1[CTC_T][CTC_C1];
   float c2[CTC_T][CTC_C2];
@@ -40,6 +45,7 @@ typedef struct {
       nb[CTC_T][CTC_GRU_H], uhb[CTC_T][CTC_GRU_H];
   float logp[CTC_T][CTC_CLASSES];
 } CtcCache;
+
 static inline uint32_t rng_next(uint32_t *s) {
   uint32_t x = *s;
   x ^= x << 13;
@@ -69,6 +75,7 @@ static inline float logaddexpf(float a, float b) {
     return a;
   return (a > b) ? (a + log1pf(expf(b - a))) : (b + log1pf(expf(a - b)));
 }
+
 static void init_ctc_net(CtcNet *m, uint32_t *rng) {
   memset(m, 0, sizeof(*m));
   float *p = (float *)m;
@@ -87,7 +94,7 @@ static void init_ctc_net(CtcNet *m, uint32_t *rng) {
   }
 }
 static int ctc_fwd(const CtcNet *m,
-                   const float frames[CTC_MAX_FRAMES][NN_FEAT_DIM],
+                   const float frames[CTC_MAX_FRAMES][NN_CTC_FEAT_DIM],
                    int n_frames, CtcCache *ca) {
   int T = n_frames;
   if (T < 1)
@@ -100,7 +107,7 @@ static int ctc_fwd(const CtcNet *m,
       for (int k = 0; k < 5; k++) {
         int si = t + k - 2;
         if ((unsigned)si < (unsigned)T)
-          for (int c = 0; c < NN_FEAT_DIM; c++)
+          for (int c = 0; c < NN_CTC_FEAT_DIM; c++)
             a += m->wc1[o][k][c] * frames[si][c];
       }
       ca->c1[t][o] = lrelu(a);
@@ -187,6 +194,7 @@ static int ctc_fwd(const CtcNet *m,
   }
   return T;
 }
+
 static float ctc_loss_and_grad(const CtcCache *ca, int T, const int *lbl, int L,
                                float dlogits[CTC_T][CTC_CLASSES]) {
   int S = 2 * L + 1;
@@ -243,8 +251,9 @@ static float ctc_loss_and_grad(const CtcCache *ca, int T, const int *lbl, int L,
   }
   return -log_prob;
 }
+
 static void ctc_bwd(const CtcNet *m, CtcNet *g,
-                    const float frames[CTC_MAX_FRAMES][NN_FEAT_DIM],
+                    const float frames[CTC_MAX_FRAMES][NN_CTC_FEAT_DIM],
                     int n_frames, int T, const CtcCache *ca,
                     const float dlogits[CTC_T][CTC_CLASSES], float scale) {
   (void)n_frames;
@@ -348,12 +357,13 @@ static void ctc_bwd(const CtcNet *m, CtcNet *g,
       for (int k = 0; k < 5; k++) {
         int si = t + k - 2;
         if ((unsigned)si < (unsigned)T)
-          for (int c = 0; c < NN_FEAT_DIM; c++)
+          for (int c = 0; c < NN_CTC_FEAT_DIM; c++)
             g->wc1[o][k][c] += dh * frames[si][c];
       }
     }
   }
 }
+
 static int greedy_decode(const CtcCache *ca, int T, int out[CTC_MAX_LABEL]) {
   int len = 0, prev = CTC_BLANK;
   for (int t = 0; t < T; t++) {
@@ -376,7 +386,7 @@ static void export_ctc_header(const CtcNet *m, const char *path, int n_tot,
   fprintf(fp,
           "// CTC CRNN trained on %d phrases (%d epochs) | val phrase_acc=%.2f%%\n"
           "#ifndef NN_CTC_WEIGHTS_H\n#define NN_CTC_WEIGHTS_H\n"
-          "#define NN_CTC_WEIGHTS_VERSION 3\n"
+          "#define NN_CTC_WEIGHTS_VERSION 4\n"
           "#define NN_CTC_MAX_FRAMES %d\n#define NN_CTC_T %d\n"
           "#define NN_CTC_C1 %d\n#define NN_CTC_C2 %d\n"
           "#define NN_CTC_GRU_H %d\n#define NN_CTC_CLASSES %d\n"
@@ -393,7 +403,6 @@ static void export_ctc_header(const CtcNet *m, const char *path, int n_tot,
   fclose(fp);
   printf("[TRAIN-CTC] Exported %d params to %s\n", CTC_N_PARAMS, path);
 }
-
 int main(int argc, char **argv) {
   const char *data_path = (argc > 1) ? argv[1] : "nn_ctc_data.bin";
   int epochs = (argc > 2) ? atoi(argv[2]) : 20, bs = 64;
@@ -401,10 +410,10 @@ int main(int argc, char **argv) {
   uint32_t hdr[3];
   if (!fp || fread(hdr, sizeof(uint32_t), 3, fp) != 3)
     return 1;
-  if (hdr[1] != CTC_MAX_FRAMES || hdr[2] != NN_FEAT_DIM) {
+  if (hdr[1] != CTC_MAX_FRAMES || hdr[2] != NN_CTC_FEAT_DIM) {
     fprintf(stderr,
             "[TRAIN-CTC] Header mismatch: got (%u, %u), expected (%d, %d)\n",
-            hdr[1], hdr[2], CTC_MAX_FRAMES, NN_FEAT_DIM);
+            hdr[1], hdr[2], CTC_MAX_FRAMES, NN_CTC_FEAT_DIM);
     fclose(fp);
     return 1;
   }
@@ -448,14 +457,15 @@ int main(int argc, char **argv) {
       perm[n_val + j] = t;
     }
     double tr_loss = 0.0;
+    int tr_valid = 0;
     for (int s = 0; s + bs <= n_tr; s += bs) {
       memset(grad, 0, sizeof(CtcNet));
-#pragma omp parallel reduction(+ : tr_loss)
+#pragma omp parallel reduction(+ : tr_loss, tr_valid)
       {
         CtcNet *lg = calloc(1, sizeof(CtcNet));
         CtcCache *ca = calloc(1, sizeof(CtcCache));
         float dlogits[CTC_T][CTC_CLASSES];
-        float jframes[CTC_MAX_FRAMES][NN_FEAT_DIM];
+        float jframes[CTC_MAX_FRAMES][NN_CTC_FEAT_DIM];
         uint32_t lrng = 0x9E3779B9u ^ (uint32_t)(step * 747796405u + s);
 #pragma omp for schedule(static)
         for (int i = 0; i < bs; i++) {
@@ -469,12 +479,13 @@ int main(int argc, char **argv) {
           if (nf > CTC_MAX_FRAMES)
             nf = CTC_MAX_FRAMES;
           for (int t = 0; t < nf; t++)
-            for (int c = 0; c < NN_FEAT_DIM; c++)
+            for (int c = 0; c < NN_CTC_FEAT_DIM; c++)
               jframes[t][c] = r->frames[t][c] + rand_n(&lrng) * 0.015f;
           int T = ctc_fwd(net, jframes, nf, ca);
           float l = ctc_loss_and_grad(ca, T, r->labels, r->label_len, dlogits);
           if (l > 0.0f) {
             tr_loss += l;
+            tr_valid++;
             ctc_bwd(net, lg, jframes, nf, T, ca, dlogits, 1.0f / (float)bs);
           }
         }
@@ -505,16 +516,20 @@ int main(int argc, char **argv) {
         w[p] -= lr * (m1[p] / bc1) / (sqrtf(m2[p] / bc2) + 1e-8f);
       }
     }
-    int w_ok = 0;
-#pragma omp parallel reduction(+ : w_ok)
+    int w_ok = 0, n_valid = 0;
+#pragma omp parallel reduction(+ : w_ok, n_valid)
     {
       CtcCache *ca = calloc(1, sizeof(CtcCache));
 #pragma omp for schedule(static)
       for (int i = 0; i < n_val; i++) {
         if (!ca)
           continue;
-        int pred[CTC_MAX_LABEL];
         const CtcRec *r = &recs[perm[i]];
+        if (r->label_len <= 0 || r->label_len > CTC_MAX_LABEL ||
+            r->n_frames < 2 * r->label_len + 1)
+          continue;
+        n_valid++;
+        int pred[CTC_MAX_LABEL];
         int T = ctc_fwd(net, r->frames, r->n_frames, ca);
         int plen = greedy_decode(ca, T, pred);
         if (plen == r->label_len &&
@@ -523,13 +538,13 @@ int main(int argc, char **argv) {
       }
       free(ca);
     }
-    double wacc = 100.0 * w_ok / n_val;
+    double wacc = (n_valid > 0) ? (100.0 * w_ok / n_valid) : 0.0;
     if (wacc > best_wacc) {
       best_wacc = wacc;
       *best_net = *net;
     }
     printf("Epoch %2d/%d | loss=%.3f | val_phrase_acc=%.2f%%\n", ep, epochs,
-           tr_loss / n_tr, wacc);
+           (tr_valid > 0) ? (tr_loss / tr_valid) : 0.0, wacc);
   }
   export_ctc_header(best_net, "nn_ctc_weights.h", n_tot, epochs, best_wacc);
   free(m1);

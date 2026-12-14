@@ -17,7 +17,7 @@ const char *encode_symbol(char c);
 
 #if __has_include("nn_ctc_weights.h")
 #include "nn_ctc_weights.h"
-#if !defined(NN_CTC_WEIGHTS_VERSION) || NN_CTC_WEIGHTS_VERSION != 3
+#if !defined(NN_CTC_WEIGHTS_VERSION) || NN_CTC_WEIGHTS_VERSION != 4
 #warning                                                                       \
     "nn_ctc_weights.h is out of date — disabling CTC NN (run 'make train-ctc')"
 #define NN_DISABLE_STALE_CTC 1
@@ -61,7 +61,7 @@ static const float NN_CTC_BLOB[1] = {0.0f};
 #endif
 
 typedef struct {
-  float wc1[NN_CTC_C1][5][NN_FEAT_DIM], bc1[NN_CTC_C1];
+  float wc1[NN_CTC_C1][5][NN_CTC_FEAT_DIM], bc1[NN_CTC_C1];
   float wc2[NN_CTC_C2][3][NN_CTC_C1], bc2[NN_CTC_C2];
   float wfz[NN_CTC_GRU_H][NN_CTC_C2], ufz[NN_CTC_GRU_H][NN_CTC_GRU_H],
       bfz[NN_CTC_GRU_H];
@@ -140,13 +140,21 @@ void nn_morse_set_probes(NNMorseState *nn, double mag_l, double mag_c,
   nn->probe_c = (float)mag_c;
   nn->probe_r = (float)mag_r;
 }
+void nn_morse_set_beat_feats(NNMorseState *nn, double dphi_norm,
+                             double subhop_par) {
+  if (!nn)
+    return;
+  nn->cur_dphi = clampf((float)dphi_norm, -1.0f, 1.0f);
+  nn->cur_par = clampf((float)subhop_par, 0.0f, 2.0f);
+}
+
 void nn_morse_ctc_reset(NNMorseState *nn) {
   if (!nn)
     return;
   if (nn->ctc_len > 0) {
     int keep = (nn->ctc_len < 12) ? nn->ctc_len : 12;
     memmove(nn->ctc_frames[0], nn->ctc_frames[nn->ctc_len - keep],
-            (size_t)keep * sizeof(float) * NN_FEAT_DIM);
+            (size_t)keep * sizeof(float) * NN_CTC_FEAT_DIM);
     nn->ctc_len = keep;
   }
   nn->ctc_tick = 0;
@@ -272,14 +280,15 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
   nn->prev_df0 = df0;
   memcpy(nn->ring[nn->ring_head], feat, sizeof(float) * NN_FEAT_DIM);
   nn->ring_head = (nn->ring_head + 1) % NN_WIN_TICKS;
-
   if (NN_CTC_HAS_WEIGHTS) {
-    if (nn->ctc_stride <= 0) {
+    if (nn->ctc_stride <= 0)
       nn->ctc_stride = (est_dot_ms >= 68.0) ? 2 : 1;
-    }
     if ((nn->ctc_tick++ % nn->ctc_stride) == 0 &&
         nn->ctc_len < NN_CTC_BUF_FRAMES) {
-      memcpy(nn->ctc_frames[nn->ctc_len++], feat, sizeof(float) * NN_FEAT_DIM);
+      float *dst = nn->ctc_frames[nn->ctc_len++];
+      memcpy(dst, feat, sizeof(float) * NN_FEAT_DIM);
+      dst[16] = nn->cur_dphi;
+      dst[17] = nn->cur_par;
     }
   }
   if (NN_HAS_WEIGHTS && (nn->qrm_collision || nh < nl * 4.5f)) {
@@ -304,6 +313,7 @@ static void softmax_logp(const float *logits, int n, float *out_lp) {
   for (int i = 0; i < n; i++)
     out_lp[i] = logits[i] - lz;
 }
+
 static void eval_backbone_hid(const NNMorseState *nn,
                               const float tf[NN_TIMING_DIM],
                               float hid[NN_HID_DIM]) {
@@ -362,6 +372,7 @@ static void eval_backbone_hid(const NNMorseState *nn,
     hid[h] = lrelu(a);
   }
 }
+
 void nn_morse_on_element_end(NNMorseState *nn, int viterbi_slot,
                              const double *durs, const double *gaps,
                              double est_dot_ms) {
@@ -429,9 +440,11 @@ void nn_morse_on_tone_onset(NNMorseState *nn, int next_viterbi_slot,
       expf(nn->elem_gap_logp[next_viterbi_slot][2]);
   nn->gap_valid[next_viterbi_slot] = 1;
 }
+
 __attribute__((weak)) int calldb_has_prefix(const char *prefix);
 __attribute__((weak)) int calldb_exists(const char *callsign);
 __attribute__((weak)) int calldb_count(void);
+
 static inline float log_add_f(float a, float b) {
   if (a <= -1e20f)
     return b;
@@ -440,6 +453,7 @@ static inline float log_add_f(float a, float b) {
   float m = (a > b) ? a : b;
   return m + logf(expf(a - m) + expf(b - m));
 }
+
 static int is_cw_lex_prefix_or_exact(const char *s, int exact) {
   static const char *CW_LEX[] = {
       "CQ",  "DE",  "TEST", "CONTEST", "QRZ",  "QRZ?", "AGN", "PSE",
@@ -460,6 +474,7 @@ static int is_cw_lex_prefix_or_exact(const char *s, int exact) {
   }
   return 0;
 }
+
 static int is_itu_callsign_shape(const char *s, int len) {
   if (len < 3 || len > 12)
     return 0;
@@ -510,6 +525,7 @@ static int is_itu_callsign_shape(const char *s, int len) {
       return 0;
   return 1;
 }
+
 static int calldb_exists_or_base(const char *s, int len) {
   (void)len;
   if (!calldb_count || !calldb_exists || calldb_count() <= 0)
@@ -536,6 +552,7 @@ typedef enum {
   CW_TOK_EXCH,
   CW_TOK_TU
 } CwTokKind;
+
 static CwTokKind classify_cw_tok(const char *w, int len) {
   if (len <= 0)
     return CW_TOK_NONE;
@@ -559,6 +576,7 @@ static CwTokKind classify_cw_tok(const char *w, int len) {
   }
   return (all_digits && len <= 4) ? CW_TOK_EXCH : CW_TOK_OTHER;
 }
+
 static float contest_bigram_bonus(CwTokKind prev, CwTokKind cur) {
   if (prev == CW_TOK_CQ_TEST && cur == CW_TOK_CALL)
     return 0.45f;
@@ -570,6 +588,7 @@ static float contest_bigram_bonus(CwTokKind prev, CwTokKind cur) {
     return 0.35f;
   return 0.0f;
 }
+
 static float ctc_prefix_lm_bonus(const char *s, int len) {
   if (len <= 0 || s[len - 1] == ' ')
     return 0.0f;
@@ -589,6 +608,7 @@ static float ctc_prefix_lm_bonus(const char *s, int len) {
     return 0.14f;
   return 0.0f;
 }
+
 static float ctc_word_bonus(const char *w, int wlen) {
   if (wlen < 2)
     return 0.0f;
@@ -600,6 +620,7 @@ static float ctc_word_bonus(const char *w, int wlen) {
     return 0.65f;
   return 0.0f;
 }
+
 static float ctc_final_lm_bonus(const char *s, int len) {
   float total = 0.0f;
   CwTokKind prev_kind = CW_TOK_NONE;
@@ -624,6 +645,7 @@ static float ctc_final_lm_bonus(const char *s, int len) {
   }
   return total;
 }
+
 typedef struct {
   char seq[24];
   int len;
@@ -631,6 +653,7 @@ typedef struct {
   float pnb;
   float lm;
 } CtcBeam;
+
 static void ctc_beam_insert(CtcBeam *arr, int *cnt, int cap, const char *seq,
                             int len, float pb, float pnb, float lm) {
   for (int i = 0; i < *cnt; i++) {
@@ -699,29 +722,27 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
   int decimate = (desired_stride + cap_stride / 2) / cap_stride;
   if (decimate < 1)
     decimate = 1;
-  static _Thread_local float frames_in[NN_CTC_T][NN_FEAT_DIM];
+  static _Thread_local float frames_in[NN_CTC_T][NN_CTC_FEAT_DIM];
   int T = 0;
-  for (int i = 0; i < nn->ctc_len && T < NN_CTC_T; i += decimate) {
-    memcpy(frames_in[T++], nn->ctc_frames[i], sizeof(float) * NN_FEAT_DIM);
-  }
+  for (int i = 0; i < nn->ctc_len && T < NN_CTC_T; i += decimate)
+    memcpy(frames_in[T++], nn->ctc_frames[i], sizeof(float) * NN_CTC_FEAT_DIM);
   if (T < 12)
     return 0;
   static _Thread_local float c1[NN_CTC_T][NN_CTC_C1], c2[NN_CTC_T][NN_CTC_C2];
   static _Thread_local float hf[NN_CTC_T][NN_CTC_GRU_H],
       hb[NN_CTC_T][NN_CTC_GRU_H];
-  for (int t = 0; t < T; t++) {
+  for (int t = 0; t < T; t++)
     for (int o = 0; o < NN_CTC_C1; o++) {
       float a = m->bc1[o];
       for (int k = 0; k < 5; k++) {
         int si = t + k - 2;
         if ((unsigned)si < (unsigned)T)
-          for (int c = 0; c < NN_FEAT_DIM; c++)
+          for (int c = 0; c < NN_CTC_FEAT_DIM; c++)
             a += m->wc1[o][k][c] * frames_in[si][c];
       }
       c1[t][o] = lrelu(a);
     }
-  }
-  for (int t = 0; t < T; t++) {
+  for (int t = 0; t < T; t++)
     for (int o = 0; o < NN_CTC_C2; o++) {
       float a = m->bc2[o];
       for (int k = 0; k < 3; k++) {
@@ -732,7 +753,6 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
       }
       c2[t][o] = lrelu(a);
     }
-  }
   for (int t = 0; t < T; t++) {
     const float *hp = (t > 0) ? hf[t - 1] : NULL;
     for (int h = 0; h < NN_CTC_GRU_H; h++) {
@@ -742,13 +762,12 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
         ar += m->wfr[h][c] * c2[t][c];
         an += m->wfn[h][c] * c2[t][c];
       }
-      if (hp) {
+      if (hp)
         for (int j = 0; j < NN_CTC_GRU_H; j++) {
           az += m->ufz[h][j] * hp[j];
           ar += m->ufr[h][j] * hp[j];
           uh += m->ufn[h][j] * hp[j];
         }
-      }
       float z = sigf(az), r = sigf(ar), n = tanhf(an + r * uh);
       hf[t][h] = (1.0f - z) * n + (hp ? z * hp[h] : 0.0f);
     }
@@ -762,19 +781,17 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
         ar += m->wbr[h][c] * c2[t][c];
         an += m->wbn[h][c] * c2[t][c];
       }
-      if (hp) {
+      if (hp)
         for (int j = 0; j < NN_CTC_GRU_H; j++) {
           az += m->ubz[h][j] * hp[j];
           ar += m->ubr[h][j] * hp[j];
           uh += m->ubn[h][j] * hp[j];
         }
-      }
       float z = sigf(az), r = sigf(ar), n = tanhf(an + r * uh);
       hb[t][h] = (1.0f - z) * n + (hp ? z * hp[h] : 0.0f);
     }
   }
-  const int blank = NN_CTC_BLANK_ID;
-  const int BEAM_W = 12;
+  const int blank = NN_CTC_BLANK_ID, BEAM_W = 12;
   CtcBeam beams[12], next_beams[48];
   int n_beams = 1;
   memset(&beams[0], 0, sizeof(beams[0]));
@@ -790,16 +807,14 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
     }
     softmax_logp(logits, NN_CTC_CLASSES, logp);
     int top_c[4] = {0, 1, 2, 3};
-    for (int c = 0; c < blank; c++) {
-      for (int k = 0; k < 4; k++) {
+    for (int c = 0; c < blank; c++)
+      for (int k = 0; k < 4; k++)
         if (logp[c] > logp[top_c[k]]) {
           for (int s = 3; s > k; s--)
             top_c[s] = top_c[s - 1];
           top_c[k] = c;
           break;
         }
-      }
-    }
     int n_next = 0;
     for (int bi = 0; bi < n_beams; bi++) {
       const CtcBeam *b = &beams[bi];
@@ -808,32 +823,31 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
                       p_tot + logp[blank], -1e30f, b->lm);
       for (int ki = 0; ki < 4; ki++) {
         int c = top_c[ki];
-        if (logp[c] < -4.5f)
-          continue;
-        char ch = id_to_char(c);
-        if (ch == '\0')
-          continue;
-        if (ch == ' ' && (b->len == 0 || b->seq[b->len - 1] == ' '))
+        char ch = (logp[c] >= -4.5f) ? id_to_char(c) : '\0';
+        if (ch == '\0' ||
+            (ch == ' ' && (b->len == 0 || b->seq[b->len - 1] == ' ')))
           continue;
         if (b->len > 0 && b->seq[b->len - 1] == ch) {
           ctc_beam_insert(next_beams, &n_next, 48, b->seq, b->len, -1e30f,
                           b->pnb + logp[c], b->lm);
-          if (b->pb > -1e20f && b->len + 1 < 23) {
+          if (b->pb > -1e20f && (unsigned)b->len < 22u) {
             char nseq[24];
-            memcpy(nseq, b->seq, (size_t)b->len);
-            nseq[b->len] = ch;
-            nseq[b->len + 1] = '\0';
-            float nlm = b->lm + ctc_prefix_lm_bonus(nseq, b->len + 1);
-            ctc_beam_insert(next_beams, &n_next, 48, nseq, b->len + 1, -1e30f,
+            size_t bl = (size_t)b->len;
+            memcpy(nseq, b->seq, bl);
+            nseq[bl] = ch;
+            nseq[bl + 1] = '\0';
+            float nlm = b->lm + ctc_prefix_lm_bonus(nseq, (int)bl + 1);
+            ctc_beam_insert(next_beams, &n_next, 48, nseq, (int)bl + 1, -1e30f,
                             b->pb + logp[c], nlm);
           }
-        } else if (b->len + 1 < 23) {
+        } else if ((unsigned)b->len < 22u) {
           char nseq[24];
-          memcpy(nseq, b->seq, (size_t)b->len);
-          nseq[b->len] = ch;
-          nseq[b->len + 1] = '\0';
-          float nlm = b->lm + ctc_prefix_lm_bonus(nseq, b->len + 1);
-          ctc_beam_insert(next_beams, &n_next, 48, nseq, b->len + 1, -1e30f,
+          size_t bl = (size_t)b->len;
+          memcpy(nseq, b->seq, bl);
+          nseq[bl] = ch;
+          nseq[bl + 1] = '\0';
+          float nlm = b->lm + ctc_prefix_lm_bonus(nseq, (int)bl + 1);
+          ctc_beam_insert(next_beams, &n_next, 48, nseq, (int)bl + 1, -1e30f,
                           p_tot + logp[c], nlm);
         }
       }
@@ -886,9 +900,8 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
   snprintf(out_word, out_cap, "%s", beams[best_i].seq);
   int wlen = (int)strlen(out_word);
   if (out_conf && wlen > 0) {
-    float raw_lp = log_add_f(beams[best_i].pb, beams[best_i].pnb);
-    float per_char_lp = raw_lp / (float)(wlen * 3);
-    float c = expf(per_char_lp);
+    float c = expf(log_add_f(beams[best_i].pb, beams[best_i].pnb) /
+                   (float)(wlen * 3));
     if (ctc_final_lm_bonus(out_word, wlen) <= 0.0f)
       c *= 0.82f;
     *out_conf = clampf(c, 0.0f, 1.0f);
@@ -928,14 +941,13 @@ double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
   if (start < 0)
     return 0.0;
   float cost = 0.0f;
-  for (int k = start + 1; k <= end_elem_idx; k++) {
+  for (int k = start + 1; k <= end_elem_idx; k++)
     if (g_bound_nn->gap_valid[k]) {
       const float *glp = g_bound_nn->elem_gap_logp[k];
       float non_intra = (glp[1] > glp[2]) ? glp[1] : glp[2];
       if (glp[0] > non_intra)
         cost += clampf(0.14f * (non_intra - glp[0]), -0.18f, 0.0f);
     }
-  }
   int cid = char_class_id(ch);
   if (cid >= 0 && g_bound_nn->char_valid[end_elem_idx]) {
     float p_char = expf(g_bound_nn->elem_logp[end_elem_idx][cid]);
@@ -949,6 +961,5 @@ double nn_morse_viterbi_word_bonus(int elem_idx) {
       !g_bound_nn->gap_valid[elem_idx])
     return 0.0;
   const float *glp = g_bound_nn->elem_gap_logp[elem_idx];
-  float adv = glp[2] - glp[1];
-  return (double)clampf(-0.28f * adv, -0.25f, 0.35f);
+  return (double)clampf(-0.28f * (glp[2] - glp[1]), -0.25f, 0.35f);
 }

@@ -6,6 +6,7 @@
 
 #define NN_WIN_TICKS 32
 #define NN_FEAT_DIM 16
+#define NN_CTC_FEAT_DIM 18
 #define NN_C1_CH 20
 #define NN_C2_CH 24
 #define NN_C3_CH 28
@@ -26,6 +27,8 @@ typedef struct {
   int enabled;
   int qrm_collision;
   float cur_coh;
+  float cur_dphi;
+  float cur_par;
   float probe_l;
   float probe_c;
   float probe_r;
@@ -45,7 +48,7 @@ typedef struct {
   float p_char_gap;
   float p_word_gap;
   int has_key_prob;
-  float ctc_frames[NN_CTC_BUF_FRAMES][NN_FEAT_DIM];
+  float ctc_frames[NN_CTC_BUF_FRAMES][NN_CTC_FEAT_DIM];
   int ctc_len;
   int ctc_tick;
   int ctc_stride;
@@ -60,6 +63,8 @@ void nn_morse_set_phase_coh(NNMorseState *nn, double coh);
 void nn_morse_set_qrm(NNMorseState *nn, int qrm);
 void nn_morse_set_probes(NNMorseState *nn, double mag_l, double mag_c,
                          double mag_r);
+void nn_morse_set_beat_feats(NNMorseState *nn, double dphi_norm,
+                             double subhop_par);
 
 void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
                          double env_high, const double bins5[5], double step_ms,
