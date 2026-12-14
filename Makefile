@@ -130,52 +130,92 @@ clean-weights:
 	rm -f nn_train_data.bin nn_wpm_data.bin nn_ctc_data.bin $(NN_HEADERS) nn_ctc_weights.h
 # --- Testing & Maintenance ---
 
+test: tests
+
 tests: $(TARGET) $(WAVS)
-	@set -e; for i in 1 2 3 4 5 6 7; do \
-		echo "=== test_track$$i.wav (Viterbi) ==="; \
-		./$(TARGET) -q --no-nn test_track$$i.wav; \
-	done
+	@set -e; \
+	check_has() { echo "$$1" | grep -Fq "$$2" || { echo "FAIL: expected '$$2'"; exit 1; }; }; \
+	echo "=== test_track1.wav (Viterbi, general.lua) ==="; \
+	out1=$$(./$(TARGET) -q --no-nn --lua scripts/general.lua test_track1.wav); echo "$$out1"; \
+	check_has "$$out1" "W1AW/4"; \
+	echo "=== test_track2.wav (Viterbi, general.lua) ==="; \
+	out2=$$(./$(TARGET) -q --no-nn --lua scripts/general.lua test_track2.wav); echo "$$out2"; \
+	check_has "$$out2" "K5XYZ"; check_has "$$out2" "DL1ABC"; check_has "$$out2" "VE3DEF"; \
+	echo "=== test_track3.wav (Viterbi, general.lua) ==="; \
+	out3=$$(./$(TARGET) -q --no-nn --lua scripts/general.lua test_track3.wav); echo "$$out3"; \
+	check_has "$$out3" "K1TTT"; check_has "$$out3" "W7ABC/P"; check_has "$$out3" "JA1XYZ"; \
+	echo "=== test_track4.wav (Viterbi, general.lua) ==="; \
+	out4=$$(./$(TARGET) -q --no-nn --lua scripts/general.lua test_track4.wav); echo "$$out4"; \
+	check_has "$$out4" "N2AA"; check_has "$$out4" "DL4MM"; check_has "$$out4" "VE7BC"; check_has "$$out4" "G3XYZ"; check_has "$$out4" "K0USA/P"; \
+	echo "=== test_track5.wav (Viterbi, general.lua) ==="; \
+	out5=$$(./$(TARGET) -q --no-nn --lua scripts/general.lua test_track5.wav); echo "$$out5"; \
+	check_has "$$out5" "K3LR"; check_has "$$out5" "W9XYZ"; check_has "$$out5" "OH2BH"; check_has "$$out5" "ZL1AA"; \
+	echo "=== test_track6.wav (Viterbi, general.lua) ==="; \
+	out6=$$(./$(TARGET) -q --no-nn --lua scripts/general.lua test_track6.wav); echo "$$out6"; \
+	check_has "$$out6" "VP8LP"; \
+	echo "=== test_track7.wav (Viterbi, general.lua) ==="; \
+	out7=$$(./$(TARGET) -q --no-nn --lua scripts/general.lua test_track7.wav); echo "$$out7"; \
+	check_has "$$out7" "K1TTT"; check_has "$$out7" "JA1XYZ"; \
+	echo "ALL 7 VITERBI REGRESSION TRACKS PASSED (general.lua)"
 
 nn-tests: $(TARGET) $(WAVS)
 	@set -e; \
 	check_has() { echo "$$1" | grep -Fq "$$2" || { echo "FAIL: expected '$$2'"; exit 1; }; }; \
-	echo "=== test_track1.wav (NN) ==="; \
-	out1=$$(./$(TARGET) -q --nn test_track1.wav); echo "$$out1"; \
+	echo "=== test_track1.wav (NN, general.lua) ==="; \
+	out1=$$(./$(TARGET) -q --nn --lua scripts/general.lua test_track1.wav); echo "$$out1"; \
 	check_has "$$out1" "W1AW/4"; \
-	echo "=== test_track2.wav (NN) ==="; \
-	out2=$$(./$(TARGET) -q --nn test_track2.wav); echo "$$out2"; \
+	echo "=== test_track2.wav (NN, general.lua) ==="; \
+	out2=$$(./$(TARGET) -q --nn --lua scripts/general.lua test_track2.wav); echo "$$out2"; \
 	check_has "$$out2" "K5XYZ"; check_has "$$out2" "DL1ABC"; check_has "$$out2" "VE3DEF"; \
-	echo "=== test_track3.wav (NN) ==="; \
-	out3=$$(./$(TARGET) -q --nn test_track3.wav); echo "$$out3"; \
+	echo "=== test_track3.wav (NN, general.lua) ==="; \
+	out3=$$(./$(TARGET) -q --nn --lua scripts/general.lua test_track3.wav); echo "$$out3"; \
 	check_has "$$out3" "K1TTT"; check_has "$$out3" "W7ABC/P"; \
-	echo "=== test_track4.wav (NN) ==="; \
-	out4=$$(./$(TARGET) -q --nn test_track4.wav); echo "$$out4"; \
+	echo "=== test_track4.wav (NN, general.lua) ==="; \
+	out4=$$(./$(TARGET) -q --nn --lua scripts/general.lua test_track4.wav); echo "$$out4"; \
 	check_has "$$out4" "N2AA"; check_has "$$out4" "DL4MM"; check_has "$$out4" "VE7BC"; check_has "$$out4" "G3XYZ"; check_has "$$out4" "K0USA/P"; \
-	echo "=== test_track5.wav (NN) ==="; \
-	out5=$$(./$(TARGET) -q --nn test_track5.wav); echo "$$out5"; \
+	echo "=== test_track5.wav (NN, general.lua) ==="; \
+	out5=$$(./$(TARGET) -q --nn --lua scripts/general.lua test_track5.wav); echo "$$out5"; \
 	check_has "$$out5" "K3LR"; check_has "$$out5" "W9XY"; check_has "$$out5" "OH2BH"; check_has "$$out5" "ZL1AA"; \
-	echo "=== test_track6.wav (NN) ==="; \
-	out6=$$(./$(TARGET) -q --nn test_track6.wav); echo "$$out6"; \
+	echo "=== test_track6.wav (NN, general.lua) ==="; \
+	out6=$$(./$(TARGET) -q --nn --lua scripts/general.lua test_track6.wav); echo "$$out6"; \
 	check_has "$$out6" "VP8LP"; \
-	echo "=== test_track7.wav (NN) ==="; \
-	out7=$$(./$(TARGET) -q --nn test_track7.wav); echo "$$out7"; \
+	echo "=== test_track7.wav (NN, general.lua) ==="; \
+	out7=$$(./$(TARGET) -q --nn --lua scripts/general.lua test_track7.wav); echo "$$out7"; \
 	check_has "$$out7" "K1TTT"; check_has "$$out7" "JA1XYZ"; \
-	echo "ALL 7 NN REGRESSION TRACKS PASSED"
+	echo "ALL 7 NN REGRESSION TRACKS PASSED (general.lua)"
 
 contest-test: $(TARGET) test_contest.wav
-	@echo "=== test_contest.wav (Viterbi) ==="
-	./$(TARGET) -q --no-nn test_contest.wav
+	@set -e; \
+	echo "=== test_contest.wav (Viterbi, contest.lua) ==="; \
+	out=$$(./$(TARGET) -q --no-nn --lua scripts/contest.lua test_contest.wav); echo "$$out"; \
+	echo "$$out" | grep -Fq "K3LR" || { echo "FAIL: missing K3LR"; exit 1; }; \
+	echo "$$out" | grep -Fq "OH2BH" || { echo "FAIL: missing OH2BH"; exit 1; }; \
+	echo "$$out" | grep -Fq "G3XYZ" || { echo "FAIL: missing G3XYZ"; exit 1; }; \
+	echo "$$out" | grep -Fq "VP8LP" || { echo "FAIL: missing VP8LP"; exit 1; }; \
+	if echo "$$out" | grep -Eq '\[SPOT.?\] W4AA '; then echo "FAIL: false worked-station spot W4AA"; exit 1; fi; \
+	echo "VITERBI CONTEST REGRESSION TEST PASSED (contest.lua)"
 
 nn-contest-test: $(TARGET) test_contest.wav
 	@set -e; \
-	echo "=== test_contest.wav (NN) ==="; \
-	out=$$(./$(TARGET) -q --nn test_contest.wav); echo "$$out"; \
+	echo "=== test_contest.wav (NN, contest.lua) ==="; \
+	out=$$(./$(TARGET) -q --nn --lua scripts/contest.lua test_contest.wav); echo "$$out"; \
 	echo "$$out" | grep -Eq '\[SPOT\*\] K3LR .* (3[0-9]|4[0-9]) dB SNR' || { echo "FAIL: K3LR SNR < 30 dB or missing"; exit 1; }; \
 	echo "$$out" | grep -Fq "[SPOT*] OH2BH" || { echo "FAIL: missing OH2BH spot"; exit 1; }; \
 	echo "$$out" | grep -Fq "[SPOT*] G3XYZ" || { echo "FAIL: missing G3XYZ spot"; exit 1; }; \
 	echo "$$out" | grep -Fq "VP8LP" || { echo "FAIL: missing VP8LP spot"; exit 1; }; \
 	if echo "$$out" | grep -Eq '\[SPOT.?\] W4AA '; then echo "FAIL: false worked-station spot W4AA"; exit 1; fi; \
-	echo "CONTEST REGRESSION TEST PASSED"
+	echo "CONTEST REGRESSION TEST PASSED (contest.lua)"
+
+iaru-contest-test: $(TARGET) Winrad_20090913_202519Z_7020kHz.wav
+	@set -e; \
+	echo "=== Winrad_20090913_202519Z_7020kHz.wav (NN, contest.lua) ==="; \
+	out=$$(./$(TARGET) -q --nn --iq --lua scripts/contest.lua Winrad_20090913_202519Z_7020kHz.wav); \
+	spots=$$(echo "$$out" | grep -E '\[SPOT.?\] ' | awk '{print $$3}' | sort -u | wc -l); \
+	echo "Unique spots: $$spots"; \
+	test "$$spots" -ge 55 -a "$$spots" -le 65 || { echo "FAIL: expected ~60 unique spots (55..65), got $$spots"; exit 1; }; \
+	echo "IARU CONTEST CAPTURE TEST PASSED ($$spots unique spots)"
+
+check-all: tests nn-tests contest-test nn-contest-test iaru-contest-test
 
 format:
 	@command -v clang-format >/dev/null && clang-format -i $(APP_C) $(APP_H) $(TOOL_C) || echo "clang-format not installed"
@@ -185,4 +225,4 @@ clean:
 
 distclean: clean clean-weights
 
-.PHONY: all clean distclean clean-weights tests nn-tests contest-test nn-contest-test format train train-ctc
+.PHONY: all clean distclean clean-weights test tests nn-tests contest-test nn-contest-test iaru-contest-test check-all format train train-ctc
