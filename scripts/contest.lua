@@ -1,0 +1,123 @@
+-- Contest profile for CWSkimmer (--lua scripts/contest.lua, default profile).
+-- Replaces C arb_pick_token; duplicate/worked suppression stays in spots.c.
+
+local common = require("common")
+local split_portable = common.split_portable
+local is_dit_noise = common.is_dit_noise
+
+local function is_call_loose(w)
+  local n = #w
+  if n < 4 or n > 9 or cw.is_abbrev(w) then return false end
+  local letters, digits = 0, 0
+  for i = 1, n do
+    local c = w:sub(i, i)
+    if c:match("%a") then letters = letters + 1
+    elseif c:match("%d") then digits = digits + 1
+    elseif c ~= "/" then return false end
+  end
+  return letters >= 2 and digits >= 1 and digits <= 2
+      and w:sub(1, 1):match("%w") ~= nil
+      and w:sub(n, n):match("%w") ~= nil
+end
+
+local function token_in_log(log_buf, tok)
+  if not log_buf or log_buf == "" or tok == "" then return false end
+  for w in log_buf:gmatch("%S+") do
+    if w == tok then return true end
+  end
+  return false
+end
+
+local function arb_score(c, ref_cost)
+  local s = 0.0
+  if c.vit_cost and ref_cost then
+    local dv = c.vit_cost - ref_cost
+    if dv > 0 then s = s - 1.25 * dv end
+  else
+    s = s - 1.85
+  end
+  local p = math.min(1.0, math.max(1e-4, c.ctc_prob or 0.25))
+  s = s + 0.90 * math.log(p)
+  if c.fd == 1 then s = s - 0.70
+  elseif c.fd == 2 then s = s - 1.15
+  elseif c.fd >= 3 then s = s - 2.20 * c.fd end
+  if c.in_scp then s = s + 2.35 end
+  if c.is_runner then s = s + 1.40
+  elseif c.in_log then s = s + 1.10 end
+  return s
+end
+
+function pick_token(ctx)
+  local vit = ctx.vit_tok or ""
+  if vit == "" then return nil end
+  if vit == "SNN" or vit == "VNN" or vit == "HNN" then return "5NN" end
+
+  local ref = ctx.vit_cost or 0.0
+  if ref <= 0.0 or vit:find(" ", 1, true) then return nil end
+
+  local ctc = ctx.ctc_tok or ""
+  local conf = ctx.ctc_conf or 0.0
+  local has_db = cw.has_db()
+  local v_base, v_suf = split_portable(vit)
+  local v_call = cw.has_call_shape(v_base)
+
+  local cands = {{
+    tok = v_base,
+    vit_cost = ref,
+    ctc_prob = (ctc == v_base) and conf or 0.25,
+    fd = 0,
+    in_scp = has_db and cw.in_scp(v_base),
+    is_runner = ctx.runner_call ~= "" and v_base == ctx.runner_call,
+    in_log = token_in_log(ctx.log_buf, v_base),
+  }}
+
+  if ctc ~= "" and not is_dit_noise(ctc) then
+    local c_base = split_portable(ctc)
+    local c_scp = has_db and cw.in_scp(c_base)
+    local fd = cw.morse_dist(v_base, c_base)
+    local allowed = (
+      (c_scp and conf >= 0.55)
+      or (cw.is_abbrev(c_base) and not v_call and conf >= 0.65)
+      or (cw.has_call_shape(c_base) and conf >= 0.72)
+    ) and (not v_call or fd <= 2 or conf >= 0.85)
+    if allowed and c_base ~= v_base then
+      cands[#cands + 1] = {
+        tok = c_base, vit_cost = nil, ctc_prob = conf, fd = fd,
+        in_scp = c_scp,
+        is_runner = ctx.runner_call ~= "" and c_base == ctx.runner_call,
+        in_log = token_in_log(ctx.log_buf, c_base),
+      }
+    end
+  end
+
+  local snr = ctx.snr_db or 0.0
+  local weak_or_qrm = ctx.qrm_collision or (snr > 0.0 and snr < 4.5)
+  if has_db and not cands[1].in_scp and is_call_loose(v_base) then
+    local nbr = cw.scp_suggest(v_base)
+    if nbr and nbr ~= v_base and cw.has_call_shape(nbr)
+        and not is_dit_noise(nbr)
+        and (#cands < 2 or nbr ~= cands[2].tok) then
+      local fd = cw.morse_dist(v_base, nbr)
+      local ctc_agrees = (ctc == nbr and conf >= 0.40)
+      local allow_nbr = ctc_agrees
+          or ((weak_or_qrm or not v_call or ref > 1.25) and fd <= 2)
+      if fd >= 1 and allow_nbr then
+        cands[#cands + 1] = {
+          tok = nbr, vit_cost = ref + 0.35,
+          ctc_prob = ctc_agrees and conf or 0.25, fd = fd, in_scp = true,
+          is_runner = ctx.runner_call ~= "" and nbr == ctx.runner_call,
+          in_log = token_in_log(ctx.log_buf, nbr),
+        }
+      end
+    end
+  end
+
+  local best, best_s = 1, arb_score(cands[1], ref)
+  for i = 2, #cands do
+    local s = arb_score(cands[i], ref)
+    if s > best_s then best, best_s = i, s end
+  end
+  if best == 1 then return nil end
+  if v_call and not cw.has_call_shape(cands[best].tok) then return nil end
+  return cands[best].tok .. v_suf
+end

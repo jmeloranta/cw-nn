@@ -1,0 +1,244 @@
+#include "lua_post.h"
+#include "calldb.h"
+#include "morse_emit_internal.h"
+#include "skimmer.h"
+
+#include <lauxlib.h>
+#include <lua.h>
+#include <lualib.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <string.h>
+
+extern int flat_morse_dist(const char *a, const char *b);
+
+static char g_lua_script_path[512];
+static _Atomic unsigned int g_lua_gen = 1;
+static unsigned int g_slot_gen[MAX_STATIONS];
+
+int cw_lua_set_script(const char *path) {
+  if (!path || !path[0]) {
+    g_lua_script_path[0] = '\0';
+    atomic_fetch_add(&g_lua_gen, 1);
+    return 0;
+  }
+  size_t n = strlen(path);
+  if (n >= sizeof(g_lua_script_path))
+    return -1;
+  memcpy(g_lua_script_path, path, n + 1);
+  atomic_fetch_add(&g_lua_gen, 1);
+  return 0;
+}
+
+const char *cw_lua_get_script(void) {
+  return g_lua_script_path[0] ? g_lua_script_path : NULL;
+}
+
+static int l_morse_dist(lua_State *L) {
+  const char *a = luaL_checkstring(L, 1);
+  const char *b = luaL_checkstring(L, 2);
+  lua_pushinteger(L, flat_morse_dist(a, b));
+  return 1;
+}
+
+static int l_in_scp(lua_State *L) {
+  const char *w = luaL_checkstring(L, 1);
+  lua_pushboolean(L, calldb_count() > 0 && calldb_exists(w));
+  return 1;
+}
+
+static int l_has_call_shape(lua_State *L) {
+  lua_pushboolean(L, has_callsign_shape(luaL_checkstring(L, 1)));
+  return 1;
+}
+
+static int l_is_abbrev(lua_State *L) {
+  lua_pushboolean(L, is_valid_cw_abbrev(luaL_checkstring(L, 1)));
+  return 1;
+}
+
+static int l_has_db(lua_State *L) {
+  lua_pushboolean(L, calldb_count() > 0);
+  return 1;
+}
+
+static int l_scp_suggest(lua_State *L) {
+  const char *w = luaL_checkstring(L, 1);
+  char nbr[16] = {0};
+  if (calldb_count() > 0 &&
+      (calldb_suggest_1char(w, nbr, sizeof(nbr)) ||
+       calldb_suggest_morse(w, nbr, sizeof(nbr)))) {
+    lua_pushstring(L, nbr);
+    return 1;
+  }
+  lua_pushnil(L);
+  return 1;
+}
+
+static void register_cw_lib(lua_State *L) {
+  lua_newtable(L);
+  lua_pushcfunction(L, l_morse_dist);
+  lua_setfield(L, -2, "morse_dist");
+  lua_pushcfunction(L, l_in_scp);
+  lua_setfield(L, -2, "in_scp");
+  lua_pushcfunction(L, l_has_call_shape);
+  lua_setfield(L, -2, "has_call_shape");
+  lua_pushcfunction(L, l_is_abbrev);
+  lua_setfield(L, -2, "is_abbrev");
+  lua_pushcfunction(L, l_has_db);
+  lua_setfield(L, -2, "has_db");
+  lua_pushcfunction(L, l_scp_suggest);
+  lua_setfield(L, -2, "scp_suggest");
+  lua_setglobal(L, "cw");
+}
+
+static void prepend_lua_package_path(lua_State *L, const char *script_path) {
+  char dir[512] = "scripts";
+  if (script_path) {
+    const char *slash = strrchr(script_path, '/');
+    if (slash && slash > script_path &&
+        (size_t)(slash - script_path) < sizeof(dir)) {
+      size_t dlen = (size_t)(slash - script_path);
+      memcpy(dir, script_path, dlen);
+      dir[dlen] = '\0';
+    }
+  }
+  lua_getglobal(L, "package");
+  if (lua_istable(L, -1)) {
+    lua_getfield(L, -1, "path");
+    const char *cur = lua_tostring(L, -1);
+    lua_pushfstring(L, "%s/?.lua;scripts/?.lua;%s", dir, cur ? cur : "");
+    lua_setfield(L, -3, "path");
+    lua_pop(L, 1);
+  }
+  lua_pop(L, 1);
+}
+
+int cw_lua_validate_script(const char *path) {
+  if (!path || !path[0])
+    return 0;
+  lua_State *L = luaL_newstate();
+  if (!L)
+    return -1;
+  luaL_openlibs(L);
+  register_cw_lib(L);
+  prepend_lua_package_path(L, path);
+  if (luaL_dofile(L, path) != LUA_OK) {
+    fprintf(stderr, "[LUA] invalid script (%s): %s\n", path,
+            lua_tostring(L, -1));
+    lua_close(L);
+    return -1;
+  }
+  lua_close(L);
+  return 0;
+}
+
+int cw_lua_switch_script(const char *path) {
+  if (!path || !path[0])
+    return -1;
+  if (cw_lua_validate_script(path) != 0)
+    return -1;
+  return cw_lua_set_script(path);
+}
+static lua_State *ensure_tracker_vm(lua_State **slot, int slot_idx) {
+  const char *path = cw_lua_get_script();
+  if (!path || !slot)
+    return NULL;
+  unsigned int cur_gen = atomic_load(&g_lua_gen);
+  if (*slot && slot_idx >= 0 && slot_idx < MAX_STATIONS &&
+      g_slot_gen[slot_idx] == cur_gen)
+    return *slot;
+  if (*slot) {
+    lua_close(*slot);
+    *slot = NULL;
+  }
+  lua_State *L = luaL_newstate();
+  if (!L)
+    return NULL;
+  luaL_openlibs(L);
+  register_cw_lib(L);
+  prepend_lua_package_path(L, path);
+  if (luaL_dofile(L, path) != LUA_OK) {
+    fprintf(stderr, "[LUA] load failed (%s): %s\n", path,
+            lua_tostring(L, -1));
+    lua_close(L);
+    return NULL;
+  }
+  *slot = L;
+  if (slot_idx >= 0 && slot_idx < MAX_STATIONS)
+    g_slot_gen[slot_idx] = cur_gen;
+  return L;
+}
+
+void cw_lua_tracker_close(lua_State **slot) {
+  if (slot && *slot) {
+    lua_close(*slot);
+    *slot = NULL;
+  }
+}
+
+int cw_lua_pick_token(lua_State **slot,
+                      const void *st_ptr,
+                      const char *vit_tok, float vit_cost,
+                      const char *ctc_tok, float ctc_conf,
+                      double freq_hz, float wpm, float snr_db,
+                      char *out, size_t out_cap) {
+  const StationTracker *st = (const StationTracker *)st_ptr;
+  if (!out || out_cap == 0)
+    return 0;
+  int slot_idx = st ? (st->track_id % MAX_STATIONS) : -1;
+  lua_State *L = ensure_tracker_vm(slot, slot_idx);
+  if (!L)
+    return 0;
+  lua_getglobal(L, "pick_token");
+  if (!lua_isfunction(L, -1)) {
+    lua_pop(L, 1);
+    return 0;
+  }
+
+  lua_newtable(L);
+  lua_pushstring(L, vit_tok ? vit_tok : "");
+  lua_setfield(L, -2, "vit_tok");
+  lua_pushnumber(L, (lua_Number)vit_cost);
+  lua_setfield(L, -2, "vit_cost");
+  lua_pushstring(L, ctc_tok ? ctc_tok : "");
+  lua_setfield(L, -2, "ctc_tok");
+  lua_pushnumber(L, (lua_Number)ctc_conf);
+  lua_setfield(L, -2, "ctc_conf");
+  lua_pushnumber(L, (lua_Number)freq_hz);
+  lua_setfield(L, -2, "freq_hz");
+  lua_pushnumber(L, (lua_Number)wpm);
+  lua_setfield(L, -2, "wpm");
+  lua_pushnumber(L, (lua_Number)snr_db);
+  lua_setfield(L, -2, "snr_db");
+  lua_pushstring(L, st ? st->runner_callsign : "");
+  lua_setfield(L, -2, "runner_call");
+  lua_pushstring(L, st ? st->last_callsign : "");
+  lua_setfield(L, -2, "last_call");
+  lua_pushstring(L, st ? st->log_buf : "");
+  lua_setfield(L, -2, "log_buf");
+  lua_pushboolean(L, st ? st->qrm_collision : 0);
+  lua_setfield(L, -2, "qrm_collision");
+
+  if (lua_pcall(L, 1, 1, 0) != LUA_OK) {
+    fprintf(stderr, "[LUA] pick_token error: %s\n", lua_tostring(L, -1));
+    lua_pop(L, 1);
+    return 0;
+  }
+  if (lua_isnil(L, -1)) {
+    lua_pop(L, 1);
+    return 0;
+  }
+  size_t len = 0;
+  const char *res = lua_tolstring(L, -1, &len);
+  if (!res) {
+    lua_pop(L, 1);
+    return 0;
+  }
+  if (len >= out_cap)
+    len = out_cap - 1;
+  memcpy(out, res, len);
+  out[len] = '\0';
+  lua_pop(L, 1);
+  return 1;
+}
