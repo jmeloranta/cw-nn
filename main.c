@@ -216,7 +216,10 @@ int main(int argc, char **argv) {
   state->active_bins = 413;
   state->squelch_snr = 3.8;
   state->monitor_hz = 1500.0;
+  state->monitor_bw_hz = 150.0;
   state->auto_squelch = 1;
+  state->use_nn_decoder = nn_morse_weights_loaded() ? 1 : 0;
+  state->use_nn_wpm = nn_wpm_weights_loaded() ? 1 : 0;
   state->peak_dbfs = -60.0;
   state->rtlsdr_gain_tenths = -1;
   snprintf(state->db_path, sizeof(state->db_path), "MASTER.SCP");

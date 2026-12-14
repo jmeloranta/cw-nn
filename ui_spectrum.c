@@ -159,12 +159,14 @@ static void on_draw_spectrum(GtkDrawingArea *area, cairo_t *cr, int width,
     return;
 
   int sorted_idx[MAX_STATIONS], track_tx[MAX_STATIONS], spot_count = 0;
-  double track_hz[MAX_STATIONS], dial_khz = 0.0, mon_hz = 1500.0;
+  double track_hz[MAX_STATIONS], dial_khz = 0.0, mon_hz = 1500.0,
+    mon_bw_hz = 150.0;
   DxSpot spots_copy[MAX_SPOTS];
 
   ma_mutex_lock(&sp->state->state_mutex);
   dial_khz = sp->state->dial_khz;
   mon_hz = sp->state->monitor_hz;
+  mon_bw_hz = sp->state->monitor_bw_hz;
   int active_count = get_sorted_verified_stations(sp->state, sorted_idx);
   for (int i = 0; i < active_count; i++) {
     track_hz[i] = sp->state->stations[sorted_idx[i]].kf_freq_hz;
@@ -206,7 +208,7 @@ static void on_draw_spectrum(GtkDrawingArea *area, cairo_t *cr, int width,
     cairo_restore(cr);
   }
 
-  draw_monitor_cursor(cr, mon_hz, dial_khz, width, height, spec_h, min_hz,
+  draw_monitor_cursor(cr, mon_hz, mon_bw_hz, dial_khz, width, height, spec_h, min_hz,
                       span_hz);
   cairo_set_font_size(cr, 10.5);
   for (int i = 0; i < active_count; i++) {

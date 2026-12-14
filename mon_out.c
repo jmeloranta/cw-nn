@@ -28,6 +28,8 @@ static double g_lo_phase = 0.0;
 static double g_bfo_phase = 0.0;
 static double g_lpf1_i = 0.0, g_lpf1_q = 0.0;
 static double g_lpf2_i = 0.0, g_lpf2_q = 0.0;
+static double g_lpf3_i = 0.0, g_lpf3_q = 0.0;
+static double g_lpf4_i = 0.0, g_lpf4_q = 0.0;
 static double g_acc_i = 0.0, g_acc_q = 0.0;
 static double g_agc = 0.02;
 static int g_cnt = 0;
@@ -92,10 +94,10 @@ static void mon_out_start_locked(DecoderState *state) {
   g_prev_mon_hz = 0.0;
   g_lo_phase = 0.0;
   g_bfo_phase = 0.0;
-  g_lpf1_i = 0.0;
-  g_lpf1_q = 0.0;
-  g_lpf2_i = 0.0;
-  g_lpf2_q = 0.0;
+  g_lpf1_i = g_lpf1_q = 0.0;
+  g_lpf2_i = g_lpf2_q = 0.0;
+  g_lpf3_i = g_lpf3_q = 0.0;
+  g_lpf4_i = g_lpf4_q = 0.0;
   g_acc_i = 0.0;
   g_acc_q = 0.0;
   g_agc = 0.02;
@@ -124,7 +126,6 @@ static void mon_out_start_locked(DecoderState *state) {
   }
   atomic_store_explicit(&g_open, 1, memory_order_release);
 }
-
 void mon_out_push(const DecoderState *state, const float *samples,
                   ma_uint32 frame_count) {
   if (!state || !state->monitor_audio || state->quiet_mode || !samples)
@@ -147,7 +148,10 @@ void mon_out_push(const DecoderState *state, const float *samples,
   if (g_prev_mon_hz > 0.0 && fabs(mon_hz - g_prev_mon_hz) > 1.0) {
     t = h;
     atomic_store_explicit(&g_tail, h, memory_order_release);
-    g_lpf1_i = g_lpf1_q = g_lpf2_i = g_lpf2_q = 0.0;
+    g_lpf1_i = g_lpf1_q = 0.0;
+    g_lpf2_i = g_lpf2_q = 0.0;
+    g_lpf3_i = g_lpf3_q = 0.0;
+    g_lpf4_i = g_lpf4_q = 0.0;
     g_acc_i = g_acc_q = 0.0;
     g_cnt = 0;
   }
@@ -160,7 +164,19 @@ void mon_out_push(const DecoderState *state, const float *samples,
   const double bfo_dphi = (2.0 * M_PI * MON_PITCH_HZ) / MON_RATE;
   double bfo_sr = cos(bfo_dphi), bfo_si = sin(bfo_dphi);
   double br = cos(g_bfo_phase), bi = sin(g_bfo_phase);
-  const double alpha = 0.0072;
+
+  double bw_hz =
+      (state->monitor_bw_hz >= 40.0 && state->monitor_bw_hz <= 1000.0)
+          ? state->monitor_bw_hz
+          : 150.0;
+  /* 4-pole cascaded IIR -3 dB cutoff: f_c = (bw_hz / 2) / 0.4349 */
+  double fc = (bw_hz * 0.5) / 0.4349;
+  double alpha = (2.0 * M_PI * fc) / SAMPLE_RATE;
+  if (alpha < 0.0008)
+    alpha = 0.0008;
+  if (alpha > 0.08)
+    alpha = 0.08;
+
   int bfo_steps = 0;
 
   for (ma_uint32 i = 0; i < frame_count; i++) {
@@ -181,9 +197,13 @@ void mon_out_push(const DecoderState *state, const float *samples,
     g_lpf1_q += alpha * (mix_q - g_lpf1_q);
     g_lpf2_i += alpha * (g_lpf1_i - g_lpf2_i);
     g_lpf2_q += alpha * (g_lpf1_q - g_lpf2_q);
+    g_lpf3_i += alpha * (g_lpf2_i - g_lpf3_i);
+    g_lpf3_q += alpha * (g_lpf2_q - g_lpf3_q);
+    g_lpf4_i += alpha * (g_lpf3_i - g_lpf4_i);
+    g_lpf4_q += alpha * (g_lpf3_q - g_lpf4_q);
 
-    g_acc_i += g_lpf2_i;
-    g_acc_q += g_lpf2_q;
+    g_acc_i += g_lpf4_i;
+    g_acc_q += g_lpf4_q;
     if (++g_cnt == MON_DECIM) {
       double fi = g_acc_i * (1.0 / MON_DECIM);
       double fq = g_acc_q * (1.0 / MON_DECIM);
@@ -203,8 +223,8 @@ void mon_out_push(const DecoderState *state, const float *samples,
         g_agc = 0.992 * g_agc + 0.008 * aa;
       else
         g_agc *= 0.99992;
-      if (g_agc < 0.005)
-        g_agc = 0.005;
+      if (g_agc < 0.008)
+        g_agc = 0.008;
 
       float s = (float)(audio * (0.28 / g_agc));
       if (s > 0.85f || s < -0.85f)

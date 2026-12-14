@@ -145,6 +145,7 @@ typedef struct {
   int quiet_mode;
   int monitor_audio;
   double monitor_hz;
+  double monitor_bw_hz;
   int debug_elements;
   int strict_db;
   int telnet_port;

@@ -148,13 +148,14 @@ void draw_spot_callsigns(cairo_t *cr, const DxSpot *spots, int spot_count,
   }
 }
 
-void draw_monitor_cursor(cairo_t *cr, double mon_hz, double dial_khz, int width,
-                         int height, int spec_h, double min_hz,
-                         double span_hz) {
+void draw_monitor_cursor(cairo_t *cr, double mon_hz, double mon_bw_hz,
+                         double dial_khz, int width, int height, int spec_h,
+                         double min_hz, double span_hz) {
   if (mon_hz < min_hz || mon_hz > min_hz + span_hz)
     return;
+  double bw = (mon_bw_hz >= 40.0 && mon_bw_hz <= 1000.0) ? mon_bw_hz : 150.0;
   double x = ((mon_hz - min_hz) / span_hz) * width;
-  double bw_px = (340.0 / span_hz) * width;
+  double bw_px = (bw / span_hz) * width;
   cairo_set_source_rgba(cr, 1.0, 0.55, 0.15, 0.14);
   cairo_rectangle(cr, x - bw_px * 0.5, 0, bw_px, height);
   cairo_fill(cr);

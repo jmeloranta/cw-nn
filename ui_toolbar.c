@@ -17,6 +17,8 @@ static const char *k_width_names[] = {"5k", "10k", "20k", "40k", "60k", "80k"};
 static const double k_width_khz[] = {5.0, 10.0, 20.0, 40.0, 60.0, 80.0};
 static const char *k_direct_names[] = {"Off (Quadrature)", "Direct I",
                                        "Direct Q", NULL};
+static const char *k_mon_bw_names[] = {"100 Hz", "150 Hz", "250 Hz", "400 Hz", "500 Hz", "700 Hz", NULL};
+static const double k_mon_bw_hz[] = {100.0, 150.0, 250.0, 400.0, 500.0, 700.0};
 
 struct UiToolbar {
   DecoderState *state;
@@ -30,8 +32,9 @@ struct UiToolbar {
       *rtl_direct_dd, *rtl_ppm_spin, *rtltcp_entry, *kiwi_host_entry,
       *kiwi_pwd_entry;
   /* Settings popover widgets */
-  GtkWidget *mon_check, *mon_hz_spin, *strict_check, *vfo_spin, *width_spin,
-      *iq_off_spin, *telnet_port_spin, *telnet_toggle, *db_entry, *db_status;
+  GtkWidget *mon_check, *mon_hz_spin, *mon_bw_dd, *strict_check, *vfo_spin,
+      *width_spin, *iq_off_spin, *telnet_port_spin, *telnet_toggle, *db_entry,
+      *db_status;
   int updating, gains_synced;
 };
 
@@ -578,7 +581,7 @@ static GtkWidget *build_source_button(UiToolbar *tb) {
   /* Page 5: KiwiSDR */
   GtkWidget *p_kiwi = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
   tb->kiwi_host_entry = gtk_entry_new();
-  gtk_entry_set_placeholder_text(GTK_ENTRY(tb->kiwi_host_entry), "example.com");
+  gtk_entry_set_placeholder_text(GTK_ENTRY(tb->kiwi_host_entry), "example.com:8073");
   if (tb->state->kiwisdr_host[0])
     gtk_editable_set_text(GTK_EDITABLE(tb->kiwi_host_entry),
                           tb->state->kiwisdr_host);
@@ -617,6 +620,18 @@ static void on_mon_toggled(GtkCheckButton *btn, gpointer user_data) {
     mon_out_start(tb->state);
   else
     mon_out_stop();
+}
+
+static void on_mon_bw_changed(GObject *obj, GParamSpec *pspec,
+                              gpointer user_data) {
+  (void)pspec;
+  UiToolbar *tb = (UiToolbar *)user_data;
+  guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(obj));
+  if (tb && !tb->updating && tb->state && sel < G_N_ELEMENTS(k_mon_bw_hz)) {
+    ma_mutex_lock(&tb->state->state_mutex);
+    tb->state->monitor_bw_hz = k_mon_bw_hz[sel];
+    ma_mutex_unlock(&tb->state->state_mutex);
+  }
 }
 
 static void on_mon_hz_changed(GtkSpinButton *spin, gpointer user_data) {
@@ -722,14 +737,34 @@ static void sync_settings_popover(UiToolbar *tb) {
   ma_mutex_lock(&st->state_mutex);
   int mon = st->monitor_audio;
   double mon_hz = st->monitor_hz;
+  double mon_bw = st->monitor_bw_hz;
   int strict = st->strict_db;
   double dial = st->dial_khz;
   int bins = st->active_bins;
   double iq_off = st->iq_offset_khz;
   int tport = st->telnet_port;
   ma_mutex_unlock(&st->state_mutex);
+
   gtk_check_button_set_active(GTK_CHECK_BUTTON(tb->mon_check), mon != 0);
   gtk_spin_button_set_value(GTK_SPIN_BUTTON(tb->mon_hz_spin), mon_hz);
+
+  if (tb->mon_bw_dd) {
+    guint bw_sel = 0;
+    double best_diff = 1e9;
+    for (guint i = 0; i < G_N_ELEMENTS(k_mon_bw_hz); i++) {
+      double d = fabs(mon_bw - k_mon_bw_hz[i]);
+      if (d < best_diff) {
+        best_diff = d;
+        bw_sel = i;
+      }
+    }
+    g_signal_handlers_block_by_func(tb->mon_bw_dd,
+                                    G_CALLBACK(on_mon_bw_changed), tb);
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(tb->mon_bw_dd), bw_sel);
+    g_signal_handlers_unblock_by_func(tb->mon_bw_dd,
+                                      G_CALLBACK(on_mon_bw_changed), tb);
+  }
+
   gtk_check_button_set_active(GTK_CHECK_BUTTON(tb->strict_check), strict != 0);
   gtk_spin_button_set_value(GTK_SPIN_BUTTON(tb->vfo_spin), dial);
   if (bins > 0) {
@@ -751,6 +786,7 @@ static void on_settings_popover_shown(GtkWidget *popover, gpointer user_data) {
   (void)popover;
   sync_settings_popover((UiToolbar *)user_data);
 }
+
 static GtkWidget *build_settings_button(UiToolbar *tb) {
   GtkWidget *menu_btn = gtk_menu_button_new();
   gtk_menu_button_set_label(GTK_MENU_BUTTON(menu_btn), "Settings");
@@ -766,18 +802,27 @@ static GtkWidget *build_settings_button(UiToolbar *tb) {
   gtk_widget_set_margin_bottom(grid, 10);
   gtk_popover_set_child(GTK_POPOVER(popover), grid);
   int row = 0;
+
   tb->mon_check = gtk_check_button_new_with_label("Monitor Audio");
   g_signal_connect(tb->mon_check, "toggled", G_CALLBACK(on_mon_toggled), tb);
   gtk_grid_attach(GTK_GRID(grid), tb->mon_check, 0, row, 1, 1);
+
   tb->mon_hz_spin = gtk_spin_button_new_with_range(150.0, 85000.0, 50.0);
   gtk_spin_button_set_digits(GTK_SPIN_BUTTON(tb->mon_hz_spin), 0);
   g_signal_connect(tb->mon_hz_spin, "value-changed",
                    G_CALLBACK(on_mon_hz_changed), tb);
-  gtk_grid_attach(GTK_GRID(grid), tb->mon_hz_spin, 1, row++, 2, 1);
+  gtk_grid_attach(GTK_GRID(grid), tb->mon_hz_spin, 1, row, 1, 1);
+
+  tb->mon_bw_dd = gtk_drop_down_new_from_strings(k_mon_bw_names);
+  g_signal_connect(tb->mon_bw_dd, "notify::selected",
+                   G_CALLBACK(on_mon_bw_changed), tb);
+  gtk_grid_attach(GTK_GRID(grid), tb->mon_bw_dd, 2, row++, 1, 1);
+
   tb->strict_check = gtk_check_button_new_with_label("Strict MASTER.SCP Only");
   g_signal_connect(tb->strict_check, "toggled", G_CALLBACK(on_strict_toggled),
                    tb);
   gtk_grid_attach(GTK_GRID(grid), tb->strict_check, 0, row++, 3, 1);
+
   GtkWidget *vfo_lbl = gtk_label_new("VFO Freq (kHz):");
   gtk_label_set_xalign(GTK_LABEL(vfo_lbl), 0.0f);
   gtk_grid_attach(GTK_GRID(grid), vfo_lbl, 0, row, 1, 1);
@@ -786,6 +831,7 @@ static GtkWidget *build_settings_button(UiToolbar *tb) {
   g_signal_connect(tb->vfo_spin, "value-changed",
                    G_CALLBACK(on_vfo_spin_changed), tb);
   gtk_grid_attach(GTK_GRID(grid), tb->vfo_spin, 1, row++, 2, 1);
+
   GtkWidget *w_lbl = gtk_label_new("Passband Width (kHz):");
   gtk_label_set_xalign(GTK_LABEL(w_lbl), 0.0f);
   gtk_grid_attach(GTK_GRID(grid), w_lbl, 0, row, 1, 1);
@@ -794,6 +840,7 @@ static GtkWidget *build_settings_button(UiToolbar *tb) {
   g_signal_connect(tb->width_spin, "value-changed",
                    G_CALLBACK(on_width_spin_changed), tb);
   gtk_grid_attach(GTK_GRID(grid), tb->width_spin, 1, row++, 2, 1);
+
   GtkWidget *iq_lbl = gtk_label_new("I/Q Offset (kHz):");
   gtk_label_set_xalign(GTK_LABEL(iq_lbl), 0.0f);
   gtk_grid_attach(GTK_GRID(grid), iq_lbl, 0, row, 1, 1);
@@ -802,6 +849,7 @@ static GtkWidget *build_settings_button(UiToolbar *tb) {
   g_signal_connect(tb->iq_off_spin, "value-changed",
                    G_CALLBACK(on_iq_offset_changed), tb);
   gtk_grid_attach(GTK_GRID(grid), tb->iq_off_spin, 1, row++, 2, 1);
+
   GtkWidget *tel_lbl = gtk_label_new("Telnet Port:");
   gtk_label_set_xalign(GTK_LABEL(tel_lbl), 0.0f);
   gtk_grid_attach(GTK_GRID(grid), tel_lbl, 0, row, 1, 1);
@@ -813,6 +861,7 @@ static GtkWidget *build_settings_button(UiToolbar *tb) {
   g_signal_connect(tb->telnet_toggle, "toggled", G_CALLBACK(on_telnet_toggled),
                    tb);
   gtk_grid_attach(GTK_GRID(grid), tb->telnet_toggle, 2, row++, 1, 1);
+
   GtkWidget *db_lbl = gtk_label_new("Callsign DB:");
   gtk_label_set_xalign(GTK_LABEL(db_lbl), 0.0f);
   gtk_grid_attach(GTK_GRID(grid), db_lbl, 0, row, 1, 1);
@@ -823,6 +872,7 @@ static GtkWidget *build_settings_button(UiToolbar *tb) {
   GtkWidget *reload_btn = gtk_button_new_with_label("Reload");
   g_signal_connect(reload_btn, "clicked", G_CALLBACK(on_db_reload_clicked), tb);
   gtk_grid_attach(GTK_GRID(grid), reload_btn, 2, row++, 1, 1);
+
   char db_buf[48];
   int cnt = calldb_count();
   snprintf(db_buf, sizeof(db_buf),
@@ -830,6 +880,7 @@ static GtkWidget *build_settings_button(UiToolbar *tb) {
   tb->db_status = gtk_label_new(db_buf);
   gtk_label_set_xalign(GTK_LABEL(tb->db_status), 0.0f);
   gtk_grid_attach(GTK_GRID(grid), tb->db_status, 1, row++, 2, 1);
+
   sync_settings_popover(tb);
   return menu_btn;
 }
