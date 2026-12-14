@@ -429,9 +429,9 @@ void nn_morse_on_tone_onset(NNMorseState *nn, int next_viterbi_slot,
       expf(nn->elem_gap_logp[next_viterbi_slot][2]);
   nn->gap_valid[next_viterbi_slot] = 1;
 }
-attribute((weak)) int calldb_has_prefix(const char *prefix);
-attribute((weak)) int calldb_exists(const char *callsign);
-attribute((weak)) int calldb_count(void);
+__attribute__((weak)) int calldb_has_prefix(const char *prefix);
+__attribute__((weak)) int calldb_exists(const char *callsign);
+__attribute__((weak)) int calldb_count(void);
 static inline float log_add_f(float a, float b) {
   if (a <= -1e20f)
     return b;
