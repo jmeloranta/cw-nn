@@ -1,0 +1,101 @@
+-- IARU HF Championship profile (--lua scripts/iaru.lua).
+-- Wraps scripts/contest.lua with *HQ callsign handling (even when unlisted in
+-- MASTER.SCP), ITU zone (1..90) cut-digit parsing, and member-society abbrevs.
+-- Duplicate and worked-station spot suppression remain in C (spots.c).
+
+local common = require("common")
+require("contest")
+local base_pick = pick_token
+
+local CUT_DIGIT = {
+  T = "0", O = "0", A = "1", U = "2", V = "3",
+  ["4"] = "4", E = "5", ["6"] = "6", B = "7", D = "8", N = "9",
+}
+
+local IARU_SOCIETIES = {
+  IARU = true, R1 = true, R2 = true, R3 = true,
+  ARRL = true, RAC = true, RSGB = true, DARC = true, REF = true,
+  ARI = true, URE = true, REP = true, VERON = true, UBA = true,
+  USKA = true, OEVSV = true, EDR = true, NRRL = true, SSA = true,
+  SRAL = true, IRA = true, IRTS = true, PZK = true, CRC = true,
+  SARA = true, MRASZ = true, FRR = true, BFRA = true, HRS = true,
+  ZRS = true, MARP = true, LRMD = true, LRG = true, ERAU = true,
+  UARL = true, SRR = true, BFRR = true, ARM = true, KFRR = true,
+  JARL = true, KARL = true, CRSA = true, WIA = true, NZART = true,
+  SARL = true, LABRE = true, LU = true, CE = true, FMRE = true,
+  NARS = true,
+}
+
+local function is_hq_call(tok)
+  if not tok or tok == "" then return false end
+  local base = common.split_portable(tok)
+  if #base < 5 or #base > 6 or base:sub(-2) ~= "HQ" then
+    return false
+  end
+  local pfx = base:sub(1, -3)
+  return pfx:match("^[A-Z0-9]*%d$") ~= nil
+      and pfx:match("[A-Z]") ~= nil
+      and cw.has_call_shape(base)
+end
+
+local function parse_itu_zone(tok)
+  if not tok or #tok < 1 or #tok > 2 then return nil, nil end
+  local out = {}
+  for i = 1, #tok do
+    local ch = tok:sub(i, i)
+    local d = ch:match("%d") or CUT_DIGIT[ch]
+    if not d then return nil, nil end
+    out[i] = d
+  end
+  local s = table.concat(out)
+  local n = tonumber(s)
+  if n and n >= 1 and n <= 90 then return n, s end
+  return nil, nil
+end
+
+local function after_rst(log_buf)
+  if not log_buf or log_buf == "" then return false end
+  local last = log_buf:match("(%S+)%s*$")
+  return last == "5NN" or last == "599"
+end
+
+function pick_token(ctx)
+  local vit = ctx.vit_tok or ""
+  local ctc = ctx.ctc_tok or ""
+  local conf = ctx.ctc_conf or 0.0
+  local v_base, v_suf = common.split_portable(vit)
+  local c_base = common.split_portable(ctc)
+
+  -- Preserve valid 5..6 char *HQ calls verbatim even if absent from MASTER.SCP
+  if is_hq_call(v_base) then
+    return nil
+  end
+
+  -- Promote confident CTC *HQ candidates without requiring MASTER.SCP membership
+  if c_base ~= "" and not common.is_dit_noise(c_base)
+      and is_hq_call(c_base) and conf >= 0.50
+      and (v_base == "" or cw.morse_dist(v_base, c_base) <= 2) then
+    return c_base .. v_suf
+  end
+
+  -- Exchange slot right after 5NN / 599: society abbreviation or ITU zone 1..90
+  if after_rst(ctx.log_buf) then
+    if IARU_SOCIETIES[vit] then
+      return nil
+    end
+    if IARU_SOCIETIES[ctc] and conf >= 0.55
+        and (vit == "" or cw.morse_dist(vit, ctc) <= 2) then
+      return ctc
+    end
+    local vz, vs = parse_itu_zone(vit)
+    local cz, cs = parse_itu_zone(ctc)
+    if cz and not vz and conf >= 0.55 then
+      return cs
+    end
+    if vz then
+      return vs
+    end
+  end
+
+  return base_pick(ctx)
+end
