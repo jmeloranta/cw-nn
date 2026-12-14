@@ -64,6 +64,8 @@ static int is_valid_prefix_mod(const char *s, size_t len) {
 }
 
 int spot_is_valid_callsign(const char *call) {
+  if (!call)
+    return 0;
   size_t len = strlen(call);
   if (len < 3 || len > 13)
     return 0;

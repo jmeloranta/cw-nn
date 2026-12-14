@@ -291,11 +291,13 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st) {
   if (!state || !st || !st->verified || st->text_len < 6)
     return;
 
+  int tlen_raw =
+      (st->text_len > TEXT_VIEW_LEN) ? TEXT_VIEW_LEN : st->text_len;
   char buf[TEXT_VIEW_LEN + 1];
-  memcpy(buf, st->rolling_text, (size_t)st->text_len);
-  buf[st->text_len] = '\0';
+  memcpy(buf, st->rolling_text, (size_t)tlen_raw);
+  buf[tlen_raw] = '\0';
 
-  int start_tok = (st->text_len >= TEXT_VIEW_LEN && buf[0] != ' ') ? 1 : 0;
+  int start_tok = (tlen_raw >= TEXT_VIEW_LEN && buf[0] != ' ') ? 1 : 0;
 
   char *tokens[64];
   int n_tok = 0;
@@ -306,7 +308,7 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st) {
   }
 
   int ended_space =
-      (st->text_len > 0 && st->rolling_text[st->text_len - 1] == ' ');
+      (tlen_raw > 0 && st->rolling_text[tlen_raw - 1] == ' ');
   for (int i = start_tok; i < n_tok - 1; i++) {
     int next_done = (i + 1 < n_tok - 1) || ended_space;
     if (spot_is_valid_callsign(tokens[i])) {
