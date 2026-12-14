@@ -4,10 +4,10 @@ A high-performance, real-time, multi-channel Morse code (CW) skimmer written in 
 
 ## Features
 - **Wideband Multi-Channel Tracking:** Simultaneously acquires, tracks, and decodes dozens of CW signals across audio WAVs, RTL-SDR / `rtl_tcp` I/Q streams, or KiwiSDR receivers.
-- **Hybrid Neural Network & Viterbi Decoding:** Combines a 16-channel spectro-temporal + envelope neural network (`v10` CNN + `CTC v2` BiGRU in `nn_morse.c`) with 12-beam `MASTER.SCP` and ITU callsign-structure CTC search, multi-hypothesis speed locking (`speed_lock.c`), neural WPM estimation (`nn_wpm.c`), and cross-word candidate reranking (`nn_rerank.c`).
-- **Co-Channel & Pileup Separation:** Uses sub-bin 3-probe phasor cancellation (`correlator_probe.c`), dual low/high-threshold co-channel shadow trackers (`cochannel_shadow.c`), QSB trough envelope tracking (`correlator.c`), and active-subband QRN impulse blanking (`dsp.c`).
+- **Hybrid Neural Network & Viterbi Decoding:** Combines a 16-channel spectro-temporal + envelope neural network (`v10` CNN in `nn_morse.c`) and an 18-channel, 40-class multi-word CTC BiGRU (`CTC v4` with `SPACE=38`, `BLANK=39`, carrier-normalized phase step `dphi`, and linear sub-hop peak-to-average ratio) with 12-beam `MASTER.SCP`, ITU callsign-structure, and soft contest bigram search, pause/headroom-gated CTC buffer resets, multi-hypothesis speed locking (`speed_lock.c`), joint Viterbi/CTC/`MASTER.SCP` arbitration (`morse_callcorr.c`), neural WPM estimation (`nn_wpm.c`), and cross-word candidate reranking (`nn_rerank.c`).
+- **Co-Channel & Pileup Separation:** Uses sub-bin 3-probe phasor cancellation (`correlator_probe.c`), dual low/high-threshold co-channel shadow trackers (`cochannel_shadow.c`), QSB trough envelope tracking (`correlator.c`), active-subband QRN impulse blanking (`dsp.c`), and `±15–45 Hz` overlapping pileup augmentation during CTC training (`gen_ctc_data.c`).
 - **Steady-State Plateau SNR & Clean Spotting:** Measures signal strength from steady-state key-down plateaus, prevents duplicate re-spots with a 256-entry spot history ring (`spots.c`), and filters worked-station exchanges and cross-frequency spurs.
-- **Zero Python Dependencies:** Synthetic training data generation (including Watterson HF fading/multipath simulation) and model training are implemented in pure OpenMP-accelerated C.
+- **Zero Python Dependencies:** Synthetic training data generation (including Watterson HF fading/multipath simulation and multi-word contest phrases) and model training are implemented in pure OpenMP-accelerated C.
 - **DX Cluster & Logging:** Built-in Telnet DX spot server, CSV spot logging, and `MASTER.SCP` callsign database validation.
 
 ## Dependencies
@@ -29,7 +29,7 @@ Training is isolated from regular `make` builds and only runs when explicitly re
 ```bash
 make train
 ```
-*(To retrain only the CTC model without regenerating the other headers, run `make train-ctc && make`.)*
+*(To retrain only the 18-channel, 40-class CTC model without regenerating `nn_weights.h`, run `make train-ctc && make`.)*
 
 ## Usage
 
@@ -62,17 +62,17 @@ make tests contest-test
 Format all project C source and header files (`APP_C`, `APP_H`, and `TOOL_C`) before committing:
 
 ```bash
-# Format all tracked C sources and headers via Makefile
+# Format all tracked C sources and headers via Makefile (excludes nn_*_weights.h)
 make format
 
-# Or format all C source/header files directly in place
-clang-format -i *.c *.h
+# Or format all C source/header files directly in place (excluding generated weights)
+clang-format -i $(ls *.c *.h | grep -v '^nn_.*_weights\.h$')
 
 # Check formatting without modifying files (dry run)
-clang-format --dry-run --Werror *.c *.h
+clang-format --dry-run --Werror $(ls *.c *.h | grep -v '^nn_.*_weights\.h$')
 ```
 
-*(Note: Avoid running `clang-format` on large auto-generated `nn_*_weights.h` arrays unless needed, as `make format` automatically excludes them.)*
+*(Note: Avoid running `clang-format` on large auto-generated `nn_*_weights.h` arrays, as `make format` automatically excludes them.)*
 
 ## Cleaning Build Artifacts
 - `make clean`: Removes object files, binaries, and generated test WAVs (preserves trained `nn_*_weights.h` headers).
