@@ -75,6 +75,21 @@ static int l_scp_suggest(lua_State *L) {
   return 1;
 }
 
+static void open_minimal_lua_libs(lua_State *L) {
+  static const luaL_Reg libs[] = {
+      {LUA_GNAME, luaopen_base},
+      {LUA_LOADLIBNAME, luaopen_package},
+      {LUA_TABLIBNAME, luaopen_table},
+      {LUA_STRLIBNAME, luaopen_string},
+      {LUA_MATHLIBNAME, luaopen_math},
+      {NULL, NULL},
+  };
+  for (const luaL_Reg *lib = libs; lib->func; lib++) {
+    luaL_requiref(L, lib->name, lib->func, 1);
+    lua_pop(L, 1);
+  }
+}
+
 static void register_cw_lib(lua_State *L) {
   lua_newtable(L);
   lua_pushcfunction(L, l_morse_dist);
@@ -113,14 +128,13 @@ static void prepend_lua_package_path(lua_State *L, const char *script_path) {
   }
   lua_pop(L, 1);
 }
-
 int cw_lua_validate_script(const char *path) {
   if (!path || !path[0])
     return 0;
   lua_State *L = luaL_newstate();
   if (!L)
     return -1;
-  luaL_openlibs(L);
+  open_minimal_lua_libs(L);
   register_cw_lib(L);
   prepend_lua_package_path(L, path);
   if (luaL_dofile(L, path) != LUA_OK) {
@@ -140,6 +154,7 @@ int cw_lua_switch_script(const char *path) {
     return -1;
   return cw_lua_set_script(path);
 }
+
 static lua_State *ensure_tracker_vm(lua_State **slot, int slot_idx) {
   const char *path = cw_lua_get_script();
   if (!path || !slot)
@@ -155,7 +170,7 @@ static lua_State *ensure_tracker_vm(lua_State **slot, int slot_idx) {
   lua_State *L = luaL_newstate();
   if (!L)
     return NULL;
-  luaL_openlibs(L);
+  open_minimal_lua_libs(L);
   register_cw_lib(L);
   prepend_lua_package_path(L, path);
   if (luaL_dofile(L, path) != LUA_OK) {
