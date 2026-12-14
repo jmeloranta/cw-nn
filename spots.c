@@ -304,6 +304,7 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st) {
     tokens[n_tok++] = p;
     p = strtok_r(NULL, " ", &saveptr);
   }
+
   int ended_space =
       (st->text_len > 0 && st->rolling_text[st->text_len - 1] == ' ');
   for (int i = start_tok; i < n_tok - 1; i++) {
@@ -340,6 +341,7 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st) {
     if (next_done && strcmp(tokens[i], "TU") == 0 &&
         spot_is_valid_callsign(tokens[i + 1]) &&
         call_in_db_or_base(tokens[i + 1]) &&
+        !has_nearby_spot(state, st->kf_freq_hz, 32.0) &&
         (i + 2 >= n_tok || (strncmp(tokens[i + 2], "5NN", 3) != 0 &&
                             strncmp(tokens[i + 2], "599", 3) != 0))) {
       record_spot(state, st, tokens[i + 1], "TEST", 1);
