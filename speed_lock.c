@@ -92,12 +92,82 @@ static void estimate_early_char_gap(StationTracker *st) {
   }
 }
 
+static double score_early_dot_hypothesis(const StationTracker *st,
+                                         double cand_dot,
+                                         int *out_known_hits) {
+  *out_known_hits = 0;
+  if (cand_dot < 24.0 || cand_dot > 125.0)
+    return 1e9;
+  double cand_dah = cand_dot * 3.0;
+  double cand_cgap = (st->est_char_gap_ms > cand_dot * 3.4)
+                         ? st->est_char_gap_ms
+                         : (cand_dot * 3.0);
+  double mult = (cand_cgap > cand_dot * 3.4) ? 1.34 : 1.22;
+  double wgap =
+      (cand_cgap * mult > cand_dot * 3.25) ? (cand_cgap * mult) : (cand_dot * 3.25);
+
+  double wd[32], wg[32];
+  int wl = 0;
+  double lead = st->early_elem_gaps[0];
+  double total_cost = 0.0;
+  int words = 0;
+
+  for (int i = 0; i <= st->early_buf_len; i++) {
+    int flush = (i == st->early_buf_len) ||
+                (i > 0 && st->early_elem_gaps[i] >= wgap && wl > 0);
+    if (flush && wl > 0) {
+      char w[64];
+      double c = viterbi_segment_elements(wd, wg, wl, cand_dot, cand_dah,
+                                          cand_cgap, lead, w, sizeof(w));
+      total_cost += c;
+      words++;
+      if (w[0] != '\0' && !has_bad_qmark(w) &&
+          (is_valid_cw_abbrev(w) ||
+           (has_callsign_shape(w) && calldb_exists(w)))) {
+        (*out_known_hits)++;
+      }
+      wl = 0;
+      if (i < st->early_buf_len)
+        lead = st->early_elem_gaps[i];
+    }
+    if (i < st->early_buf_len && wl < 32) {
+      wd[wl] = st->early_elem_durs[i];
+      wg[wl] = st->early_elem_gaps[i];
+      wl++;
+    }
+  }
+  return (words > 0) ? (total_cost / (double)words) : 1e9;
+}
+
 void redecode_early_characters(DecoderState *state, StationTracker *st) {
   if (!st || st->early_redecoded || st->early_buf_len < 6)
     return;
   int firm = estimate_bimodal_dot_speed(state, st, st->early_elem_durs,
                                         st->early_elem_gaps, st->early_buf_len);
   estimate_early_char_gap(st);
+  if (!firm) {
+    double base_dot = st->est_dot_ms;
+    double cands[3] = {base_dot, base_dot * 0.72, base_dot * 1.38};
+    int best_hits = -1;
+    double best_cost = 1e9;
+    double best_dot = base_dot;
+    for (int k = 0; k < 3; k++) {
+      int hits = 0;
+      double cost = score_early_dot_hypothesis(st, cands[k], &hits);
+      if (hits > best_hits ||
+          (hits == best_hits && hits > 0 && cost + 0.15 < best_cost)) {
+        best_hits = hits;
+        best_cost = cost;
+        best_dot = cands[k];
+      }
+    }
+    if (best_hits > 0 && fabs(best_dot - base_dot) > 1.0) {
+      st->est_dot_ms = best_dot;
+      st->est_dah_ms = best_dot * 3.0;
+      st->est_char_gap_ms = best_dot * 3.0;
+      firm = 1;
+    }
+  }
   st->locked_dot_ms =
       (firm || !state->use_nn_wpm || !st->verified) ? st->est_dot_ms : 0.0;
   if (!st->verified) {
