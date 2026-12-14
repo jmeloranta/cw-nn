@@ -52,12 +52,7 @@ const char *rtlsdr_in_get_gain_label(RtlSdrSession *rtl, int index, char *buf,
                                      size_t sz, int *is_selected) {
   if (is_selected)
     *is_selected = 0;
-  int cur_gain = -1;
-  if (rtl && rtl->state) {
-    ma_mutex_lock(&rtl->state->state_mutex);
-    cur_gain = rtl->state->rtlsdr_gain_tenths;
-    ma_mutex_unlock(&rtl->state->state_mutex);
-  }
+  int cur_gain = (rtl && rtl->state) ? rtl->state->rtlsdr_gain_tenths : -1;
   if (index <= 0 || !rtl || index > rtl->num_gains) {
     if (is_selected && index <= 0 && (!rtl || cur_gain < 0))
       *is_selected = 1;
@@ -85,15 +80,11 @@ void rtlsdr_in_set_gain_index(RtlSdrSession *rtl, int index) {
   if (!rtl || !rtl->dev || !rtl->state)
     return;
   if (index <= 0 || index > rtl->num_gains) {
-    ma_mutex_lock(&rtl->state->state_mutex);
     rtl->state->rtlsdr_gain_tenths = -1;
-    ma_mutex_unlock(&rtl->state->state_mutex);
     rtlsdr_set_tuner_gain_mode(rtl->dev, 0);
   } else {
     int g = rtl->gains[index - 1];
-    ma_mutex_lock(&rtl->state->state_mutex);
     rtl->state->rtlsdr_gain_tenths = g;
-    ma_mutex_unlock(&rtl->state->state_mutex);
     rtlsdr_set_tuner_gain_mode(rtl->dev, 1);
     rtlsdr_set_tuner_gain(rtl->dev, g);
   }

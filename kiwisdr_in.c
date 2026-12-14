@@ -141,12 +141,7 @@ const char *kiwisdr_in_get_gain_label(KiwiSdrSession *kiwi, int index,
                                       char *buf, size_t sz, int *is_selected) {
   if (is_selected)
     *is_selected = 0;
-  int cur_gain = -1;
-  if (kiwi && kiwi->state) {
-    ma_mutex_lock(&kiwi->state->state_mutex);
-    cur_gain = kiwi->state->rtlsdr_gain_tenths;
-    ma_mutex_unlock(&kiwi->state->state_mutex);
-  }
+  int cur_gain = (kiwi && kiwi->state) ? kiwi->state->rtlsdr_gain_tenths : -1;
   int sel = (!kiwi || cur_gain < 0) ? 3 : ((cur_gain / 10 - 50) / 5);
   if (sel < 0)
     sel = 0;
@@ -166,9 +161,7 @@ void kiwisdr_in_set_gain_index(KiwiSdrSession *kiwi, int index) {
   else if (index > 10)
     index = 10;
   int db = 50 + index * 5;
-  ma_mutex_lock(&kiwi->state->state_mutex);
   kiwi->state->rtlsdr_gain_tenths = db * 10;
-  ma_mutex_unlock(&kiwi->state->state_mutex);
   char cmd[96];
   snprintf(cmd, sizeof(cmd),
            "SET agc=0 hang=0 thresh=-100 slope=6 decay=1000 manGain=%d", db);

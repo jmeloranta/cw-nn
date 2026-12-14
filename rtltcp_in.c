@@ -87,12 +87,7 @@ const char *rtltcp_in_get_gain_label(RtlTcpSession *tcp, int index, char *buf,
                                      size_t sz, int *is_selected) {
   if (is_selected)
     *is_selected = 0;
-  int cur_gain = -1;
-  if (tcp && tcp->state) {
-    ma_mutex_lock(&tcp->state->state_mutex);
-    cur_gain = tcp->state->rtlsdr_gain_tenths;
-    ma_mutex_unlock(&tcp->state->state_mutex);
-  }
+  int cur_gain = (tcp && tcp->state) ? tcp->state->rtlsdr_gain_tenths : -1;
   if (index <= 0 || !tcp || index > tcp->num_gains) {
     if (is_selected && index <= 0 && (!tcp || cur_gain < 0))
       *is_selected = 1;
@@ -120,15 +115,11 @@ void rtltcp_in_set_gain_index(RtlTcpSession *tcp, int index) {
   if (!tcp || !tcp->state)
     return;
   if (index <= 0 || index > tcp->num_gains) {
-    ma_mutex_lock(&tcp->state->state_mutex);
     tcp->state->rtlsdr_gain_tenths = -1;
-    ma_mutex_unlock(&tcp->state->state_mutex);
     send_cmd(tcp, 0x03, 0);
   } else {
     int g = tcp->gains[index - 1];
-    ma_mutex_lock(&tcp->state->state_mutex);
     tcp->state->rtlsdr_gain_tenths = g;
-    ma_mutex_unlock(&tcp->state->state_mutex);
     send_cmd(tcp, 0x03, 1);
     send_cmd(tcp, 0x04, (uint32_t)g);
   }

@@ -174,6 +174,8 @@ static void on_draw_spectrum(GtkDrawingArea *area, cairo_t *cr, int width,
   }
   spot_count =
       (sp->state->spot_count < MAX_SPOTS) ? sp->state->spot_count : MAX_SPOTS;
+  if (spot_count < 0)
+    spot_count = 0;
   if (spot_count > 0)
     memcpy(spots_copy, sp->state->spots, sizeof(DxSpot) * (size_t)spot_count);
   ma_mutex_unlock(&sp->state->state_mutex);

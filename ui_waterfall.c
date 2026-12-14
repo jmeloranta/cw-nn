@@ -50,9 +50,17 @@ static uint32_t waterfall_pixel(double norm) {
 cairo_surface_t *waterfall_surface_create(int width, int rows) {
   cairo_surface_t *surface =
       cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, rows);
+  if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
+    cairo_surface_destroy(surface);
+    return NULL;
+  }
   cairo_surface_flush(surface);
   unsigned char *buf = cairo_image_surface_get_data(surface);
   int stride = cairo_image_surface_get_stride(surface);
+  if (!buf || stride <= 0) {
+    cairo_surface_destroy(surface);
+    return NULL;
+  }
   uint32_t bg = waterfall_pixel(0.0);
   for (int r = 0; r < rows; r++) {
     uint32_t *row = (uint32_t *)(buf + r * stride);
@@ -65,16 +73,20 @@ cairo_surface_t *waterfall_surface_create(int width, int rows) {
 
 void waterfall_push_row(cairo_surface_t *surface, const double *raw_spec,
                         const double *smooth_spec, int num_bins, double peak) {
-  if (!surface)
+  if (!surface || cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS)
     return;
   cairo_surface_flush(surface);
   unsigned char *buf = cairo_image_surface_get_data(surface);
   int stride = cairo_image_surface_get_stride(surface);
   int w = cairo_image_surface_get_width(surface);
+  int h = cairo_image_surface_get_height(surface);
+  if (!buf || stride <= 0 || h <= 0)
+    return;
   if (num_bins > w)
     num_bins = w;
 
-  memmove(buf + stride, buf, (size_t)(WF_ROWS - 1) * (size_t)stride);
+  if (h > 1)
+    memmove(buf + stride, buf, (size_t)(h - 1) * (size_t)stride);
   uint32_t *top_row = (uint32_t *)buf;
   for (int b = 0; b < num_bins; b++) {
     double val = 0.70 * raw_spec[b] + 0.30 * smooth_spec[b];

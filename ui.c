@@ -76,6 +76,9 @@ static gboolean on_window_close_request(GtkWindow *win, gpointer user_data) {
   if (g_ctx.session) {
     audio_session_stop(g_ctx.session);
   }
+  g_ctx.toolbar = NULL;
+  g_ctx.channels = NULL;
+  g_ctx.spectrum = NULL;
   return FALSE;
 }
 
