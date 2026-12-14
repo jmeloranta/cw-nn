@@ -35,6 +35,13 @@ struct UiToolbar {
   int updating, gains_synced;
 };
 
+static void on_device_changed(GObject *obj, GParamSpec *pspec,
+                              gpointer user_data);
+static void on_gain_changed(GObject *obj, GParamSpec *pspec,
+                            gpointer user_data);
+static void on_width_changed(GObject *obj, GParamSpec *pspec,
+                             gpointer user_data);
+
 static void apply_width_khz(DecoderState *state, double w_khz) {
   int bins = (int)llround((w_khz * 1000.0) / BIN_HZ) - MIN_BIN + 1;
   if (bins < 160)
@@ -43,6 +50,14 @@ static void apply_width_khz(DecoderState *state, double w_khz) {
     bins = NUM_BINS;
   ma_mutex_lock(&state->state_mutex);
   state->active_bins = bins;
+  ma_mutex_unlock(&state->state_mutex);
+}
+
+static void set_status_banner(DecoderState *state, const char *msg) {
+  if (!state || !msg)
+    return;
+  ma_mutex_lock(&state->state_mutex);
+  snprintf(state->last_spot_banner, sizeof(state->last_spot_banner), "%s", msg);
   ma_mutex_unlock(&state->state_mutex);
 }
 
@@ -60,11 +75,13 @@ static void sync_gain_options(UiToolbar *tb) {
     if (is_sel)
       sel = i;
   }
-  tb->updating = 1;
+  g_signal_handlers_block_by_func(tb->gain_dropdown,
+                                  G_CALLBACK(on_gain_changed), tb);
   gtk_drop_down_set_model(GTK_DROP_DOWN(tb->gain_dropdown), G_LIST_MODEL(list));
   g_object_unref(list);
   gtk_drop_down_set_selected(GTK_DROP_DOWN(tb->gain_dropdown), (guint)sel);
-  tb->updating = 0;
+  g_signal_handlers_unblock_by_func(tb->gain_dropdown,
+                                    G_CALLBACK(on_gain_changed), tb);
   if (cnt > 1)
     tb->gains_synced = 1;
 }
@@ -72,7 +89,7 @@ static void sync_gain_options(UiToolbar *tb) {
 static void sync_width_options(UiToolbar *tb, int rate_idx) {
   if (!tb || !tb->width_dropdown || !tb->state)
     return;
-  guint max_opts = (rate_idx == 0) ? 4 : 6;
+  guint max_opts = (tb->state->kiwisdr_mode) ? 2 : ((rate_idx == 0) ? 4 : 6);
   ma_mutex_lock(&tb->state->state_mutex);
   int active_bins = tb->state->active_bins;
   ma_mutex_unlock(&tb->state->state_mutex);
@@ -84,12 +101,14 @@ static void sync_width_options(UiToolbar *tb, int rate_idx) {
   GtkStringList *list = gtk_string_list_new(NULL);
   for (guint w = 0; w < max_opts; w++)
     gtk_string_list_append(list, k_width_names[w]);
-  tb->updating = 1;
+  g_signal_handlers_block_by_func(tb->width_dropdown,
+                                  G_CALLBACK(on_width_changed), tb);
   gtk_drop_down_set_model(GTK_DROP_DOWN(tb->width_dropdown),
                           G_LIST_MODEL(list));
   g_object_unref(list);
   gtk_drop_down_set_selected(GTK_DROP_DOWN(tb->width_dropdown), sel);
-  tb->updating = 0;
+  g_signal_handlers_unblock_by_func(tb->width_dropdown,
+                                    G_CALLBACK(on_width_changed), tb);
   apply_width_khz(tb->state, k_width_khz[sel]);
 }
 
@@ -108,7 +127,6 @@ static void refresh_source_bar(UiToolbar *tb, int default_dev) {
     src_tag = state->iq_mode ? "I/Q WAV" : "WAV";
   if (tb->source_btn)
     gtk_menu_button_set_label(GTK_MENU_BUTTON(tb->source_btn), src_tag);
-
   GtkStringList *dev_list = gtk_string_list_new(NULL);
   int sel_dev = (default_dev >= 0) ? default_dev : 0;
   if (state->is_wav_mode) {
@@ -129,20 +147,24 @@ static void refresh_source_bar(UiToolbar *tb, int default_dev) {
     if (count == 0)
       gtk_string_list_append(dev_list, "No Capture Devices");
   }
-  tb->updating = 1;
+
+  g_signal_handlers_block_by_func(tb->device_dropdown,
+                                  G_CALLBACK(on_device_changed), tb);
   gtk_drop_down_set_model(GTK_DROP_DOWN(tb->device_dropdown),
                           G_LIST_MODEL(dev_list));
   g_object_unref(dev_list);
   gtk_drop_down_set_selected(GTK_DROP_DOWN(tb->device_dropdown),
                              (guint)sel_dev);
-  gtk_widget_set_sensitive(tb->device_dropdown, !state->is_wav_mode);
+  gtk_widget_set_sensitive(tb->device_dropdown,
+                           !state->is_wav_mode && !state->kiwisdr_mode);
+  g_signal_handlers_unblock_by_func(tb->device_dropdown,
+                                    G_CALLBACK(on_device_changed), tb);
 
   int sdr = state->rtlsdr_mode != 0;
   gtk_widget_set_visible(tb->band_dropdown, sdr);
   gtk_widget_set_visible(tb->freq_spin, sdr);
   gtk_widget_set_visible(tb->gain_dropdown, sdr);
   gtk_widget_set_visible(tb->width_dropdown, sdr);
-  tb->updating = 0;
 
   if (sdr) {
     tb->gains_synced = 0;
@@ -164,7 +186,7 @@ static void on_device_changed(GObject *obj, GParamSpec *pspec,
   (void)pspec;
   UiToolbar *tb = (UiToolbar *)user_data;
   if (!tb || tb->updating || !tb->session || !tb->state ||
-      tb->state->is_wav_mode)
+      tb->state->is_wav_mode || tb->state->kiwisdr_mode)
     return;
   guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(obj));
   if (sel != GTK_INVALID_LIST_POSITION) {
@@ -245,7 +267,6 @@ static void on_nn_toggled(GtkToggleButton *btn, gpointer user_data) {
   }
   ma_mutex_unlock(&tb->state->state_mutex);
 }
-
 static void on_wpm_toggled(GtkToggleButton *btn, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
   if (!tb || tb->updating || !tb->state)
@@ -271,6 +292,7 @@ static void on_clear_clicked(GtkButton *btn, gpointer user_data) {
     }
   ma_mutex_unlock(&tb->state->state_mutex);
 }
+
 /* --- Source Switcher Popover Callbacks --- */
 static void on_src_soundcard_clicked(GtkButton *btn, gpointer user_data) {
   (void)btn;
@@ -283,9 +305,50 @@ static void on_src_soundcard_clicked(GtkButton *btn, gpointer user_data) {
   st->rtltcp_mode = 0;
   st->kiwisdr_mode = 0;
   st->iq_mode = 0;
+  ma_mutex_lock(&st->state_mutex);
+  st->dial_khz = 0.0;
+  st->spot_count = 0;
+  ma_mutex_unlock(&st->state_mutex);
   apply_width_khz(st, 5.0);
-  audio_session_switch_source(tb->session, NULL, -1);
+  if (!audio_session_switch_source(tb->session, NULL, -1))
+    set_status_banner(st, "Failed to open audio capture device.");
+  else
+    set_status_banner(st, "Listening on Soundcard (5 kHz)...");
   refresh_source_bar(tb, -1);
+  gtk_popover_popdown(GTK_POPOVER(tb->source_popover));
+}
+
+static void on_src_wav_open_clicked(GtkButton *btn, gpointer user_data) {
+  (void)btn;
+  UiToolbar *tb = (UiToolbar *)user_data;
+  if (!tb || !tb->state || !tb->session || !tb->wav_path_entry)
+    return;
+  const char *path = gtk_editable_get_text(GTK_EDITABLE(tb->wav_path_entry));
+  if (!path || path[0] == '\0')
+    return;
+  audio_session_stop(tb->session);
+  DecoderState *st = tb->state;
+  int iq =
+      gtk_check_button_get_active(GTK_CHECK_BUTTON(tb->wav_iq_check)) ? 1 : 0;
+  st->rtlsdr_mode = 0;
+  st->rtltcp_mode = 0;
+  st->kiwisdr_mode = 0;
+  st->iq_mode = iq;
+  ma_mutex_lock(&st->state_mutex);
+  st->dial_khz = 0.0;
+  st->spot_count = 0;
+  if (iq) {
+    st->active_bins = 0;
+    st->monitor_audio = 1;
+  }
+  ma_mutex_unlock(&st->state_mutex);
+  if (!iq)
+    apply_width_khz(st, 5.0);
+  if (!audio_session_switch_source(tb->session, path, -1))
+    set_status_banner(st, "Failed to open WAV file.");
+  else
+    set_status_banner(st, "Playing WAV file...");
+  refresh_source_bar(tb, 0);
   gtk_popover_popdown(GTK_POPOVER(tb->source_popover));
 }
 
@@ -299,6 +362,7 @@ static void on_wav_file_selected(GObject *src, GAsyncResult *res,
       gtk_editable_set_text(GTK_EDITABLE(tb->wav_path_entry), path);
       if (strstr(path, "Winrad") || strstr(path, "iq") || strstr(path, "IQ"))
         gtk_check_button_set_active(GTK_CHECK_BUTTON(tb->wav_iq_check), TRUE);
+      on_src_wav_open_clicked(NULL, tb);
     }
     g_free(path);
     g_object_unref(file);
@@ -324,33 +388,6 @@ static void on_wav_browse_clicked(GtkButton *btn, gpointer user_data) {
   g_object_unref(dlg);
 }
 
-static void on_src_wav_open_clicked(GtkButton *btn, gpointer user_data) {
-  (void)btn;
-  UiToolbar *tb = (UiToolbar *)user_data;
-  if (!tb || !tb->state || !tb->session || !tb->wav_path_entry)
-    return;
-  const char *path = gtk_editable_get_text(GTK_EDITABLE(tb->wav_path_entry));
-  if (!path || path[0] == '\0')
-    return;
-  audio_session_stop(tb->session);
-  DecoderState *st = tb->state;
-  int iq =
-      gtk_check_button_get_active(GTK_CHECK_BUTTON(tb->wav_iq_check)) ? 1 : 0;
-  st->rtlsdr_mode = 0;
-  st->rtltcp_mode = 0;
-  st->kiwisdr_mode = 0;
-  st->iq_mode = iq;
-  if (iq) {
-    st->active_bins = 0;
-    st->monitor_audio = 1;
-  } else {
-    apply_width_khz(st, 5.0);
-  }
-  audio_session_switch_source(tb->session, path, -1);
-  refresh_source_bar(tb, 0);
-  gtk_popover_popdown(GTK_POPOVER(tb->source_popover));
-}
-
 static void on_src_rtlsdr_clicked(GtkButton *btn, gpointer user_data) {
   (void)btn;
   UiToolbar *tb = (UiToolbar *)user_data;
@@ -368,10 +405,19 @@ static void on_src_rtlsdr_clicked(GtkButton *btn, gpointer user_data) {
   st->rtlsdr_direct = (dir_sel != GTK_INVALID_LIST_POSITION) ? (int)dir_sel : 0;
   st->rtlsdr_ppm =
       gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(tb->rtl_ppm_spin));
-  if (st->dial_khz <= 0.0)
-    st->dial_khz = 7020.0 + st->iq_offset_khz - 1.5;
-  audio_session_switch_source(tb->session, NULL, 0);
-  refresh_source_bar(tb, 0);
+  double tune_khz =
+      tb->freq_spin ? gtk_spin_button_get_value(GTK_SPIN_BUTTON(tb->freq_spin))
+                    : 7020.0;
+  ma_mutex_lock(&st->state_mutex);
+  st->dial_khz = tune_khz + st->iq_offset_khz - 1.5;
+  st->spot_count = 0;
+  ma_mutex_unlock(&st->state_mutex);
+  apply_width_khz(st, 80.0);
+  if (!audio_session_switch_source(tb->session, NULL, 1))
+    set_status_banner(st, "Failed to open RTL-SDR (check USB/librtlsdr).");
+  else
+    set_status_banner(st, "Connected to RTL-SDR...");
+  refresh_source_bar(tb, 1);
   gtk_popover_popdown(GTK_POPOVER(tb->source_popover));
 }
 
@@ -390,10 +436,19 @@ static void on_src_rtltcp_clicked(GtkButton *btn, gpointer user_data) {
   st->kiwisdr_mode = 0;
   st->iq_mode = 1;
   snprintf(st->rtltcp_host, sizeof(st->rtltcp_host), "%s", host);
-  if (st->dial_khz <= 0.0)
-    st->dial_khz = 7020.0 + st->iq_offset_khz - 1.5;
-  audio_session_switch_source(tb->session, NULL, 0);
-  refresh_source_bar(tb, 0);
+  double tune_khz =
+      tb->freq_spin ? gtk_spin_button_get_value(GTK_SPIN_BUTTON(tb->freq_spin))
+                    : 7020.0;
+  ma_mutex_lock(&st->state_mutex);
+  st->dial_khz = tune_khz + st->iq_offset_khz - 1.5;
+  st->spot_count = 0;
+  ma_mutex_unlock(&st->state_mutex);
+  apply_width_khz(st, 80.0);
+  if (!audio_session_switch_source(tb->session, NULL, 1))
+    set_status_banner(st, "Failed to connect to rtl_tcp server.");
+  else
+    set_status_banner(st, "Connected to rtl_tcp...");
+  refresh_source_bar(tb, 1);
   gtk_popover_popdown(GTK_POPOVER(tb->source_popover));
 }
 
@@ -418,12 +473,22 @@ static void on_src_kiwisdr_clicked(GtkButton *btn, gpointer user_data) {
   st->monitor_audio = 1;
   snprintf(st->kiwisdr_host, sizeof(st->kiwisdr_host), "%s", host);
   snprintf(st->kiwisdr_pwd, sizeof(st->kiwisdr_pwd), "%s", pwd ? pwd : "");
-  if (st->dial_khz <= 0.0)
-    st->dial_khz = 7020.0 + st->iq_offset_khz - 1.5;
-  audio_session_switch_source(tb->session, NULL, 0);
+  double tune_khz =
+      tb->freq_spin ? gtk_spin_button_get_value(GTK_SPIN_BUTTON(tb->freq_spin))
+                    : 7020.0;
+  ma_mutex_lock(&st->state_mutex);
+  st->dial_khz = tune_khz + st->iq_offset_khz - 1.5;
+  st->spot_count = 0;
+  ma_mutex_unlock(&st->state_mutex);
+  apply_width_khz(st, 10.0);
+  if (!audio_session_switch_source(tb->session, NULL, 0))
+    set_status_banner(st, "Failed to start KiwiSDR session.");
+  else
+    set_status_banner(st, "Connecting to KiwiSDR...");
   refresh_source_bar(tb, 0);
   gtk_popover_popdown(GTK_POPOVER(tb->source_popover));
 }
+
 static GtkWidget *build_source_button(UiToolbar *tb) {
   GtkWidget *btn = gtk_menu_button_new();
   tb->source_btn = btn;
