@@ -123,7 +123,7 @@ static void rebuild_spots_panel(UiChannels *ch, int has_rf) {
     gtk_list_box_remove(GTK_LIST_BOX(ch->spots_list), child);
 
   char hdr_buf[32];
-  snprintf(hdr_buf, sizeof(hdr_buf), "DX Spots (%d)", limit);
+  snprintf(hdr_buf, sizeof(hdr_buf), "Spots (%d)", limit);
   gtk_label_set_text(GTK_LABEL(ch->spots_count_lbl), hdr_buf);
 
   for (int k = 0; k < limit; k++) {
@@ -131,36 +131,35 @@ static void rebuild_spots_panel(UiChannels *ch, int has_rf) {
     if (sp->callsign[0] == '\0')
       continue;
 
-    GtkWidget *row_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    gtk_widget_set_margin_start(row_box, 6);
-    gtk_widget_set_margin_end(row_box, 6);
+    GtkWidget *row_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    gtk_widget_set_margin_start(row_box, 4);
+    gtk_widget_set_margin_end(row_box, 4);
     gtk_widget_set_margin_top(row_box, 2);
     gtk_widget_set_margin_bottom(row_box, 2);
 
     char *esc_call = g_markup_escape_text(sp->callsign, -1);
-    char *esc_mode = g_markup_escape_text(sp->mode_tag, -1);
     char *esc_time = g_markup_escape_text(sp->time_str, -1);
 
     char freq_str[24];
     if (has_rf)
-      snprintf(freq_str, sizeof(freq_str), "%8.2f",
+      snprintf(freq_str, sizeof(freq_str), "%.1f",
                state->dial_khz + (sp->freq_hz / 1000.0));
     else
-      snprintf(freq_str, sizeof(freq_str), "%6.1f", sp->freq_hz);
+      snprintf(freq_str, sizeof(freq_str), "%.0f", sp->freq_hz);
 
-    char markup[256];
+    char markup[320];
     const char *call_col = sp->in_db ? "#7ee787" : "#79c0ff";
-    const char *star = sp->in_db ? "*" : " ";
+    const char *star = sp->in_db ? "*" : "";
     snprintf(markup, sizeof(markup),
              "<span foreground='#8b949e'>%s</span> "
-             "<span foreground='%s' weight='bold'>%-9s%s</span> "
+             "<span foreground='%s' weight='bold'>%s%s</span> "
              "<span foreground='#e6edf3'>%s</span> "
-             "<span foreground='#d29922'>%2d WPM</span> "
-             "<span foreground='#a5d6ff'>%s</span>",
-             esc_time, call_col, esc_call, star, freq_str, sp->wpm, esc_mode);
+             "<span foreground='#56d364'>%ddB</span> "
+             "<span foreground='#d29922'>%dW</span>",
+             esc_time, call_col, esc_call, star, freq_str, sp->snr_db,
+             sp->wpm);
 
     g_free(esc_call);
-    g_free(esc_mode);
     g_free(esc_time);
 
     GtkWidget *lbl = gtk_label_new(NULL);
@@ -187,7 +186,7 @@ UiChannels *ui_channels_create(GtkWidget *parent, DecoderState *state) {
   gtk_widget_set_vexpand(paned, TRUE);
   gtk_widget_set_margin_start(paned, 8);
   gtk_widget_set_margin_end(paned, 8);
-  gtk_paned_set_position(GTK_PANED(paned), 720);
+  gtk_paned_set_position(GTK_PANED(paned), 1080);
   g_object_set_data_full(G_OBJECT(paned), "ch-data", ch, g_free);
   gtk_box_append(GTK_BOX(parent), paned);
 
@@ -256,15 +255,15 @@ UiChannels *ui_channels_create(GtkWidget *parent, DecoderState *state) {
 
   GtkWidget *spots_frame = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
   gtk_widget_add_css_class(spots_frame, "spots-panel");
-  gtk_widget_set_size_request(spots_frame, 290, -1);
+  gtk_widget_set_size_request(spots_frame, 230, -1);
   gtk_widget_set_margin_start(spots_frame, 6);
   gtk_paned_set_end_child(GTK_PANED(paned), spots_frame);
   gtk_paned_set_resize_end_child(GTK_PANED(paned), FALSE);
-  gtk_paned_set_shrink_end_child(GTK_PANED(paned), FALSE);
+  gtk_paned_set_shrink_end_child(GTK_PANED(paned), TRUE);
 
-  GtkWidget *spots_hdr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+  GtkWidget *spots_hdr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
   gtk_widget_add_css_class(spots_hdr, "spots-header");
-  ch->spots_count_lbl = gtk_label_new("DX Spots (0)");
+  ch->spots_count_lbl = gtk_label_new("Spots (0)");
   gtk_label_set_xalign(GTK_LABEL(ch->spots_count_lbl), 0.0f);
   gtk_widget_set_hexpand(ch->spots_count_lbl, TRUE);
   gtk_box_append(GTK_BOX(spots_hdr), ch->spots_count_lbl);
@@ -277,7 +276,7 @@ UiChannels *ui_channels_create(GtkWidget *parent, DecoderState *state) {
   gtk_box_append(GTK_BOX(spots_frame), spots_hdr);
   GtkWidget *spots_scroll = gtk_scrolled_window_new();
   gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(spots_scroll),
-                                 GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
+                                 GTK_POLICY_EXTERNAL, GTK_POLICY_AUTOMATIC);
   gtk_widget_set_vexpand(spots_scroll, TRUE);
   gtk_box_append(GTK_BOX(spots_frame), spots_scroll);
   ch->spots_list = gtk_list_box_new();
@@ -291,6 +290,7 @@ UiChannels *ui_channels_create(GtkWidget *parent, DecoderState *state) {
                                 ch->spots_list);
   return ch;
 }
+
 void ui_channels_update(UiChannels *ch) {
   if (!ch || !ch->state)
     return;
