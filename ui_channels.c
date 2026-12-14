@@ -155,7 +155,7 @@ static void rebuild_spots_panel(UiChannels *ch, int has_rf) {
              "<span foreground='%s' weight='bold'>%s%s</span> "
              "<span foreground='#e6edf3'>%s</span> "
              "<span foreground='#56d364'>%ddB</span> "
-             "<span foreground='#d29922'>%dW</span>",
+             "<span foreground='#d29922'>%dWPM</span>",
              esc_time, call_col, esc_call, star, freq_str, sp->snr_db,
              sp->wpm);
 
