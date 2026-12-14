@@ -1,5 +1,6 @@
 #include "ui_toolbar.h"
 #include "calldb.h"
+#include "lua_post.h"
 #include "mon_out.h"
 #include "morse.h"
 #include "nn_wpm.h"
@@ -35,7 +36,7 @@ struct UiToolbar {
   /* Settings popover widgets */
   GtkWidget *mon_check, *mon_hz_spin, *mon_bw_dd, *strict_check, *vfo_spin,
       *width_spin, *iq_off_spin, *telnet_port_spin, *telnet_toggle, *db_entry,
-      *db_status;
+      *db_status, *lua_entry, *lua_status;
   int updating, gains_synced;
 };
 
@@ -115,7 +116,6 @@ static void sync_width_options(UiToolbar *tb, int rate_idx) {
                                     G_CALLBACK(on_width_changed), tb);
   apply_width_khz(tb->state, k_width_khz[sel]);
 }
-
 static void refresh_source_bar(UiToolbar *tb, int default_dev) {
   if (!tb || !tb->state || !tb->session)
     return;
@@ -252,7 +252,6 @@ static void on_auto_toggled(GtkToggleButton *btn, gpointer user_data) {
     ma_mutex_unlock(&tb->state->state_mutex);
   }
 }
-
 static void on_nn_toggled(GtkToggleButton *btn, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
   if (!tb || tb->updating || !tb->state)
@@ -271,6 +270,7 @@ static void on_nn_toggled(GtkToggleButton *btn, gpointer user_data) {
   }
   ma_mutex_unlock(&tb->state->state_mutex);
 }
+
 static void on_wpm_toggled(GtkToggleButton *btn, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
   if (!tb || tb->updating || !tb->state)
@@ -391,7 +391,6 @@ static void on_wav_browse_clicked(GtkButton *btn, gpointer user_data) {
                        on_wav_file_selected, tb);
   g_object_unref(dlg);
 }
-
 static void on_src_rtlsdr_clicked(GtkButton *btn, gpointer user_data) {
   (void)btn;
   UiToolbar *tb = (UiToolbar *)user_data;
@@ -609,6 +608,7 @@ static GtkWidget *build_source_button(UiToolbar *tb) {
     gtk_stack_set_visible_child_name(GTK_STACK(stack), "wav");
   return btn;
 }
+
 /* --- Settings Popover Callbacks --- */
 static void on_mon_toggled(GtkCheckButton *btn, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
@@ -684,7 +684,6 @@ static void on_iq_offset_changed(GtkSpinButton *spin, gpointer user_data) {
   tb->state->iq_offset_khz = gtk_spin_button_get_value(spin);
   ma_mutex_unlock(&tb->state->state_mutex);
 }
-
 static void on_telnet_toggled(GtkToggleButton *btn, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
   if (!tb || tb->updating || !tb->state)
@@ -731,6 +730,60 @@ static void on_db_reload_clicked(GtkButton *btn, gpointer user_data) {
   gtk_label_set_text(GTK_LABEL(tb->db_status), sbuf);
 }
 
+static void apply_lua_script_path(UiToolbar *tb, const char *path) {
+  if (!tb || !tb->state || !tb->lua_status || !path || path[0] == '\0')
+    return;
+  if (cw_lua_switch_script(path) == 0) {
+    ma_mutex_lock(&tb->state->state_mutex);
+    snprintf(tb->state->lua_path, sizeof(tb->state->lua_path), "%s", path);
+    ma_mutex_unlock(&tb->state->state_mutex);
+    gtk_label_set_text(GTK_LABEL(tb->lua_status), "Loaded");
+  } else {
+    gtk_label_set_text(GTK_LABEL(tb->lua_status), "Invalid Lua script");
+  }
+}
+
+static void on_lua_reload_clicked(GtkButton *btn, gpointer user_data) {
+  (void)btn;
+  UiToolbar *tb = (UiToolbar *)user_data;
+  if (!tb || !tb->lua_entry)
+    return;
+  apply_lua_script_path(tb, gtk_editable_get_text(GTK_EDITABLE(tb->lua_entry)));
+}
+
+static void on_lua_file_selected(GObject *src, GAsyncResult *res,
+                                 gpointer user_data) {
+  UiToolbar *tb = (UiToolbar *)user_data;
+  GFile *file = gtk_file_dialog_open_finish(GTK_FILE_DIALOG(src), res, NULL);
+  if (file) {
+    char *path = g_file_get_path(file);
+    if (path && tb && tb->lua_entry) {
+      gtk_editable_set_text(GTK_EDITABLE(tb->lua_entry), path);
+      apply_lua_script_path(tb, path);
+    }
+    g_free(path);
+    g_object_unref(file);
+  }
+}
+
+static void on_lua_browse_clicked(GtkButton *btn, gpointer user_data) {
+  UiToolbar *tb = (UiToolbar *)user_data;
+  GtkFileDialog *dlg = gtk_file_dialog_new();
+  gtk_file_dialog_set_title(dlg, "Select Lua Post-Processing Script");
+  GtkFileFilter *flt = gtk_file_filter_new();
+  gtk_file_filter_set_name(flt, "Lua Scripts (*.lua)");
+  gtk_file_filter_add_pattern(flt, "*.lua");
+  GListStore *filters = g_list_store_new(GTK_TYPE_FILE_FILTER);
+  g_list_store_append(filters, flt);
+  gtk_file_dialog_set_filters(dlg, G_LIST_MODEL(filters));
+  g_object_unref(flt);
+  g_object_unref(filters);
+  GtkRoot *r = gtk_widget_get_root(GTK_WIDGET(btn));
+  gtk_file_dialog_open(dlg, GTK_IS_WINDOW(r) ? GTK_WINDOW(r) : NULL, NULL,
+                       on_lua_file_selected, tb);
+  g_object_unref(dlg);
+}
+
 static void sync_settings_popover(UiToolbar *tb) {
   if (!tb || !tb->state)
     return;
@@ -745,11 +798,12 @@ static void sync_settings_popover(UiToolbar *tb) {
   int bins = st->active_bins;
   double iq_off = st->iq_offset_khz;
   int tport = st->telnet_port;
+  char lua_copy[sizeof(st->lua_path)];
+  snprintf(lua_copy, sizeof(lua_copy), "%s", st->lua_path);
   ma_mutex_unlock(&st->state_mutex);
 
   gtk_check_button_set_active(GTK_CHECK_BUTTON(tb->mon_check), mon != 0);
   gtk_spin_button_set_value(GTK_SPIN_BUTTON(tb->mon_hz_spin), mon_hz);
-
   if (tb->mon_bw_dd) {
     guint bw_sel = 0;
     double best_diff = 1e9;
@@ -766,13 +820,11 @@ static void sync_settings_popover(UiToolbar *tb) {
     g_signal_handlers_unblock_by_func(tb->mon_bw_dd,
                                       G_CALLBACK(on_mon_bw_changed), tb);
   }
-
   gtk_check_button_set_active(GTK_CHECK_BUTTON(tb->strict_check), strict != 0);
   gtk_spin_button_set_value(GTK_SPIN_BUTTON(tb->vfo_spin), dial);
-  if (bins > 0) {
-    double w_khz = ((bins + MIN_BIN - 1) * BIN_HZ) / 1000.0;
-    gtk_spin_button_set_value(GTK_SPIN_BUTTON(tb->width_spin), w_khz);
-  }
+  if (bins > 0)
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(tb->width_spin),
+                              ((bins + MIN_BIN - 1) * BIN_HZ) / 1000.0);
   gtk_spin_button_set_value(GTK_SPIN_BUTTON(tb->iq_off_spin), iq_off);
   gtk_widget_set_sensitive(tb->iq_off_spin, st->iq_mode != 0);
   if (tport > 0)
@@ -781,6 +833,8 @@ static void sync_settings_popover(UiToolbar *tb) {
   gtk_button_set_label(GTK_BUTTON(tb->telnet_toggle),
                        (tport > 0) ? "Running" : "Start");
   gtk_widget_set_sensitive(tb->telnet_port_spin, tport <= 0);
+  if (tb->lua_entry && lua_copy[0] != '\0')
+    gtk_editable_set_text(GTK_EDITABLE(tb->lua_entry), lua_copy);
   tb->updating = 0;
 }
 
@@ -883,10 +937,30 @@ static GtkWidget *build_settings_button(UiToolbar *tb) {
   gtk_label_set_xalign(GTK_LABEL(tb->db_status), 0.0f);
   gtk_grid_attach(GTK_GRID(grid), tb->db_status, 1, row++, 2, 1);
 
+  GtkWidget *lua_lbl = gtk_label_new("Lua Script:");
+  gtk_label_set_xalign(GTK_LABEL(lua_lbl), 0.0f);
+  gtk_grid_attach(GTK_GRID(grid), lua_lbl, 0, row, 1, 1);
+  tb->lua_entry = gtk_entry_new();
+  gtk_editable_set_text(GTK_EDITABLE(tb->lua_entry), tb->state->lua_path);
+  gtk_widget_set_size_request(tb->lua_entry, 120, -1);
+  gtk_grid_attach(GTK_GRID(grid), tb->lua_entry, 1, row, 1, 1);
+  GtkWidget *lua_btns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+  GtkWidget *lua_browse = gtk_button_new_with_label("Browse...");
+  g_signal_connect(lua_browse, "clicked", G_CALLBACK(on_lua_browse_clicked),
+                   tb);
+  GtkWidget *lua_load = gtk_button_new_with_label("Load");
+  g_signal_connect(lua_load, "clicked", G_CALLBACK(on_lua_reload_clicked), tb);
+  gtk_box_append(GTK_BOX(lua_btns), lua_browse);
+  gtk_box_append(GTK_BOX(lua_btns), lua_load);
+  gtk_grid_attach(GTK_GRID(grid), lua_btns, 2, row++, 1, 1);
+
+  tb->lua_status = gtk_label_new(tb->state->lua_path[0] ? "Active" : "None");
+  gtk_label_set_xalign(GTK_LABEL(tb->lua_status), 0.0f);
+  gtk_grid_attach(GTK_GRID(grid), tb->lua_status, 1, row++, 2, 1);
+
   sync_settings_popover(tb);
   return menu_btn;
 }
-
 UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
                              AudioSession *session, int *out_default_dev) {
   UiToolbar *tb = g_new0(UiToolbar, 1);
@@ -941,6 +1015,7 @@ UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
                    G_CALLBACK(on_gain_changed), tb);
   gtk_box_append(GTK_BOX(bar), tb->gain_dropdown);
   tb->width_dropdown = gtk_drop_down_new(NULL, NULL);
+
   g_signal_connect(tb->width_dropdown, "notify::selected",
                    G_CALLBACK(on_width_changed), tb);
   gtk_box_append(GTK_BOX(bar), tb->width_dropdown);
@@ -998,7 +1073,6 @@ UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
   gtk_box_append(GTK_BOX(bar), build_settings_button(tb));
   return tb;
 }
-
 void ui_toolbar_update(UiToolbar *tb) {
   if (!tb || !tb->state)
     return;

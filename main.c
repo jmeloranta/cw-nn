@@ -61,6 +61,7 @@ static void print_usage(const char *prog) {
   printf("  -w, --width <khz>        Passband width in kHz (2.0..85.0)\n");
   printf("  -d, --db <path>          Callsign DB (default: MASTER.SCP)\n");
   printf("      --strict-db          Only spot calls in callsign DB\n");
+  printf("      --lua <script>       Lua token post-processing profile\n");
   printf("      --telnet [port]      Start Telnet DX server (default: 7300)\n");
   printf("      --nn / --no-nn       Enable/disable neural decoder + WPM\n");
   printf("      --nn-wpm / --no-nn-wpm  Toggle neural WPM independently\n");
@@ -108,6 +109,10 @@ static int parse_args(int argc, char **argv, DecoderState *state,
       snprintf(state->db_path, sizeof(state->db_path), "%s", argv[++i]);
     } else if (strcmp(a, "--strict-db") == 0) {
       state->strict_db = 1;
+    } else if (strcmp(a, "--lua") == 0 && has_val) {
+      snprintf(state->lua_path, sizeof(state->lua_path), "%s", argv[++i]);
+    } else if (strncmp(a, "--lua=", 6) == 0) {
+      snprintf(state->lua_path, sizeof(state->lua_path), "%s", a + 6);
     } else if (strcmp(a, "--telnet") == 0) {
       if (has_val && isdigit((unsigned char)argv[i + 1][0])) {
         if (!parse_int_arg(argv[++i], &iv) || iv <= 0 || iv > 65535)
@@ -227,6 +232,7 @@ int main(int argc, char **argv) {
   snprintf(state->db_path, sizeof(state->db_path), "MASTER.SCP");
   snprintf(state->log_path, sizeof(state->log_path), "cw_skimmer_log.txt");
   snprintf(state->csv_path, sizeof(state->csv_path), "cw_spots.csv");
+  snprintf(state->lua_path, sizeof(state->lua_path), "scripts/contest.lua");
   snprintf(state->last_spot_banner, sizeof(state->last_spot_banner),
            "Listening for CQ / QRZ / Callsigns...");
   const char *wav_path = NULL;
@@ -235,6 +241,11 @@ int main(int argc, char **argv) {
   if (arg_rc != 0) {
     free(state);
     return arg_rc > 0 ? 0 : 1;
+  }
+  if (cw_lua_set_script(state->lua_path) != 0 ||
+      cw_lua_validate_script(state->lua_path) != 0) {
+    free(state);
+    return 1;
   }
   if (state->quiet_mode)
     state->monitor_audio = 0;
@@ -315,6 +326,7 @@ int main(int argc, char **argv) {
       if (st->active)
         flush_station_log(state, st);
     }
+    cw_lua_tracker_close(&st->lua_vm);
   }
   ma_mutex_unlock(&state->state_mutex);
   telnet_spot_stop();

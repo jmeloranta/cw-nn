@@ -4,7 +4,9 @@
 
 void init_tracker(StationTracker *st, int track_id, int bin_idx,
                   const double *mags) {
+  lua_State *prev_vm = st->lua_vm;
   memset(st, 0, sizeof(StationTracker));
+  st->lua_vm = prev_vm;
   st->active = 1;
   st->verified = 0;
   st->valid_elements = 0;

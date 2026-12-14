@@ -383,18 +383,19 @@ static void export_ctc_header(const CtcNet *m, const char *path, int n_tot,
   FILE *fp = fopen(path, "w");
   if (!fp)
     return;
-  fprintf(fp,
-          "// CTC CRNN trained on %d phrases (%d epochs) | val phrase_acc=%.2f%%\n"
-          "#ifndef NN_CTC_WEIGHTS_H\n#define NN_CTC_WEIGHTS_H\n"
-          "#define NN_CTC_WEIGHTS_VERSION 4\n"
-          "#define NN_CTC_MAX_FRAMES %d\n#define NN_CTC_T %d\n"
-          "#define NN_CTC_C1 %d\n#define NN_CTC_C2 %d\n"
-          "#define NN_CTC_GRU_H %d\n#define NN_CTC_CLASSES %d\n"
-          "#pragma GCC diagnostic push\n"
-          "#pragma GCC diagnostic ignored \"-Wmissing-braces\"\n\n"
-          "static const int NN_CTC_HAS_WEIGHTS = 1;\n",
-          n_tot, epochs, phrase_acc, CTC_MAX_FRAMES, CTC_T, CTC_C1, CTC_C2,
-          CTC_GRU_H, CTC_CLASSES);
+  fprintf(
+      fp,
+      "// CTC CRNN trained on %d phrases (%d epochs) | val phrase_acc=%.2f%%\n"
+      "#ifndef NN_CTC_WEIGHTS_H\n#define NN_CTC_WEIGHTS_H\n"
+      "#define NN_CTC_WEIGHTS_VERSION 4\n"
+      "#define NN_CTC_MAX_FRAMES %d\n#define NN_CTC_T %d\n"
+      "#define NN_CTC_C1 %d\n#define NN_CTC_C2 %d\n"
+      "#define NN_CTC_GRU_H %d\n#define NN_CTC_CLASSES %d\n"
+      "#pragma GCC diagnostic push\n"
+      "#pragma GCC diagnostic ignored \"-Wmissing-braces\"\n\n"
+      "static const int NN_CTC_HAS_WEIGHTS = 1;\n",
+      n_tot, epochs, phrase_acc, CTC_MAX_FRAMES, CTC_T, CTC_C1, CTC_C2,
+      CTC_GRU_H, CTC_CLASSES);
   const float *p = (const float *)m;
   fprintf(fp, "static const float NN_CTC_BLOB[%d] = {", CTC_N_PARAMS);
   for (int i = 0; i < CTC_N_PARAMS; i++)

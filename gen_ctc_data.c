@@ -511,33 +511,52 @@ int main(int argc, char **argv) {
         double fhz = rand_range(&rng, 240.0, 4600.0);
         double snr = rand_range(&rng, 6.0, 32.0);
         int use_real = (g_real_buf != NULL && rand_u(&rng) < 0.65);
-        int use_watt = (rand_u(&rng) < 0.45), close_pileup = (rand_u(&rng) < 0.50);
+        int use_watt = (rand_u(&rng) < 0.45),
+            close_pileup = (rand_u(&rng) < 0.50);
         double qrm_off = close_pileup ? rand_range(&rng, 15.0, 45.0)
                                       : rand_range(&rng, 45.0, 220.0);
         double qrm_ratio =
-            close_pileup ? ((rand_u(&rng) < 0.45) ? rand_range(&rng, 1.40, 3.15)
-                                                  : rand_range(&rng, 0.35, 1.00))
-                         : rand_range(&rng, 0.35, hard ? 1.35 : 0.90);
+            close_pileup
+                ? ((rand_u(&rng) < 0.45) ? rand_range(&rng, 1.40, 3.15)
+                                         : rand_range(&rng, 0.35, 1.00))
+                : rand_range(&rng, 0.35, hard ? 1.35 : 0.90);
         double dt_step = (double)SIM_STRIDE / SAMPLE_RATE;
-        double alpha = exp(-M_PI * (hard ? rand_range(&rng, 1.2, 3.5)
-                                         : rand_range(&rng, 0.3, 1.4)) * dt_step);
+        double alpha = exp(
+            -M_PI *
+            (hard ? rand_range(&rng, 1.2, 3.5) : rand_range(&rng, 0.3, 1.4)) *
+            dt_step);
         int dtaps = (int)llround(rand_range(&rng, 0.0005, 0.0030) / dt_step);
-        dtaps = (dtaps < 1) ? 1 : ((dtaps >= WATTERSON_DELAY_MAX) ? WATTERSON_DELAY_MAX - 1 : dtaps);
+        dtaps = (dtaps < 1)
+                    ? 1
+                    : ((dtaps >= WATTERSON_DELAY_MAX) ? WATTERSON_DELAY_MAX - 1
+                                                      : dtaps);
         SimChan sc = {
-            .freq_hz = fhz, .drift_hz_s = hard ? rand_range(&rng, -3.0, 3.0) : 0.0,
+            .freq_hz = fhz,
+            .drift_hz_s = hard ? rand_range(&rng, -3.0, 3.0) : 0.0,
             .qrm_hz = fhz + ((rand_u(&rng) < 0.5) ? -1.0 : 1.0) * qrm_off,
-            .qrm_ratio = qrm_ratio, .sig_amp = 0.04 * pow(10.0, snr / 20.0) * 0.25,
-            .phase = rand_range(&rng, 0.0, 6.28), .qrm_phase = rand_range(&rng, 0.0, 6.28),
-            .real_gain = rand_range(&rng, 0.5, 1.2), .use_watterson = use_watt,
-            .delay_taps = dtaps, .watt_alpha = alpha,
+            .qrm_ratio = qrm_ratio,
+            .sig_amp = 0.04 * pow(10.0, snr / 20.0) * 0.25,
+            .phase = rand_range(&rng, 0.0, 6.28),
+            .qrm_phase = rand_range(&rng, 0.0, 6.28),
+            .real_gain = rand_range(&rng, 0.5, 1.2),
+            .use_watterson = use_watt,
+            .delay_taps = dtaps,
+            .watt_alpha = alpha,
             .watt_beta = sqrt(1.0 - alpha * alpha) * 0.70710678,
             .path2_gain = rand_range(&rng, 0.35, 0.85),
-            .g1_i = 0.7 + 0.3 * rand_gauss(&rng), .g1_q = 0.3 * rand_gauss(&rng),
-            .g2_i = 0.5 * rand_gauss(&rng), .g2_q = 0.5 * rand_gauss(&rng),
+            .g1_i = 0.7 + 0.3 * rand_gauss(&rng),
+            .g1_q = 0.3 * rand_gauss(&rng),
+            .g2_i = 0.5 * rand_gauss(&rng),
+            .g2_q = 0.5 * rand_gauss(&rng),
             .has_qrm = close_pileup || (rand_u(&rng) < 0.45),
-            .qrm_on = (rand_u(&rng) < 0.5), .qrm_rem = (int)(0.05 * SAMPLE_RATE),
-            .use_real = use_real, .frame_stride = fstride,
-            .real_pos = use_real ? ((size_t)(rand_u(&rng) * (double)(g_real_len - 1)) & ~3u) : 0};
+            .qrm_on = (rand_u(&rng) < 0.5),
+            .qrm_rem = (int)(0.05 * SAMPLE_RATE),
+            .use_real = use_real,
+            .frame_stride = fstride,
+            .real_pos =
+                use_real
+                    ? ((size_t)(rand_u(&rng) * (double)(g_real_len - 1)) & ~3u)
+                    : 0};
         int bin = (int)llround((fhz / BIN_HZ) - MIN_BIN);
         bin = (bin < 5) ? 5 : ((bin >= NUM_BINS - 5) ? NUM_BINS - 6 : bin);
         dec->ring_fill = dec->corr_head = 0;
@@ -549,46 +568,78 @@ int main(int argc, char **argv) {
         st.est_dot_ms = est_dot;
         st.qrm_collision = (fabs(sc.qrm_hz - fhz) <= 220.0 && sc.has_qrm);
         nn_morse_set_qrm(&st.nn, st.qrm_collision);
-        feed_seg(dec, &st, &rng, ntbl, &sc, 0, ((int)((dot * 4.0 / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
+        feed_seg(dec, &st, &rng, ntbl, &sc, 0,
+                 ((int)((dot * 4.0 / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
         for (int p = 0; p < 3; p++) {
           for (int e = 0; e < 3; e++) {
-            feed_seg(dec, &st, &rng, ntbl, &sc, 1, ((int)((dot / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
-            feed_seg(dec, &st, &rng, ntbl, &sc, 0, ((int)((dot / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
+            feed_seg(dec, &st, &rng, ntbl, &sc, 1,
+                     ((int)((dot / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
+            feed_seg(dec, &st, &rng, ntbl, &sc, 0,
+                     ((int)((dot / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
           }
-          feed_seg(dec, &st, &rng, ntbl, &sc, 1, ((int)((dot * 3.0 / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
+          feed_seg(dec, &st, &rng, ntbl, &sc, 1,
+                   ((int)((dot * 3.0 / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
           if (p < 2)
-            feed_seg(dec, &st, &rng, ntbl, &sc, 0, ((int)((dot * 3.0 / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
+            feed_seg(dec, &st, &rng, ntbl, &sc, 0,
+                     ((int)((dot * 3.0 / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
         }
-        feed_seg(dec, &st, &rng, ntbl, &sc, 0, ((int)((dot * 3.0 / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
-        double wpm_slope = (hard && rand_u(&rng) < 0.25) ? rand_range(&rng, -0.04, 0.04) : 0.0;
+        feed_seg(dec, &st, &rng, ntbl, &sc, 0,
+                 ((int)((dot * 3.0 / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
+        double wpm_slope =
+            (hard && rand_u(&rng) < 0.25) ? rand_range(&rng, -0.04, 0.04) : 0.0;
         int lcnt = 0, truncated = 0;
         for (int c = 0; c < plen && lcnt < CTC_MAX_LABEL; c++) {
           double cur_dot = dot * (1.0 + wpm_slope * (c % 10));
-          cur_dot = (cur_dot < 24.0) ? 24.0 : ((cur_dot > 110.0) ? 110.0 : cur_dot);
+          cur_dot =
+              (cur_dot < 24.0) ? 24.0 : ((cur_dot > 110.0) ? 110.0 : cur_dot);
           if (phrase[c] == ' ') {
             double wg = cur_dot * rand_range(&rng, 3.80, 7.50);
-            feed_seg(dec, &st, &rng, ntbl, &sc, 0, ((int)((wg / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
-            if (recs[n].n_frames >= CTC_MAX_FRAMES) { truncated = 1; break; }
+            feed_seg(dec, &st, &rng, ntbl, &sc, 0,
+                     ((int)((wg / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
+            if (recs[n].n_frames >= CTC_MAX_FRAMES) {
+              truncated = 1;
+              break;
+            }
             recs[n].labels[lcnt++] = NN_CTC_SPACE_ID;
             continue;
           }
           int cid = char_to_id(phrase[c]);
           const char *pat = encode_symbol(phrase[c]);
-          if (cid < 0 || !pat) continue;
-          double cur_eg = fmax(cur_dot * 0.65, cur_dot * (2.0 - (dah_ratio / 3.0)));
+          if (cid < 0 || !pat)
+            continue;
+          double cur_eg =
+              fmax(cur_dot * 0.65, cur_dot * (2.0 - (dah_ratio / 3.0)));
           for (int k = 0; pat[k]; k++) {
-            double d = ((pat[k] == '-') ? (cur_dot * dah_ratio) : cur_dot) * rand_range(&rng, 1.0 - jit, 1.0 + jit);
-            if (c == 0 && k == 0 && qsk_frac > 0.0) d *= (1.0 - qsk_frac);
-            feed_seg(dec, &st, &rng, ntbl, &sc, 1, ((int)((d / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
+            double d = ((pat[k] == '-') ? (cur_dot * dah_ratio) : cur_dot) *
+                       rand_range(&rng, 1.0 - jit, 1.0 + jit);
+            if (c == 0 && k == 0 && qsk_frac > 0.0)
+              d *= (1.0 - qsk_frac);
+            feed_seg(dec, &st, &rng, ntbl, &sc, 1,
+                     ((int)((d / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
             if (pat[k + 1])
-              feed_seg(dec, &st, &rng, ntbl, &sc, 0, ((int)((cur_eg * rand_range(&rng, 0.85, 1.20) / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
+              feed_seg(dec, &st, &rng, ntbl, &sc, 0,
+                       ((int)((cur_eg * rand_range(&rng, 0.85, 1.20) / 1000.0) *
+                              SAMPLE_RATE)) &
+                           ~3,
+                       &recs[n], 1);
           }
-          if (recs[n].n_frames >= CTC_MAX_FRAMES) { truncated = 1; break; }
+          if (recs[n].n_frames >= CTC_MAX_FRAMES) {
+            truncated = 1;
+            break;
+          }
           recs[n].labels[lcnt++] = cid;
           if (c + 1 < plen && phrase[c + 1] != ' ')
-            feed_seg(dec, &st, &rng, ntbl, &sc, 0, ((int)((cur_dot * rand_range(&rng, 2.40, 3.60) / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
+            feed_seg(dec, &st, &rng, ntbl, &sc, 0,
+                     ((int)((cur_dot * rand_range(&rng, 2.40, 3.60) / 1000.0) *
+                            SAMPLE_RATE)) &
+                         ~3,
+                     &recs[n], 1);
           else if (c + 1 == plen)
-            feed_seg(dec, &st, &rng, ntbl, &sc, 0, ((int)((cur_dot * rand_range(&rng, 3.5, 4.5) / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
+            feed_seg(dec, &st, &rng, ntbl, &sc, 0,
+                     ((int)((cur_dot * rand_range(&rng, 3.5, 4.5) / 1000.0) *
+                            SAMPLE_RATE)) &
+                         ~3,
+                     &recs[n], 1);
         }
         if (!truncated && lcnt > 0 && recs[n].n_frames >= 2 * lcnt + 1) {
           final_lcnt = lcnt;

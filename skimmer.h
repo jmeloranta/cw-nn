@@ -1,6 +1,7 @@
 #ifndef SKIMMER_H
 #define SKIMMER_H
 
+#include "lua_post.h"
 #include "miniaudio.h"
 #include "nn_morse.h"
 #include <stdatomic.h>
@@ -127,8 +128,8 @@ typedef struct {
   double last_frame_snr;
   double peak_mag;
   NNMorseState nn;
+  lua_State *lua_vm;
 } StationTracker;
-
 typedef struct {
   ma_mutex state_mutex;
   StationTracker stations[MAX_STATIONS];
@@ -168,6 +169,7 @@ typedef struct {
   char db_path[256];
   char log_path[256];
   char csv_path[256];
+  char lua_path[256];
 
   double running_rms;
   double peak_dbfs;

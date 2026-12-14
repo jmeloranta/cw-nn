@@ -2,8 +2,15 @@ CC = gcc
 ARCH_FLAGS ?= $(shell $(CC) -march=native -mtune=native -E - </dev/null >/dev/null 2>&1 && echo "-march=native -mtune=native")
 BASE_CFLAGS = -O3 $(ARCH_FLAGS) -Wall -Wextra -std=c11 -fopenmp
 TRAIN_CFLAGS = $(BASE_CFLAGS) -ffast-math -fno-math-errno
-CFLAGS = $(BASE_CFLAGS) $(shell pkg-config --cflags gtk4)
-LDFLAGS = -lm -lpthread -ldl -fopenmp $(shell pkg-config --libs gtk4)
+
+LUA_PKG := $(firstword $(foreach p,lua5.4 lua5.3 lua luajit,\
+    $(if $(shell pkg-config --exists $(p) 2>/dev/null && echo 1),$(p))))
+ifeq ($(LUA_PKG),)
+    $(error Lua development package not found via pkg-config (tried: lua5.4 lua5.3 lua luajit))
+endif
+
+CFLAGS = $(BASE_CFLAGS) $(shell pkg-config --cflags gtk4 $(LUA_PKG))
+LDFLAGS = -lm -lpthread -ldl -fopenmp $(shell pkg-config --libs gtk4 $(LUA_PKG))
 NOISE_WAV := $(wildcard Winrad*.wav)
 
 ifeq ($(shell pkg-config --exists librtlsdr && echo 1),1)
@@ -16,13 +23,14 @@ APP_C = main.c fft.c dsp.c dsp_acq.c tracker.c correlator.c correlator_probe.c \
         viterbi_score.c viterbi_repair.c morse_emit.c morse_tokens.c morse_callcorr.c \
         spots.c spot_validate.c audio.c audio_wav.c mon_out.c calldb.c telnet_spot.c \
         rtlsdr_in.c rtltcp_in.c kiwisdr_in.c nn_morse.c nn_wpm.c nn_rerank.c \
-        ui.c ui_toolbar.c ui_spectrum.c ui_waterfall.c ui_channels.c ui_markup.c ui_export.c cochannel_shadow.c
+        lua_post.c ui.c ui_toolbar.c ui_spectrum.c ui_waterfall.c ui_channels.c \
+        ui_markup.c ui_export.c cochannel_shadow.c
 
 APP_H = skimmer.h dsp.h dsp_internal.h correlator_internal.h morse.h morse_internal.h \
         speed_lock_internal.h viterbi_internal.h viterbi_grid.h morse_emit_internal.h \
         spotter.h spotter_internal.h audio.h audio_internal.h mon_out.h calldb.h \
         telnet_spot.h rtlsdr_in.h rtltcp_in.h kiwisdr_in.h nn_morse.h nn_wpm.h \
-        nn_rerank.h ui.h ui_toolbar.h ui_spectrum.h ui_spectrum_internal.h \
+        nn_rerank.h lua_post.h ui.h ui_toolbar.h ui_spectrum.h ui_spectrum_internal.h \
         ui_channels.h ui_markup.h ui_export.h cochannel_shadow.h
 
 OBJS = $(APP_C:.c=.o)
@@ -120,7 +128,6 @@ train: clean-weights
 
 clean-weights:
 	rm -f nn_train_data.bin nn_wpm_data.bin nn_ctc_data.bin $(NN_HEADERS) nn_ctc_weights.h
-
 # --- Testing & Maintenance ---
 
 tests: $(TARGET) $(WAVS)
