@@ -268,7 +268,6 @@ void acquire_new_stations(DecoderState *state, double *residual_mags,
   if (rel_floor < band_max_mag * 0.0018)
     rel_floor = band_max_mag * 0.0018;
 
-
   double sql_scale = effective_sql / 3.8;
 
   for (int attempt = 0; attempt < MAX_STATIONS; attempt++) {

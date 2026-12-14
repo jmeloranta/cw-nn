@@ -139,7 +139,6 @@ void nn_morse_set_probes(NNMorseState *nn, double mag_l, double mag_c,
   nn->probe_c = (float)mag_c;
   nn->probe_r = (float)mag_r;
 }
-
 void nn_morse_ctc_reset(NNMorseState *nn) {
   if (!nn)
     return;
@@ -226,10 +225,7 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
   float pc = (nn->probe_c > 1e-5f) ? nn->probe_c : cur_m;
   float pl = (nn->probe_c > 1e-5f) ? nn->probe_l : (cur_m * 0.65f);
   float pr = (nn->probe_c > 1e-5f) ? nn->probe_r : (cur_m * 0.65f);
-  float side_max = fmaxf(pl, pr);
-  float bleed = (nn->qrm_collision && side_max > pc * 0.90f)
-                    ? (fminf(pl, pr) * 0.35f)
-                    : 0.0f;
+  float bleed = nn->qrm_collision ? (fminf(pl, pr) * 0.35f) : 0.0f;
   float clean_m = (cur_m - bleed > nl) ? (cur_m - bleed) : nl;
   float span = nh - nl, f0 = clampf((clean_m - nl) / span, 0.0f, 1.35f);
   float df0 = f0 - nn->prev_f0;
@@ -404,6 +400,7 @@ void nn_morse_on_element_end(NNMorseState *nn, int viterbi_slot,
   softmax_logp(cl, NN_CHAR_CLASSES, nn->elem_logp[viterbi_slot]);
   nn->char_valid[viterbi_slot] = 1;
 }
+
 void nn_morse_on_tone_onset(NNMorseState *nn, int next_viterbi_slot,
                             const double *durs, const double *gaps,
                             double gap_ms, double est_dot_ms) {
@@ -470,6 +467,77 @@ static int is_cw_lex_prefix_or_exact(const char *s, int exact) {
   return 0;
 }
 
+static int is_itu_callsign_shape(const char *s, int len) {
+  if (len < 3 || len > 12)
+    return 0;
+  char base[16];
+  const char *slash = strchr(s, '/');
+  int blen = slash ? (int)(slash - s) : len;
+  if (blen < 3 || blen > 7)
+    return 0;
+  memcpy(base, s, (size_t)blen);
+  base[blen] = '\0';
+
+  if (slash) {
+    int slen = len - blen - 1;
+    if (slen < 1 || slen > 4)
+      return 0;
+    for (int i = blen + 1; i < len; i++) {
+      char c = s[i];
+      if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')))
+        return 0;
+    }
+  }
+
+  int d_idx = -1;
+  for (int i = 0; i < blen; i++) {
+    char c = base[i];
+    if (c >= '0' && c <= '9') {
+      if (i == 0 && blen >= 2 && (base[1] >= '0' && base[1] <= '9'))
+        return 0;
+      if (i >= 1) {
+        d_idx = i;
+        break;
+      }
+    } else if (c < 'A' || c > 'Z') {
+      return 0;
+    }
+  }
+  if (d_idx < 1 || d_idx > 2 || d_idx >= blen - 1)
+    return 0;
+  int has_pfx_alpha = 0;
+  for (int i = 0; i < d_idx; i++)
+    if (base[i] >= 'A' && base[i] <= 'Z')
+      has_pfx_alpha = 1;
+  if (!has_pfx_alpha)
+    return 0;
+  int sfx_len = blen - d_idx - 1;
+  if (sfx_len < 1 || sfx_len > 4)
+    return 0;
+  for (int i = d_idx + 1; i < blen; i++)
+    if (base[i] < 'A' || base[i] > 'Z')
+      return 0;
+  return 1;
+}
+
+static int calldb_exists_or_base(const char *s, int len) {
+  (void)len;
+  if (!calldb_count || !calldb_exists || calldb_count() <= 0)
+    return 0;
+  if (calldb_exists(s))
+    return 1;
+  const char *slash = strchr(s, '/');
+  if (!slash)
+    return 0;
+  int blen = (int)(slash - s);
+  if (blen < 3 || blen >= 16)
+    return 0;
+  char base[16];
+  memcpy(base, s, (size_t)blen);
+  base[blen] = '\0';
+  return calldb_exists(base);
+}
+
 static float ctc_prefix_lm_bonus(const char *s, int len) {
   if (len < 2)
     return 0.0f;
@@ -478,6 +546,8 @@ static float ctc_prefix_lm_bonus(const char *s, int len) {
   if (len >= 3 && calldb_count && calldb_has_prefix && calldb_count() > 0 &&
       calldb_has_prefix(s))
     return 0.25f;
+  if (len >= 3 && is_itu_callsign_shape(s, len))
+    return 0.14f;
   return 0.0f;
 }
 
@@ -486,9 +556,10 @@ static float ctc_final_lm_bonus(const char *s, int len) {
     return 0.0f;
   if (is_cw_lex_prefix_or_exact(s, 1))
     return 1.10f;
-  if (len >= 4 && calldb_count && calldb_exists && calldb_count() > 0 &&
-      calldb_exists(s))
+  if (len >= 4 && calldb_exists_or_base(s, len))
     return 1.10f;
+  if (len >= 4 && is_itu_callsign_shape(s, len))
+    return 0.65f;
   return 0.0f;
 }
 
@@ -740,7 +811,6 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
     n_beams = (n_next < BEAM_W) ? n_next : BEAM_W;
     memcpy(beams, next_beams, (size_t)n_beams * sizeof(CtcBeam));
   }
-
   int best_i = -1;
   float best_score = -1e30f;
   for (int i = 0; i < n_beams; i++) {
@@ -755,7 +825,6 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
   }
   if (best_i < 0)
     return 0;
-
   snprintf(out_word, out_cap, "%s", beams[best_i].seq);
   int wlen = (int)strlen(out_word);
   if (out_conf && wlen > 0) {
@@ -768,12 +837,10 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
   }
   return wlen;
 }
-
 int nn_morse_ctc_decode(const NNMorseState *nn, char *out_word, size_t out_cap,
                         float *out_conf) {
   return nn_morse_ctc_decode_scaled(nn, 0.0, out_word, out_cap, out_conf);
 }
-
 void nn_morse_bind_viterbi(const NNMorseState *nn) {
   g_bound_nn = (nn && nn->enabled && NN_HAS_WEIGHTS) ? nn : NULL;
 }
