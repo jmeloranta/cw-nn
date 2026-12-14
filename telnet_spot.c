@@ -20,8 +20,8 @@
 
 static pthread_mutex_t g_telnet_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_srv_fd = -1;
-static int g_clients[MAX_TELNET_CLIENTS] = {
-    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+static int g_clients[MAX_TELNET_CLIENTS] = {-1, -1, -1, -1, -1, -1, -1, -1,
+                                            -1, -1, -1, -1, -1, -1, -1, -1};
 
 static void set_nonblock(int fd) {
   int fl = fcntl(fd, F_GETFL, 0);

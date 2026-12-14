@@ -5,23 +5,20 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
 #define CTC_MAX_FRAMES 256
 #define CTC_T CTC_MAX_FRAMES
-#define CTC_MAX_LABEL 12
+#define CTC_MAX_LABEL 24
 #define CTC_C1 24
 #define CTC_C2 36
 #define CTC_GRU_H 48
-#define CTC_CLASSES 39
-#define CTC_BLANK 38
-
+#define CTC_CLASSES NN_CTC_CLASSES
+#define CTC_BLANK NN_CTC_BLANK_ID
 typedef struct {
   int32_t n_frames;
   int32_t label_len;
   int32_t labels[CTC_MAX_LABEL];
   float frames[CTC_MAX_FRAMES][NN_FEAT_DIM];
 } CtcRec;
-
 typedef struct {
   float wc1[CTC_C1][5][NN_FEAT_DIM], bc1[CTC_C1];
   float wc2[CTC_C2][3][CTC_C1], bc2[CTC_C2];
@@ -33,9 +30,7 @@ typedef struct {
   float wbn[CTC_GRU_H][CTC_C2], ubn[CTC_GRU_H][CTC_GRU_H], bbn[CTC_GRU_H];
   float wo[CTC_CLASSES][CTC_GRU_H * 2], bo[CTC_CLASSES];
 } CtcNet;
-
 #define CTC_N_PARAMS ((int)(sizeof(CtcNet) / sizeof(float)))
-
 typedef struct {
   float c1[CTC_T][CTC_C1];
   float c2[CTC_T][CTC_C2];
@@ -45,7 +40,6 @@ typedef struct {
       nb[CTC_T][CTC_GRU_H], uhb[CTC_T][CTC_GRU_H];
   float logp[CTC_T][CTC_CLASSES];
 } CtcCache;
-
 static inline uint32_t rng_next(uint32_t *s) {
   uint32_t x = *s;
   x ^= x << 13;
@@ -75,7 +69,6 @@ static inline float logaddexpf(float a, float b) {
     return a;
   return (a > b) ? (a + log1pf(expf(b - a))) : (b + log1pf(expf(a - b)));
 }
-
 static void init_ctc_net(CtcNet *m, uint32_t *rng) {
   memset(m, 0, sizeof(*m));
   float *p = (float *)m;
@@ -101,7 +94,6 @@ static int ctc_fwd(const CtcNet *m,
     T = 1;
   if (T > CTC_T)
     T = CTC_T;
-
   for (int t = 0; t < T; t++) {
     for (int o = 0; o < CTC_C1; o++) {
       float a = m->bc1[o];
@@ -195,24 +187,22 @@ static int ctc_fwd(const CtcNet *m,
   }
   return T;
 }
-
 static float ctc_loss_and_grad(const CtcCache *ca, int T, const int *lbl, int L,
                                float dlogits[CTC_T][CTC_CLASSES]) {
   int S = 2 * L + 1;
+  if (S > T)
+    return 0.0f;
   int ext[2 * CTC_MAX_LABEL + 1];
   for (int i = 0; i < S; i++)
     ext[i] = (i % 2 == 0) ? CTC_BLANK : lbl[i / 2];
-
   float alpha[CTC_T][2 * CTC_MAX_LABEL + 1];
   float beta[CTC_T][2 * CTC_MAX_LABEL + 1];
   for (int t = 0; t < T; t++)
     for (int s = 0; s < S; s++)
       alpha[t][s] = beta[t][s] = -1e30f;
-
   alpha[0][0] = ca->logp[0][ext[0]];
   if (S > 1)
     alpha[0][1] = ca->logp[0][ext[1]];
-
   for (int t = 1; t < T; t++) {
     for (int s = 0; s < S; s++) {
       float v = alpha[t - 1][s];
@@ -228,7 +218,6 @@ static float ctc_loss_and_grad(const CtcCache *ca, int T, const int *lbl, int L,
     log_prob = logaddexpf(log_prob, alpha[T - 1][S - 2]);
   if (log_prob <= -1e20f)
     return 0.0f;
-
   beta[T - 1][S - 1] = 0.0f;
   if (S > 1)
     beta[T - 1][S - 2] = 0.0f;
@@ -242,7 +231,6 @@ static float ctc_loss_and_grad(const CtcCache *ca, int T, const int *lbl, int L,
       beta[t][s] = v;
     }
   }
-
   for (int t = 0; t < T; t++) {
     float post_c[CTC_CLASSES] = {0};
     for (int s = 0; s < S; s++) {
@@ -306,7 +294,6 @@ static void ctc_bwd(const CtcNet *m, CtcNet *g,
     }
     memcpy(dh_next, dh_prev, sizeof(dh_next));
   }
-
   memset(dh_next, 0, sizeof(dh_next));
   for (int t = 0; t < T; t++) {
     const float *hp = (t + 1 < T) ? ca->hb[t + 1] : NULL;
@@ -339,7 +326,6 @@ static void ctc_bwd(const CtcNet *m, CtcNet *g,
     }
     memcpy(dh_next, dh_prev, sizeof(dh_next));
   }
-
   float dc1[CTC_T][CTC_C1] = {{0}};
   for (int t = 0; t < T; t++) {
     for (int o = 0; o < CTC_C2; o++) {
@@ -368,7 +354,6 @@ static void ctc_bwd(const CtcNet *m, CtcNet *g,
     }
   }
 }
-
 static int greedy_decode(const CtcCache *ca, int T, int out[CTC_MAX_LABEL]) {
   int len = 0, prev = CTC_BLANK;
   for (int t = 0; t < T; t++) {
@@ -382,22 +367,23 @@ static int greedy_decode(const CtcCache *ca, int T, int out[CTC_MAX_LABEL]) {
   }
   return len;
 }
+
 static void export_ctc_header(const CtcNet *m, const char *path, int n_tot,
-                              int epochs, double word_acc) {
+                              int epochs, double phrase_acc) {
   FILE *fp = fopen(path, "w");
   if (!fp)
     return;
   fprintf(fp,
-          "// CTC CRNN trained on %d words (%d epochs) | val word_acc=%.2f%%\n"
+          "// CTC CRNN trained on %d phrases (%d epochs) | val phrase_acc=%.2f%%\n"
           "#ifndef NN_CTC_WEIGHTS_H\n#define NN_CTC_WEIGHTS_H\n"
-          "#define NN_CTC_WEIGHTS_VERSION 2\n"
+          "#define NN_CTC_WEIGHTS_VERSION 3\n"
           "#define NN_CTC_MAX_FRAMES %d\n#define NN_CTC_T %d\n"
           "#define NN_CTC_C1 %d\n#define NN_CTC_C2 %d\n"
           "#define NN_CTC_GRU_H %d\n#define NN_CTC_CLASSES %d\n"
           "#pragma GCC diagnostic push\n"
           "#pragma GCC diagnostic ignored \"-Wmissing-braces\"\n\n"
           "static const int NN_CTC_HAS_WEIGHTS = 1;\n",
-          n_tot, epochs, word_acc, CTC_MAX_FRAMES, CTC_T, CTC_C1, CTC_C2,
+          n_tot, epochs, phrase_acc, CTC_MAX_FRAMES, CTC_T, CTC_C1, CTC_C2,
           CTC_GRU_H, CTC_CLASSES);
   const float *p = (const float *)m;
   fprintf(fp, "static const float NN_CTC_BLOB[%d] = {", CTC_N_PARAMS);
@@ -415,6 +401,13 @@ int main(int argc, char **argv) {
   uint32_t hdr[3];
   if (!fp || fread(hdr, sizeof(uint32_t), 3, fp) != 3)
     return 1;
+  if (hdr[1] != CTC_MAX_FRAMES || hdr[2] != NN_FEAT_DIM) {
+    fprintf(stderr,
+            "[TRAIN-CTC] Header mismatch: got (%u, %u), expected (%d, %d)\n",
+            hdr[1], hdr[2], CTC_MAX_FRAMES, NN_FEAT_DIM);
+    fclose(fp);
+    return 1;
+  }
   int n_tot = (int)hdr[0];
   CtcRec *recs = malloc((size_t)n_tot * sizeof(CtcRec));
   int *perm = malloc((size_t)n_tot * sizeof(int));
@@ -469,7 +462,8 @@ int main(int argc, char **argv) {
           if (!lg || !ca)
             continue;
           const CtcRec *r = &recs[perm[n_val + s + i]];
-          if (r->label_len <= 0 || r->n_frames < 4)
+          if (r->label_len <= 0 || r->label_len > CTC_MAX_LABEL ||
+              r->n_frames < 2 * r->label_len + 1)
             continue;
           int nf = r->n_frames;
           if (nf > CTC_MAX_FRAMES)
@@ -534,7 +528,7 @@ int main(int argc, char **argv) {
       best_wacc = wacc;
       *best_net = *net;
     }
-    printf("Epoch %2d/%d | loss=%.3f | val_word_acc=%.2f%%\n", ep, epochs,
+    printf("Epoch %2d/%d | loss=%.3f | val_phrase_acc=%.2f%%\n", ep, epochs,
            tr_loss / n_tr, wacc);
   }
   export_ctc_header(best_net, "nn_ctc_weights.h", n_tot, epochs, best_wacc);

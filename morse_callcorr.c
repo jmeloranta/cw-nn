@@ -2,9 +2,9 @@
 #include "calldb.h"
 #include "morse_emit_internal.h"
 #include <ctype.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
-#include <math.h>
 
 const char *encode_symbol(char c);
 
@@ -600,9 +600,8 @@ int arb_pick_token(const StationTracker *st, const char *vit_tok,
     }
   }
 
-  int weak_or_qrm =
-      (!st || st->qrm_collision ||
-       (st->env_low > 1e-6 && st->env_high < st->env_low * 4.5));
+  int weak_or_qrm = (!st || st->qrm_collision ||
+                     (st->env_low > 1e-6 && st->env_high < st->env_low * 4.5));
   if (has_db && !cands[0].in_scp && is_call_candidate_loose(v_base)) {
     char nbr[16] = {0};
     if (calldb_suggest_1char(v_base, nbr, sizeof(nbr)) ||

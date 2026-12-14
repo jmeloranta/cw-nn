@@ -15,6 +15,9 @@
 #define NN_MARK_CLASSES 3
 #define NN_GAP_CLASSES 3
 #define NN_CHAR_CLASSES 38
+#define NN_CTC_SPACE_ID 38
+#define NN_CTC_BLANK_ID 39
+#define NN_CTC_CLASSES 40
 #define NN_TONE_WIN 16
 #define NN_TONE_CH 16
 #define NN_CTC_BUF_FRAMES 256

@@ -3,9 +3,9 @@
 #include "mon_out.h"
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 #include <time.h>
 #include <unistd.h>
-#include <string.h>
 
 static void detect_iq_wav_width(DecoderState *state, const char *wav_path) {
   if (!state || !state->iq_mode || state->active_bins > 0 || !wav_path)

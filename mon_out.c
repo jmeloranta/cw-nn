@@ -35,7 +35,6 @@ static double g_acc_i = 0.0, g_acc_q = 0.0;
 static double g_agc = 0.02;
 static int g_cnt = 0;
 
-
 unsigned int mon_out_buffered(void) {
   if (!atomic_load_explicit(&g_open, memory_order_acquire))
     return 0;
@@ -140,7 +139,8 @@ void mon_out_push(const DecoderState *state, const float *samples,
   if (!state || !state->monitor_audio || state->quiet_mode || !samples)
     return;
   if (!atomic_load_explicit(&g_open, memory_order_acquire)) {
-    if (!atomic_load(&g_init_failed) && pthread_mutex_trylock(&g_mon_lock) == 0) {
+    if (!atomic_load(&g_init_failed) &&
+        pthread_mutex_trylock(&g_mon_lock) == 0) {
       if (!atomic_load(&g_init_failed))
         mon_out_start_locked((DecoderState *)state);
       pthread_mutex_unlock(&g_mon_lock);

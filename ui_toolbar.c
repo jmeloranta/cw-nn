@@ -17,7 +17,8 @@ static const char *k_width_names[] = {"5k", "10k", "20k", "40k", "60k", "80k"};
 static const double k_width_khz[] = {5.0, 10.0, 20.0, 40.0, 60.0, 80.0};
 static const char *k_direct_names[] = {"Off (Quadrature)", "Direct I",
                                        "Direct Q", NULL};
-static const char *k_mon_bw_names[] = {"100 Hz", "150 Hz", "250 Hz", "400 Hz", "500 Hz", "700 Hz", NULL};
+static const char *k_mon_bw_names[] = {"100 Hz", "150 Hz", "250 Hz", "400 Hz",
+                                       "500 Hz", "700 Hz", NULL};
 static const double k_mon_bw_hz[] = {100.0, 150.0, 250.0, 400.0, 500.0, 700.0};
 
 struct UiToolbar {
@@ -581,7 +582,8 @@ static GtkWidget *build_source_button(UiToolbar *tb) {
   /* Page 5: KiwiSDR */
   GtkWidget *p_kiwi = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
   tb->kiwi_host_entry = gtk_entry_new();
-  gtk_entry_set_placeholder_text(GTK_ENTRY(tb->kiwi_host_entry), "example.com:8073");
+  gtk_entry_set_placeholder_text(GTK_ENTRY(tb->kiwi_host_entry),
+                                 "example.com:8073");
   if (tb->state->kiwisdr_host[0])
     gtk_editable_set_text(GTK_EDITABLE(tb->kiwi_host_entry),
                           tb->state->kiwisdr_host);
