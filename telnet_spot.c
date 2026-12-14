@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "telnet_spot.h"
+#include "audio_internal.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -19,7 +20,8 @@
 
 static pthread_mutex_t g_telnet_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_srv_fd = -1;
-static int g_clients[MAX_TELNET_CLIENTS];
+static int g_clients[MAX_TELNET_CLIENTS] = {
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
 
 static void set_nonblock(int fd) {
   int fl = fcntl(fd, F_GETFL, 0);
@@ -125,12 +127,21 @@ void telnet_spot_broadcast(const DecoderState *state, const DxSpot *sp) {
   if (g_srv_fd >= 0) {
     telnet_poll_locked();
     for (int i = 0; i < MAX_TELNET_CLIENTS; i++) {
-      if (g_clients[i] >= 0) {
-        if (send(g_clients[i], line, (size_t)len, MSG_NOSIGNAL) < 0 &&
-            errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
-          close(g_clients[i]);
-          g_clients[i] = -1;
+      if (g_clients[i] < 0)
+        continue;
+      size_t sent = 0;
+      while (sent < (size_t)len) {
+        ssize_t n =
+            send(g_clients[i], line + sent, (size_t)len - sent, MSG_NOSIGNAL);
+        if (n > 0) {
+          sent += (size_t)n;
+          continue;
         }
+        if (n < 0 && errno == EINTR)
+          continue;
+        close(g_clients[i]);
+        g_clients[i] = -1;
+        break;
       }
     }
   }

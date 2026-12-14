@@ -84,8 +84,13 @@ static int recv_exact(int fd, void *buf, size_t n) {
   size_t got = 0;
   while (got < n) {
     ssize_t r = recv(fd, (uint8_t *)buf + got, n - got, 0);
-    if (r <= 0)
+    if (r == 0)
       return -1;
+    if (r < 0) {
+      if (errno == EINTR)
+        continue;
+      return -1;
+    }
     got += (size_t)r;
   }
   return 0;
@@ -126,6 +131,7 @@ static int ws_recv_frame(int fd, uint8_t *out, size_t max_sz, size_t *out_len) {
   *out_len = (size_t)keep;
   return h[0] & 0x0Fu;
 }
+
 int kiwisdr_in_get_gain_count(KiwiSdrSession *kiwi) {
   (void)kiwi;
   return 11;
@@ -135,9 +141,13 @@ const char *kiwisdr_in_get_gain_label(KiwiSdrSession *kiwi, int index,
                                       char *buf, size_t sz, int *is_selected) {
   if (is_selected)
     *is_selected = 0;
-  int sel = (!kiwi || kiwi->state->rtlsdr_gain_tenths < 0)
-                ? 3
-                : ((kiwi->state->rtlsdr_gain_tenths / 10 - 50) / 5);
+  int cur_gain = -1;
+  if (kiwi && kiwi->state) {
+    ma_mutex_lock(&kiwi->state->state_mutex);
+    cur_gain = kiwi->state->rtlsdr_gain_tenths;
+    ma_mutex_unlock(&kiwi->state->state_mutex);
+  }
+  int sel = (!kiwi || cur_gain < 0) ? 3 : ((cur_gain / 10 - 50) / 5);
   if (sel < 0)
     sel = 0;
   else if (sel > 10)
@@ -156,7 +166,9 @@ void kiwisdr_in_set_gain_index(KiwiSdrSession *kiwi, int index) {
   else if (index > 10)
     index = 10;
   int db = 50 + index * 5;
+  ma_mutex_lock(&kiwi->state->state_mutex);
   kiwi->state->rtlsdr_gain_tenths = db * 10;
+  ma_mutex_unlock(&kiwi->state->state_mutex);
   char cmd[96];
   snprintf(cmd, sizeof(cmd),
            "SET agc=0 hang=0 thresh=-100 slope=6 decay=1000 manGain=%d", db);
@@ -385,6 +397,7 @@ static int connect_with_timeout(int fd, const struct sockaddr *addr,
   fcntl(fd, F_SETFL, flags);
   return rc;
 }
+
 static int open_kiwi_ws(KiwiSdrSession *k, const char *prefix, long long ts,
                         const char *ep) {
   if (atomic_load(&k->stop_flag))
@@ -427,8 +440,21 @@ static int open_kiwi_ws(KiwiSdrSession *k, const char *prefix, long long ts,
     close(fd);
     return -1;
   }
-  ssize_t r = recv(fd, resp, sizeof(resp) - 1, 0);
-  if (r <= 0 || !strstr(resp, " 101 ")) {
+  size_t rlen = 0;
+  while (rlen + 1 < sizeof(resp)) {
+    ssize_t r = recv(fd, resp + rlen, 1, 0);
+    if (r < 0 && errno == EINTR)
+      continue;
+    if (r <= 0) {
+      close(fd);
+      return -1;
+    }
+    rlen += (size_t)r;
+    resp[rlen] = '\0';
+    if (rlen >= 4 && memcmp(resp + rlen - 4, "\r\n\r\n", 4) == 0)
+      break;
+  }
+  if (!strstr(resp, " 101 ")) {
     close(fd);
     return -1;
   }
@@ -609,6 +635,11 @@ KiwiSdrSession *kiwisdr_in_start(DecoderState *state) {
     *colon = '\0';
     snprintf(k->port, sizeof(k->port), "%s", colon + 1);
   }
+  size_t hlen = strlen(k->host);
+  if (hlen >= 2 && k->host[0] == '[' && k->host[hlen - 1] == ']') {
+    memmove(k->host, k->host + 1, hlen - 2);
+    k->host[hlen - 2] = '\0';
+  }
   k->state = state;
   k->sock_fd = -1;
   k->wf_fd = -1;
@@ -632,6 +663,7 @@ KiwiSdrSession *kiwisdr_in_start(DecoderState *state) {
 void kiwisdr_in_stop(KiwiSdrSession *k) {
   if (!k)
     return;
+  int was_running = k->rx_running || k->tx_running;
   atomic_store(&k->stop_flag, 1);
   close_kiwi_fds(k);
   if (k->rx_running) {
@@ -643,11 +675,18 @@ void kiwisdr_in_stop(KiwiSdrSession *k) {
     k->tx_running = 0;
   }
   pthread_mutex_destroy(&k->tx_lock);
-  fprintf(stderr,
-          "[KIWISDR] Session summary: pkts=%u, drops=%u, stalls=%u, "
-          "underruns=%u, nb_blanked=%lu\n",
-          k->pkts_rx, k->pkt_drops, k->pkt_stalls, k->underruns,
-          k->state->nb_blanked_frames);
+  if (was_running) {
+    unsigned long nb = 0;
+    if (k->state) {
+      ma_mutex_lock(&k->state->state_mutex);
+      nb = k->state->nb_blanked_frames;
+      ma_mutex_unlock(&k->state->state_mutex);
+    }
+    fprintf(stderr,
+            "[KIWISDR] Session summary: pkts=%u, drops=%u, stalls=%u, "
+            "underruns=%u, nb_blanked=%lu\n",
+            k->pkts_rx, k->pkt_drops, k->pkt_stalls, k->underruns, nb);
+  }
   free(k);
 }
 

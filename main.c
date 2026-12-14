@@ -12,6 +12,7 @@
 #include "ui.h"
 #include <ctype.h>
 #include <errno.h>
+#include <limits.h>
 #include <math.h>
 #include <omp.h>
 #include <signal.h>
@@ -46,7 +47,7 @@ static int parse_int_arg(const char *s, int *out) {
   char *end = NULL;
   errno = 0;
   long v = strtol(s, &end, 10);
-  if (errno != 0 || end == s || *end != '\0')
+  if (errno != 0 || end == s || *end != '\0' || v < INT_MIN || v > INT_MAX)
     return 0;
   *out = (int)v;
   return 1;
@@ -204,6 +205,7 @@ int main(int argc, char **argv) {
   setenv("OMP_WAIT_POLICY", "PASSIVE", 0);
   if (omp_get_max_threads() > 4)
     omp_set_num_threads(4);
+  signal(SIGPIPE, SIG_IGN);
   memset(&sa, 0, sizeof(sa));
   sa.sa_handler = handle_sigint;
   sigaction(SIGINT, &sa, NULL);
@@ -263,7 +265,10 @@ int main(int argc, char **argv) {
         0.5 * (1.0 - cos((2.0 * M_PI * i) / (CORR_WIN_SIZE - 1)));
   state->ring_fill = WIN_SIZE / 2;
   state->log_file = fopen(state->log_path, "a");
-  if (state->log_file) {
+  if (!state->log_file) {
+    fprintf(stderr, "[LOG] Warning: cannot open %s (%s)\n", state->log_path,
+            strerror(errno));
+  } else {
     time_t now = time(NULL);
     struct tm tm_buf;
     char ts[32];
@@ -274,6 +279,9 @@ int main(int argc, char **argv) {
     fflush(state->log_file);
   }
   state->spot_file = fopen(state->csv_path, "a");
+  if (!state->spot_file)
+    fprintf(stderr, "[CSV] Warning: cannot open %s (%s)\n", state->csv_path,
+            strerror(errno));
   if (state->telnet_port > 0 && telnet_spot_start(state->telnet_port) < 0)
     fprintf(stderr, "[TELNET] Failed to bind port %d\n", state->telnet_port);
   int ok = 0;

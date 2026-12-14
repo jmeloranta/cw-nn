@@ -87,17 +87,23 @@ const char *rtltcp_in_get_gain_label(RtlTcpSession *tcp, int index, char *buf,
                                      size_t sz, int *is_selected) {
   if (is_selected)
     *is_selected = 0;
-  if (index <= 0 || !tcp) {
-    if (is_selected && (!tcp || tcp->state->rtlsdr_gain_tenths < 0))
+  int cur_gain = -1;
+  if (tcp && tcp->state) {
+    ma_mutex_lock(&tcp->state->state_mutex);
+    cur_gain = tcp->state->rtlsdr_gain_tenths;
+    ma_mutex_unlock(&tcp->state->state_mutex);
+  }
+  if (index <= 0 || !tcp || index > tcp->num_gains) {
+    if (is_selected && index <= 0 && (!tcp || cur_gain < 0))
       *is_selected = 1;
     snprintf(buf, sz, "Auto Gain");
     return buf;
   }
   int g = tcp->gains[index - 1];
-  if (is_selected && tcp->state->rtlsdr_gain_tenths >= 0) {
-    int best = 0, best_d = abs(tcp->gains[0] - tcp->state->rtlsdr_gain_tenths);
+  if (is_selected && cur_gain >= 0 && tcp->num_gains > 0) {
+    int best = 0, best_d = abs(tcp->gains[0] - cur_gain);
     for (int i = 1; i < tcp->num_gains; i++) {
-      int d = abs(tcp->gains[i] - tcp->state->rtlsdr_gain_tenths);
+      int d = abs(tcp->gains[i] - cur_gain);
       if (d < best_d) {
         best = i;
         best_d = d;
@@ -114,15 +120,20 @@ void rtltcp_in_set_gain_index(RtlTcpSession *tcp, int index) {
   if (!tcp || !tcp->state)
     return;
   if (index <= 0 || index > tcp->num_gains) {
+    ma_mutex_lock(&tcp->state->state_mutex);
     tcp->state->rtlsdr_gain_tenths = -1;
+    ma_mutex_unlock(&tcp->state->state_mutex);
     send_cmd(tcp, 0x03, 0);
   } else {
     int g = tcp->gains[index - 1];
+    ma_mutex_lock(&tcp->state->state_mutex);
     tcp->state->rtlsdr_gain_tenths = g;
+    ma_mutex_unlock(&tcp->state->state_mutex);
     send_cmd(tcp, 0x03, 1);
     send_cmd(tcp, 0x04, (uint32_t)g);
   }
 }
+
 void rtltcp_in_set_freq_khz(RtlTcpSession *tcp, double user_khz) {
   if (!tcp || !tcp->state)
     return;
@@ -209,6 +220,11 @@ static int connect_host(const char *spec) {
     *colon = '\0';
     snprintf(port, sizeof(port), "%s", colon + 1);
   }
+  size_t hlen = strlen(host);
+  if (hlen >= 2 && host[0] == '[' && host[hlen - 1] == ']') {
+    memmove(host, host + 1, hlen - 2);
+    host[hlen - 2] = '\0';
+  }
   struct addrinfo hints = {.ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM},
                   *res = NULL;
   if (getaddrinfo(host, port, &hints, &res) != 0)
@@ -231,6 +247,7 @@ static int connect_host(const char *spec) {
   freeaddrinfo(res);
   return fd;
 }
+
 RtlTcpSession *rtltcp_in_start(DecoderState *state, int rate_index) {
   if (!state || !state->rtltcp_host[0])
     return NULL;
@@ -276,15 +293,20 @@ RtlTcpSession *rtltcp_in_start(DecoderState *state, int rate_index) {
   if (state->rtlsdr_bw_khz > 0)
     send_cmd(tcp, 0x0e, (uint32_t)state->rtlsdr_bw_khz * 1000u);
   send_cmd(tcp, 0x08, 0);
+
+  ma_mutex_lock(&state->state_mutex);
   double user_khz = (state->dial_khz > 0.0)
                         ? (state->dial_khz - state->iq_offset_khz + 1.5)
                         : 7020.0;
+  int init_gain = state->rtlsdr_gain_tenths;
+  ma_mutex_unlock(&state->state_mutex);
+
   rtltcp_in_set_freq_khz(tcp, user_khz);
   int g_idx = 0;
-  if (state->rtlsdr_gain_tenths >= 0 && tcp->num_gains > 0) {
-    int best = 0, best_d = abs(tcp->gains[0] - state->rtlsdr_gain_tenths);
+  if (init_gain >= 0 && tcp->num_gains > 0) {
+    int best = 0, best_d = abs(tcp->gains[0] - init_gain);
     for (int i = 1; i < tcp->num_gains; i++) {
-      int d = abs(tcp->gains[i] - state->rtlsdr_gain_tenths);
+      int d = abs(tcp->gains[i] - init_gain);
       if (d < best_d) {
         best = i;
         best_d = d;

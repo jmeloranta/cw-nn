@@ -52,17 +52,23 @@ const char *rtlsdr_in_get_gain_label(RtlSdrSession *rtl, int index, char *buf,
                                      size_t sz, int *is_selected) {
   if (is_selected)
     *is_selected = 0;
-  if (index <= 0 || !rtl) {
-    if (is_selected && (!rtl || rtl->state->rtlsdr_gain_tenths < 0))
+  int cur_gain = -1;
+  if (rtl && rtl->state) {
+    ma_mutex_lock(&rtl->state->state_mutex);
+    cur_gain = rtl->state->rtlsdr_gain_tenths;
+    ma_mutex_unlock(&rtl->state->state_mutex);
+  }
+  if (index <= 0 || !rtl || index > rtl->num_gains) {
+    if (is_selected && index <= 0 && (!rtl || cur_gain < 0))
       *is_selected = 1;
     snprintf(buf, sz, "Auto Gain");
     return buf;
   }
   int g = rtl->gains[index - 1];
-  if (is_selected && rtl->state->rtlsdr_gain_tenths >= 0) {
-    int best = 0, best_d = abs(rtl->gains[0] - rtl->state->rtlsdr_gain_tenths);
+  if (is_selected && cur_gain >= 0 && rtl->num_gains > 0) {
+    int best = 0, best_d = abs(rtl->gains[0] - cur_gain);
     for (int i = 1; i < rtl->num_gains; i++) {
-      int d = abs(rtl->gains[i] - rtl->state->rtlsdr_gain_tenths);
+      int d = abs(rtl->gains[i] - cur_gain);
       if (d < best_d) {
         best = i;
         best_d = d;
@@ -79,11 +85,15 @@ void rtlsdr_in_set_gain_index(RtlSdrSession *rtl, int index) {
   if (!rtl || !rtl->dev || !rtl->state)
     return;
   if (index <= 0 || index > rtl->num_gains) {
+    ma_mutex_lock(&rtl->state->state_mutex);
     rtl->state->rtlsdr_gain_tenths = -1;
+    ma_mutex_unlock(&rtl->state->state_mutex);
     rtlsdr_set_tuner_gain_mode(rtl->dev, 0);
   } else {
     int g = rtl->gains[index - 1];
+    ma_mutex_lock(&rtl->state->state_mutex);
     rtl->state->rtlsdr_gain_tenths = g;
+    ma_mutex_unlock(&rtl->state->state_mutex);
     rtlsdr_set_tuner_gain_mode(rtl->dev, 1);
     rtlsdr_set_tuner_gain(rtl->dev, g);
   }
@@ -209,15 +219,19 @@ RtlSdrSession *rtlsdr_in_start(DecoderState *state, int rate_index) {
                                  ? ((uint32_t)state->rtlsdr_bw_khz * 1000u)
                                  : 0u);
 
+  ma_mutex_lock(&state->state_mutex);
   double user_khz = (state->dial_khz > 0.0)
                         ? (state->dial_khz - state->iq_offset_khz + 1.5)
                         : 7020.0;
+  int init_gain = state->rtlsdr_gain_tenths;
+  ma_mutex_unlock(&state->state_mutex);
+
   rtlsdr_in_set_freq_khz(rtl, user_khz);
   int g_idx = 0;
-  if (state->rtlsdr_gain_tenths >= 0 && rtl->num_gains > 0) {
-    int best = 0, best_d = abs(rtl->gains[0] - state->rtlsdr_gain_tenths);
+  if (init_gain >= 0 && rtl->num_gains > 0) {
+    int best = 0, best_d = abs(rtl->gains[0] - init_gain);
     for (int i = 1; i < rtl->num_gains; i++) {
-      int d = abs(rtl->gains[i] - state->rtlsdr_gain_tenths);
+      int d = abs(rtl->gains[i] - init_gain);
       if (d < best_d) {
         best = i;
         best_d = d;
