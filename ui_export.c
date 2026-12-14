@@ -7,6 +7,8 @@
 #include <time.h>
 
 static int write_decode_report(DecoderState *state, const char *filepath) {
+  if (!state || !filepath)
+    return 0;
   FILE *f = fopen(filepath, "w");
   if (!f)
     return 0;
@@ -84,16 +86,18 @@ static int write_decode_report(DecoderState *state, const char *filepath) {
             i + 1, st->track_id, st->kf_freq_hz, wpm, cond, st->kf_drift_hz_s);
       }
 
-      if (st->log_idx > 0) {
-        fprintf(f, "     Session Text : %.*s\n", st->log_idx, st->log_buf);
+      int log_len = st->log_idx;
+      if (log_len > (int)sizeof(st->log_buf))
+        log_len = (int)sizeof(st->log_buf);
+      if (log_len > 0) {
+        fprintf(f, "     Session Text : %.*s\n", log_len, st->log_buf);
       }
       fprintf(f, "     Rolling View : %s\n\n", st->rolling_text);
     }
   }
 
-  int spot_total = state->spot_count;
-  if (spot_total > MAX_SPOTS)
-    spot_total = MAX_SPOTS;
+  int total = (state->spot_count < 0) ? 0 : state->spot_count;
+  int spot_total = (total > MAX_SPOTS) ? MAX_SPOTS : total;
 
   fprintf(f, "CAPTURED DX SPOTS (%d)\n", spot_total);
   fprintf(f, "-----------------------------------------------------------------"
@@ -102,7 +106,9 @@ static int write_decode_report(DecoderState *state, const char *filepath) {
     fprintf(f, " (No DX spots recorded yet)\n");
   } else {
     for (int i = 0; i < spot_total; i++) {
-      const DxSpot *sp = &state->spots[i];
+      int slot =
+          (total <= MAX_SPOTS) ? i : ((total - spot_total + i) % MAX_SPOTS);
+      const DxSpot *sp = &state->spots[slot];
       if (state->dial_khz > 0.0) {
         fprintf(f, " %s | %-10s %s | %8.3f kHz | %2d WPM | %2d dB SNR | %s\n",
                 sp->time_str, sp->callsign, sp->in_db ? "[SCP]" : "     ",
