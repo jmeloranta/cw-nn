@@ -33,6 +33,18 @@ local DEFAULT_CQ_END = {
 }
 local DEFAULT_RST = { ["5NN"] = true, ["599"] = true }
 local DEFAULT_CQ_START = { CQ = true, TEST = true, ["QRZ?"] = true }
+local NON_CALL_WORDS = {
+  TEST = true, POTA = true, SOTA = true, IOTA = true,
+  WWFF = true, BOTA = true, QRZ = true, ["5NN"] = true,
+  QSL = true, QTH = true, QRM = true, QRN = true, QSB = true,
+}
+
+local function is_spot_call(tok)
+  if not tok or tok == "" or NON_CALL_WORDS[tok] then
+    return false
+  end
+  return cw.is_spot_call(tok)
+end
 
 local function default_parse_exchange(tokens, idx, rst_set)
   local t1 = tokens[idx + 1]
@@ -44,7 +56,7 @@ local function default_parse_exchange(tokens, idx, rst_set)
   end
   local t2 = tokens[idx + 2]
   if t2 and #t2 >= 1 and #t2 <= 5 and t2 ~= "TU" and t2 ~= "R"
-      and not cw.is_spot_call(t2) then
+      and not is_spot_call(t2) then
     return pfx .. " " .. t2
   end
   return "QSO"
@@ -89,7 +101,7 @@ function M.extract_spots(ctx, opts)
     local nxt = tokens[i + 1]
     local next_done = (i + 1 < n) or ended_space
 
-    if cw.is_spot_call(tok) then
+    if is_spot_call(tok) then
       local in_db = cw.has_db() and cw.in_scp(tok)
       local hits = count_hits(tok)
       if (nxt == "TEST" or nxt == "QRZ?")
@@ -109,13 +121,13 @@ function M.extract_spots(ctx, opts)
           emit(tok, ex_tag, true, true)
         end
       end
-    elseif next_done and tok == "TU" and cw.is_spot_call(nxt)
+    elseif next_done and tok == "TU" and is_spot_call(nxt)
         and cw.has_db() and cw.in_scp(nxt)
         and (i + 2 > n or not rst_set[tokens[i + 2]:sub(1, 3)]) then
       emit(nxt, "TEST", true, true)
     elseif next_done and tok == "DE"
-        and (i == s or cw.is_spot_call(tokens[i - 1]))
-        and cw.is_spot_call(nxt) then
+        and (i == s or is_spot_call(tokens[i - 1]))
+        and is_spot_call(nxt) then
       local nxt_in_db = cw.has_db() and cw.in_scp(nxt)
       if nxt_in_db then
         emit(nxt, "QSO", true, false)
@@ -130,13 +142,13 @@ function M.extract_spots(ctx, opts)
       local tag = (tok == "TEST") and "TEST" or "CQ"
       while cand_idx <= n and skipped < 6 do
         local ct = tokens[cand_idx]
-        if ct == "DE" or (not cw.is_spot_call(ct) and #ct >= 3
+        if ct == "DE" or (not is_spot_call(ct) and #ct >= 3
                           and ct:sub(-2) == "DE") then
           has_de = true
           cand_idx = cand_idx + 1
           break
         elseif ct == "CQ" or ct == "TEST"
-            or (not cw.is_spot_call(ct) and ct:sub(1, 2) == "CQ")
+            or (not is_spot_call(ct) and ct:sub(1, 2) == "CQ")
             or cw.is_cq_mod(ct) then
           if prog_tags[ct] then tag = ct end
           cand_idx = cand_idx + 1
@@ -146,7 +158,7 @@ function M.extract_spots(ctx, opts)
         end
       end
       local cand = tokens[cand_idx]
-      if cand and cw.is_spot_call(cand)
+      if cand and is_spot_call(cand)
           and not (cand_idx + 1 <= n and rst_set[tokens[cand_idx + 1]]) then
         local confirmed, has_end = false, false
         local prog = prog_tags[tag] == true
@@ -176,7 +188,7 @@ function M.extract_spots(ctx, opts)
           emit(cand, tag, (has_de and has_end) or (prog and at_end),
                tok == "TEST" and i > s)
         elseif cand_idx + 2 <= n
-            and cw.is_spot_call(tokens[cand_idx + 1])
+            and is_spot_call(tokens[cand_idx + 1])
             and cq_end[tokens[cand_idx + 2]]
             and ((cw.has_db() and cw.in_scp(tokens[cand_idx + 1]))
                  or (has_de and #cand == #tokens[cand_idx + 1]

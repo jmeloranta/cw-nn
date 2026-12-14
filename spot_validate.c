@@ -70,16 +70,6 @@ int spot_is_valid_callsign(const char *call) {
   if (len < 3 || len > 13)
     return 0;
 
-  if (strcmp(call, "TEST") == 0 || strcmp(call, "POTA") == 0 ||
-      strcmp(call, "SOTA") == 0 || strcmp(call, "IOTA") == 0 ||
-      strcmp(call, "QRZ") == 0 || strcmp(call, "5NN") == 0 ||
-      strcmp(call, "599") == 0 || strcmp(call, "579") == 0 ||
-      strcmp(call, "559") == 0 || strcmp(call, "QSL") == 0 ||
-      strcmp(call, "QTH") == 0 || strcmp(call, "QRM") == 0 ||
-      strcmp(call, "QRN") == 0 || strcmp(call, "QSB") == 0) {
-    return 0;
-  }
-
   const char *slash1 = strchr(call, '/');
   if (!slash1)
     return is_valid_base_call(call, len);
