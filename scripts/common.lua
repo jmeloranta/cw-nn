@@ -56,6 +56,7 @@ function M.extract_spots(ctx, opts)
   local cq_end = opts.cq_end or DEFAULT_CQ_END
   local rst_set = opts.rst_tokens or DEFAULT_RST
   local cq_start = opts.cq_start or DEFAULT_CQ_START
+  local ex_fallback = opts.exchange_fallback == true
   local parse_ex = opts.parse_exchange or function(toks, idx)
     return default_parse_exchange(toks, idx, rst_set)
   end
@@ -101,6 +102,12 @@ function M.extract_spots(ctx, opts)
       elseif in_db and hits >= 2 and not rst_set[nxt:sub(1, 3)]
           and (i == s or tokens[i - 1] ~= "DE") then
         emit(tok, "QSO", true, true)
+      elseif ex_fallback and not in_db and next_done
+          and rst_set[nxt:sub(1, 3)] then
+        local ex_tag = parse_ex(tokens, i)
+        if ex_tag ~= "QSO" then
+          emit(tok, ex_tag, true, true)
+        end
       end
     elseif next_done and tok == "TU" and cw.is_spot_call(nxt)
         and cw.has_db() and cw.in_scp(nxt)
@@ -108,8 +115,16 @@ function M.extract_spots(ctx, opts)
       emit(nxt, "TEST", true, true)
     elseif next_done and tok == "DE"
         and (i == s or cw.is_spot_call(tokens[i - 1]))
-        and cw.is_spot_call(nxt) and cw.has_db() and cw.in_scp(nxt) then
-      emit(nxt, parse_ex(tokens, i + 1), true, false)
+        and cw.is_spot_call(nxt) then
+      local nxt_in_db = cw.has_db() and cw.in_scp(nxt)
+      if nxt_in_db then
+        emit(nxt, "QSO", true, false)
+      elseif ex_fallback then
+        local ex_tag = parse_ex(tokens, i + 1)
+        if ex_tag ~= "QSO" then
+          emit(nxt, ex_tag, true, false)
+        end
+      end
     elseif cq_start[tok] then
       local cand_idx, skipped, has_de = i + 1, 0, false
       local tag = (tok == "TEST") and "TEST" or "CQ"

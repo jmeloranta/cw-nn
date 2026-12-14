@@ -1,7 +1,9 @@
 -- CQ WW CW profile (--lua scripts/cqww.lua).
 -- Wraps scripts/contest.lua with soft CQ zone (1..40) prefix cross-checks
--- and inherits extract_spots(ctx). Duplicate/worked suppression stays in spots.c.
+-- and secondary exchange fallback when MASTER.SCP misses a callsign.
+-- Duplicate and worked-station spot suppression remain in C (spots.c).
 
+local common = require("common")
 require("contest")
 local base_pick = pick_token
 
@@ -199,4 +201,27 @@ function pick_token(ctx)
     end
   end
   return base_pick(ctx)
+end
+
+local function parse_cqww_exchange(tokens, idx)
+  local call = tokens[idx]
+  local allowed = zones_for_call(call)
+  if not allowed then return "QSO" end
+  local t1 = tokens[idx + 1]
+  if not t1 then return "QSO" end
+  local pfx = t1:sub(1, 3)
+  if pfx ~= "5NN" and pfx ~= "599" then return "QSO" end
+  local ex = (#t1 > 3) and t1:sub(4, 9) or tokens[idx + 2]
+  local z, zs = parse_zone(ex)
+  if z and allowed[z] then
+    return "5NN " .. zs
+  end
+  return "QSO"
+end
+
+function extract_spots(ctx)
+  return common.extract_spots(ctx, {
+    exchange_fallback = true,
+    parse_exchange = parse_cqww_exchange,
+  })
 end

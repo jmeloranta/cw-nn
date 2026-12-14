@@ -1,7 +1,7 @@
 -- IARU HF Championship profile (--lua scripts/iaru.lua).
 -- Wraps scripts/contest.lua with *HQ callsign handling (even when unlisted in
 -- MASTER.SCP), ITU zone (1..90) cut-digit parsing, and member-society abbrevs.
--- Inherits extract_spots(ctx); duplicate/worked suppression stays in spots.c.
+-- Duplicate and worked-station spot suppression remain in C (spots.c).
 
 local common = require("common")
 require("contest")
@@ -12,6 +12,10 @@ local CUT_DIGIT = {
   ["4"] = "4", E = "5", ["6"] = "6", B = "7", D = "8", N = "9",
 }
 
+local RST_TOK = {
+  ["5NN"] = true, ["599"] = true, HNN = true, ENN = true, SNN = true, VNN = true,
+}
+
 local IARU_SOCIETIES = {
   IARU = true, R1 = true, R2 = true, R3 = true,
   ARRL = true, RAC = true, RSGB = true, DARC = true, REF = true,
@@ -19,8 +23,9 @@ local IARU_SOCIETIES = {
   USKA = true, OEVSV = true, EDR = true, NRRL = true, SSA = true,
   SRAL = true, IRA = true, IRTS = true, PZK = true, CRC = true,
   SARA = true, MRASZ = true, FRR = true, BFRA = true, HRS = true,
-  ZRS = true, MARP = true, LRMD = true, LRG = true, ERAU = true,
-  UARL = true, SRR = true, BFRR = true, ARM = true, KFRR = true,
+  ZRS = true, SRS = true, ARABIH = true, MARP = true, LRMD = true,
+  LRG = true, ERAU = true, UARL = true, SRR = true, BFRR = true,
+  ARM = true, KFRR = true, IARC = true, SARS = true, ARS = true,
   JARL = true, KARL = true, CRSA = true, WIA = true, NZART = true,
   SARL = true, LABRE = true, LU = true, CE = true, FMRE = true,
   NARS = true,
@@ -56,7 +61,7 @@ end
 local function after_rst(log_buf)
   if not log_buf or log_buf == "" then return false end
   local last = log_buf:match("(%S+)%s*$")
-  return last == "5NN" or last == "599"
+  return last ~= nil and RST_TOK[last] == true
 end
 
 function pick_token(ctx)
@@ -78,7 +83,7 @@ function pick_token(ctx)
     return c_base .. v_suf
   end
 
-  -- Exchange slot right after 5NN / 599: society abbreviation or ITU zone 1..90
+  -- Exchange slot right after RST: society abbreviation or ITU zone 1..90
   if after_rst(ctx.log_buf) then
     if IARU_SOCIETIES[vit] then
       return nil
@@ -98,4 +103,28 @@ function pick_token(ctx)
   end
 
   return base_pick(ctx)
+end
+
+local function parse_iaru_exchange(tokens, idx)
+  local t1 = tokens[idx + 1]
+  if not t1 then return "QSO" end
+  local pfx = t1:sub(1, 3)
+  if not RST_TOK[pfx] then return "QSO" end
+  local ex = (#t1 > 3) and t1:sub(4, 9) or tokens[idx + 2]
+  if not ex or ex == "" or ex == "TU" or ex == "R" then return "QSO" end
+  if IARU_SOCIETIES[ex] then
+    return "5NN " .. ex
+  end
+  local z, zs = parse_itu_zone(ex)
+  if z then
+    return "5NN " .. zs
+  end
+  return "QSO"
+end
+
+function extract_spots(ctx)
+  return common.extract_spots(ctx, {
+    rst_tokens = RST_TOK,
+    parse_exchange = parse_iaru_exchange,
+  })
 end
