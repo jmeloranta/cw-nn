@@ -128,6 +128,7 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
   if (st->iq_phase < 0.0)
     st->iq_phase += 2.0 * M_PI;
 }
+
 static int find_best_peak_bin(const DecoderState *state,
                               const double *residual_mags,
                               const int *bin_cooldown, int nbins,
@@ -143,7 +144,9 @@ static int find_best_peak_bin(const DecoderState *state,
                         state->acq_accum[b] >= (3.80 * sql_scale));
     int weak_sustained = (inst_snr >= (4.50 * sql_scale) &&
                           state->acq_accum[b] >= (4.20 * sql_scale));
-    if (!strong_onset && !weak_sustained)
+    int deep_dx = (inst_snr >= (3.85 * sql_scale) &&
+                   state->acq_accum[b] >= (5.60 * sql_scale));
+    if (!strong_onset && !weak_sustained && !deep_dx)
       continue;
 
     int is_peak = 1;
@@ -260,9 +263,12 @@ void acquire_new_stations(DecoderState *state, double *residual_mags,
   for (int b = 5; b < nbins - 5; b++)
     if (residual_mags[b] > res_max)
       res_max = residual_mags[b];
-  double rel_floor = res_max * 0.015;
-  if (rel_floor < band_max_mag * 0.004)
-    rel_floor = band_max_mag * 0.004;
+
+  double rel_floor = res_max * 0.012;
+  if (rel_floor < band_max_mag * 0.0018)
+    rel_floor = band_max_mag * 0.0018;
+
+
   double sql_scale = effective_sql / 3.8;
 
   for (int attempt = 0; attempt < MAX_STATIONS; attempt++) {
