@@ -26,7 +26,7 @@ static void update_envelope_slicer(StationTracker *st, double mag,
                              ? (st->est_char_gap_ms * 1.25)
                              : (st->est_dot_ms * 4.5);
   if (!st->is_tone_active && st->verified && st->silence_ms >= word_sil_gate &&
-      mag > band_noise_floor * 3.2 && mag < st->env_high * 0.65) {
+      mag > st->env_low * 2.55 && mag < st->env_high * 0.65) {
     st->env_high = 0.40 * st->env_high + 0.60 * mag;
     st->env_hold_frames = hold_target;
   } else if (st->env_high <= 1e-6) {
