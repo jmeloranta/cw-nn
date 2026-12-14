@@ -26,10 +26,10 @@ typedef struct {
   char last_spotted[16];
 } ShadowChan;
 
-static ShadowChan g_shadow[MAX_STATIONS];
+static ShadowChan g_shadow[MAX_STATIONS][2];
 
 static void shadow_flush_word(DecoderState *state, StationTracker *st,
-                              ShadowChan *sh) {
+                              ShadowChan *sh, ShadowChan *peer) {
   if (sh->len < 4 || sh->len > 20) {
     sh->len = 0;
     return;
@@ -59,7 +59,8 @@ static void shadow_flush_word(DecoderState *state, StationTracker *st,
     return;
   if (strcmp(word, st->last_callsign) == 0 ||
       strcmp(word, st->runner_callsign) == 0 ||
-      strcmp(word, sh->last_spotted) == 0)
+      strcmp(word, sh->last_spotted) == 0 ||
+      (peer && strcmp(word, peer->last_spotted) == 0))
     return;
   if (calldb_count() == 0 || !calldb_exists(word))
     return;
@@ -97,31 +98,10 @@ static void shadow_flush_word(DecoderState *state, StationTracker *st,
   st->est_dot_ms = saved_dot;
 }
 
-void cochannel_shadow_step(DecoderState *state, StationTracker *st,
-                           double step_ms) {
-  if (!state || !st || !st->active || !st->verified || !st->early_redecoded)
-    return;
-  int slot = (int)(st - state->stations);
-  if (slot < 0 || slot >= MAX_STATIONS)
-    return;
-
-  ShadowChan *sh = &g_shadow[slot];
-  if (sh->track_id != st->track_id) {
-    memset(sh, 0, sizeof(*sh));
-    sh->track_id = st->track_id;
-    sh->dot_ms = st->est_dot_ms * 1.25;
-    sh->dah_ms = sh->dot_ms * 3.0;
-  }
-
-  double contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
-  if (contrast < 5.5)
-    return;
-
-  double low_thresh = 0.19 * st->env_high + 0.81 * st->env_low;
-  if (low_thresh < st->env_low * 3.1)
-    low_thresh = st->env_low * 3.1;
-
-  int raw_on = (st->last_corr_mag > low_thresh) ? 1 : 0;
+static void shadow_step_chan(DecoderState *state, StationTracker *st,
+                             ShadowChan *sh, ShadowChan *peer, double thresh,
+                             double step_ms) {
+  int raw_on = (st->last_corr_mag > thresh) ? 1 : 0;
   sh->hist[0] = sh->hist[1];
   sh->hist[1] = sh->hist[2];
   sh->hist[2] = raw_on;
@@ -157,7 +137,7 @@ void cochannel_shadow_step(DecoderState *state, StationTracker *st,
       if (dur >= 18.0 && dur <= 420.0) {
         double wgap = (sh->dot_ms > 1.0) ? (sh->dot_ms * 4.4) : 185.0;
         if (sh->len > 0 && gap >= wgap)
-          shadow_flush_word(state, st, sh);
+          shadow_flush_word(state, st, sh, peer);
         if (sh->len == 0)
           sh->lead_gap_ms = gap;
         if (sh->len < 24) {
@@ -170,7 +150,42 @@ void cochannel_shadow_step(DecoderState *state, StationTracker *st,
       sh->silence_ms += step_ms;
       double wgap = (sh->dot_ms > 1.0) ? (sh->dot_ms * 4.6) : 195.0;
       if (sh->len > 0 && sh->silence_ms >= wgap)
-        shadow_flush_word(state, st, sh);
+        shadow_flush_word(state, st, sh, peer);
     }
+  }
+}
+
+void cochannel_shadow_step(DecoderState *state, StationTracker *st,
+                           double step_ms) {
+  if (!state || !st || !st->active || !st->verified || !st->early_redecoded)
+    return;
+  int slot = (int)(st - state->stations);
+  if (slot < 0 || slot >= MAX_STATIONS)
+    return;
+
+  for (int c = 0; c < 2; c++) {
+    ShadowChan *sh = &g_shadow[slot][c];
+    if (sh->track_id != st->track_id) {
+      memset(sh, 0, sizeof(*sh));
+      sh->track_id = st->track_id;
+      sh->dot_ms = (c == 0) ? (st->est_dot_ms * 1.25) : (st->est_dot_ms * 0.82);
+      sh->dah_ms = sh->dot_ms * 3.0;
+    }
+  }
+
+  double contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
+  if (contrast < 5.5)
+    return;
+
+  double low_thresh = 0.19 * st->env_high + 0.81 * st->env_low;
+  if (low_thresh < st->env_low * 3.1)
+    low_thresh = st->env_low * 3.1;
+  shadow_step_chan(state, st, &g_shadow[slot][0], &g_shadow[slot][1],
+                   low_thresh, step_ms);
+
+  if (contrast >= 8.0) {
+    double high_thresh = 0.58 * st->env_high + 0.42 * st->env_low;
+    shadow_step_chan(state, st, &g_shadow[slot][1], &g_shadow[slot][0],
+                     high_thresh, step_ms);
   }
 }
