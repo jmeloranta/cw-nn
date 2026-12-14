@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <time.h>
 #include <unistd.h>
+#include <string.h>
 
 static void detect_iq_wav_width(DecoderState *state, const char *wav_path) {
   if (!state || !state->iq_mode || state->active_bins > 0 || !wav_path)
@@ -152,9 +153,13 @@ void wav_worker_run(AudioSession *sess) {
 
 int run_wav_playback_quiet(DecoderState *state, const char *wav_path,
                            volatile sig_atomic_t *keep_running) {
+  if (!state || !wav_path || !keep_running)
+    return 0;
   state->is_wav_mode = 1;
-  snprintf(state->source_name, sizeof(state->source_name), "%s: %s",
-           state->iq_mode ? "IQ WAV" : "WAV", wav_path);
+  const char *base = strrchr(wav_path, '/');
+  base = base ? (base + 1) : wav_path;
+  snprintf(state->source_name, sizeof(state->source_name), "%s: %.118s",
+           state->iq_mode ? "IQ WAV" : "WAV", base);
   detect_iq_wav_width(state, wav_path);
 
   ma_uint32 ch = state->iq_mode ? 2 : 1;
@@ -172,6 +177,8 @@ int run_wav_playback_quiet(DecoderState *state, const char *wav_path,
 
 int run_live_capture_quiet(DecoderState *state,
                            volatile sig_atomic_t *keep_running) {
+  if (!state || !keep_running)
+    return 0;
   AudioSession *sess = audio_session_create(state, NULL);
   if (!sess || !audio_session_start(sess, -1)) {
     fprintf(stderr, "Failed to start audio capture device.\n");
