@@ -47,6 +47,22 @@ static int is_valid_portable_mod(const char *s, size_t len) {
   return 1;
 }
 
+static int is_valid_prefix_mod(const char *s, size_t len) {
+  if (len < 1 || len > 4)
+    return 0;
+  int seen_digit = 0;
+  for (size_t i = 0; i < len; i++) {
+    unsigned char c = (unsigned char)s[i];
+    if (!isalnum(c))
+      return 0;
+    if (isdigit(c))
+      seen_digit = 1;
+    else if (seen_digit && len >= 4)
+      return 0; /* Full callsign like IR3Z/ is not a portable prefix */
+  }
+  return 1;
+}
+
 int spot_is_valid_callsign(const char *call) {
   size_t len = strlen(call);
   if (len < 3 || len > 13)
@@ -72,7 +88,7 @@ int spot_is_valid_callsign(const char *call) {
     const char *right = slash1 + 1;
     size_t right_len = strlen(right);
     if (right_len > left_len && right_len >= 3) {
-      return is_valid_portable_mod(call, left_len) &&
+      return is_valid_prefix_mod(call, left_len) &&
              is_valid_base_call(right, right_len);
     }
     return is_valid_base_call(call, left_len) &&

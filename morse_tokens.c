@@ -347,12 +347,19 @@ static int elem_dist_le1(const char *a, int l1, const char *b, int l2) {
   }
   return 1;
 }
+
 int snap_contest_keyword(const StationTracker *st, char *word, size_t cap) {
   if (!st || !st->verified || is_valid_cw_abbrev(word) ||
       has_callsign_shape(word))
     return 0;
   if (calldb_count() > 0 && calldb_exists(word))
     return 0;
+  if ((strcmp(word, "IK") == 0 || strcmp(word, "UK") == 0) &&
+      (strstr(st->log_buf, "73 ") != NULL ||
+       strstr(st->log_buf, "TU ") != NULL)) {
+    snprintf(word, cap, "SK");
+    return 1;
+  }
   size_t wlen = strlen(word);
   if (wlen < 3 || wlen > 8)
     return 0;
