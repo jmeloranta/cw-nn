@@ -170,6 +170,17 @@ static lua_State *ensure_tracker_vm(lua_State **slot, int slot_idx) {
   return L;
 }
 
+void cw_lua_prewarm_all(void *stations, size_t stride, int count) {
+  const char *path = cw_lua_get_script();
+  if (!path || !stations || stride < sizeof(StationTracker))
+    return;
+  unsigned char *base = (unsigned char *)stations;
+  for (int i = 0; i < count; i++) {
+    StationTracker *st = (StationTracker *)(base + (size_t)i * stride);
+    ensure_tracker_vm(&st->lua_vm, i);
+  }
+}
+
 void cw_lua_tracker_close(lua_State **slot) {
   if (slot && *slot) {
     lua_close(*slot);

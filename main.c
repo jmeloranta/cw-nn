@@ -247,7 +247,8 @@ int main(int argc, char **argv) {
     free(state);
     return 1;
   }
- if (state->quiet_mode)
+  cw_lua_prewarm_all(state->stations, sizeof(state->stations[0]), MAX_STATIONS);
+  if (state->quiet_mode)
     fprintf(stderr, "[LUA] Loaded %s\n", state->lua_path);
   if (state->quiet_mode)
     state->monitor_audio = 0;

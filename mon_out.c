@@ -12,6 +12,7 @@
 #define MON_MASK (MON_RING - 1)
 #define MON_DECIM (SAMPLE_RATE / MON_RATE)
 #define MON_PITCH_HZ 650.0
+#define MON_PREFILL 4096
 
 static pthread_mutex_t g_mon_lock = PTHREAD_MUTEX_INITIALIZER;
 static ma_device g_dev;
@@ -62,7 +63,7 @@ static void mon_cb(ma_device *dev, void *pOut, const void *pIn,
   unsigned int avail = h - t;
 
   if (!atomic_load_explicit(&g_started, memory_order_relaxed)) {
-    if (avail < 2048) {
+    if (avail < MON_PREFILL) {
       memset(out, 0, frameCount * sizeof(float));
       return;
     }
@@ -79,6 +80,7 @@ static void mon_cb(ma_device *dev, void *pOut, const void *pIn,
       out[i] = g_last_sample;
     }
     atomic_store_explicit(&g_tail, t + avail, memory_order_release);
+    atomic_store_explicit(&g_started, 0, memory_order_relaxed);
     return;
   }
 
@@ -133,7 +135,6 @@ static void mon_out_start_locked(DecoderState *state) {
   }
   atomic_store_explicit(&g_open, 1, memory_order_release);
 }
-
 void mon_out_push(const DecoderState *state, const float *samples,
                   ma_uint32 frame_count) {
   if (!state || !state->monitor_audio || state->quiet_mode || !samples)
@@ -207,7 +208,7 @@ void mon_out_push(const DecoderState *state, const float *samples,
     g_lpf2_i += alpha * (g_lpf1_i - g_lpf2_i);
     g_lpf2_q += alpha * (g_lpf1_q - g_lpf2_q);
     g_lpf3_i += alpha * (g_lpf2_i - g_lpf3_i);
-    g_lpf3_q += alpha * (g_lpf2_q - g_lpf2_q);
+    g_lpf3_q += alpha * (g_lpf2_q - g_lpf3_q);
     g_lpf4_i += alpha * (g_lpf3_i - g_lpf4_i);
     g_lpf4_q += alpha * (g_lpf3_q - g_lpf4_q);
 
