@@ -208,14 +208,23 @@ nn-contest-test: $(TARGET) test_contest.wav
 
 iaru-contest-test: $(TARGET) Winrad_20090913_202519Z_7020kHz.wav
 	@set -e; \
+	echo "=== Winrad_20090913_202519Z_7020kHz.wav (Viterbi, contest.lua) ==="; \
+	out=$$(./$(TARGET) -q --no-nn --iq --lua scripts/contest.lua Winrad_20090913_202519Z_7020kHz.wav); \
+	spots=$$(echo "$$out" | grep -E '\[SPOT.?\] ' | awk '{print $$3}' | sort -u | wc -l); \
+	echo "Unique spots: $$spots"; \
+	test "$$spots" -ge 55 -a "$$spots" -le 65 || { echo "FAIL: expected ~60 unique spots (55..65), got $$spots"; exit 1; }; \
+	echo "VITERBI IARU CONTEST CAPTURE TEST PASSED ($$spots unique spots)"
+
+nn-iaru-contest-test: $(TARGET) Winrad_20090913_202519Z_7020kHz.wav
+	@set -e; \
 	echo "=== Winrad_20090913_202519Z_7020kHz.wav (NN, contest.lua) ==="; \
 	out=$$(./$(TARGET) -q --nn --iq --lua scripts/contest.lua Winrad_20090913_202519Z_7020kHz.wav); \
 	spots=$$(echo "$$out" | grep -E '\[SPOT.?\] ' | awk '{print $$3}' | sort -u | wc -l); \
 	echo "Unique spots: $$spots"; \
 	test "$$spots" -ge 55 -a "$$spots" -le 65 || { echo "FAIL: expected ~60 unique spots (55..65), got $$spots"; exit 1; }; \
-	echo "IARU CONTEST CAPTURE TEST PASSED ($$spots unique spots)"
+	echo "NN IARU CONTEST CAPTURE TEST PASSED ($$spots unique spots)"
 
-check-all: tests nn-tests contest-test nn-contest-test iaru-contest-test
+check-all: tests nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test
 
 format:
 	@command -v clang-format >/dev/null && clang-format -i $(APP_C) $(APP_H) $(TOOL_C) || echo "clang-format not installed"
@@ -225,4 +234,4 @@ clean:
 
 distclean: clean clean-weights
 
-.PHONY: all clean distclean clean-weights test tests nn-tests contest-test nn-contest-test iaru-contest-test check-all format train train-ctc
+.PHONY: all clean distclean clean-weights test tests nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test check-all format train train-ctc
