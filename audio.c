@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static char g_switched_wav[512];
+static char g_switched_wav[4096];
 
 void audio_process_chunk(DecoderState *state, const float *samples,
                          ma_uint32 frame_count, double step_ms) {
@@ -28,9 +28,10 @@ void audio_process_chunk(DecoderState *state, const float *samples,
         if (v > max_abs)
           max_abs = v;
       }
-      state->running_rms =
-          (0.85 * state->running_rms) + (0.15 * sqrt(sum_sq / WIN_SIZE));
+      double inst_rms = sqrt(sum_sq / WIN_SIZE);
       double inst_dbfs = (max_abs > 1e-5) ? (20.0 * log10(max_abs)) : -100.0;
+      ma_mutex_lock(&state->state_mutex);
+      state->running_rms = (0.85 * state->running_rms) + (0.15 * inst_rms);
       state->peak_dbfs = (inst_dbfs > state->peak_dbfs)
                              ? ((0.40 * state->peak_dbfs) + (0.60 * inst_dbfs))
                              : ((0.94 * state->peak_dbfs) + (0.06 * inst_dbfs));
@@ -38,7 +39,6 @@ void audio_process_chunk(DecoderState *state, const float *samples,
         state->clip_hold_frames = 40;
       else if (state->clip_hold_frames > 0)
         state->clip_hold_frames--;
-      ma_mutex_lock(&state->state_mutex);
       process_fft_frame(state, step_ms);
       ma_mutex_unlock(&state->state_mutex);
       memmove(state->sample_ring, state->sample_ring + HOP_SIZE,
@@ -219,8 +219,10 @@ int audio_session_switch_source(AudioSession *sess, const char *wav_path,
     snprintf(g_switched_wav, sizeof(g_switched_wav), "%s", wav_path);
     sess->wav_path = g_switched_wav;
     st->is_wav_mode = 1;
-    snprintf(st->source_name, sizeof(st->source_name), "%s: %s",
-             st->iq_mode ? "IQ WAV" : "WAV", g_switched_wav);
+    const char *base = strrchr(g_switched_wav, '/');
+    base = base ? (base + 1) : g_switched_wav;
+    snprintf(st->source_name, sizeof(st->source_name), "%s: %.118s",
+             st->iq_mode ? "IQ WAV" : "WAV", base);
     return audio_session_start(sess, -1);
   }
 
@@ -246,6 +248,7 @@ int audio_session_switch_source(AudioSession *sess, const char *wav_path,
   }
   return audio_session_start(sess, dev);
 }
+
 void audio_session_set_freq_khz(AudioSession *sess, double user_khz) {
   if (!sess || !sess->state)
     return;

@@ -19,8 +19,10 @@ static void detect_iq_wav_width(DecoderState *state, const char *wav_path) {
   }
   double w_hz = fmin(85000.0, fmax(2000.0, native_rate * 0.5));
   int bins = (int)llround(w_hz / BIN_HZ) - MIN_BIN + 1;
-  state->active_bins =
-      (bins < 160) ? 160 : ((bins > NUM_BINS) ? NUM_BINS : bins);
+  int clamped = (bins < 160) ? 160 : ((bins > NUM_BINS) ? NUM_BINS : bins);
+  ma_mutex_lock(&state->state_mutex);
+  state->active_bins = clamped;
+  ma_mutex_unlock(&state->state_mutex);
 }
 
 void mix_iq_to_if(const float *iq_in, float *mono_out, ma_uint32 frames,

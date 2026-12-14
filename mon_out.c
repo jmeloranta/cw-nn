@@ -17,7 +17,8 @@ static pthread_mutex_t g_mon_lock = PTHREAD_MUTEX_INITIALIZER;
 static ma_device g_dev;
 static atomic_int g_open = 0;
 static atomic_int g_started = 0;
-static int g_init_failed = 0;
+static atomic_int g_init_failed = 0;
+static atomic_int g_flush_req = 0;
 static float g_ring[MON_RING];
 static atomic_uint g_head = 0;
 static atomic_uint g_tail = 0;
@@ -33,6 +34,7 @@ static double g_lpf4_i = 0.0, g_lpf4_q = 0.0;
 static double g_acc_i = 0.0, g_acc_q = 0.0;
 static double g_agc = 0.02;
 static int g_cnt = 0;
+
 
 unsigned int mon_out_buffered(void) {
   if (!atomic_load_explicit(&g_open, memory_order_acquire))
@@ -53,6 +55,11 @@ static void mon_cb(ma_device *dev, void *pOut, const void *pIn,
   }
   unsigned int h = atomic_load_explicit(&g_head, memory_order_acquire);
   unsigned int t = atomic_load_explicit(&g_tail, memory_order_relaxed);
+  if (atomic_exchange_explicit(&g_flush_req, 0, memory_order_acq_rel)) {
+    t = h;
+    atomic_store_explicit(&g_tail, t, memory_order_release);
+    atomic_store_explicit(&g_started, 0, memory_order_relaxed);
+  }
   unsigned int avail = h - t;
 
   if (!atomic_load_explicit(&g_started, memory_order_relaxed)) {
@@ -90,6 +97,7 @@ static void mon_out_start_locked(DecoderState *state) {
   atomic_store(&g_head, 0);
   atomic_store(&g_tail, 0);
   atomic_store(&g_started, 0);
+  atomic_store(&g_flush_req, 0);
   g_last_sample = 0.0f;
   g_prev_mon_hz = 0.0;
   g_lo_phase = 0.0;
@@ -113,26 +121,27 @@ static void mon_out_start_locked(DecoderState *state) {
   cfg.dataCallback = mon_cb;
 
   if (ma_device_init(NULL, &cfg, &g_dev) != MA_SUCCESS) {
-    g_init_failed = 1;
+    atomic_store(&g_init_failed, 1);
     fprintf(stderr, "[MON] Failed to init audio playback device.\n");
     return;
   }
-  g_init_failed = 0;
+  atomic_store(&g_init_failed, 0);
   if (ma_device_start(&g_dev) != MA_SUCCESS) {
-    g_init_failed = 1;
+    atomic_store(&g_init_failed, 1);
     fprintf(stderr, "[MON] Failed to start audio playback device.\n");
     ma_device_uninit(&g_dev);
     return;
   }
   atomic_store_explicit(&g_open, 1, memory_order_release);
 }
+
 void mon_out_push(const DecoderState *state, const float *samples,
                   ma_uint32 frame_count) {
   if (!state || !state->monitor_audio || state->quiet_mode || !samples)
     return;
   if (!atomic_load_explicit(&g_open, memory_order_acquire)) {
-    if (!g_init_failed && pthread_mutex_trylock(&g_mon_lock) == 0) {
-      if (!g_init_failed)
+    if (!atomic_load(&g_init_failed) && pthread_mutex_trylock(&g_mon_lock) == 0) {
+      if (!atomic_load(&g_init_failed))
         mon_out_start_locked((DecoderState *)state);
       pthread_mutex_unlock(&g_mon_lock);
     }
@@ -146,8 +155,8 @@ void mon_out_push(const DecoderState *state, const float *samples,
                       ? state->monitor_hz
                       : 1500.0;
   if (g_prev_mon_hz > 0.0 && fabs(mon_hz - g_prev_mon_hz) > 1.0) {
+    atomic_store_explicit(&g_flush_req, 1, memory_order_release);
     t = h;
-    atomic_store_explicit(&g_tail, h, memory_order_release);
     g_lpf1_i = g_lpf1_q = 0.0;
     g_lpf2_i = g_lpf2_q = 0.0;
     g_lpf3_i = g_lpf3_q = 0.0;
@@ -198,7 +207,7 @@ void mon_out_push(const DecoderState *state, const float *samples,
     g_lpf2_i += alpha * (g_lpf1_i - g_lpf2_i);
     g_lpf2_q += alpha * (g_lpf1_q - g_lpf2_q);
     g_lpf3_i += alpha * (g_lpf2_i - g_lpf3_i);
-    g_lpf3_q += alpha * (g_lpf2_q - g_lpf3_q);
+    g_lpf3_q += alpha * (g_lpf2_q - g_lpf2_q);
     g_lpf4_i += alpha * (g_lpf3_i - g_lpf4_i);
     g_lpf4_q += alpha * (g_lpf3_q - g_lpf4_q);
 
@@ -251,7 +260,7 @@ void mon_out_start(DecoderState *state) {
 
 void mon_out_stop(void) {
   pthread_mutex_lock(&g_mon_lock);
-  g_init_failed = 0;
+  atomic_store(&g_init_failed, 0);
   if (atomic_exchange_explicit(&g_open, 0, memory_order_acq_rel))
     ma_device_uninit(&g_dev);
   pthread_mutex_unlock(&g_mon_lock);
