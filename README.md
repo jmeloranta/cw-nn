@@ -1,19 +1,20 @@
 # CWSkimmer (Neural Network & Multi-Channel CW Decoder)
 
-A high-performance, real-time, multi-channel Morse code (CW) skimmer written in C11 with a GTK4 waterfall/spectrum UI, DX Cluster Telnet server, and an embedded neural network + CTC/Viterbi decoding pipeline.
+A high-performance, real-time, multi-channel Morse code (CW) skimmer written in C11 with a GTK4 waterfall/spectrum UI, DX Cluster Telnet server, and a hybrid acoustic + neural network decoding pipeline.
 
 ## Features
 - **Wideband Multi-Channel Tracking:** Simultaneously acquires, tracks, and decodes dozens of CW signals across audio WAVs, RTL-SDR / `rtl_tcp` I/Q streams, or KiwiSDR receivers.
-- **Hybrid Neural Network & Viterbi Decoding:** Combines a 2D spectro-temporal + envelope neural network (`nn_morse.c`) with CTC beam/Viterbi path decoding, neural WPM tracking (`nn_wpm.c`), and neural candidate reranking (`nn_rerank.c`).
-- **Steady-State Plateau SNR & Clean Spotting:** Measures signal strength from steady-state key-down plateaus (immune to rising/falling edge dips and key-click splatter) and filters out worked-station exchanges (`<CALL> 5NN ...`) and weak image duplicates.
-- **Zero Python Dependencies:** Data generation (including Watterson HF fading/multipath simulation) and model training are implemented in pure OpenMP-accelerated C.
+- **Hybrid Neural Network & Viterbi Decoding:** Combines a 16-channel spectro-temporal + envelope neural network (`v10` CNN + `CTC v2` BiGRU in `nn_morse.c`) with 12-beam `MASTER.SCP` and ITU callsign-structure CTC search, multi-hypothesis speed locking (`speed_lock.c`), neural WPM estimation (`nn_wpm.c`), and cross-word candidate reranking (`nn_rerank.c`).
+- **Co-Channel & Pileup Separation:** Uses sub-bin 3-probe phasor cancellation (`correlator_probe.c`), dual low/high-threshold co-channel shadow trackers (`cochannel_shadow.c`), QSB trough envelope tracking (`correlator.c`), and active-subband QRN impulse blanking (`dsp.c`).
+- **Steady-State Plateau SNR & Clean Spotting:** Measures signal strength from steady-state key-down plateaus, prevents duplicate re-spots with a 256-entry spot history ring (`spots.c`), and filters worked-station exchanges and cross-frequency spurs.
+- **Zero Python Dependencies:** Synthetic training data generation (including Watterson HF fading/multipath simulation) and model training are implemented in pure OpenMP-accelerated C.
 - **DX Cluster & Logging:** Built-in Telnet DX spot server, CSV spot logging, and `MASTER.SCP` callsign database validation.
 
 ## Dependencies
 - **Compiler & Build:** `gcc` (with `-std=c11` and `-fopenmp`), `make`, `pkg-config`
 - **Libraries:** `gtk4` (`libgtk-4-dev`), `libm`, `libpthread`, `libdl`
 - **Optional Hardware Support:** `librtlsdr` (`librtlsdr-dev`) for direct RTL-SDR USB dongle capture
-- **Optional Formatting:** `clang-format`
+- **Optional Formatting:** `clang-format` (`sudo apt install clang-format`)
 
 ## Building
 
@@ -58,10 +59,20 @@ make tests contest-test
 ```
 
 ## Code Formatting
-Format all C source and header files (`APP_C`, `APP_H`, and `TOOL_C`) using `clang-format`:
+Format all project C source and header files (`APP_C`, `APP_H`, and `TOOL_C`) before committing:
+
 ```bash
+# Format all tracked C sources and headers via Makefile
 make format
+
+# Or format all C source/header files directly in place
+clang-format -i *.c *.h
+
+# Check formatting without modifying files (dry run)
+clang-format --dry-run --Werror *.c *.h
 ```
+
+*(Note: Avoid running `clang-format` on large auto-generated `nn_*_weights.h` arrays unless needed, as `make format` automatically excludes them.)*
 
 ## Cleaning Build Artifacts
 - `make clean`: Removes object files, binaries, and generated test WAVs (preserves trained `nn_*_weights.h` headers).
