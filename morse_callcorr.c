@@ -4,6 +4,7 @@
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
 
 const char *encode_symbol(char c);
 
@@ -171,7 +172,7 @@ static int morse_elem_count(const char *w) {
   return total;
 }
 
-static int flat_morse_dist(const char *a, const char *b) {
+int flat_morse_dist(const char *a, const char *b) {
   char ma[64], mb[64];
   int la = 0, lb = 0;
   for (size_t i = 0; a[i] != '\0'; i++) {
@@ -465,6 +466,181 @@ void update_last_callsign(StationTracker *st, const char *w) {
       st->last_callsign[0] != '\0' && calldb_exists(st->last_callsign))
     return;
   snprintf(st->last_callsign, sizeof(st->last_callsign), "%s", w);
+}
+
+static int token_in_log_buf(const StationTracker *st, const char *tok) {
+  if (!st || !tok || tok[0] == '\0' || st->log_idx <= 0)
+    return 0;
+  size_t tlen = strlen(tok);
+  const char *p = st->log_buf;
+  while ((p = strstr(p, tok)) != NULL) {
+    int left_ok = (p == st->log_buf || p[-1] == ' ');
+    int right_ok = (p[tlen] == '\0' || p[tlen] == ' ');
+    if (left_ok && right_ok)
+      return 1;
+    p += tlen;
+  }
+  return 0;
+}
+
+static void split_call_portable(const char *tok, char *base, size_t base_cap,
+                                char *suf, size_t suf_cap) {
+  const char *sl = strchr(tok, '/');
+  if (!sl) {
+    snprintf(base, base_cap, "%s", tok);
+    suf[0] = '\0';
+    return;
+  }
+  size_t blen = (size_t)(sl - tok);
+  if (blen >= base_cap)
+    blen = base_cap - 1;
+  memcpy(base, tok, blen);
+  base[blen] = '\0';
+  snprintf(suf, suf_cap, "%s", sl);
+}
+
+typedef struct {
+  char tok[16];
+  float vit_cost;
+  float ctc_prob;
+  int fdist;
+  int in_scp;
+  int is_runner;
+  int in_log;
+} ArbCand;
+
+static float arb_score(const ArbCand *c, float ref_vit_cost) {
+  float s = 0.0f;
+  if (isfinite(c->vit_cost) && isfinite(ref_vit_cost)) {
+    float dv = c->vit_cost - ref_vit_cost;
+    s -= 1.25f * (dv > 0.0f ? dv : 0.0f);
+  } else {
+    s -= 1.85f;
+  }
+  float p = c->ctc_prob;
+  if (p < 1e-4f)
+    p = 1e-4f;
+  else if (p > 1.0f)
+    p = 1.0f;
+  s += 0.90f * logf(p);
+
+  if (c->fdist == 1)
+    s -= 0.70f;
+  else if (c->fdist == 2)
+    s -= 1.15f;
+  else if (c->fdist >= 3)
+    s -= 2.20f * (float)c->fdist;
+
+  if (c->in_scp)
+    s += 2.35f;
+  if (c->is_runner)
+    s += 1.40f;
+  else if (c->in_log)
+    s += 1.10f;
+  return s;
+}
+
+static int is_dit_noise_tok(const char *w) {
+  int len = (int)strlen(w), bad = 0;
+  if (len <= 0 || strcmp(w, "TEST") == 0)
+    return 0;
+  for (int i = 0; i < len; i++) {
+    char c = w[i];
+    if (c == 'E' || c == 'I' || c == 'S' || c == 'H' || c == '5' || c == 'T' ||
+        c == '?')
+      bad++;
+  }
+  return (bad * 100 >= len * 65);
+}
+
+int arb_pick_token(const StationTracker *st, const char *vit_tok,
+                   float vit_cost, const char *ctc_tok, float ctc_conf,
+                   char *out, size_t out_cap) {
+  if (!vit_tok || vit_tok[0] == '\0' || !out || out_cap < 2)
+    return 0;
+  char v_base[16], v_suf[16];
+  split_call_portable(vit_tok, v_base, sizeof(v_base), v_suf, sizeof(v_suf));
+
+  int has_db = (calldb_count() > 0);
+  int v_valid_call = has_callsign_shape(v_base);
+  ArbCand cands[3];
+  int n = 0;
+
+  cands[n].vit_cost = vit_cost;
+  cands[n].ctc_prob =
+      (ctc_tok && strcmp(v_base, ctc_tok) == 0) ? ctc_conf : 0.25f;
+  cands[n].fdist = 0;
+  cands[n].in_scp = (has_db && calldb_exists(v_base));
+  cands[n].is_runner = (st && st->runner_callsign[0] != '\0' &&
+                        strcmp(v_base, st->runner_callsign) == 0);
+  cands[n].in_log = token_in_log_buf(st, v_base);
+  snprintf(cands[n].tok, sizeof(cands[n].tok), "%s", v_base);
+  n++;
+
+  if (ctc_tok && ctc_tok[0] != '\0' && !is_dit_noise_tok(ctc_tok)) {
+    char c_base[16], c_suf[16];
+    split_call_portable(ctc_tok, c_base, sizeof(c_base), c_suf, sizeof(c_suf));
+    int c_in_scp = (has_db && calldb_exists(c_base));
+    int fd = flat_morse_dist(v_base, c_base);
+    int c_allowed =
+        ((c_in_scp && ctc_conf >= 0.55f) ||
+         (is_valid_cw_abbrev(c_base) && !v_valid_call && ctc_conf >= 0.65f) ||
+         (has_callsign_shape(c_base) && ctc_conf >= 0.72f)) &&
+        (!v_valid_call || fd <= 2 || ctc_conf >= 0.85f);
+    if (c_allowed && strcmp(c_base, v_base) != 0) {
+      cands[n].vit_cost = INFINITY;
+      cands[n].ctc_prob = ctc_conf;
+      cands[n].fdist = fd;
+      cands[n].in_scp = c_in_scp;
+      cands[n].is_runner = (st && st->runner_callsign[0] != '\0' &&
+                            strcmp(c_base, st->runner_callsign) == 0);
+      cands[n].in_log = token_in_log_buf(st, c_base);
+      snprintf(cands[n].tok, sizeof(cands[n].tok), "%s", c_base);
+      n++;
+    }
+  }
+
+  int weak_or_qrm =
+      (!st || st->qrm_collision ||
+       (st->env_low > 1e-6 && st->env_high < st->env_low * 4.5));
+  if (has_db && !cands[0].in_scp && is_call_candidate_loose(v_base)) {
+    char nbr[16] = {0};
+    if (calldb_suggest_1char(v_base, nbr, sizeof(nbr)) ||
+        calldb_suggest_morse(v_base, nbr, sizeof(nbr))) {
+      int fd = flat_morse_dist(v_base, nbr);
+      int ctc_agrees =
+          (ctc_tok && strcmp(nbr, ctc_tok) == 0 && ctc_conf >= 0.40f);
+      int allow_nbr =
+          ctc_agrees ||
+          ((weak_or_qrm || !v_valid_call || vit_cost > 1.25f) && fd <= 2);
+      if (fd >= 1 && allow_nbr && has_callsign_shape(nbr) &&
+          !is_dit_noise_tok(nbr) && strcmp(nbr, v_base) != 0 &&
+          (n < 2 || strcmp(nbr, cands[1].tok) != 0)) {
+        cands[n].vit_cost = vit_cost + 0.35f;
+        cands[n].ctc_prob = ctc_agrees ? ctc_conf : 0.25f;
+        cands[n].fdist = fd;
+        cands[n].in_scp = 1;
+        cands[n].is_runner = (st && st->runner_callsign[0] != '\0' &&
+                              strcmp(nbr, st->runner_callsign) == 0);
+        cands[n].in_log = token_in_log_buf(st, nbr);
+        snprintf(cands[n].tok, sizeof(cands[n].tok), "%s", nbr);
+        n++;
+      }
+    }
+  }
+
+  int best = 0;
+  float best_s = arb_score(&cands[0], vit_cost);
+  for (int i = 1; i < n; i++) {
+    float s = arb_score(&cands[i], vit_cost);
+    if (s > best_s) {
+      best_s = s;
+      best = i;
+    }
+  }
+
+  snprintf(out, out_cap, "%s%s", cands[best].tok, v_suf);
+  return best != 0;
 }
 
 void correct_callsign_with_db(StationTracker *st, const char *in_word,
