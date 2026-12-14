@@ -99,7 +99,10 @@ function pick_token(ctx)
         and (#cands < 2 or nbr ~= cands[2].tok) then
       local fd = cw.morse_dist(v_base, nbr)
       local ctc_agrees = (ctc == nbr and conf >= 0.40)
+      local hq_1elem = (fd == 1 and nbr:sub(-2) == "HQ"
+          and (snr <= 0.0 or snr >= 4.0))
       local allow_nbr = ctc_agrees
+          or hq_1elem
           or ((weak_or_qrm or not v_call or ref > 1.25) and fd <= 2)
       if fd >= 1 and allow_nbr then
         cands[#cands + 1] = {
