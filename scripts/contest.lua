@@ -1,5 +1,6 @@
 -- Contest profile for CWSkimmer (--lua scripts/contest.lua, default profile).
--- Replaces C arb_pick_token; duplicate/worked suppression stays in spots.c.
+-- Replaces C arb_pick_token and spot-trigger extraction; duplicate/worked
+-- suppression stays in spots.c.
 
 local common = require("common")
 local split_portable = common.split_portable
@@ -123,4 +124,8 @@ function pick_token(ctx)
   if best == 1 then return nil end
   if v_call and not cw.has_call_shape(cands[best].tok) then return nil end
   return cands[best].tok .. v_suf
+end
+
+function extract_spots(ctx)
+  return common.extract_spots(ctx)
 end

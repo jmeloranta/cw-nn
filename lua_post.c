@@ -2,6 +2,7 @@
 #include "calldb.h"
 #include "morse_emit_internal.h"
 #include "skimmer.h"
+#include "spotter_internal.h"
 
 #include <lauxlib.h>
 #include <lua.h>
@@ -75,6 +76,16 @@ static int l_scp_suggest(lua_State *L) {
   return 1;
 }
 
+static int l_is_spot_call(lua_State *L) {
+  lua_pushboolean(L, spot_is_valid_callsign(luaL_checkstring(L, 1)));
+  return 1;
+}
+
+static int l_is_cq_mod(lua_State *L) {
+  lua_pushboolean(L, spot_is_cq_modifier(luaL_checkstring(L, 1)));
+  return 1;
+}
+
 static void open_minimal_lua_libs(lua_State *L) {
   static const luaL_Reg libs[] = {
       {LUA_GNAME, luaopen_base},
@@ -104,9 +115,12 @@ static void register_cw_lib(lua_State *L) {
   lua_setfield(L, -2, "has_db");
   lua_pushcfunction(L, l_scp_suggest);
   lua_setfield(L, -2, "scp_suggest");
+  lua_pushcfunction(L, l_is_spot_call);
+  lua_setfield(L, -2, "is_spot_call");
+  lua_pushcfunction(L, l_is_cq_mod);
+  lua_setfield(L, -2, "is_cq_mod");
   lua_setglobal(L, "cw");
 }
-
 static void prepend_lua_package_path(lua_State *L, const char *script_path) {
   char dir[512] = "scripts";
   if (script_path) {
@@ -128,6 +142,7 @@ static void prepend_lua_package_path(lua_State *L, const char *script_path) {
   }
   lua_pop(L, 1);
 }
+
 int cw_lua_validate_script(const char *path) {
   if (!path || !path[0])
     return 0;
@@ -245,7 +260,6 @@ int cw_lua_pick_token(lua_State **slot,
   lua_setfield(L, -2, "log_buf");
   lua_pushboolean(L, st ? st->qrm_collision : 0);
   lua_setfield(L, -2, "qrm_collision");
-
   if (lua_pcall(L, 1, 1, 0) != LUA_OK) {
     fprintf(stderr, "[LUA] pick_token error: %s\n", lua_tostring(L, -1));
     lua_pop(L, 1);
@@ -267,4 +281,75 @@ int cw_lua_pick_token(lua_State **slot,
   out[len] = '\0';
   lua_pop(L, 1);
   return 1;
+}
+
+int cw_lua_extract_spots(lua_State **slot,
+                         const void *state_ptr,
+                         const void *st_ptr,
+                         char *const *tokens, int n_tok,
+                         int start_tok, int ended_space,
+                         LuaSpotHit *hits, int max_hits) {
+  (void)state_ptr;
+  const StationTracker *st = (const StationTracker *)st_ptr;
+  if (!hits || max_hits <= 0 || n_tok <= 0)
+    return 0;
+  int slot_idx = st ? (st->track_id % MAX_STATIONS) : -1;
+  lua_State *L = ensure_tracker_vm(slot, slot_idx);
+  if (!L)
+    return 0;
+  lua_getglobal(L, "extract_spots");
+  if (!lua_isfunction(L, -1)) {
+    lua_pop(L, 1);
+    return 0;
+  }
+
+  lua_newtable(L);
+  lua_createtable(L, n_tok, 0);
+  for (int i = 0; i < n_tok; i++) {
+    lua_pushstring(L, tokens[i]);
+    lua_rawseti(L, -2, i + 1);
+  }
+  lua_setfield(L, -2, "tokens");
+  lua_pushinteger(L, start_tok + 1);
+  lua_setfield(L, -2, "start_idx");
+  lua_pushboolean(L, ended_space);
+  lua_setfield(L, -2, "ended_space");
+  lua_pushnumber(L, st ? st->kf_freq_hz : 0.0);
+  lua_setfield(L, -2, "freq_hz");
+
+  if (lua_pcall(L, 1, 1, 0) != LUA_OK) {
+    fprintf(stderr, "[LUA] extract_spots error: %s\n", lua_tostring(L, -1));
+    lua_pop(L, 1);
+    return 0;
+  }
+  int out_n = 0;
+  if (lua_istable(L, -1)) {
+    lua_Integer len = luaL_len(L, -1);
+    for (lua_Integer i = 1; i <= len && out_n < max_hits; i++) {
+      lua_rawgeti(L, -1, i);
+      if (lua_istable(L, -1)) {
+        lua_getfield(L, -1, "call");
+        lua_getfield(L, -2, "tag");
+        lua_getfield(L, -3, "strong");
+        lua_getfield(L, -4, "near_check");
+        const char *call = lua_tostring(L, -4);
+        const char *tag = lua_tostring(L, -3);
+        int strong = lua_toboolean(L, -2);
+        int near_check = lua_toboolean(L, -1);
+        if (call && call[0] != '\0') {
+          snprintf(hits[out_n].callsign, sizeof(hits[out_n].callsign), "%s",
+                   call);
+          snprintf(hits[out_n].mode_tag, sizeof(hits[out_n].mode_tag), "%s",
+                   (tag && tag[0] != '\0') ? tag : "QSO");
+          hits[out_n].strong_ctx = strong ? 1 : 0;
+          hits[out_n].near_check = near_check ? 1 : 0;
+          out_n++;
+        }
+        lua_pop(L, 4);
+      }
+      lua_pop(L, 1);
+    }
+  }
+  lua_pop(L, 1);
+  return out_n;
 }

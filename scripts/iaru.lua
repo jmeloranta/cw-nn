@@ -1,7 +1,7 @@
 -- IARU HF Championship profile (--lua scripts/iaru.lua).
 -- Wraps scripts/contest.lua with *HQ callsign handling (even when unlisted in
 -- MASTER.SCP), ITU zone (1..90) cut-digit parsing, and member-society abbrevs.
--- Duplicate and worked-station spot suppression remain in C (spots.c).
+-- Inherits extract_spots(ctx); duplicate/worked suppression stays in spots.c.
 
 local common = require("common")
 require("contest")

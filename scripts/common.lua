@@ -1,4 +1,4 @@
--- Shared token helpers for CWSkimmer Lua profiles.
+-- Shared token and spot-trigger helpers for CWSkimmer Lua profiles.
 
 local M = {}
 
@@ -24,6 +24,154 @@ function M.is_dit_noise(w)
     end
   end
   return (bad * 100 >= n * 65)
+end
+local DEFAULT_PROG_TAGS = {
+  SOTA = true, POTA = true, WWFF = true, IOTA = true, BOTA = true,
+}
+local DEFAULT_CQ_END = {
+  TEST = true, CQ = true, K = true, Z = true, PSE = true, AR = true,
+}
+local DEFAULT_RST = { ["5NN"] = true, ["599"] = true }
+local DEFAULT_CQ_START = { CQ = true, TEST = true, ["QRZ?"] = true }
+
+local function default_parse_exchange(tokens, idx, rst_set)
+  local t1 = tokens[idx + 1]
+  if not t1 then return "QSO" end
+  local pfx = t1:sub(1, 3)
+  if not rst_set[pfx] then return "QSO" end
+  if #t1 > 3 then
+    return pfx .. " " .. t1:sub(4, 9)
+  end
+  local t2 = tokens[idx + 2]
+  if t2 and #t2 >= 1 and #t2 <= 5 and t2 ~= "TU" and t2 ~= "R"
+      and not cw.is_spot_call(t2) then
+    return pfx .. " " .. t2
+  end
+  return "QSO"
+end
+
+function M.extract_spots(ctx, opts)
+  opts = opts or {}
+  local prog_tags = opts.prog_tags or DEFAULT_PROG_TAGS
+  local cq_end = opts.cq_end or DEFAULT_CQ_END
+  local rst_set = opts.rst_tokens or DEFAULT_RST
+  local cq_start = opts.cq_start or DEFAULT_CQ_START
+  local parse_ex = opts.parse_exchange or function(toks, idx)
+    return default_parse_exchange(toks, idx, rst_set)
+  end
+
+  local tokens = ctx.tokens or {}
+  local n = #tokens
+  local s = ctx.start_idx or 1
+  local ended_space = ctx.ended_space
+  local out = {}
+
+  local function emit(call, tag, strong, near_check)
+    out[#out + 1] = {
+      call = call,
+      tag = tag,
+      strong = strong and true or false,
+      near_check = near_check and true or false,
+    }
+  end
+
+  local function count_hits(tok)
+    local c = 0
+    for k = s, n do
+      if tokens[k] == tok then c = c + 1 end
+    end
+    return c
+  end
+
+  for i = s, n - 1 do
+    local tok = tokens[i]
+    local nxt = tokens[i + 1]
+    local next_done = (i + 1 < n) or ended_space
+
+    if cw.is_spot_call(tok) then
+      local in_db = cw.has_db() and cw.in_scp(tok)
+      local hits = count_hits(tok)
+      if (nxt == "TEST" or nxt == "QRZ?")
+          and ((in_db and (#tok >= 4 or hits >= 2))
+               or (not in_db and hits >= 2)) then
+        emit(tok, "TEST", true, false)
+      elseif in_db and next_done and i <= s + 1 and nxt == tok
+          and (i == s or tokens[i - 1] ~= "DE") then
+        emit(tok, "TEST", true, true)
+      elseif in_db and hits >= 2 and not rst_set[nxt:sub(1, 3)]
+          and (i == s or tokens[i - 1] ~= "DE") then
+        emit(tok, "QSO", true, true)
+      end
+    elseif next_done and tok == "TU" and cw.is_spot_call(nxt)
+        and cw.has_db() and cw.in_scp(nxt)
+        and (i + 2 > n or not rst_set[tokens[i + 2]:sub(1, 3)]) then
+      emit(nxt, "TEST", true, true)
+    elseif next_done and tok == "DE"
+        and (i == s or cw.is_spot_call(tokens[i - 1]))
+        and cw.is_spot_call(nxt) and cw.has_db() and cw.in_scp(nxt) then
+      emit(nxt, parse_ex(tokens, i + 1), true, false)
+    elseif cq_start[tok] then
+      local cand_idx, skipped, has_de = i + 1, 0, false
+      local tag = (tok == "TEST") and "TEST" or "CQ"
+      while cand_idx <= n and skipped < 6 do
+        local ct = tokens[cand_idx]
+        if ct == "DE" or (not cw.is_spot_call(ct) and #ct >= 3
+                          and ct:sub(-2) == "DE") then
+          has_de = true
+          cand_idx = cand_idx + 1
+          break
+        elseif ct == "CQ" or ct == "TEST"
+            or (not cw.is_spot_call(ct) and ct:sub(1, 2) == "CQ")
+            or cw.is_cq_mod(ct) then
+          if prog_tags[ct] then tag = ct end
+          cand_idx = cand_idx + 1
+          skipped = skipped + 1
+        else
+          break
+        end
+      end
+      local cand = tokens[cand_idx]
+      if cand and cw.is_spot_call(cand)
+          and not (cand_idx + 1 <= n and rst_set[tokens[cand_idx + 1]]) then
+        local confirmed, has_end = false, false
+        local prog = prog_tags[tag] == true
+        local at_end = (cand_idx < n) or ended_space
+        if cand_idx + 1 <= n and prog_tags[tokens[cand_idx + 1]] then
+          tag, prog, confirmed, has_end = tokens[cand_idx + 1], true, true, true
+        end
+        if tokens[cand_idx + 1] == cand then confirmed = true end
+        if tokens[cand_idx + 1] and cq_end[tokens[cand_idx + 1]] then
+          confirmed, has_end = true, true
+        end
+        if cand_idx > s and tokens[cand_idx - 1] == cand then
+          confirmed = true
+        end
+        if tokens[cand_idx + 1] == "CQ" and tokens[cand_idx + 2] == "TEST" then
+          confirmed = true
+        end
+        if prog and at_end then confirmed, has_end = true, true end
+        if not confirmed and cw.has_db() and cw.in_scp(cand) then
+          if count_hits(cand) >= 2 or (cand_idx == n and at_end)
+              or (i > s and (tokens[i - 1] == "TU"
+                             or tokens[i - 1] == "R")) then
+            confirmed = true
+          end
+        end
+        if confirmed then
+          emit(cand, tag, (has_de and has_end) or (prog and at_end),
+               tok == "TEST" and i > s)
+        elseif cand_idx + 2 <= n
+            and cw.is_spot_call(tokens[cand_idx + 1])
+            and cq_end[tokens[cand_idx + 2]]
+            and ((cw.has_db() and cw.in_scp(tokens[cand_idx + 1]))
+                 or (has_de and #cand == #tokens[cand_idx + 1]
+                     and cw.morse_dist(cand, tokens[cand_idx + 1]) <= 2)) then
+          emit(tokens[cand_idx + 1], tag, true, tok == "TEST" and i > s)
+        end
+      end
+    end
+  end
+  return out
 end
 
 return M

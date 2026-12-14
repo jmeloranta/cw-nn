@@ -1,6 +1,6 @@
 -- CQ WW CW profile (--lua scripts/cqww.lua).
--- Wraps scripts/contest.lua with soft CQ zone (1..40) prefix cross-checks.
--- Duplicate and worked-station spot suppression remain in C (spots.c).
+-- Wraps scripts/contest.lua with soft CQ zone (1..40) prefix cross-checks
+-- and inherits extract_spots(ctx). Duplicate/worked suppression stays in spots.c.
 
 require("contest")
 local base_pick = pick_token
@@ -154,7 +154,6 @@ local function zones_for_call(call)
   if not call:find("/", 1, true) then
     return lookup_exact_prefix(call)
   end
-  -- For slash calls, only use a segment that is itself a known prefix (1..3 chars).
   for seg in call:gmatch("[^/]+") do
     if #seg >= 1 and #seg <= 3 and not GENERIC_SUFFIX[seg] then
       local z = PREFIX_ZONES[seg]

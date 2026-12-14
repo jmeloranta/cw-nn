@@ -101,3 +101,7 @@ function pick_token(ctx)
 
   return nil
 end
+
+function extract_spots(ctx)
+  return common.extract_spots(ctx)
+end
