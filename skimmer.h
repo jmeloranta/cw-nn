@@ -159,6 +159,7 @@ typedef struct {
   char rtltcp_host[128];
   int kiwisdr_mode;
   char kiwisdr_host[128];
+  char my_call[24];
   char kiwisdr_pwd[64];
   int rtlsdr_dev_index;
   int rtlsdr_gain_tenths;

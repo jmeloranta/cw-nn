@@ -21,9 +21,58 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <sys/stat.h>
+
+static void set_my_call(DecoderState *st, const char *src) {
+  if (!st || !src)
+    return;
+  size_t j = 0;
+  while (src[j] && j + 1 < sizeof(st->my_call)) {
+    unsigned char ch = (unsigned char)src[j];
+    st->my_call[j++] =
+        (char)((ch >= 'a' && ch <= 'z') ? (ch - 'a' + 'A') : ch);
+  }
+  st->my_call[j] = '\0';
+}
+
+static void load_saved_call(DecoderState *st) {
+  const char *home = getenv("HOME");
+  if (!st || !home || !home[0])
+    return;
+  char path[512], line[128];
+  snprintf(path, sizeof(path), "%s/.config/cwskimmer.conf", home);
+  FILE *fp = fopen(path, "r");
+  if (!fp)
+    return;
+  while (fgets(line, sizeof(line), fp)) {
+    if (strncmp(line, "call=", 5) == 0) {
+      char *val = line + 5;
+      val[strcspn(val, "\r\n \t")] = '\0';
+      if (val[0])
+        set_my_call(st, val);
+    }
+  }
+  fclose(fp);
+}
+
+static void save_call_config(const char *call) {
+  const char *home = getenv("HOME");
+  if (!home || !home[0])
+    return;
+  char dir[512], path[512];
+  snprintf(dir, sizeof(dir), "%s/.config", home);
+  (void)mkdir(dir, 0755);
+  snprintf(path, sizeof(path), "%s/.config/cwskimmer.conf", home);
+  FILE *fp = fopen(path, "w");
+  if (!fp)
+    return;
+  fprintf(fp, "call=%s\n", call ? call : "");
+  fclose(fp);
+}
 
 int run_gtk_ui(DecoderState *state, AudioSession *session);
 static volatile sig_atomic_t keep_running = 1;
+
 static void handle_sigint(int sig) {
   (void)sig;
   keep_running = 0;
@@ -56,6 +105,7 @@ static int parse_int_arg(const char *s, int *out) {
 
 static void print_usage(const char *prog) {
   printf("Usage: %s [options] [input.wav]\n", prog);
+  printf("      --call <callsign>    Station callsign (KiwiSDR + RBN spotter)\n");
   printf("  -s, --squelch <snr>      Base SNR threshold (default: 3.8)\n");
   printf("      --no-auto            Disable auto-squelch on startup\n");
   printf("  -f, --freq <khz>         VFO / I/Q center freq in kHz\n");
@@ -90,8 +140,12 @@ static int parse_args(int argc, char **argv, DecoderState *state,
     const char *a = argv[i];
     int has_val = (i + 1 < argc), iv = 0;
     double dv = 0.0;
-    if ((strcmp(a, "-s") == 0 || strcmp(a, "--squelch") == 0) && has_val &&
-        parse_double_arg(argv[++i], &dv)) {
+    if (strcmp(a, "--call") == 0 && has_val) {
+      set_my_call(state, argv[++i]);
+    } else if (strncmp(a, "--call=", 7) == 0) {
+      set_my_call(state, a + 7);
+    } else if ((strcmp(a, "-s") == 0 || strcmp(a, "--squelch") == 0) &&
+               has_val && parse_double_arg(argv[++i], &dv)) {
       state->squelch_snr = fmax(2.0, dv);
     } else if (strcmp(a, "--no-auto") == 0) {
       state->auto_squelch = 0;
@@ -236,6 +290,7 @@ int main(int argc, char **argv) {
   snprintf(state->lua_path, sizeof(state->lua_path), "scripts/contest.lua");
   snprintf(state->last_spot_banner, sizeof(state->last_spot_banner),
            "Listening for CQ / QRZ / Callsigns...");
+  load_saved_call(state);
   const char *wav_path = NULL;
   int width_explicit = 0;
   int arg_rc = parse_args(argc, argv, state, &wav_path, &width_explicit);
@@ -243,6 +298,8 @@ int main(int argc, char **argv) {
     free(state);
     return arg_rc > 0 ? 0 : 1;
   }
+  if (state->my_call[0])
+    save_call_config(state->my_call);
   if (cw_lua_set_script(state->lua_path) != 0 ||
       cw_lua_validate_script(state->lua_path) != 0) {
     free(state);

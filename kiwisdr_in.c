@@ -226,13 +226,19 @@ void kiwisdr_in_set_freq_khz(KiwiSdrSession *kiwi, double user_khz) {
 }
 
 static void kiwi_send_init(KiwiSdrSession *k, double user_khz) {
-  char ar[64];
+  char ar[64], ident[64], call[24] = {0};
+  ma_mutex_lock(&k->state->state_mutex);
+  snprintf(call, sizeof(call), "%s", k->state->my_call);
+  ma_mutex_unlock(&k->state->state_mutex);
+
   snprintf(ar, sizeof(ar), "SET AR OK in=%d out=44100", (int)llround(k->fs_hz));
+  snprintf(ident, sizeof(ident), "SET ident_user=%s",
+           call[0] ? call : "CWSkimmer");
   ws_send_text(k, &k->sock_fd, ar);
   ws_send_text(k, &k->sock_fd, "SET squelch=0 max=0");
   ws_send_text(k, &k->sock_fd, "SET genattn=0");
   ws_send_text(k, &k->sock_fd, "SET gen=0 mix=-1");
-  ws_send_text(k, &k->sock_fd, "SET ident_user=CWSkimmer");
+  ws_send_text(k, &k->sock_fd, ident);
   ws_send_text(k, &k->sock_fd, "SET geo=USA");
   ws_send_text(k, &k->sock_fd, "SET compression=0");
   kiwisdr_in_set_freq_khz(k, user_khz);

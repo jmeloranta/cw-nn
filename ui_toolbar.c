@@ -10,6 +10,8 @@
 #include "ui_kiwisdr.h"
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <sys/stat.h>
 #include <string.h>
 
 static const char *k_band_names[] = {"160m", "80m", "40m", "30m", "20m",
@@ -40,6 +42,7 @@ struct UiToolbar {
       *width_spin, *iq_off_spin, *telnet_port_spin, *telnet_toggle, *db_entry,
       *db_status, *lua_entry, *lua_status, *hamdb_check, *hamdb_status;
   int updating, gains_synced;
+  GtkWidget *call_entry;
 };
 
 static void on_device_changed(GObject *obj, GParamSpec *pspec,
@@ -827,6 +830,40 @@ static void on_hamdb_clear_clicked(GtkButton *btn, gpointer user_data) {
   update_hamdb_status(tb);
 }
 
+static void save_call_config_ui(const char *call) {
+  const char *home = getenv("HOME");
+  if (!home || !home[0])
+    return;
+  char dir[512], path[512];
+  snprintf(dir, sizeof(dir), "%s/.config", home);
+  (void)mkdir(dir, 0755);
+  snprintf(path, sizeof(path), "%s/.config/cwskimmer.conf", home);
+  FILE *fp = fopen(path, "w");
+  if (!fp)
+    return;
+  fprintf(fp, "call=%s\n", call ? call : "");
+  fclose(fp);
+}
+
+static void on_call_changed(GtkEditable *ed, gpointer user_data) {
+  UiToolbar *tb = (UiToolbar *)user_data;
+  if (!tb || tb->updating || !tb->state)
+    return;
+  const char *txt = gtk_editable_get_text(ed);
+  char copy[sizeof(tb->state->my_call)];
+  ma_mutex_lock(&tb->state->state_mutex);
+  size_t j = 0;
+  while (txt && txt[j] && j + 1 < sizeof(tb->state->my_call)) {
+    unsigned char ch = (unsigned char)txt[j];
+    tb->state->my_call[j++] =
+        (char)((ch >= 'a' && ch <= 'z') ? (ch - 'a' + 'A') : ch);
+  }
+  tb->state->my_call[j] = '\0';
+  snprintf(copy, sizeof(copy), "%s", tb->state->my_call);
+  ma_mutex_unlock(&tb->state->state_mutex);
+  save_call_config_ui(copy);
+}
+
 static void sync_settings_popover(UiToolbar *tb) {
   if (!tb || !tb->state)
     return;
@@ -841,10 +878,14 @@ static void sync_settings_popover(UiToolbar *tb) {
   int bins = st->active_bins;
   double iq_off = st->iq_offset_khz;
   int tport = st->telnet_port;
+  char call_copy[sizeof(st->my_call)];
+  snprintf(call_copy, sizeof(call_copy), "%s", st->my_call);
   char lua_copy[sizeof(st->lua_path)];
   snprintf(lua_copy, sizeof(lua_copy), "%s", st->lua_path);
   ma_mutex_unlock(&st->state_mutex);
 
+  if (tb->call_entry)
+    gtk_editable_set_text(GTK_EDITABLE(tb->call_entry), call_copy);
   gtk_check_button_set_active(GTK_CHECK_BUTTON(tb->mon_check), mon != 0);
   gtk_spin_button_set_value(GTK_SPIN_BUTTON(tb->mon_hz_spin), mon_hz);
   if (tb->mon_bw_dd) {
@@ -905,6 +946,15 @@ static GtkWidget *build_settings_button(UiToolbar *tb) {
   gtk_widget_set_margin_bottom(grid, 10);
   gtk_popover_set_child(GTK_POPOVER(popover), grid);
   int row = 0;
+
+  GtkWidget *call_lbl = gtk_label_new("Station Callsign:");
+  gtk_label_set_xalign(GTK_LABEL(call_lbl), 0.0f);
+  gtk_grid_attach(GTK_GRID(grid), call_lbl, 0, row, 1, 1);
+  tb->call_entry = gtk_entry_new();
+  gtk_entry_set_placeholder_text(GTK_ENTRY(tb->call_entry), "e.g. W5ABC");
+  gtk_editable_set_text(GTK_EDITABLE(tb->call_entry), tb->state->my_call);
+  g_signal_connect(tb->call_entry, "changed", G_CALLBACK(on_call_changed), tb);
+  gtk_grid_attach(GTK_GRID(grid), tb->call_entry, 1, row++, 2, 1);
 
   tb->mon_check = gtk_check_button_new_with_label("Monitor Audio");
   g_signal_connect(tb->mon_check, "toggled", G_CALLBACK(on_mon_toggled), tb);
@@ -1015,6 +1065,7 @@ static GtkWidget *build_settings_button(UiToolbar *tb) {
   sync_settings_popover(tb);
   return menu_btn;
 }
+
 UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
                              AudioSession *session, int *out_default_dev) {
   UiToolbar *tb = g_new0(UiToolbar, 1);
