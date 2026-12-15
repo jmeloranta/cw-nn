@@ -19,19 +19,14 @@ int cw_lua_switch_script(const char *path);
 void cw_lua_prewarm_all(void *stations, size_t stride, int count);
 void cw_lua_tracker_close(lua_State **slot);
 
-int cw_lua_pick_token(lua_State **slot,
-                      const void *st,
-                      const char *vit_tok, float vit_cost,
-                      const char *ctc_tok, float ctc_conf,
-                      double freq_hz, float wpm, float snr_db,
-                      char *out, size_t out_cap);
+int cw_lua_pick_token(lua_State **slot, const void *st, const char *vit_tok,
+                      float vit_cost, const char *ctc_tok, float ctc_conf,
+                      double freq_hz, float wpm, float snr_db, char *out,
+                      size_t out_cap);
 
-int cw_lua_extract_spots(lua_State **slot,
-                         const void *state,
-                         const void *st,
-                         char *const *tokens, int n_tok,
-                         int start_tok, int ended_space,
-                         LuaSpotHit *hits, int max_hits);
+int cw_lua_extract_spots(lua_State **slot, const void *state, const void *st,
+                         char *const *tokens, int n_tok, int start_tok,
+                         int ended_space, LuaSpotHit *hits, int max_hits);
 
 int cw_lua_should_online_verify(const char *call);
 int cw_lua_filter_online_spot(const char *call, const char *base_call,

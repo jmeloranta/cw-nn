@@ -5,6 +5,7 @@
 
 #include <ctype.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,6 +40,7 @@ static pthread_cond_t g_q_cond = PTHREAD_COND_INITIALIZER;
 static VerifyJob g_queue[VERIFY_QUEUE_CAP];
 static int g_q_head = 0, g_q_tail = 0, g_q_count = 0;
 static int g_running = 0, g_stop = 0;
+static atomic_int g_enabled = 1;
 static pthread_t g_thread;
 
 static CacheEntry g_cache[VERIFY_CACHE_CAP];
@@ -188,11 +190,10 @@ static void *verify_worker(void *arg) {
       printf("[HAMDB*] %s\n", base);
       fflush(stdout);
     }
-    if (job.state &&
-        cw_lua_filter_online_spot(job.spot.callsign, base, status_name(st),
-                                  job.spot.snr_db, job.spot.wpm,
-                                  job.spot.freq_hz, job.spot.mode_tag,
-                                  job.decode_hits)) {
+    if (job.state && cw_lua_filter_online_spot(
+                         job.spot.callsign, base, status_name(st),
+                         job.spot.snr_db, job.spot.wpm, job.spot.freq_hz,
+                         job.spot.mode_tag, job.decode_hits)) {
       telnet_spot_broadcast(job.state, &job.spot);
     }
   }
@@ -202,7 +203,7 @@ static void *verify_worker(void *arg) {
 void online_verify_init(void) {
   const char *dis = getenv("CWSKIMMER_NO_ONLINE_VERIFY");
   if (dis && dis[0] == '1')
-    return;
+    atomic_store(&g_enabled, 0);
   pthread_mutex_lock(&g_q_lock);
   if (g_running) {
     pthread_mutex_unlock(&g_q_lock);
@@ -239,6 +240,10 @@ void online_verify_enqueue(DecoderState *state, const DxSpot *sp,
                            int decode_hits) {
   if (!state || !sp)
     return;
+  if (!atomic_load(&g_enabled)) {
+    telnet_spot_broadcast(state, sp);
+    return;
+  }
   pthread_mutex_lock(&g_q_lock);
   if (!g_running) {
     pthread_mutex_unlock(&g_q_lock);
@@ -268,5 +273,38 @@ void online_verify_shutdown(void) {
   pthread_join(g_thread, NULL);
   pthread_mutex_lock(&g_q_lock);
   g_running = 0;
+  pthread_mutex_unlock(&g_q_lock);
+}
+
+void online_verify_set_enabled(int enabled) {
+  atomic_store(&g_enabled, enabled ? 1 : 0);
+}
+
+int online_verify_is_enabled(void) { return atomic_load(&g_enabled) != 0; }
+
+void online_verify_get_stats(int *out_total, int *out_valid, int *out_invalid) {
+  int total = 0, valid = 0, invalid = 0;
+  pthread_mutex_lock(&g_q_lock);
+  total = g_cache_count;
+  for (int i = 0; i < g_cache_count; i++) {
+    if (g_cache[i].status == CALL_VALID)
+      valid++;
+    else if (g_cache[i].status == CALL_INVALID)
+      invalid++;
+  }
+  pthread_mutex_unlock(&g_q_lock);
+  if (out_total)
+    *out_total = total;
+  if (out_valid)
+    *out_valid = valid;
+  if (out_invalid)
+    *out_invalid = invalid;
+}
+
+void online_verify_clear_cache(void) {
+  pthread_mutex_lock(&g_q_lock);
+  g_cache_count = 0;
+  if (g_cache_path[0])
+    remove(g_cache_path);
   pthread_mutex_unlock(&g_q_lock);
 }

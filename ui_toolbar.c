@@ -4,6 +4,7 @@
 #include "mon_out.h"
 #include "morse.h"
 #include "nn_wpm.h"
+#include "online_verify.h"
 #include "telnet_spot.h"
 #include "ui_export.h"
 #include <math.h>
@@ -36,7 +37,7 @@ struct UiToolbar {
   /* Settings popover widgets */
   GtkWidget *mon_check, *mon_hz_spin, *mon_bw_dd, *strict_check, *vfo_spin,
       *width_spin, *iq_off_spin, *telnet_port_spin, *telnet_toggle, *db_entry,
-      *db_status, *lua_entry, *lua_status;
+      *db_status, *lua_entry, *lua_status, *hamdb_check, *hamdb_status;
   int updating, gains_synced;
 };
 
@@ -116,6 +117,7 @@ static void sync_width_options(UiToolbar *tb, int rate_idx) {
                                     G_CALLBACK(on_width_changed), tb);
   apply_width_khz(tb->state, k_width_khz[sel]);
 }
+
 static void refresh_source_bar(UiToolbar *tb, int default_dev) {
   if (!tb || !tb->state || !tb->session)
     return;
@@ -252,6 +254,7 @@ static void on_auto_toggled(GtkToggleButton *btn, gpointer user_data) {
     ma_mutex_unlock(&tb->state->state_mutex);
   }
 }
+
 static void on_nn_toggled(GtkToggleButton *btn, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
   if (!tb || tb->updating || !tb->state)
@@ -391,6 +394,7 @@ static void on_wav_browse_clicked(GtkButton *btn, gpointer user_data) {
                        on_wav_file_selected, tb);
   g_object_unref(dlg);
 }
+
 static void on_src_rtlsdr_clicked(GtkButton *btn, gpointer user_data) {
   (void)btn;
   UiToolbar *tb = (UiToolbar *)user_data;
@@ -684,6 +688,7 @@ static void on_iq_offset_changed(GtkSpinButton *spin, gpointer user_data) {
   tb->state->iq_offset_khz = gtk_spin_button_get_value(spin);
   ma_mutex_unlock(&tb->state->state_mutex);
 }
+
 static void on_telnet_toggled(GtkToggleButton *btn, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
   if (!tb || tb->updating || !tb->state)
@@ -784,6 +789,31 @@ static void on_lua_browse_clicked(GtkButton *btn, gpointer user_data) {
   g_object_unref(dlg);
 }
 
+static void update_hamdb_status(UiToolbar *tb) {
+  if (!tb || !tb->hamdb_status)
+    return;
+  int total = 0, valid = 0, invalid = 0;
+  online_verify_get_stats(&total, &valid, &invalid);
+  char buf[64];
+  snprintf(buf, sizeof(buf), "Cache: %d (%d ok, %d not found)", total, valid,
+           invalid);
+  gtk_label_set_text(GTK_LABEL(tb->hamdb_status), buf);
+}
+
+static void on_hamdb_toggled(GtkCheckButton *btn, gpointer user_data) {
+  UiToolbar *tb = (UiToolbar *)user_data;
+  if (!tb || tb->updating)
+    return;
+  online_verify_set_enabled(gtk_check_button_get_active(btn) ? 1 : 0);
+}
+
+static void on_hamdb_clear_clicked(GtkButton *btn, gpointer user_data) {
+  (void)btn;
+  UiToolbar *tb = (UiToolbar *)user_data;
+  online_verify_clear_cache();
+  update_hamdb_status(tb);
+}
+
 static void sync_settings_popover(UiToolbar *tb) {
   if (!tb || !tb->state)
     return;
@@ -835,6 +865,10 @@ static void sync_settings_popover(UiToolbar *tb) {
   gtk_widget_set_sensitive(tb->telnet_port_spin, tport <= 0);
   if (tb->lua_entry && lua_copy[0] != '\0')
     gtk_editable_set_text(GTK_EDITABLE(tb->lua_entry), lua_copy);
+  if (tb->hamdb_check)
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(tb->hamdb_check),
+                                online_verify_is_enabled());
+  update_hamdb_status(tb);
   tb->updating = 0;
 }
 
@@ -917,7 +951,6 @@ static GtkWidget *build_settings_button(UiToolbar *tb) {
   g_signal_connect(tb->telnet_toggle, "toggled", G_CALLBACK(on_telnet_toggled),
                    tb);
   gtk_grid_attach(GTK_GRID(grid), tb->telnet_toggle, 2, row++, 1, 1);
-
   GtkWidget *db_lbl = gtk_label_new("Callsign DB:");
   gtk_label_set_xalign(GTK_LABEL(db_lbl), 0.0f);
   gtk_grid_attach(GTK_GRID(grid), db_lbl, 0, row, 1, 1);
@@ -928,7 +961,6 @@ static GtkWidget *build_settings_button(UiToolbar *tb) {
   GtkWidget *reload_btn = gtk_button_new_with_label("Reload");
   g_signal_connect(reload_btn, "clicked", G_CALLBACK(on_db_reload_clicked), tb);
   gtk_grid_attach(GTK_GRID(grid), reload_btn, 2, row++, 1, 1);
-
   char db_buf[48];
   int cnt = calldb_count();
   snprintf(db_buf, sizeof(db_buf),
@@ -936,7 +968,6 @@ static GtkWidget *build_settings_button(UiToolbar *tb) {
   tb->db_status = gtk_label_new(db_buf);
   gtk_label_set_xalign(GTK_LABEL(tb->db_status), 0.0f);
   gtk_grid_attach(GTK_GRID(grid), tb->db_status, 1, row++, 2, 1);
-
   GtkWidget *lua_lbl = gtk_label_new("Lua Script:");
   gtk_label_set_xalign(GTK_LABEL(lua_lbl), 0.0f);
   gtk_grid_attach(GTK_GRID(grid), lua_lbl, 0, row, 1, 1);
@@ -953,11 +984,21 @@ static GtkWidget *build_settings_button(UiToolbar *tb) {
   gtk_box_append(GTK_BOX(lua_btns), lua_browse);
   gtk_box_append(GTK_BOX(lua_btns), lua_load);
   gtk_grid_attach(GTK_GRID(grid), lua_btns, 2, row++, 1, 1);
-
   tb->lua_status = gtk_label_new(tb->state->lua_path[0] ? "Active" : "None");
   gtk_label_set_xalign(GTK_LABEL(tb->lua_status), 0.0f);
   gtk_grid_attach(GTK_GRID(grid), tb->lua_status, 1, row++, 2, 1);
-
+  tb->hamdb_check =
+      gtk_check_button_new_with_label("Verify non-SCP spots via HamDB");
+  g_signal_connect(tb->hamdb_check, "toggled", G_CALLBACK(on_hamdb_toggled),
+                   tb);
+  gtk_grid_attach(GTK_GRID(grid), tb->hamdb_check, 0, row, 2, 1);
+  GtkWidget *hamdb_clr = gtk_button_new_with_label("Clear Cache");
+  g_signal_connect(hamdb_clr, "clicked", G_CALLBACK(on_hamdb_clear_clicked),
+                   tb);
+  gtk_grid_attach(GTK_GRID(grid), hamdb_clr, 2, row++, 1, 1);
+  tb->hamdb_status = gtk_label_new("");
+  gtk_label_set_xalign(GTK_LABEL(tb->hamdb_status), 0.0f);
+  gtk_grid_attach(GTK_GRID(grid), tb->hamdb_status, 1, row++, 2, 1);
   sync_settings_popover(tb);
   return menu_btn;
 }
@@ -1015,7 +1056,6 @@ UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
                    G_CALLBACK(on_gain_changed), tb);
   gtk_box_append(GTK_BOX(bar), tb->gain_dropdown);
   tb->width_dropdown = gtk_drop_down_new(NULL, NULL);
-
   g_signal_connect(tb->width_dropdown, "notify::selected",
                    G_CALLBACK(on_width_changed), tb);
   gtk_box_append(GTK_BOX(bar), tb->width_dropdown);

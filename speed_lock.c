@@ -533,9 +533,8 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
     int vit_in_scp = (calldb_count() > 0 && has_callsign_shape(decoded_word) &&
                       calldb_exists(decoded_word));
     if (!vit_is_abbrev && !vit_in_scp) {
-      int clen = nn_morse_ctc_decode_scaled(&st->nn, win_dot, win_ctc_word,
-                                            sizeof(win_ctc_word),
-                                            &win_ctc_conf);
+      int clen = nn_morse_ctc_decode_scaled(
+          &st->nn, win_dot, win_ctc_word, sizeof(win_ctc_word), &win_ctc_conf);
       if (fabs(win_dot - st->est_dot_ms) > st->est_dot_ms * 0.16) {
         char ctc_alt[64] = {0};
         float alt_conf = 0.0f;
@@ -549,9 +548,8 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
             (alen >= 2) &&
             (is_valid_cw_abbrev(ctc_alt) ||
              (has_callsign_shape(ctc_alt) && calldb_exists(ctc_alt)));
-        if ((alt_known && !cur_known) ||
-            (alt_known == cur_known && alen >= 2 &&
-             alt_conf > win_ctc_conf + 0.05f)) {
+        if ((alt_known && !cur_known) || (alt_known == cur_known && alen >= 2 &&
+                                          alt_conf > win_ctc_conf + 0.05f)) {
           snprintf(win_ctc_word, sizeof(win_ctc_word), "%s", ctc_alt);
           win_ctc_conf = alt_conf;
           clen = alen;

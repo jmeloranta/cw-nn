@@ -66,9 +66,8 @@ static int l_has_db(lua_State *L) {
 static int l_scp_suggest(lua_State *L) {
   const char *w = luaL_checkstring(L, 1);
   char nbr[16] = {0};
-  if (calldb_count() > 0 &&
-      (calldb_suggest_1char(w, nbr, sizeof(nbr)) ||
-       calldb_suggest_morse(w, nbr, sizeof(nbr)))) {
+  if (calldb_count() > 0 && (calldb_suggest_1char(w, nbr, sizeof(nbr)) ||
+                             calldb_suggest_morse(w, nbr, sizeof(nbr)))) {
     lua_pushstring(L, nbr);
     return 1;
   }
@@ -88,12 +87,9 @@ static int l_is_cq_mod(lua_State *L) {
 
 static void open_minimal_lua_libs(lua_State *L) {
   static const luaL_Reg libs[] = {
-      {LUA_GNAME, luaopen_base},
-      {LUA_LOADLIBNAME, luaopen_package},
-      {LUA_TABLIBNAME, luaopen_table},
-      {LUA_STRLIBNAME, luaopen_string},
-      {LUA_MATHLIBNAME, luaopen_math},
-      {NULL, NULL},
+      {LUA_GNAME, luaopen_base},       {LUA_LOADLIBNAME, luaopen_package},
+      {LUA_TABLIBNAME, luaopen_table}, {LUA_STRLIBNAME, luaopen_string},
+      {LUA_MATHLIBNAME, luaopen_math}, {NULL, NULL},
   };
   for (const luaL_Reg *lib = libs; lib->func; lib++) {
     luaL_requiref(L, lib->name, lib->func, 1);
@@ -189,8 +185,7 @@ static lua_State *ensure_tracker_vm(lua_State **slot, int slot_idx) {
   register_cw_lib(L);
   prepend_lua_package_path(L, path);
   if (luaL_dofile(L, path) != LUA_OK) {
-    fprintf(stderr, "[LUA] load failed (%s): %s\n", path,
-            lua_tostring(L, -1));
+    fprintf(stderr, "[LUA] load failed (%s): %s\n", path, lua_tostring(L, -1));
     lua_close(L);
     return NULL;
   }
@@ -218,12 +213,10 @@ void cw_lua_tracker_close(lua_State **slot) {
   }
 }
 
-int cw_lua_pick_token(lua_State **slot,
-                      const void *st_ptr,
-                      const char *vit_tok, float vit_cost,
-                      const char *ctc_tok, float ctc_conf,
-                      double freq_hz, float wpm, float snr_db,
-                      char *out, size_t out_cap) {
+int cw_lua_pick_token(lua_State **slot, const void *st_ptr, const char *vit_tok,
+                      float vit_cost, const char *ctc_tok, float ctc_conf,
+                      double freq_hz, float wpm, float snr_db, char *out,
+                      size_t out_cap) {
   const StationTracker *st = (const StationTracker *)st_ptr;
   if (!out || out_cap == 0)
     return 0;
@@ -283,12 +276,10 @@ int cw_lua_pick_token(lua_State **slot,
   return 1;
 }
 
-int cw_lua_extract_spots(lua_State **slot,
-                         const void *state_ptr,
-                         const void *st_ptr,
-                         char *const *tokens, int n_tok,
-                         int start_tok, int ended_space,
-                         LuaSpotHit *hits, int max_hits) {
+int cw_lua_extract_spots(lua_State **slot, const void *state_ptr,
+                         const void *st_ptr, char *const *tokens, int n_tok,
+                         int start_tok, int ended_space, LuaSpotHit *hits,
+                         int max_hits) {
   (void)state_ptr;
   const StationTracker *st = (const StationTracker *)st_ptr;
   if (!hits || max_hits <= 0 || n_tok <= 0)

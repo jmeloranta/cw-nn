@@ -5,12 +5,12 @@
 #include "morse.h"
 #include "morse_internal.h"
 #include "nn_wpm.h"
+#include "online_verify.h"
 #include "rtlsdr_in.h"
 #include "rtltcp_in.h"
 #include "skimmer.h"
 #include "telnet_spot.h"
 #include "ui.h"
-#include "online_verify.h"
 #include <ctype.h>
 #include <errno.h>
 #include <limits.h>

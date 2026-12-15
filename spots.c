@@ -1,9 +1,9 @@
 #define _POSIX_C_SOURCE 200809L
 #include "calldb.h"
 #include "lua_post.h"
+#include "online_verify.h"
 #include "spotter_internal.h"
 #include "telnet_spot.h"
-#include "online_verify.h"
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
@@ -286,8 +286,7 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st) {
   for (int i = 0; i < n_hits; i++) {
     int in_db = call_in_db_or_base(hits[i].callsign);
     double near_tol = in_db ? 4.5 : 32.0;
-    if (hits[i].near_check &&
-        has_nearby_spot(state, st->kf_freq_hz, near_tol))
+    if (hits[i].near_check && has_nearby_spot(state, st->kf_freq_hz, near_tol))
       continue;
     record_spot(state, st, hits[i].callsign, hits[i].mode_tag,
                 hits[i].strong_ctx);
