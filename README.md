@@ -2,8 +2,8 @@
 
 A high-performance, real-time, multi-channel Morse code (CW) skimmer written in
 C11 with a GTK4 waterfall/spectrum UI, DX Cluster Telnet server, scriptable Lua
-token and spot-trigger post-processing, and a hybrid acoustic + neural network
-decoding pipeline.
+token, spot-trigger, and online-verification policy hooks, and a hybrid acoustic
++ neural network decoding pipeline.
 
 ## Features
 - **Wideband Multi-Channel Tracking:** Simultaneously acquires, tracks, and
@@ -17,12 +17,19 @@ decoding pipeline.
   (`speed_lock.c`), neural WPM estimation (`nn_wpm.c`), and cross-word
   candidate reranking (`nn_rerank.c`).
 - **Lua Post-Processing & Spot Extraction (`lua_post.c`):** Pre-warms
-  per-tracker isolated Lua VMs with minimal standard libraries (`base`,
-  `package`, `table`, `string`, `math`) and live hot-reload switching from the
-  CLI (`--lua <script>`) or the GTK4 `Settings` popover. Delegates both
-  `pick_token(ctx)` and `extract_spots(ctx)` to Lua while exposing
-  `cw.morse_dist`, `cw.in_scp`, `cw.has_call_shape`, `cw.is_abbrev`,
+  per-tracker isolated Lua VMs (plus a private verification worker VM) with
+  minimal standard libraries (`base`, `package`, `table`, `string`, `math`) and
+  live hot-reload switching from the CLI (`--lua <script>`) or the GTK4
+  `Settings` popover. Delegates `pick_token(ctx)`, `extract_spots(ctx)`,
+  `should_online_verify(base)`, and `filter_online_spot(ctx)` to Lua while
+  exposing `cw.morse_dist`, `cw.in_scp`, `cw.has_call_shape`, `cw.is_abbrev`,
   `cw.has_db`, `cw.scp_suggest`, `cw.is_spot_call`, and `cw.is_cq_mod`.
+- **Background HamDB Verification (`online_verify.c`):** Sends
+  `MASTER.SCP`-verified spots straight to Telnet while checking non-SCP spots
+  serially on a background `pthread` via HamDB (`libcurl` when available) with a
+  persistent 7-day cache in `~/.cache/cwskimmer_callcache.txt` (1-hour TTL on
+  transient errors). Filtering rules live in Lua, and runtime controls (enable
+  toggle, cache counts, and `Clear Cache`) live in the GTK4 `Settings` popover.
 - **Co-Channel & Pileup Separation:** Uses sub-bin 3-probe phasor cancellation
   (`correlator_probe.c`), dual low/high-threshold co-channel shadow trackers
   (`cochannel_shadow.c`), QSB trough envelope tracking (`correlator.c`), and
@@ -42,6 +49,9 @@ decoding pipeline.
   `pkg-config`
 - **Libraries:** `gtk4` (`libgtk-4-dev`), Lua (`lua5.4`, `lua5.3`, `lua`, or
   `luajit` development package via `pkg-config`), `libm`, `libpthread`, `libdl`
+- **Optional Network Verification:** `libcurl` (`libcurl4-openssl-dev`) for
+  background HamDB lookups on non-`MASTER.SCP` spots (disable at launch with
+  `CWSKIMMER_NO_ONLINE_VERIFY=1` or toggle live in `Settings`)
 - **Optional Hardware Support:** `librtlsdr` (`librtlsdr-dev`) for direct
   RTL-SDR USB dongle capture
 - **Optional Formatting:** `clang-format` (`sudo apt install clang-format`)
@@ -82,29 +92,36 @@ make train
 # Headless mode using the classical Viterbi decoder (no neural network)
 ./skimmer -q --no-nn --lua scripts/general.lua test_track1.wav
 
-# Launch the GTK4 graphical waterfall & channel monitor (switch Lua in Settings)
+# Disable background HamDB lookups at launch
+CWSKIMMER_NO_ONLINE_VERIFY=1 ./skimmer -q --nn test_contest.wav
+
+# Launch the GTK4 graphical waterfall & channel monitor (switch Lua & HamDB in Settings)
 ./skimmer
 ```
 
 ## Lua Profiles
 - `scripts/contest.lua` (default): Contest arbitration across Viterbi, CTC, and
   `MASTER.SCP` neighbor candidates, `SNN`/`VNN`/`HNN` -> `5NN` normalization,
-  and default `extract_spots(ctx)` trigger extraction.
+  default `extract_spots(ctx)` trigger extraction, and HamDB verification hooks.
 - `scripts/iaru.lua`: Wraps `scripts/contest.lua` with 5..6 character `*HQ`
-  callsign handling (even when unlisted in `MASTER.SCP`), ITU zone (`1`–`90`)
-  cut-digit parsing, and IARU member-society abbreviations.
+  callsign handling (even when unlisted in `MASTER.SCP` or HamDB), ITU zone
+  (`1`–`90`) cut-digit parsing, and IARU member-society abbreviations.
 - `scripts/cqww.lua`: Wraps `scripts/contest.lua` with soft CQ zone (`1`–`40`)
-  prefix cross-checks across all 40 zones and opt-in secondary exchange
-  fallback (`exchange_fallback = true`) when `MASTER.SCP` misses a callsign.
+  prefix cross-checks across all 40 zones, opt-in secondary exchange fallback
+  (`exchange_fallback = true`), and zone-verified online spot allowance.
 - `scripts/general.lua`: Preserves Q-codes, ragchew vocabulary, prosigns, and
   short CW notation alongside general-band QSO text.
-- `scripts/common.lua`: Shared helpers (`split_portable`, `is_dit_noise`, and
-  `extract_spots`), resolved automatically via `package.path`.
+- `scripts/common.lua`: Shared helpers (`split_portable`, `is_dit_noise`,
+  `extract_spots`, `is_us_prefix`, `should_online_verify`, and
+  `filter_online_spot`), resolved automatically via `package.path`.
 
 ## Regression Tests
 The `Makefile` includes synthetic multi-station test generators covering QSB
 fading, VFO drift, QRN static bursts, speed shifts, dense contest pileups, and
-a real IARU contest capture (`Winrad_20090913_202519Z_7020kHz.wav`):
+a real IARU contest capture (`Winrad_20090913_202519Z_7020kHz.wav`). The four
+synthetic targets export `CWSKIMMER_NO_ONLINE_VERIFY=1`, while the two IARU
+capture targets run with `scripts/iaru.lua` and report unique, `MASTER.SCP`,
+and HamDB (`[HAMDB*]`) verified spot counts:
 
 ```bash
 # Run all 6 automated test suites (Viterbi, NN, contest, and IARU captures)
@@ -117,7 +134,7 @@ make nn-tests
 # Run contest pileup checks with scripts/contest.lua (Viterbi and NN)
 make contest-test nn-contest-test
 
-# Run the real IARU I/Q capture checks (unique & MASTER.SCP verified spots)
+# Run the real IARU I/Q capture checks with scripts/iaru.lua
 make iaru-contest-test nn-iaru-contest-test
 ```
 
