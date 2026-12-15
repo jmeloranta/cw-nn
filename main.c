@@ -35,41 +35,6 @@ static void set_my_call(DecoderState *st, const char *src) {
   st->my_call[j] = '\0';
 }
 
-static void load_saved_call(DecoderState *st) {
-  const char *home = getenv("HOME");
-  if (!st || !home || !home[0])
-    return;
-  char path[512], line[128];
-  snprintf(path, sizeof(path), "%s/.config/cwskimmer.conf", home);
-  FILE *fp = fopen(path, "r");
-  if (!fp)
-    return;
-  while (fgets(line, sizeof(line), fp)) {
-    if (strncmp(line, "call=", 5) == 0) {
-      char *val = line + 5;
-      val[strcspn(val, "\r\n \t")] = '\0';
-      if (val[0])
-        set_my_call(st, val);
-    }
-  }
-  fclose(fp);
-}
-
-static void save_call_config(const char *call) {
-  const char *home = getenv("HOME");
-  if (!home || !home[0])
-    return;
-  char dir[512], path[512];
-  snprintf(dir, sizeof(dir), "%s/.config", home);
-  (void)mkdir(dir, 0755);
-  snprintf(path, sizeof(path), "%s/.config/cwskimmer.conf", home);
-  FILE *fp = fopen(path, "w");
-  if (!fp)
-    return;
-  fprintf(fp, "call=%s\n", call ? call : "");
-  fclose(fp);
-}
-
 int run_gtk_ui(DecoderState *state, AudioSession *session);
 static volatile sig_atomic_t keep_running = 1;
 
@@ -101,6 +66,49 @@ static int parse_int_arg(const char *s, int *out) {
     return 0;
   *out = (int)v;
   return 1;
+}
+
+
+static void load_saved_call(DecoderState *st) {
+  const char *home = getenv("HOME");
+  if (!st || !home || !home[0])
+    return;
+  char path[512], line[128];
+  snprintf(path, sizeof(path), "%s/.config/cwskimmer.conf", home);
+  FILE *fp = fopen(path, "r");
+  if (!fp)
+    return;
+  while (fgets(line, sizeof(line), fp)) {
+    if (strncmp(line, "call=", 5) == 0) {
+      char *val = line + 5;
+      val[strcspn(val, "\r\n \t")] = '\0';
+      if (val[0])
+        set_my_call(st, val);
+    } else if (strncmp(line, "telnet_port=", 12) == 0) {
+      int p = 0;
+      char *val = line + 12;
+      val[strcspn(val, "\r\n \t")] = '\0';
+      if (val[0] && parse_int_arg(val, &p) && p >= 0 && p <= 65535)
+        st->telnet_port = p;
+    }
+  }
+  fclose(fp);
+}
+
+static void save_call_config(const DecoderState *st) {
+  const char *home = getenv("HOME");
+  if (!st || !home || !home[0])
+    return;
+  char dir[512], path[512];
+  snprintf(dir, sizeof(dir), "%s/.config", home);
+  (void)mkdir(dir, 0755);
+  snprintf(path, sizeof(path), "%s/.config/cwskimmer.conf", home);
+  FILE *fp = fopen(path, "w");
+  if (!fp)
+    return;
+  fprintf(fp, "call=%s\n", st->my_call);
+  fprintf(fp, "telnet_port=%d\n", st->telnet_port);
+  fclose(fp);
 }
 
 static void print_usage(const char *prog) {
@@ -298,8 +306,8 @@ int main(int argc, char **argv) {
     free(state);
     return arg_rc > 0 ? 0 : 1;
   }
-  if (state->my_call[0])
-    save_call_config(state->my_call);
+  if (state->my_call[0] || state->telnet_port > 0)
+    save_call_config(state);
   if (cw_lua_set_script(state->lua_path) != 0 ||
       cw_lua_validate_script(state->lua_path) != 0) {
     free(state);

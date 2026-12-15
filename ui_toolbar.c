@@ -52,6 +52,8 @@ static void on_gain_changed(GObject *obj, GParamSpec *pspec,
 static void on_width_changed(GObject *obj, GParamSpec *pspec,
                              gpointer user_data);
 
+static void save_call_config_ui(const char *call, int telnet_port);
+
 static void apply_width_khz(DecoderState *state, double w_khz) {
   int bins = (int)llround((w_khz * 1000.0) / BIN_HZ) - MIN_BIN + 1;
   if (bins < 160)
@@ -705,6 +707,19 @@ static void on_iq_offset_changed(GtkSpinButton *spin, gpointer user_data) {
   ma_mutex_unlock(&tb->state->state_mutex);
 }
 
+static void on_telnet_port_changed(GtkSpinButton *spin, gpointer user_data) {
+  UiToolbar *tb = (UiToolbar *)user_data;
+  if (!tb || tb->updating || !tb->state)
+    return;
+  int port = gtk_spin_button_get_value_as_int(spin);
+  char call_copy[sizeof(tb->state->my_call)];
+  ma_mutex_lock(&tb->state->state_mutex);
+  tb->state->telnet_port = port;
+  snprintf(call_copy, sizeof(call_copy), "%s", tb->state->my_call);
+  ma_mutex_unlock(&tb->state->state_mutex);
+  save_call_config_ui(call_copy, port);
+}
+
 static void on_telnet_toggled(GtkToggleButton *btn, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
   if (!tb || tb->updating || !tb->state)
@@ -715,6 +730,7 @@ static void on_telnet_toggled(GtkToggleButton *btn, gpointer user_data) {
         gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(tb->telnet_port_spin));
     if (telnet_spot_start(port) == 0) {
       tb->state->telnet_port = port;
+      save_call_config_ui(tb->state->my_call, port);
       gtk_button_set_label(GTK_BUTTON(btn), "Running");
       gtk_widget_set_sensitive(tb->telnet_port_spin, FALSE);
     } else {
@@ -724,8 +740,11 @@ static void on_telnet_toggled(GtkToggleButton *btn, gpointer user_data) {
       gtk_button_set_label(GTK_BUTTON(btn), "Port Busy");
     }
   } else {
+    int port =
+        gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(tb->telnet_port_spin));
     telnet_spot_stop();
     tb->state->telnet_port = 0;
+    save_call_config_ui(tb->state->my_call, port);
     gtk_button_set_label(GTK_BUTTON(btn), "Start");
     gtk_widget_set_sensitive(tb->telnet_port_spin, TRUE);
   }
@@ -830,7 +849,7 @@ static void on_hamdb_clear_clicked(GtkButton *btn, gpointer user_data) {
   update_hamdb_status(tb);
 }
 
-static void save_call_config_ui(const char *call) {
+static void save_call_config_ui(const char *call, int telnet_port) {
   const char *home = getenv("HOME");
   if (!home || !home[0])
     return;
@@ -842,6 +861,7 @@ static void save_call_config_ui(const char *call) {
   if (!fp)
     return;
   fprintf(fp, "call=%s\n", call ? call : "");
+  fprintf(fp, "telnet_port=%d\n", telnet_port);
   fclose(fp);
 }
 
@@ -851,6 +871,7 @@ static void on_call_changed(GtkEditable *ed, gpointer user_data) {
     return;
   const char *txt = gtk_editable_get_text(ed);
   char copy[sizeof(tb->state->my_call)];
+  int tport = 0;
   ma_mutex_lock(&tb->state->state_mutex);
   size_t j = 0;
   while (txt && txt[j] && j + 1 < sizeof(tb->state->my_call)) {
@@ -860,8 +881,9 @@ static void on_call_changed(GtkEditable *ed, gpointer user_data) {
   }
   tb->state->my_call[j] = '\0';
   snprintf(copy, sizeof(copy), "%s", tb->state->my_call);
+  tport = tb->state->telnet_port;
   ma_mutex_unlock(&tb->state->state_mutex);
-  save_call_config_ui(copy);
+  save_call_config_ui(copy, tport);
 }
 
 static void sync_settings_popover(UiToolbar *tb) {
@@ -1009,6 +1031,8 @@ static GtkWidget *build_settings_button(UiToolbar *tb) {
   tb->telnet_port_spin = gtk_spin_button_new_with_range(1024.0, 65535.0, 1.0);
   gtk_spin_button_set_digits(GTK_SPIN_BUTTON(tb->telnet_port_spin), 0);
   gtk_spin_button_set_value(GTK_SPIN_BUTTON(tb->telnet_port_spin), 7300.0);
+  g_signal_connect(tb->telnet_port_spin, "value-changed",
+                   G_CALLBACK(on_telnet_port_changed), tb);
   gtk_grid_attach(GTK_GRID(grid), tb->telnet_port_spin, 1, row, 1, 1);
   tb->telnet_toggle = gtk_toggle_button_new_with_label("Start");
   g_signal_connect(tb->telnet_toggle, "toggled", G_CALLBACK(on_telnet_toggled),
