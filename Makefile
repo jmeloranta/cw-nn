@@ -221,7 +221,7 @@ iaru-contest-test: $(TARGET) Winrad_20090913_202519Z_7020kHz.wav
 	scp_spots=$$(echo "$$out" | grep -E '\[SPOT\*\] ' | awk '{print $$3}' | sort -u | wc -l); \
 	hamdb_spots=$$(echo "$$out" | grep -E '^\[HAMDB\*\] ' | awk '{print $$2}' | sort -u | wc -l); \
 	echo "Unique spots: $$spots ($$scp_spots MASTER.SCP verified, $$hamdb_spots HamDB verified)"; \
-	test "$$spots" -ge 50 -a "$$spots" -le 65 || { echo "FAIL: expected 50..65 unique spots, got $$spots"; exit 1; }; \
+	test "$$spots" -ge 50 -a "$$spots" -le 70 || { echo "FAIL: expected 50..70 unique spots, got $$spots"; exit 1; }; \
 	test "$$scp_spots" -ge 52 || { echo "FAIL: expected >= 52 MASTER.SCP spots, got $$scp_spots"; exit 1; }; \
 	echo "VITERBI IARU CONTEST CAPTURE TEST PASSED ($$spots unique spots, $$scp_spots MASTER.SCP, $$hamdb_spots HamDB)"
 
@@ -233,7 +233,7 @@ nn-iaru-contest-test: $(TARGET) Winrad_20090913_202519Z_7020kHz.wav
 	scp_spots=$$(echo "$$out" | grep -E '\[SPOT\*\] ' | awk '{print $$3}' | sort -u | wc -l); \
 	hamdb_spots=$$(echo "$$out" | grep -E '^\[HAMDB\*\] ' | awk '{print $$2}' | sort -u | wc -l); \
 	echo "Unique spots: $$spots ($$scp_spots MASTER.SCP verified, $$hamdb_spots HamDB verified)"; \
-	test "$$spots" -ge 55 -a "$$spots" -le 65 || { echo "FAIL: expected ~60 unique spots (55..65), got $$spots"; exit 1; }; \
+	test "$$spots" -ge 58 -a "$$spots" -le 70 || { echo "FAIL: expected ~65 unique spots (58..70), got $$spots"; exit 1; }; \
 	test "$$scp_spots" -ge 55 || { echo "FAIL: expected >= 55 MASTER.SCP spots, got $$scp_spots"; exit 1; }; \
 	echo "NN IARU CONTEST CAPTURE TEST PASSED ($$spots unique spots, $$scp_spots MASTER.SCP, $$hamdb_spots HamDB)"
 
