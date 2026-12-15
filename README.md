@@ -2,8 +2,7 @@
 
 A high-performance, real-time, multi-channel Morse code (CW) skimmer written in
 C11 with a GTK4 waterfall/spectrum UI, DX Cluster Telnet server, scriptable Lua
-token, spot-trigger, and online-verification policy hooks, and a hybrid acoustic
-+ neural network decoding pipeline.
+token, spot-trigger, and online-verification policy hooks, and a hybrid acoustic + neural network decoding pipeline.
 
 ## Features
 - **Wideband Multi-Channel Tracking:** Simultaneously acquires, tracks, and
