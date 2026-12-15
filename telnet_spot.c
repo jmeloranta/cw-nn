@@ -104,9 +104,9 @@ static void telnet_poll_locked(void) {
             c->login_buf[c->login_len] = '\0';
             c->logged_in = 1;
             char greet[96];
-            int glen = snprintf(greet, sizeof(greet),
-                                "Hello %s\r\n%s de %s >\r\n", c->login_buf,
-                                c->login_buf, g_spotter);
+            int glen =
+                snprintf(greet, sizeof(greet), "Hello %s\r\n%s de %s >\r\n",
+                         c->login_buf, c->login_buf, g_spotter);
             if (glen > 0)
               (void)send(c->fd, greet, (size_t)glen, MSG_NOSIGNAL);
           }

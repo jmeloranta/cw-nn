@@ -11,8 +11,8 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <sys/stat.h>
 #include <string.h>
+#include <sys/stat.h>
 
 static const char *k_band_names[] = {"160m", "80m", "40m", "30m", "20m",
                                      "17m",  "15m", "12m", "10m", NULL};

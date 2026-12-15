@@ -20,8 +20,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 #include <sys/stat.h>
+#include <time.h>
 
 static void set_my_call(DecoderState *st, const char *src) {
   if (!st || !src)
@@ -29,8 +29,7 @@ static void set_my_call(DecoderState *st, const char *src) {
   size_t j = 0;
   while (src[j] && j + 1 < sizeof(st->my_call)) {
     unsigned char ch = (unsigned char)src[j];
-    st->my_call[j++] =
-        (char)((ch >= 'a' && ch <= 'z') ? (ch - 'a' + 'A') : ch);
+    st->my_call[j++] = (char)((ch >= 'a' && ch <= 'z') ? (ch - 'a' + 'A') : ch);
   }
   st->my_call[j] = '\0';
 }
@@ -67,7 +66,6 @@ static int parse_int_arg(const char *s, int *out) {
   *out = (int)v;
   return 1;
 }
-
 
 static void load_saved_call(DecoderState *st) {
   const char *home = getenv("HOME");
@@ -113,7 +111,8 @@ static void save_call_config(const DecoderState *st) {
 
 static void print_usage(const char *prog) {
   printf("Usage: %s [options] [input.wav]\n", prog);
-  printf("      --call <callsign>    Station callsign (KiwiSDR + RBN spotter)\n");
+  printf(
+      "      --call <callsign>    Station callsign (KiwiSDR + RBN spotter)\n");
   printf("  -s, --squelch <snr>      Base SNR threshold (default: 3.8)\n");
   printf("      --no-auto            Disable auto-squelch on startup\n");
   printf("  -f, --freq <khz>         VFO / I/Q center freq in kHz\n");
