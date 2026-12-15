@@ -145,9 +145,13 @@ static void on_app_activate(GtkApplication *app, gpointer user_data) {
   g_ctx.spot_label = gtk_label_new(g_ctx.state->last_spot_banner);
   gtk_widget_set_hexpand(g_ctx.spot_label, TRUE);
   gtk_label_set_xalign(GTK_LABEL(g_ctx.spot_label), 0.0f);
+  gtk_label_set_ellipsize(GTK_LABEL(g_ctx.spot_label), PANGO_ELLIPSIZE_END);
   gtk_box_append(GTK_BOX(status_bar), g_ctx.spot_label);
 
   g_ctx.nb_label = gtk_label_new("NB Blanked: 0");
+  gtk_label_set_width_chars(GTK_LABEL(g_ctx.nb_label), 18);
+  gtk_label_set_max_width_chars(GTK_LABEL(g_ctx.nb_label), 18);
+  gtk_label_set_xalign(GTK_LABEL(g_ctx.nb_label), 1.0f);
   gtk_box_append(GTK_BOX(status_bar), g_ctx.nb_label);
 
   audio_session_start(g_ctx.session,

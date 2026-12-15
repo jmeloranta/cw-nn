@@ -1153,7 +1153,11 @@ UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
   gtk_widget_set_valign(tb->level_bar, GTK_ALIGN_CENTER);
   gtk_box_append(GTK_BOX(bar), tb->level_bar);
   tb->level_label = gtk_label_new("-60 dBFS");
-  gtk_widget_set_size_request(tb->level_label, 78, -1);
+  gtk_label_set_width_chars(GTK_LABEL(tb->level_label), 13);
+  gtk_label_set_max_width_chars(GTK_LABEL(tb->level_label), 13);
+  gtk_label_set_ellipsize(GTK_LABEL(tb->level_label), PANGO_ELLIPSIZE_END);
+  gtk_label_set_xalign(GTK_LABEL(tb->level_label), 0.5f);
+  gtk_widget_set_size_request(tb->level_label, 115, -1);
   gtk_box_append(GTK_BOX(bar), tb->level_label);
   tb->sql_scale =
       gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 2.0, 15.0, 0.2);
@@ -1165,7 +1169,11 @@ UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
                    G_CALLBACK(on_squelch_changed), tb);
   gtk_box_append(GTK_BOX(bar), tb->sql_scale);
   tb->sql_value_label = gtk_label_new("3.8 (AUTO)");
-  gtk_widget_set_size_request(tb->sql_value_label, 82, -1);
+  gtk_label_set_width_chars(GTK_LABEL(tb->sql_value_label), 12);
+  gtk_label_set_max_width_chars(GTK_LABEL(tb->sql_value_label), 12);
+  gtk_label_set_ellipsize(GTK_LABEL(tb->sql_value_label), PANGO_ELLIPSIZE_END);
+  gtk_label_set_xalign(GTK_LABEL(tb->sql_value_label), 0.5f);
+  gtk_widget_set_size_request(tb->sql_value_label, 105, -1);
   gtk_box_append(GTK_BOX(bar), tb->sql_value_label);
   tb->auto_toggle = gtk_toggle_button_new_with_label("Auto SQL");
   tb->updating = 1;
@@ -1201,6 +1209,7 @@ UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
   gtk_box_append(GTK_BOX(bar), build_settings_button(tb));
   return tb;
 }
+
 void ui_toolbar_update(UiToolbar *tb) {
   if (!tb || !tb->state)
     return;
