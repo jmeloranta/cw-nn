@@ -7,6 +7,7 @@
 #include "online_verify.h"
 #include "telnet_spot.h"
 #include "ui_export.h"
+#include "ui_kiwisdr.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -496,6 +497,12 @@ static void on_src_kiwisdr_clicked(GtkButton *btn, gpointer user_data) {
   gtk_popover_popdown(GTK_POPOVER(tb->source_popover));
 }
 
+static void on_kiwisdr_picked(const char *host, int port, void *user_data) {
+  (void)host;
+  (void)port;
+  on_src_kiwisdr_clicked(NULL, user_data);
+}
+
 static GtkWidget *build_source_button(UiToolbar *tb) {
   GtkWidget *btn = gtk_menu_button_new();
   tb->source_btn = btn;
@@ -584,13 +591,19 @@ static GtkWidget *build_source_button(UiToolbar *tb) {
   gtk_stack_add_titled(GTK_STACK(stack), p_tcp, "tcp", "rtl_tcp");
   /* Page 5: KiwiSDR */
   GtkWidget *p_kiwi = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+  GtkWidget *kiwi_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
   tb->kiwi_host_entry = gtk_entry_new();
   gtk_entry_set_placeholder_text(GTK_ENTRY(tb->kiwi_host_entry),
                                  "example.com:8073");
+  gtk_widget_set_hexpand(tb->kiwi_host_entry, TRUE);
   if (tb->state->kiwisdr_host[0])
     gtk_editable_set_text(GTK_EDITABLE(tb->kiwi_host_entry),
                           tb->state->kiwisdr_host);
-  gtk_box_append(GTK_BOX(p_kiwi), tb->kiwi_host_entry);
+  gtk_box_append(GTK_BOX(kiwi_row), tb->kiwi_host_entry);
+  GtkWidget *kiwi_browse = ui_kiwisdr_create_browse_button(
+      GTK_EDITABLE(tb->kiwi_host_entry), NULL, on_kiwisdr_picked, tb);
+  gtk_box_append(GTK_BOX(kiwi_row), kiwi_browse);
+  gtk_box_append(GTK_BOX(p_kiwi), kiwi_row);
   tb->kiwi_pwd_entry = gtk_entry_new();
   gtk_entry_set_placeholder_text(GTK_ENTRY(tb->kiwi_pwd_entry),
                                  "Password (optional)");
