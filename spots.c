@@ -3,6 +3,7 @@
 #include "lua_post.h"
 #include "spotter_internal.h"
 #include "telnet_spot.h"
+#include "online_verify.h"
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
@@ -220,8 +221,18 @@ static void record_spot(DecoderState *state, const StationTracker *st,
   sp->in_db = in_db;
   spot_times[slot] = now;
   remember_recent_spot(call, freq_hz, now);
-  telnet_spot_broadcast(state, sp);
-
+  if (in_db) {
+    telnet_spot_broadcast(state, sp);
+  } else {
+    int decode_hits = 0;
+    size_t clen = strlen(call);
+    const char *p = st->rolling_text;
+    while (clen > 0 && (p = strstr(p, call)) != NULL) {
+      decode_hits++;
+      p += clen;
+    }
+    online_verify_enqueue(state, sp, decode_hits);
+  }
   const char *label = in_db ? "SPOT*" : "SPOT";
   if (state->dial_khz > 0.0) {
     snprintf(state->last_spot_banner, sizeof(state->last_spot_banner),

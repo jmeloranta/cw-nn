@@ -13,6 +13,11 @@ CFLAGS = $(BASE_CFLAGS) $(shell pkg-config --cflags gtk4 $(LUA_PKG))
 LDFLAGS = -lm -lpthread -ldl -fopenmp $(shell pkg-config --libs gtk4 $(LUA_PKG))
 NOISE_WAV := $(wildcard Winrad*.wav)
 
+ifeq ($(shell pkg-config --exists libcurl && echo 1),1)
+    CFLAGS += -DHAVE_LIBCURL $(shell pkg-config --cflags libcurl)
+    LDFLAGS += $(shell pkg-config --libs libcurl)
+endif
+
 ifeq ($(shell pkg-config --exists librtlsdr && echo 1),1)
     CFLAGS += -DHAVE_LIBRTLSDR $(shell pkg-config --cflags librtlsdr)
     LDFLAGS += $(shell pkg-config --libs librtlsdr)
@@ -24,14 +29,14 @@ APP_C = main.c fft.c dsp.c dsp_acq.c tracker.c correlator.c correlator_probe.c \
         spots.c spot_validate.c audio.c audio_wav.c mon_out.c calldb.c telnet_spot.c \
         rtlsdr_in.c rtltcp_in.c kiwisdr_in.c nn_morse.c nn_wpm.c nn_rerank.c \
         lua_post.c ui.c ui_toolbar.c ui_spectrum.c ui_waterfall.c ui_channels.c \
-        ui_markup.c ui_export.c cochannel_shadow.c
+        ui_markup.c ui_export.c cochannel_shadow.c online_verify.c
 
 APP_H = skimmer.h dsp.h dsp_internal.h correlator_internal.h morse.h morse_internal.h \
         speed_lock_internal.h viterbi_internal.h viterbi_grid.h morse_emit_internal.h \
         spotter.h spotter_internal.h audio.h audio_internal.h mon_out.h calldb.h \
         telnet_spot.h rtlsdr_in.h rtltcp_in.h kiwisdr_in.h nn_morse.h nn_wpm.h \
         nn_rerank.h lua_post.h ui.h ui_toolbar.h ui_spectrum.h ui_spectrum_internal.h \
-        ui_channels.h ui_markup.h ui_export.h cochannel_shadow.h
+        ui_channels.h ui_markup.h ui_export.h cochannel_shadow.h online_verify.h
 
 OBJS = $(APP_C:.c=.o)
 DEPS = $(OBJS:.o=.d)
@@ -130,6 +135,8 @@ clean-weights:
 	rm -f nn_train_data.bin nn_wpm_data.bin nn_ctc_data.bin $(NN_HEADERS) nn_ctc_weights.h
 # --- Testing & Maintenance ---
 
+tests nn-tests contest-test nn-contest-test: export CWSKIMMER_NO_ONLINE_VERIFY := 1
+
 test: tests
 
 tests: $(TARGET) $(WAVS)
@@ -208,8 +215,8 @@ nn-contest-test: $(TARGET) test_contest.wav
 
 iaru-contest-test: $(TARGET) Winrad_20090913_202519Z_7020kHz.wav
 	@set -e; \
-	echo "=== Winrad_20090913_202519Z_7020kHz.wav (Viterbi, contest.lua) ==="; \
-	out=$$(./$(TARGET) -q --no-nn --iq --lua scripts/contest.lua Winrad_20090913_202519Z_7020kHz.wav); \
+	echo "=== Winrad_20090913_202519Z_7020kHz.wav (Viterbi, iaru.lua) ==="; \
+	out=$$(./$(TARGET) -q --no-nn --iq --lua scripts/iaru.lua Winrad_20090913_202519Z_7020kHz.wav); \
 	spots=$$(echo "$$out" | grep -E '\[SPOT.?\] ' | awk '{print $$3}' | sort -u | wc -l); \
 	scp_spots=$$(echo "$$out" | grep -E '\[SPOT\*\] ' | awk '{print $$3}' | sort -u | wc -l); \
 	echo "Unique spots: $$spots ($$scp_spots MASTER.SCP verified)"; \
@@ -219,8 +226,8 @@ iaru-contest-test: $(TARGET) Winrad_20090913_202519Z_7020kHz.wav
 
 nn-iaru-contest-test: $(TARGET) Winrad_20090913_202519Z_7020kHz.wav
 	@set -e; \
-	echo "=== Winrad_20090913_202519Z_7020kHz.wav (NN, contest.lua) ==="; \
-	out=$$(./$(TARGET) -q --nn --iq --lua scripts/contest.lua Winrad_20090913_202519Z_7020kHz.wav); \
+	echo "=== Winrad_20090913_202519Z_7020kHz.wav (NN, iaru.lua) ==="; \
+	out=$$(./$(TARGET) -q --nn --iq --lua scripts/iaru.lua Winrad_20090913_202519Z_7020kHz.wav); \
 	spots=$$(echo "$$out" | grep -E '\[SPOT.?\] ' | awk '{print $$3}' | sort -u | wc -l); \
 	scp_spots=$$(echo "$$out" | grep -E '\[SPOT\*\] ' | awk '{print $$3}' | sort -u | wc -l); \
 	echo "Unique spots: $$spots ($$scp_spots MASTER.SCP verified)"; \

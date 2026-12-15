@@ -10,6 +10,7 @@
 #include "skimmer.h"
 #include "telnet_spot.h"
 #include "ui.h"
+#include "online_verify.h"
 #include <ctype.h>
 #include <errno.h>
 #include <limits.h>
@@ -248,6 +249,7 @@ int main(int argc, char **argv) {
     return 1;
   }
   cw_lua_prewarm_all(state->stations, sizeof(state->stations[0]), MAX_STATIONS);
+  online_verify_init();
   if (state->quiet_mode)
     fprintf(stderr, "[LUA] Loaded %s\n", state->lua_path);
   if (state->quiet_mode)
@@ -268,6 +270,7 @@ int main(int argc, char **argv) {
             state->db_path);
   if (ma_mutex_init(&state->state_mutex) != MA_SUCCESS) {
     calldb_free();
+    online_verify_shutdown();
     free(state);
     return 1;
   }
@@ -339,6 +342,7 @@ int main(int argc, char **argv) {
     fclose(state->spot_file);
   ma_mutex_uninit(&state->state_mutex);
   calldb_free();
+  online_verify_shutdown();
   free(state);
   return ok ? 0 : 1;
 }

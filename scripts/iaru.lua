@@ -128,3 +128,10 @@ function extract_spots(ctx)
     parse_exchange = parse_iaru_exchange,
   })
 end
+
+function filter_online_spot(ctx)
+  if is_hq_call(ctx.base_call) then
+    return true
+  end
+  return common.filter_online_spot(ctx)
+end

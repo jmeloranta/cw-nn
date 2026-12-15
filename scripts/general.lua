@@ -105,3 +105,11 @@ end
 function extract_spots(ctx)
   return common.extract_spots(ctx)
 end
+
+function should_online_verify(base)
+  return common.should_online_verify(base)
+end
+
+function filter_online_spot(ctx)
+  return common.filter_online_spot(ctx)
+end

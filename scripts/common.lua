@@ -25,6 +25,7 @@ function M.is_dit_noise(w)
   end
   return (bad * 100 >= n * 65)
 end
+
 local DEFAULT_PROG_TAGS = {
   SOTA = true, POTA = true, WWFF = true, IOTA = true, BOTA = true,
 }
@@ -104,9 +105,10 @@ function M.extract_spots(ctx, opts)
     if is_spot_call(tok) then
       local in_db = cw.has_db() and cw.in_scp(tok)
       local hits = count_hits(tok)
+      local is_hq = (#tok >= 5 and #tok <= 6 and tok:sub(-2) == "HQ")
       if (nxt == "TEST" or nxt == "QRZ?")
           and ((in_db and (#tok >= 4 or hits >= 2))
-               or (not in_db and hits >= 2)) then
+               or (not in_db and (hits >= 3 or (is_hq and hits >= 2)))) then
         emit(tok, "TEST", true, false)
       elseif in_db and next_done and i <= s + 1 and nxt == tok
           and (i == s or tokens[i - 1] ~= "DE") then
@@ -199,6 +201,27 @@ function M.extract_spots(ctx, opts)
     end
   end
   return out
+end
+
+function M.is_us_prefix(base)
+  local c1 = base:sub(1, 1)
+  return c1 == "K" or c1 == "N" or c1 == "W" or c1 == "A"
+end
+
+function M.should_online_verify(base)
+  -- HamDB mirrors FCC ULS directly; skip non-US prefixes by default.
+  return M.is_us_prefix(base)
+end
+
+function M.filter_online_spot(ctx)
+  if ctx.status ~= "invalid" then
+    return true
+  end
+  -- Keep strong multi-decode stations even if missing from both SCP and HamDB.
+  if (ctx.snr_db or 0) >= 15 and (ctx.decode_hits or 0) >= 3 then
+    return true
+  end
+  return false
 end
 
 return M

@@ -33,4 +33,10 @@ int cw_lua_extract_spots(lua_State **slot,
                          int start_tok, int ended_space,
                          LuaSpotHit *hits, int max_hits);
 
+int cw_lua_should_online_verify(const char *call);
+int cw_lua_filter_online_spot(const char *call, const char *base_call,
+                              const char *status, int snr_db, int wpm,
+                              double freq_hz, const char *mode_tag,
+                              int decode_hits);
+
 #endif // LUA_POST_H

@@ -225,3 +225,10 @@ function extract_spots(ctx)
     parse_exchange = parse_cqww_exchange,
   })
 end
+
+function filter_online_spot(ctx)
+  if ctx.mode_tag and ctx.mode_tag:match("^5NN %d%d?$") then
+    return true
+  end
+  return common.filter_online_spot(ctx)
+end

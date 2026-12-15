@@ -353,3 +353,96 @@ int cw_lua_extract_spots(lua_State **slot,
   lua_pop(L, 1);
   return out_n;
 }
+
+static lua_State *g_verify_vm = NULL;
+static unsigned int g_verify_gen = 0;
+
+static lua_State *ensure_verify_vm(void) {
+  const char *path = cw_lua_get_script();
+  if (!path)
+    return NULL;
+  unsigned int cur_gen = atomic_load(&g_lua_gen);
+  if (g_verify_vm && g_verify_gen == cur_gen)
+    return g_verify_vm;
+  if (g_verify_vm) {
+    lua_close(g_verify_vm);
+    g_verify_vm = NULL;
+  }
+  lua_State *L = luaL_newstate();
+  if (!L)
+    return NULL;
+  open_minimal_lua_libs(L);
+  register_cw_lib(L);
+  prepend_lua_package_path(L, path);
+  if (luaL_dofile(L, path) != LUA_OK) {
+    fprintf(stderr, "[LUA] verify VM load failed (%s): %s\n", path,
+            lua_tostring(L, -1));
+    lua_close(L);
+    return NULL;
+  }
+  g_verify_vm = L;
+  g_verify_gen = cur_gen;
+  return L;
+}
+
+int cw_lua_should_online_verify(const char *call) {
+  lua_State *L = ensure_verify_vm();
+  if (!L || !call)
+    return 1;
+  lua_getglobal(L, "should_online_verify");
+  if (!lua_isfunction(L, -1)) {
+    lua_pop(L, 1);
+    return 1;
+  }
+  lua_pushstring(L, call);
+  if (lua_pcall(L, 1, 1, 0) != LUA_OK) {
+    fprintf(stderr, "[LUA] should_online_verify error: %s\n",
+            lua_tostring(L, -1));
+    lua_pop(L, 1);
+    return 1;
+  }
+  int res = lua_isnil(L, -1) ? 1 : lua_toboolean(L, -1);
+  lua_pop(L, 1);
+  return res;
+}
+
+int cw_lua_filter_online_spot(const char *call, const char *base_call,
+                              const char *status, int snr_db, int wpm,
+                              double freq_hz, const char *mode_tag,
+                              int decode_hits) {
+  lua_State *L = ensure_verify_vm();
+  if (!L)
+    return strcmp(status, "invalid") != 0;
+  lua_getglobal(L, "filter_online_spot");
+  if (!lua_isfunction(L, -1)) {
+    lua_pop(L, 1);
+    return strcmp(status, "invalid") != 0;
+  }
+  lua_newtable(L);
+  lua_pushstring(L, call ? call : "");
+  lua_setfield(L, -2, "call");
+  lua_pushstring(L, base_call ? base_call : "");
+  lua_setfield(L, -2, "base_call");
+  lua_pushstring(L, status ? status : "unknown");
+  lua_setfield(L, -2, "status");
+  lua_pushinteger(L, snr_db);
+  lua_setfield(L, -2, "snr_db");
+  lua_pushinteger(L, wpm);
+  lua_setfield(L, -2, "wpm");
+  lua_pushnumber(L, freq_hz);
+  lua_setfield(L, -2, "freq_hz");
+  lua_pushstring(L, mode_tag ? mode_tag : "");
+  lua_setfield(L, -2, "mode_tag");
+  lua_pushinteger(L, decode_hits);
+  lua_setfield(L, -2, "decode_hits");
+  if (lua_pcall(L, 1, 1, 0) != LUA_OK) {
+    fprintf(stderr, "[LUA] filter_online_spot error: %s\n",
+            lua_tostring(L, -1));
+    lua_pop(L, 1);
+    return strcmp(status, "invalid") != 0;
+  }
+  int allow = lua_isnil(L, -1) ? (strcmp(status, "invalid") != 0)
+                               : lua_toboolean(L, -1);
+  lua_pop(L, 1);
+  return allow;
+}
