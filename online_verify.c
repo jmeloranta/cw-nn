@@ -55,11 +55,49 @@ static const char *status_name(int st) {
   return "unknown";
 }
 
+static int pfx2_in_range(const char p2[2], const char *lo, const char *hi) {
+  return memcmp(p2, lo, 2) >= 0 && memcmp(p2, hi, 2) <= 0;
+}
+
+static int is_hamdb_supported_call(const char *base) {
+  if (!base || !base[0] || !base[1])
+    return 0;
+  char c1 = (char)toupper((unsigned char)base[0]);
+  char c2 = (char)toupper((unsigned char)base[1]);
+  char p2[2] = {c1, c2};
+
+  /* United States: K, N, W, AA-AL */
+  if (c1 == 'K' || c1 == 'N' || c1 == 'W' || pfx2_in_range(p2, "AA", "AL"))
+    return 1;
+  /* Canada: CF-CK, CY-CZ, VA-VG, VO, VX-VY, XJ-XO */
+  if (pfx2_in_range(p2, "CF", "CK") || pfx2_in_range(p2, "CY", "CZ") ||
+      pfx2_in_range(p2, "VA", "VG") || pfx2_in_range(p2, "VO", "VO") ||
+      pfx2_in_range(p2, "VX", "VY") || pfx2_in_range(p2, "XJ", "XO"))
+    return 1;
+  /* Australia: AX, VH-VN, VZ */
+  if (pfx2_in_range(p2, "AX", "AX") || pfx2_in_range(p2, "VH", "VN") ||
+      pfx2_in_range(p2, "VZ", "VZ"))
+    return 1;
+  /* Germany: DA-DR */
+  if (pfx2_in_range(p2, "DA", "DR"))
+    return 1;
+  /* Czech Republic: OK, OL */
+  if (pfx2_in_range(p2, "OK", "OL"))
+    return 1;
+
+  return 0;
+}
+
 static void base_call_upper(const char *src, char out[16]) {
   size_t n = 0;
   const char *s1 = strchr(src, '/');
-  if (s1 && (size_t)(s1 - src) <= 3)
-    src = s1 + 1;
+  if (s1) {
+    size_t left_len = (size_t)(s1 - src);
+    const char *s2 = strchr(s1 + 1, '/');
+    size_t mid_len = s2 ? (size_t)(s2 - (s1 + 1)) : strlen(s1 + 1);
+    if (left_len <= 3 && mid_len > left_len)
+      src = s1 + 1;
+  }
   while (src[n] && src[n] != '/' && n < 15) {
     out[n] = (char)toupper((unsigned char)src[n]);
     n++;
@@ -125,6 +163,8 @@ static size_t write_cb(void *ptr, size_t size, size_t nmemb, void *userdata) {
 }
 
 static int query_hamdb(const char *call) {
+  if (!is_hamdb_supported_call(call))
+    return CALL_UNKNOWN;
   CURL *curl = curl_easy_init();
   if (!curl)
     return CALL_UNKNOWN;
@@ -169,17 +209,20 @@ static void *verify_worker(void *arg) {
     VerifyJob job = g_queue[g_q_head];
     g_q_head = (g_q_head + 1) % VERIFY_QUEUE_CAP;
     g_q_count--;
-    char base[16];
-    base_call_upper(job.spot.callsign, base);
-    time_t now = time(NULL);
-    int st = cache_lookup_locked(base, now);
     pthread_mutex_unlock(&g_q_lock);
 
-    if (!cw_lua_should_online_verify(base)) {
+    char base[16];
+    base_call_upper(job.spot.callsign, base);
+    if (!is_hamdb_supported_call(base) || !cw_lua_should_online_verify(base)) {
       if (job.state)
         telnet_spot_broadcast(job.state, &job.spot);
       continue;
     }
+
+    pthread_mutex_lock(&g_q_lock);
+    int st = cache_lookup_locked(base, time(NULL));
+    pthread_mutex_unlock(&g_q_lock);
+
     if (st < 0) {
       st = query_hamdb(base);
       pthread_mutex_lock(&g_q_lock);
@@ -224,8 +267,10 @@ void online_verify_init(void) {
         char call[16];
         int st = 0;
         long long ts = 0;
-        while (fscanf(fp, "%15s %d %lld", call, &st, &ts) == 3)
-          cache_store_locked(call, st, (time_t)ts, 0);
+        while (fscanf(fp, "%15s %d %lld", call, &st, &ts) == 3) {
+          if (is_hamdb_supported_call(call))
+            cache_store_locked(call, st, (time_t)ts, 0);
+        }
         fclose(fp);
       }
     }

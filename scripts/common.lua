@@ -203,14 +203,55 @@ function M.extract_spots(ctx, opts)
   return out
 end
 
+local function in_range(p2, lo, hi)
+  return p2 >= lo and p2 <= hi
+end
+
 function M.is_us_prefix(base)
-  local c1 = base:sub(1, 1)
-  return c1 == "K" or c1 == "N" or c1 == "W" or c1 == "A"
+  if not base or base == "" then
+    return false
+  end
+  local s = base:upper()
+  local c1 = s:sub(1, 1)
+  local p2 = s:sub(1, 2)
+  return c1 == "K" or c1 == "N" or c1 == "W" or in_range(p2, "AA", "AL")
+end
+
+function M.is_hamdb_supported(base)
+  if not base or base == "" then
+    return false
+  end
+  local s = base:upper()
+  local p2 = s:sub(1, 2)
+
+  -- United States: K, N, W, AA-AL
+  if M.is_us_prefix(s) then
+    return true
+  end
+  -- Canada: CF-CK, CY-CZ, VA-VG, VO, VX-VY, XJ-XO
+  if in_range(p2, "CF", "CK") or in_range(p2, "CY", "CZ")
+      or in_range(p2, "VA", "VG") or p2 == "VO"
+      or in_range(p2, "VX", "VY") or in_range(p2, "XJ", "XO") then
+    return true
+  end
+  -- Australia: AX, VH-VN, VZ
+  if p2 == "AX" or in_range(p2, "VH", "VN") or p2 == "VZ" then
+    return true
+  end
+  -- Germany: DA-DR
+  if in_range(p2, "DA", "DR") then
+    return true
+  end
+  -- Czech Republic: OK, OL
+  if p2 == "OK" or p2 == "OL" then
+    return true
+  end
+
+  return false
 end
 
 function M.should_online_verify(base)
-  -- HamDB mirrors FCC ULS directly; skip non-US prefixes by default.
-  return M.is_us_prefix(base)
+  return M.is_hamdb_supported(base)
 end
 
 function M.filter_online_spot(ctx)
