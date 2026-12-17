@@ -143,6 +143,7 @@ typedef struct {
   double dyn_squelch_offset;
   int auto_squelch;
   int noise_blanker;
+  double nb_thresh;
   double dial_khz;
   int quiet_mode;
   int monitor_audio;

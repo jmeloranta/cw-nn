@@ -209,9 +209,12 @@ void process_fft_frame(DecoderState *state, double step_ms) {
     effective_sql = 15.0;
 
   int active_end = (nbins < 2400) ? nbins : 2400;
+  double nb_mult = (state->nb_thresh >= 2.0 && state->nb_thresh <= 8.0)
+    ? state->nb_thresh
+    : 3.5;
   int hot_bins = 0;
   for (int b = 0; b < active_end; b++)
-    if (mags[b] > state->local_noise_floor[b] * 3.5)
+    if (mags[b] > state->local_noise_floor[b] * nb_mult)
       hot_bins++;
   int blank_thresh = (state->consecutive_blanked == 0)
                          ? ((active_end * 13) / 20)

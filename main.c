@@ -121,6 +121,8 @@ static void print_usage(const char *prog) {
   printf("  -f, --freq <khz>         VFO / I/Q center freq in kHz\n");
   printf("  -w, --width <khz>        Passband width in kHz (2.0..85.0)\n");
   printf("  -d, --db <path>          Callsign DB (default: MASTER.SCP)\n");
+  printf("      --nb / --no-nb       Enable/disable QRN noise blanker (default: on)\n");
+  printf("      --nb-level <snr>     Noise blanker SNR threshold 2.0..8.0 (default: 3.5)\n");
   printf("      --strict-db          Only spot calls in callsign DB\n");
   printf("      --lua <script>       Lua token post-processing profile\n");
   printf("      --telnet [port]      Start Telnet DX server (default: 7300)\n");
@@ -163,6 +165,10 @@ static int parse_args(int argc, char **argv, DecoderState *state,
       state->noise_blanker = 1;
     } else if (strcmp(a, "--no-nb") == 0) {
       state->noise_blanker = 0;
+    } else if ((strcmp(a, "--nb-level") == 0 ||
+                strcmp(a, "--nb-thresh") == 0) &&
+               has_val && parse_double_arg(argv[++i], &dv)) {
+      state->nb_thresh = fmin(8.0, fmax(2.0, dv));
     } else if ((strcmp(a, "-f") == 0 || strcmp(a, "--freq") == 0) && has_val &&
                parse_double_arg(argv[++i], &dv)) {
       state->dial_khz = dv;
@@ -295,6 +301,7 @@ int main(int argc, char **argv) {
   state->monitor_bw_hz = 150.0;
   state->auto_squelch = 1;
   state->noise_blanker = 1;
+  state->nb_thresh = 3.5;
   state->use_nn_decoder = nn_morse_weights_loaded() ? 1 : 0;
   state->use_nn_wpm = nn_wpm_weights_loaded() ? 1 : 0;
   state->peak_dbfs = -60.0;
