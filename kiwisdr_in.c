@@ -293,10 +293,8 @@ static void ring_push(KiwiSdrSession *k, float *s, uint32_t n) {
   atomic_store_explicit(&k->r_head, h, memory_order_release);
 }
 
-static double sinc_interp(const double *buf, int head, double frac,
-                          double fs_hz) {
-  const double fc = 5200.0 / ((fs_hz > 1000.0) ? fs_hz : 12000.0);
-  double acc = 0.0, wsum = 0.0;
+static void compute_sinc_weights(double frac, double fc, double weights[SINC_TAPS]) {
+  double wsum = 0.0;
   for (int m = 0; m < SINC_TAPS; m++) {
     int tap = m - (SINC_HALF - 1);
     double x = (double)tap - frac;
@@ -307,12 +305,14 @@ static double sinc_interp(const double *buf, int head, double frac,
         (u >= 0.0 && u <= 1.0)
             ? (0.42 - 0.5 * cos(2.0 * M_PI * u) + 0.08 * cos(4.0 * M_PI * u))
             : 0.0;
-    double c = s * w;
-    int idx = (head - (SINC_TAPS - 1) + m) & (SINC_TAPS - 1);
-    acc += buf[idx] * c;
-    wsum += c;
+    weights[m] = s * w;
+    wsum += weights[m];
   }
-  return (wsum != 0.0) ? (acc / wsum) : 0.0;
+  if (wsum != 0.0) {
+    double inv_wsum = 1.0 / wsum;
+    for (int m = 0; m < SINC_TAPS; m++)
+      weights[m] *= inv_wsum;
+  }
 }
 
 static void push_kiwi_iq(KiwiSdrSession *k, const uint8_t *pkt, size_t len) {
@@ -357,6 +357,7 @@ static void push_kiwi_iq(KiwiSdrSession *k, const uint8_t *pkt, size_t len) {
   size_t pairs = (len - 20) / 4;
   float iq_up[2048], mono[1024];
   uint32_t out_n = 0;
+  double fc = 5200.0 / ((k->fs_hz > 1000.0) ? k->fs_hz : 12000.0);
   double step = k->fs_hz / (double)SAMPLE_RATE;
   for (size_t i = 0; i < pairs; i++) {
     int16_t ir =
@@ -367,10 +368,17 @@ static void push_kiwi_iq(KiwiSdrSession *k, const uint8_t *pkt, size_t len) {
     k->i_hist[k->hist_head] = (double)ir * (1.0 / 32768.0);
     k->q_hist[k->hist_head] = (double)qr * (1.0 / 32768.0);
     while (k->resamp_pos < 1.0) {
-      iq_up[2 * out_n] =
-          (float)sinc_interp(k->i_hist, k->hist_head, k->resamp_pos, k->fs_hz);
-      iq_up[2 * out_n + 1] =
-          (float)sinc_interp(k->q_hist, k->hist_head, k->resamp_pos, k->fs_hz);
+      double weights[SINC_TAPS];
+      compute_sinc_weights(k->resamp_pos, fc, weights);
+      double i_acc = 0.0, q_acc = 0.0;
+      for (int m = 0; m < SINC_TAPS; m++) {
+        int idx = (k->hist_head - (SINC_TAPS - 1) + m) & (SINC_TAPS - 1);
+        double w = weights[m];
+        i_acc += k->i_hist[idx] * w;
+        q_acc += k->q_hist[idx] * w;
+      }
+      iq_up[2 * out_n] = (float)i_acc;
+      iq_up[2 * out_n + 1] = (float)q_acc;
       k->resamp_pos += step;
       if (++out_n == 1024) {
         mix_iq_to_if(iq_up, mono, out_n, off_khz, &k->iq_phase, &k->agc_peak);
