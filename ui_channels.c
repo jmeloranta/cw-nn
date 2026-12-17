@@ -58,7 +58,8 @@ static void on_spot_row_activated(GtkListBox *box, GtkListBoxRow *row,
 
   ma_mutex_lock(&ch->state->state_mutex);
   double hz = ch->state->spots[idx].freq_hz;
-  if (hz >= 150.0 && hz <= 85000.0) {
+  if (ch->state->spots[idx].callsign[0] != '\0' && hz >= 150.0 &&
+      hz <= 85000.0) {
     ch->state->monitor_hz = hz;
     if (ch->state->dial_khz > 0.0) {
       snprintf(ch->state->last_spot_banner, sizeof(ch->state->last_spot_banner),
@@ -125,7 +126,6 @@ static void rebuild_spots_panel(UiChannels *ch, int has_rf) {
   char hdr_buf[32];
   snprintf(hdr_buf, sizeof(hdr_buf), "Spots (%d)", limit);
   gtk_label_set_text(GTK_LABEL(ch->spots_count_lbl), hdr_buf);
-
   for (int k = 0; k < limit; k++) {
     const DxSpot *sp = &copy[k];
     if (sp->callsign[0] == '\0')
