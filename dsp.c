@@ -153,6 +153,7 @@ static void step_station_group(DecoderState *state, const double *raw_mags,
     }
   }
 }
+
 void process_fft_frame(DecoderState *state, double step_ms) {
   int def_bins = (NUM_BINS < 413) ? NUM_BINS : 413;
   int nbins = (state->active_bins >= 160 && state->active_bins <= NUM_BINS)
@@ -219,7 +220,10 @@ void process_fft_frame(DecoderState *state, double step_ms) {
   int blank_thresh = (state->consecutive_blanked == 0)
                          ? ((active_end * 13) / 20)
                          : ((active_end * 3) / 4);
-  if (state->noise_blanker && hot_bins > blank_thresh &&
+  int is_broadband_qrn =
+      (hot_bins > blank_thresh &&
+       instant_noise > state->avg_noise_floor * (nb_mult * 0.65));
+  if (state->noise_blanker && is_broadband_qrn &&
       state->avg_noise_floor > 0.1 && state->consecutive_blanked < 2) {
     state->nb_blanked_frames++;
     state->consecutive_blanked++;

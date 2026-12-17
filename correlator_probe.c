@@ -137,7 +137,7 @@ static int collect_qrm_candidates(const DecoderState *state,
     if (other == st || !other->active || !other->verified)
       continue;
     double adf = fabs(other->kf_freq_hz - st->kf_freq_hz);
-    if (adf < 8.0 || adf > 220.0)
+    if (adf < 8.0 || adf > 75.0)
       continue;
     double q_sig = (other->env_high > other->last_corr_mag)
                        ? other->env_high
@@ -169,7 +169,7 @@ static void build_clean_waveform(const float *raw, float *clean_buf,
     double step = (2.0 * M_PI * qf) / SAMPLE_RATE;
     double sr = cos(step), si = sin(step);
     double gr = 0.0, gi = 0.0, g2 = 0.0;
-    int use_gram = (adf >= 8.0 && adf < 45.0);
+    int use_gram = (adf >= 8.0 && adf <= 75.0);
     if (use_gram) {
       gram_kernel_subblock(df, SIC_SUB_LEN, &gr, &gi);
       g2 = gr * gr + gi * gi;
@@ -302,6 +302,7 @@ double correlator_eval_3probe(const DecoderState *state, StationTracker *st,
   st->sub_edge_frac = eval_subhop_on_frac(work_buf, st->kf_freq_hz, edge_th);
   return *mag_c;
 }
+
 void correlator_pull_afc(StationTracker *st, int close_qrm, double mag_l,
                          double mag_c, double mag_r, double sum_i, double sum_q,
                          double dt_s) {
