@@ -21,6 +21,7 @@ typedef struct {
   int chan_div;
   char last_spot[96];
   unsigned long last_nb;
+  int last_nb_on;
 } SkimmerAppCtx;
 
 static SkimmerAppCtx g_ctx;
@@ -39,6 +40,7 @@ static gboolean on_ui_tick(gpointer user_data) {
 
   char spot_copy[96] = {0};
   unsigned long cur_nb = 0;
+  int cur_nb_on = 1;
 
   ma_mutex_lock(&g_ctx.state->state_mutex);
   ui_toolbar_update(g_ctx.toolbar);
@@ -48,17 +50,22 @@ static gboolean on_ui_tick(gpointer user_data) {
   }
   snprintf(spot_copy, sizeof(spot_copy), "%s", g_ctx.state->last_spot_banner);
   cur_nb = g_ctx.state->nb_blanked_frames;
+  cur_nb_on = g_ctx.state->noise_blanker;
   ma_mutex_unlock(&g_ctx.state->state_mutex);
 
   if (strcmp(g_ctx.last_spot, spot_copy) != 0) {
     gtk_label_set_text(GTK_LABEL(g_ctx.spot_label), spot_copy);
     snprintf(g_ctx.last_spot, sizeof(g_ctx.last_spot), "%s", spot_copy);
   }
-  if (g_ctx.last_nb != cur_nb) {
+  if (g_ctx.last_nb != cur_nb || g_ctx.last_nb_on != cur_nb_on) {
     char nb_buf[48];
-    snprintf(nb_buf, sizeof(nb_buf), "NB Blanked: %lu", cur_nb);
+    if (!cur_nb_on)
+      snprintf(nb_buf, sizeof(nb_buf), "NB: OFF");
+    else
+      snprintf(nb_buf, sizeof(nb_buf), "NB Blanked: %lu", cur_nb);
     gtk_label_set_text(GTK_LABEL(g_ctx.nb_label), nb_buf);
     g_ctx.last_nb = cur_nb;
+    g_ctx.last_nb_on = cur_nb_on;
   }
 
   ui_spectrum_tick(g_ctx.spectrum);
@@ -81,7 +88,6 @@ static gboolean on_window_close_request(GtkWindow *win, gpointer user_data) {
   g_ctx.spectrum = NULL;
   return FALSE;
 }
-
 static void apply_dark_css(void) {
   GtkSettings *settings = gtk_settings_get_default();
   if (settings) {
@@ -166,6 +172,7 @@ int run_gtk_ui(DecoderState *state, AudioSession *session) {
   g_ctx.state = state;
   g_ctx.session = session;
   g_ctx.last_nb = (unsigned long)-1;
+  g_ctx.last_nb_on = -1;
 
   GtkApplication *app =
       gtk_application_new("org.hamradio.cwskimmer", G_APPLICATION_NON_UNIQUE);

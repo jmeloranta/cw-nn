@@ -101,7 +101,6 @@ typedef struct {
   double active_ms;
   double silence_ms;
   double time_since_last_tone;
-
   char current_symbol[16];
   int sym_idx;
 
@@ -130,6 +129,7 @@ typedef struct {
   NNMorseState nn;
   lua_State *lua_vm;
 } StationTracker;
+
 typedef struct {
   ma_mutex state_mutex;
   StationTracker stations[MAX_STATIONS];
@@ -142,6 +142,7 @@ typedef struct {
   double squelch_snr;
   double dyn_squelch_offset;
   int auto_squelch;
+  int noise_blanker;
   double dial_khz;
   int quiet_mode;
   int monitor_audio;

@@ -153,7 +153,6 @@ static void step_station_group(DecoderState *state, const double *raw_mags,
     }
   }
 }
-
 void process_fft_frame(DecoderState *state, double step_ms) {
   int def_bins = (NUM_BINS < 413) ? NUM_BINS : 413;
   int nbins = (state->active_bins >= 160 && state->active_bins <= NUM_BINS)
@@ -217,8 +216,8 @@ void process_fft_frame(DecoderState *state, double step_ms) {
   int blank_thresh = (state->consecutive_blanked == 0)
                          ? ((active_end * 13) / 20)
                          : ((active_end * 3) / 4);
-  if (hot_bins > blank_thresh && state->avg_noise_floor > 0.1 &&
-      state->consecutive_blanked < 2) {
+  if (state->noise_blanker && hot_bins > blank_thresh &&
+      state->avg_noise_floor > 0.1 && state->consecutive_blanked < 2) {
     state->nb_blanked_frames++;
     state->consecutive_blanked++;
     state->qrn_hold_frames = 120;
@@ -270,6 +269,7 @@ void process_fft_frame(DecoderState *state, double step_ms) {
       (0.998 * state->dyn_squelch_offset) + (0.002 * target_offset);
   if (state->dyn_squelch_offset > 0.75 && state->qrn_hold_frames < 40)
     state->qrn_hold_frames = 40;
+
   for (int b = 0; b < nbins; b++) {
     double safe_nf = (state->local_noise_floor[b] > 1e-6)
                          ? state->local_noise_floor[b]
@@ -279,6 +279,7 @@ void process_fft_frame(DecoderState *state, double step_ms) {
       inst_snr = 12.0;
     state->acq_accum[b] = (0.55 * state->acq_accum[b]) + (0.45 * inst_snr);
   }
+
   if (state->frame_count >= 20 && state->avg_noise_floor >= 0.03) {
     acquire_new_stations(state, residual_mags, state->bin_cooldown,
                          band_max_mag, effective_sql, step_ms);

@@ -32,7 +32,7 @@ struct UiToolbar {
   GtkWidget *source_btn, *device_dropdown, *band_dropdown, *freq_spin,
       *gain_dropdown, *width_dropdown;
   GtkWidget *level_bar, *level_label, *sql_scale, *sql_value_label,
-      *auto_toggle, *nn_toggle, *wpm_toggle;
+      *auto_toggle, *nb_toggle, *nn_toggle, *wpm_toggle;
   /* Source popover widgets */
   GtkWidget *source_popover, *wav_path_entry, *wav_iq_check, *rtl_idx_spin,
       *rtl_direct_dd, *rtl_ppm_spin, *rtltcp_entry, *kiwi_host_entry,
@@ -97,7 +97,6 @@ static void sync_gain_options(UiToolbar *tb) {
   if (cnt > 1)
     tb->gains_synced = 1;
 }
-
 static void sync_width_options(UiToolbar *tb, int rate_idx) {
   if (!tb || !tb->width_dropdown || !tb->state)
     return;
@@ -184,7 +183,6 @@ static void refresh_source_bar(UiToolbar *tb, int default_dev) {
     sync_width_options(tb, sel_dev);
   }
 }
-
 static void on_export_clicked(GtkButton *btn, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
   if (tb && tb->state) {
@@ -261,6 +259,20 @@ static void on_auto_toggled(GtkToggleButton *btn, gpointer user_data) {
   }
 }
 
+static void on_nb_toggled(GtkToggleButton *btn, gpointer user_data) {
+  UiToolbar *tb = (UiToolbar *)user_data;
+  if (tb && !tb->updating && tb->state) {
+    int on = gtk_toggle_button_get_active(btn) ? 1 : 0;
+    ma_mutex_lock(&tb->state->state_mutex);
+    tb->state->noise_blanker = on;
+    if (!on) {
+      tb->state->consecutive_blanked = 0;
+      tb->state->qrn_hold_frames = 0;
+    }
+    ma_mutex_unlock(&tb->state->state_mutex);
+  }
+}
+
 static void on_nn_toggled(GtkToggleButton *btn, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
   if (!tb || tb->updating || !tb->state)
@@ -279,7 +291,6 @@ static void on_nn_toggled(GtkToggleButton *btn, gpointer user_data) {
   }
   ma_mutex_unlock(&tb->state->state_mutex);
 }
-
 static void on_wpm_toggled(GtkToggleButton *btn, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
   if (!tb || tb->updating || !tb->state)
@@ -381,7 +392,6 @@ static void on_wav_file_selected(GObject *src, GAsyncResult *res,
     g_object_unref(file);
   }
 }
-
 static void on_wav_browse_clicked(GtkButton *btn, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
   GtkFileDialog *dlg = gtk_file_dialog_new();
@@ -501,7 +511,6 @@ static void on_src_kiwisdr_clicked(GtkButton *btn, gpointer user_data) {
   refresh_source_bar(tb, 0);
   gtk_popover_popdown(GTK_POPOVER(tb->source_popover));
 }
-
 static void on_kiwisdr_picked(const char *host, int port, void *user_data) {
   (void)host;
   (void)port;
@@ -697,7 +706,6 @@ static void on_width_spin_changed(GtkSpinButton *spin, gpointer user_data) {
     return;
   apply_width_khz(tb->state, gtk_spin_button_get_value(spin));
 }
-
 static void on_iq_offset_changed(GtkSpinButton *spin, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
   if (!tb || tb->updating || !tb->state)
@@ -823,7 +831,6 @@ static void on_lua_browse_clicked(GtkButton *btn, gpointer user_data) {
                        on_lua_file_selected, tb);
   g_object_unref(dlg);
 }
-
 static void update_hamdb_status(UiToolbar *tb) {
   if (!tb || !tb->hamdb_status)
     return;
@@ -1024,7 +1031,6 @@ static GtkWidget *build_settings_button(UiToolbar *tb) {
   g_signal_connect(tb->iq_off_spin, "value-changed",
                    G_CALLBACK(on_iq_offset_changed), tb);
   gtk_grid_attach(GTK_GRID(grid), tb->iq_off_spin, 1, row++, 2, 1);
-
   GtkWidget *tel_lbl = gtk_label_new("Telnet Port:");
   gtk_label_set_xalign(GTK_LABEL(tel_lbl), 0.0f);
   gtk_grid_attach(GTK_GRID(grid), tel_lbl, 0, row, 1, 1);
@@ -1182,6 +1188,15 @@ UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
   tb->updating = 0;
   g_signal_connect(tb->auto_toggle, "toggled", G_CALLBACK(on_auto_toggled), tb);
   gtk_box_append(GTK_BOX(bar), tb->auto_toggle);
+  tb->nb_toggle = gtk_toggle_button_new_with_label("NB");
+  gtk_widget_set_tooltip_text(tb->nb_toggle,
+                              "Broadband QRN impulse noise blanker");
+  tb->updating = 1;
+  gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(tb->nb_toggle),
+                               state->noise_blanker != 0);
+  tb->updating = 0;
+  g_signal_connect(tb->nb_toggle, "toggled", G_CALLBACK(on_nb_toggled), tb);
+  gtk_box_append(GTK_BOX(bar), tb->nb_toggle);
   int has_nn = nn_morse_weights_loaded(),
       nn_on = (has_nn && state->use_nn_decoder != 0);
   tb->nn_toggle = gtk_toggle_button_new_with_label(nn_on ? "vit+nn" : "vit");

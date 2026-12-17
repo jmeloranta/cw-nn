@@ -116,6 +116,8 @@ static void print_usage(const char *prog) {
       "      --call <callsign>    Station callsign (KiwiSDR + RBN spotter)\n");
   printf("  -s, --squelch <snr>      Base SNR threshold (default: 3.8)\n");
   printf("      --no-auto            Disable auto-squelch on startup\n");
+  printf("      --nb / --no-nb       Enable/disable QRN noise blanker "
+         "(default: on)\n");
   printf("  -f, --freq <khz>         VFO / I/Q center freq in kHz\n");
   printf("  -w, --width <khz>        Passband width in kHz (2.0..85.0)\n");
   printf("  -d, --db <path>          Callsign DB (default: MASTER.SCP)\n");
@@ -157,6 +159,10 @@ static int parse_args(int argc, char **argv, DecoderState *state,
       state->squelch_snr = fmax(2.0, dv);
     } else if (strcmp(a, "--no-auto") == 0) {
       state->auto_squelch = 0;
+    } else if (strcmp(a, "--nb") == 0) {
+      state->noise_blanker = 1;
+    } else if (strcmp(a, "--no-nb") == 0) {
+      state->noise_blanker = 0;
     } else if ((strcmp(a, "-f") == 0 || strcmp(a, "--freq") == 0) && has_val &&
                parse_double_arg(argv[++i], &dv)) {
       state->dial_khz = dv;
@@ -288,6 +294,7 @@ int main(int argc, char **argv) {
   state->monitor_hz = 1500.0;
   state->monitor_bw_hz = 150.0;
   state->auto_squelch = 1;
+  state->noise_blanker = 1;
   state->use_nn_decoder = nn_morse_weights_loaded() ? 1 : 0;
   state->use_nn_wpm = nn_wpm_weights_loaded() ? 1 : 0;
   state->peak_dbfs = -60.0;
