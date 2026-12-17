@@ -121,8 +121,10 @@ static void print_usage(const char *prog) {
   printf("  -f, --freq <khz>         VFO / I/Q center freq in kHz\n");
   printf("  -w, --width <khz>        Passband width in kHz (2.0..85.0)\n");
   printf("  -d, --db <path>          Callsign DB (default: MASTER.SCP)\n");
-  printf("      --nb / --no-nb       Enable/disable QRN noise blanker (default: on)\n");
-  printf("      --nb-level <snr>     Noise blanker SNR threshold 2.0..8.0 (default: 3.5)\n");
+  printf("      --nb / --no-nb       Enable/disable QRN noise blanker "
+         "(default: on)\n");
+  printf("      --nb-level <snr>     Noise blanker SNR threshold 2.0..8.0 "
+         "(default: 3.5)\n");
   printf("      --strict-db          Only spot calls in callsign DB\n");
   printf("      --lua <script>       Lua token post-processing profile\n");
   printf("      --telnet [port]      Start Telnet DX server (default: 7300)\n");

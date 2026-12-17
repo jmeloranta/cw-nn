@@ -1,7 +1,7 @@
-#include "ui_toolbar_internal.h"
 #include "morse.h"
 #include "nn_wpm.h"
 #include "ui_export.h"
+#include "ui_toolbar_internal.h"
 #include <math.h>
 #include <stdio.h>
 
@@ -437,8 +437,8 @@ void ui_toolbar_update(UiToolbar *tb) {
   if (state->clip_hold_frames > 0 || lvl_db >= -1.0)
     snprintf(db_buf, sizeof(db_buf), "CLIP (%.0f dB)", lvl_db);
   else if (lvl_db < -48.0)
-snprintf(db_buf, sizeof(db_buf), "LOW (%.0f dB)", lvl_db);
-else
-snprintf(db_buf, sizeof(db_buf), "%.0f dBFS", lvl_db);
-gtk_label_set_text(GTK_LABEL(tb->level_label), db_buf);
+    snprintf(db_buf, sizeof(db_buf), "LOW (%.0f dB)", lvl_db);
+  else
+    snprintf(db_buf, sizeof(db_buf), "%.0f dBFS", lvl_db);
+  gtk_label_set_text(GTK_LABEL(tb->level_label), db_buf);
 }

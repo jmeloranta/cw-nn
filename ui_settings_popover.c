@@ -1,9 +1,9 @@
-#include "ui_toolbar_internal.h"
 #include "calldb.h"
 #include "lua_post.h"
 #include "mon_out.h"
 #include "online_verify.h"
 #include "telnet_spot.h"
+#include "ui_toolbar_internal.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -285,7 +285,8 @@ static void sync_settings_popover(UiToolbar *tb) {
   double mon_hz = st->monitor_hz;
   double mon_bw = st->monitor_bw_hz;
   int strict = st->strict_db;
-  double nb_thr = (st->nb_thresh >= 2.0 && st->nb_thresh <= 8.0) ? st->nb_thresh : 3.5;
+  double nb_thr =
+      (st->nb_thresh >= 2.0 && st->nb_thresh <= 8.0) ? st->nb_thresh : 3.5;
   double dial = st->dial_khz;
   int bins = st->active_bins;
   double iq_off = st->iq_offset_khz;

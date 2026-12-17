@@ -1,5 +1,5 @@
-#include "ui_toolbar_internal.h"
 #include "ui_kiwisdr.h"
+#include "ui_toolbar_internal.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -126,8 +126,8 @@ static void on_src_rtlsdr_clicked(GtkButton *btn, gpointer user_data) {
   ma_mutex_unlock(&st->state_mutex);
   ui_toolbar_apply_width_khz(st, 80.0);
   if (!audio_session_switch_source(tb->session, NULL, 1))
-    ui_toolbar_set_status_banner(st,
-                                 "Failed to open RTL-SDR (check USB/librtlsdr).");
+    ui_toolbar_set_status_banner(
+        st, "Failed to open RTL-SDR (check USB/librtlsdr).");
   else
     ui_toolbar_set_status_banner(st, "Connected to RTL-SDR...");
   ui_toolbar_refresh_source_bar(tb, 1);
