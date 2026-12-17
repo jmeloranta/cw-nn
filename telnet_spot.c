@@ -187,7 +187,7 @@ void telnet_spot_broadcast(const DecoderState *state, const DxSpot *sp) {
     telnet_poll_locked();
     for (int i = 0; i < MAX_TELNET_CLIENTS; i++) {
       TelnetClient *c = &g_clients[i];
-      if (c->fd < 0)
+      if (c->fd < 0 || !c->logged_in)
         continue;
       size_t sent = 0;
       while (sent < (size_t)len) {
