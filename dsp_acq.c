@@ -9,8 +9,9 @@ static inline int wrap_ring_idx(int idx, int cap) {
   return (r < 0) ? (r + cap) : r;
 }
 
-static double eval_ring_hop_mag(const DecoderState *state, int start_idx,
-                                double dphi, double phase) {
+static double eval_ring_hop_iq(const DecoderState *state, int start_idx,
+                               double dphi, double phase, double *out_i,
+                               double *out_q) {
   const int stride = 4;
   double step_phi = dphi * stride;
   double w_step_r = cos(step_phi), w_step_i = -sin(step_phi);
@@ -28,7 +29,13 @@ static double eval_ring_hop_mag(const DecoderState *state, int start_idx,
     if (idx >= PRETRIG_RING_SIZE)
       idx -= PRETRIG_RING_SIZE;
   }
-  return sqrt(sum_i * sum_i + sum_q * sum_q) * stride;
+  sum_i *= stride;
+  sum_q *= stride;
+  if (out_i)
+    *out_i = sum_i;
+  if (out_q)
+    *out_q = sum_q;
+  return hypot(sum_i, sum_q);
 }
 
 static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
@@ -42,7 +49,7 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
     for (int h = 0; h < 3; h++) {
       int idx = wrap_ring_idx(state->corr_head - WIN_SIZE - h * HOP_SIZE,
                               PRETRIG_RING_SIZE);
-      m_sum += eval_ring_hop_mag(state, idx, dp, 0.0);
+      m_sum += eval_ring_hop_iq(state, idx, dp, 0.0, NULL, NULL);
     }
     if (m_sum > best_m) {
       best_m = m_sum;
@@ -69,6 +76,8 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
   }
 
   double dphi = (2.0 * M_PI * st->kf_freq_hz) / SAMPLE_RATE;
+  double dphi_l = (2.0 * M_PI * (st->kf_freq_hz - 9.0)) / SAMPLE_RATE;
+  double dphi_r = (2.0 * M_PI * (st->kf_freq_hz + 9.0)) / SAMPLE_RATE;
   double band_noise_floor = state->local_noise_floor[st->tracked_bin];
   if (band_noise_floor < 1e-4)
     band_noise_floor = state->avg_noise_floor;
@@ -84,12 +93,18 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
   for (int h = 0; h < 5; h++)
     st->tone_hist[h] = 0;
 
+  int nn_active = (state->use_nn_decoder && (nn_morse_weights_loaded() ||
+                                             nn_morse_ctc_weights_loaded()));
+  if (nn_active && !st->nn.enabled)
+    nn_morse_init(&st->nn);
+
   int oldest_start = wrap_ring_idx(
       state->corr_head - WIN_SIZE - (max_rewind * HOP_SIZE), PRETRIG_RING_SIZE);
-  double mags[421];
+  double mags[421], ci_arr[421], cq_arr[421];
   for (int r = 0; r <= max_rewind; r++) {
     int s_idx = wrap_ring_idx(oldest_start + r * HOP_SIZE, PRETRIG_RING_SIZE);
-    mags[r] = eval_ring_hop_mag(state, s_idx, dphi, dphi * (r * HOP_SIZE));
+    mags[r] = eval_ring_hop_iq(state, s_idx, dphi, dphi * (r * HOP_SIZE),
+                               &ci_arr[r], &cq_arr[r]);
   }
 
   double onset_thresh = band_noise_floor * (effective_sql * 0.90);
@@ -106,11 +121,50 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
     st->prev_p_tone = 0.85;
   }
 
+  double bins5[5] = {band_noise_floor, band_noise_floor, band_noise_floor,
+                     band_noise_floor, band_noise_floor};
+  int b0 = st->tracked_bin - 2;
+  if (b0 < 0)
+    b0 = 0;
+  if (b0 > NUM_BINS - 5)
+    b0 = NUM_BINS - 5;
+
   for (int r = start_r; r < max_rewind; r++) {
     double mag = mags[r];
     if (mag > st->env_high) {
       st->env_high = mag;
       st->env_hold_frames = 60;
+    }
+    if (nn_active && st->nn.enabled) {
+      int s_idx = wrap_ring_idx(oldest_start + r * HOP_SIZE, PRETRIG_RING_SIZE);
+      double mag_l = eval_ring_hop_iq(state, s_idx, dphi_l, 0.0, NULL, NULL);
+      double mag_r = eval_ring_hop_iq(state, s_idx, dphi_r, 0.0, NULL, NULL);
+      double coh = 0.0, dphi_norm = 0.0;
+      if (st->has_prev_iq && mag > 1e-6) {
+        double prev_mag = hypot(st->prev_iq_i, st->prev_iq_q);
+        if (prev_mag > 1e-6) {
+          double dotp = st->prev_iq_i * ci_arr[r] + st->prev_iq_q * cq_arr[r];
+          double cross = st->prev_iq_i * cq_arr[r] - st->prev_iq_q * ci_arr[r];
+          coh = dotp / (mag * prev_mag);
+          dphi_norm = atan2(cross, dotp) / M_PI;
+        }
+      }
+      bins5[1] = mag_l;
+      bins5[2] = mag;
+      bins5[3] = mag_r;
+      nn_morse_set_phase_coh(&st->nn, coh);
+      nn_morse_set_qrm(&st->nn, st->qrm_collision);
+      nn_morse_set_probes(&st->nn, mag_l, mag, mag_r);
+      nn_morse_set_beat_feats(&st->nn, dphi_norm, 0.0);
+      nn_morse_push_frame(&st->nn, mag, st->env_low, st->env_high, bins5,
+                          step_ms, st->est_dot_ms);
+      if ((mag / st->env_low) > 2.4) {
+        st->prev_iq_i = ci_arr[r];
+        st->prev_iq_q = cq_arr[r];
+        st->has_prev_iq = 1;
+      } else {
+        st->has_prev_iq = 0;
+      }
     }
     double snr = mag / st->env_low;
     if (st->env_high / st->env_low > 5.0 && mag > band_noise_floor * 0.35) {
@@ -243,7 +297,8 @@ void dsp_lock_station_hz(DecoderState *state, double freq_hz) {
     return;
   StationTracker *st = &state->stations[slot];
   init_tracker(st, state->next_track_id++, best_bin, state->display_spectrum);
-  if (state->use_nn_decoder && nn_morse_weights_loaded())
+  if (state->use_nn_decoder &&
+      (nn_morse_weights_loaded() || nn_morse_ctc_weights_loaded()))
     nn_morse_init(&st->nn);
   replay_pretrigger_history(state, st, state->display_spectrum[best_bin],
                             (HOP_SIZE * 1000.0) / SAMPLE_RATE,
@@ -251,7 +306,6 @@ void dsp_lock_station_hz(DecoderState *state, double freq_hz) {
   st->active = 1;
   st->verified = 1;
 }
-
 void acquire_new_stations(DecoderState *state, double *residual_mags,
                           int *bin_cooldown, double band_max_mag,
                           double effective_sql, double step_ms) {
@@ -263,20 +317,16 @@ void acquire_new_stations(DecoderState *state, double *residual_mags,
   for (int b = 5; b < nbins - 5; b++)
     if (residual_mags[b] > res_max)
       res_max = residual_mags[b];
-
   double rel_floor = res_max * 0.012;
   if (rel_floor < band_max_mag * 0.0018)
     rel_floor = band_max_mag * 0.0018;
-
   double sql_scale = effective_sql / 3.8;
-
   for (int attempt = 0; attempt < MAX_STATIONS; attempt++) {
     double best_score = 0.0;
     int peak_bin = find_best_peak_bin(state, residual_mags, bin_cooldown, nbins,
                                       rel_floor, sql_scale, &best_score);
     if (peak_bin < 0 || residual_mags[peak_bin] <= (MIN_ABS_MAG * 0.20))
       break;
-
     int slot = alloc_station_slot(state, bin_cooldown, bin_to_hz(peak_bin),
                                   best_score, 0);
     if (slot >= 0) {

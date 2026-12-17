@@ -78,7 +78,8 @@ static void step_station_group(DecoderState *state, const double *raw_mags,
   if (active_cnt == 0)
     return;
 
-  int nn_active = (state->use_nn_decoder && nn_morse_weights_loaded());
+  int nn_active = (state->use_nn_decoder && (nn_morse_weights_loaded() ||
+                                             nn_morse_ctc_weights_loaded()));
   int tone_det[MAX_STATIONS] = {0};
   double snap_mags[NUM_BINS];
   memcpy(snap_mags, residual_mags, sizeof(snap_mags));
@@ -113,7 +114,10 @@ static void step_station_group(DecoderState *state, const double *raw_mags,
     int i = active_idx[k];
     StationTracker *st = &state->stations[i];
     process_station_morse(state, st, tone_det[i], step_ms);
-    if (verified_pass && st->active && st->qrm_collision)
+    double env_contrast =
+        (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 0.0;
+    if (verified_pass && st->active &&
+        (st->qrm_collision || env_contrast >= 6.5))
       cochannel_shadow_step(state, st, step_ms);
     if (!verified_pass && !st->active) {
       int ab = (st->anchor_bin >= 0 && st->anchor_bin < NUM_BINS)
@@ -266,7 +270,6 @@ void process_fft_frame(DecoderState *state, double step_ms) {
       (0.998 * state->dyn_squelch_offset) + (0.002 * target_offset);
   if (state->dyn_squelch_offset > 0.75 && state->qrn_hold_frames < 40)
     state->qrn_hold_frames = 40;
-
   for (int b = 0; b < nbins; b++) {
     double safe_nf = (state->local_noise_floor[b] > 1e-6)
                          ? state->local_noise_floor[b]
@@ -276,7 +279,6 @@ void process_fft_frame(DecoderState *state, double step_ms) {
       inst_snr = 12.0;
     state->acq_accum[b] = (0.55 * state->acq_accum[b]) + (0.45 * inst_snr);
   }
-
   if (state->frame_count >= 20 && state->avg_noise_floor >= 0.03) {
     acquire_new_stations(state, residual_mags, state->bin_cooldown,
                          band_max_mag, effective_sql, step_ms);
