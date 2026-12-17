@@ -113,8 +113,12 @@ function M.extract_spots(ctx, opts)
       elseif in_db and next_done and i <= s + 1 and nxt == tok
           and (i == s or tokens[i - 1] ~= "DE") then
         emit(tok, "TEST", true, true)
-      elseif in_db and hits >= 2 and not rst_set[nxt:sub(1, 3)]
+      elseif in_db and hits >= 2
           and (i == s or tokens[i - 1] ~= "DE") then
+        emit(tok, "QSO", true, true)
+      elseif in_db and next_done and rst_set[nxt:sub(1, 3)]
+          and (i == s or tokens[i - 1] ~= "DE")
+          and parse_ex(tokens, i) ~= "QSO" then
         emit(tok, "QSO", true, true)
       elseif ex_fallback and not in_db and next_done
           and rst_set[nxt:sub(1, 3)] then
