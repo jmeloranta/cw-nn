@@ -12,6 +12,11 @@ local CUT_DIGIT = {
   ["4"] = "4", E = "5", ["6"] = "6", B = "7", D = "8", N = "9",
 }
 
+local POST_RST_WORDS = {
+  TU = true, DE = true, R = true, RR = true, K = true,
+  BK = true, AR = true, SK = true, ["73"] = true, TEST = true, CQ = true,
+}
+
 local GENERIC_SUFFIX = {
   P = true, M = true, MM = true, AM = true, QRP = true,
   A = true, B = true, L = true, LH = true,
@@ -164,7 +169,6 @@ local function zones_for_call(call)
   end
   return nil
 end
-
 local function parse_zone(tok)
   if not tok or #tok < 1 or #tok > 2 then return nil, nil end
   local out = {}
@@ -188,13 +192,15 @@ end
 
 function pick_token(ctx)
   local vit = ctx.vit_tok or ""
-  if after_rst(ctx.log_buf) then
+  if after_rst(ctx.log_buf) and not POST_RST_WORDS[vit] then
     local call = (ctx.last_call ~= "" and ctx.last_call) or ctx.runner_call
     local allowed = zones_for_call(call)
     if allowed then
       local vz = parse_zone(vit)
-      local cz, cs = parse_zone(ctx.ctc_tok or "")
-      if cz and allowed[cz] and (not vz or not allowed[vz])
+      local ctc = ctx.ctc_tok or ""
+      local cz, cs = parse_zone(ctc)
+      if cz and not POST_RST_WORDS[ctc] and allowed[cz]
+          and (not vz or not allowed[vz])
           and (ctx.ctc_conf or 0.0) >= 0.45 then
         return cs
       end
@@ -212,6 +218,7 @@ local function parse_cqww_exchange(tokens, idx)
   local pfx = t1:sub(1, 3)
   if pfx ~= "5NN" and pfx ~= "599" then return "QSO" end
   local ex = (#t1 > 3) and t1:sub(4, 9) or tokens[idx + 2]
+  if not ex or ex == "" or POST_RST_WORDS[ex] then return "QSO" end
   local z, zs = parse_zone(ex)
   if z and allowed[z] then
     return "5NN " .. zs

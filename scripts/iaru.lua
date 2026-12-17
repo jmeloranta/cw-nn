@@ -16,6 +16,11 @@ local RST_TOK = {
   ["5NN"] = true, ["599"] = true, HNN = true, ENN = true, SNN = true, VNN = true,
 }
 
+local POST_RST_WORDS = {
+  TU = true, DE = true, R = true, RR = true, K = true,
+  BK = true, AR = true, SK = true, ["73"] = true, TEST = true, CQ = true,
+}
+
 local IARU_SOCIETIES = {
   IARU = true, R1 = true, R2 = true, R3 = true,
   ARRL = true, RAC = true, RSGB = true, DARC = true, REF = true,
@@ -85,6 +90,9 @@ function pick_token(ctx)
 
   -- Exchange slot right after RST: society abbreviation or ITU zone 1..90
   if after_rst(ctx.log_buf) then
+    if POST_RST_WORDS[vit] then
+      return nil
+    end
     if IARU_SOCIETIES[vit] then
       return nil
     end
@@ -94,7 +102,7 @@ function pick_token(ctx)
     end
     local vz, vs = parse_itu_zone(vit)
     local cz, cs = parse_itu_zone(ctc)
-    if cz and not vz and conf >= 0.55 then
+    if cz and not vz and not POST_RST_WORDS[ctc] and conf >= 0.55 then
       return cs
     end
     if vz then
@@ -111,7 +119,7 @@ local function parse_iaru_exchange(tokens, idx)
   local pfx = t1:sub(1, 3)
   if not RST_TOK[pfx] then return "QSO" end
   local ex = (#t1 > 3) and t1:sub(4, 9) or tokens[idx + 2]
-  if not ex or ex == "" or ex == "TU" or ex == "R" then return "QSO" end
+  if not ex or ex == "" or POST_RST_WORDS[ex] then return "QSO" end
   if IARU_SOCIETIES[ex] then
     return "5NN " .. ex
   end
