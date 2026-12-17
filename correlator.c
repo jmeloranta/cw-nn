@@ -111,11 +111,14 @@ double eval_station_correlator_snr(const DecoderState *state,
     st->peak_mag *= 0.9995;
   }
 
-  double det_mag = mag, coh = 0.0;
+  double det_mag = mag, coh = 0.0, dphi_norm = 0.0;
   if (st->has_prev_iq && mag > 1e-6) {
     double prev_mag = hypot(st->prev_iq_i, st->prev_iq_q);
     if (prev_mag > 1e-6) {
-      coh = (sum_i * st->prev_iq_i + sum_q * st->prev_iq_q) / (mag * prev_mag);
+      double dotp = st->prev_iq_i * sum_i + st->prev_iq_q * sum_q;
+      double cross = st->prev_iq_i * sum_q - st->prev_iq_q * sum_i;
+      coh = dotp / (mag * prev_mag);
+      dphi_norm = atan2(cross, dotp) / M_PI;
       if (st->is_tone_active && st->verified)
         det_mag *= (0.85 + 0.15 * coh);
     }
@@ -123,6 +126,7 @@ double eval_station_correlator_snr(const DecoderState *state,
   nn_morse_set_phase_coh(&st->nn, coh);
   nn_morse_set_qrm(&st->nn, st->qrm_collision);
   nn_morse_set_probes(&st->nn, mag_l, mag_c, mag_r);
+  nn_morse_set_beat_feats(&st->nn, dphi_norm, 0.0);
 
   double min_mag_gate = band_noise_floor * 0.35;
   double local_snr = (det_mag > min_mag_gate) ? (det_mag / st->env_low) : 0.0;

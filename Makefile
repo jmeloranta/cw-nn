@@ -77,7 +77,7 @@ test_contest.wav: gen_contest_test
 
 # --- Neural Network Data & Training (Manual Only) ---
 
-ifneq ($(filter train train-ctc $(NN_HEADERS) nn_ctc_weights.h,$(MAKECMDGOALS)),)
+ifneq ($(filter train train-ctc $(NN_TOOLS) $(NN_HEADERS) nn_ctc_weights.h,$(MAKECMDGOALS)),)
 
 gen_nn_data: gen_nn_data.c nn_morse.c morse_table.c tracker.c fft.c
 	$(CC) $(TRAIN_CFLAGS) -o $@ $^ -lm -lpthread -ldl

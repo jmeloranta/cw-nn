@@ -1,8 +1,8 @@
 #define _DEFAULT_SOURCE
 #include "kiwisdr_in.h"
 #include "audio_internal.h"
-#include "window.h"
 #include "morse.h"
+#include "window.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>

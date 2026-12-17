@@ -242,25 +242,12 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
     double dotp = st->prev_iq_i * ci + st->prev_iq_q * cq;
     dphi_norm = atan2(cross, dotp) / M_PI;
   }
-  double sub_peak = 0.0, sub_sum = 0.0;
-  int sub_n = WIN_SIZE / 4;
-  for (int s = 0; s < 4; s++) {
-    double acc = 0.0;
-    int base = (ws + s * sub_n) % PRETRIG_RING_SIZE;
-    for (int j = 0; j < sub_n; j += SIM_STRIDE)
-      acc += fabs((double)dec->corr_ring[(base + j) % PRETRIG_RING_SIZE]);
-    double msub = acc / (double)(sub_n / SIM_STRIDE);
-    if (msub > sub_peak)
-      sub_peak = msub;
-    sub_sum += msub;
-  }
-  double sub_par = (sub_peak / (0.25 * sub_sum + 1e-6)) - 1.0;
   st->prev_iq_i = ci;
   st->prev_iq_q = cq;
   st->has_prev_iq = (mag / st->env_low > 2.4);
   nn_morse_set_phase_coh(&st->nn, coh);
   nn_morse_set_probes(&st->nn, mag_l, mag_c, mag_r);
-  nn_morse_set_beat_feats(&st->nn, dphi_norm, sub_par);
+  nn_morse_set_beat_feats(&st->nn, dphi_norm, 0.0);
   nn_morse_push_frame(&st->nn, mag, st->env_low, st->env_high, bins5, step_ms,
                       st->est_dot_ms);
   if (record && rec && rec->n_frames < CTC_MAX_FRAMES) {
@@ -273,6 +260,7 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
     }
   }
 }
+
 typedef struct {
   double freq_hz, drift_hz_s, qrm_hz, qrm_ratio, sig_amp, phase, qrm_phase,
       real_gain, elapsed_s;

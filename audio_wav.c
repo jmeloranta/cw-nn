@@ -1,7 +1,7 @@
 #define _DEFAULT_SOURCE
 #include "audio_internal.h"
-#include "window.h"
 #include "mon_out.h"
+#include "window.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>

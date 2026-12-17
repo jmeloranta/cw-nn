@@ -1,5 +1,4 @@
 #define _DEFAULT_SOURCE
-#include "window.h"
 #include "audio.h"
 #include "calldb.h"
 #include "kiwisdr_in.h"
@@ -12,6 +11,7 @@
 #include "skimmer.h"
 #include "telnet_spot.h"
 #include "ui.h"
+#include "window.h"
 #include <ctype.h>
 #include <errno.h>
 #include <limits.h>
