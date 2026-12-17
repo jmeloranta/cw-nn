@@ -1,4 +1,5 @@
 #define _DEFAULT_SOURCE
+#include "window.h"
 #include "audio.h"
 #include "calldb.h"
 #include "kiwisdr_in.h"
@@ -338,12 +339,8 @@ int main(int argc, char **argv) {
     free(state);
     return 1;
   }
-  for (int i = 0; i < WIN_SIZE; i++)
-    state->hann_window[i] =
-        0.5 * (1.0 - cos((2.0 * M_PI * i) / (WIN_SIZE - 1)));
-  for (int i = 0; i < CORR_WIN_SIZE; i++)
-    state->corr_hann_window[i] =
-        0.5 * (1.0 - cos((2.0 * M_PI * i) / (CORR_WIN_SIZE - 1)));
+  window_init_hann(state->hann_window, WIN_SIZE);
+  window_init_hann(state->corr_hann_window, CORR_WIN_SIZE);
   state->ring_fill = WIN_SIZE / 2;
   state->log_file = fopen(state->log_path, "a");
   if (!state->log_file) {

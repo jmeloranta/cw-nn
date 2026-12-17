@@ -1,6 +1,7 @@
 #define _DEFAULT_SOURCE
 #include "kiwisdr_in.h"
 #include "audio_internal.h"
+#include "window.h"
 #include "morse.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -293,28 +294,6 @@ static void ring_push(KiwiSdrSession *k, float *s, uint32_t n) {
   atomic_store_explicit(&k->r_head, h, memory_order_release);
 }
 
-static void compute_sinc_weights(double frac, double fc, double weights[SINC_TAPS]) {
-  double wsum = 0.0;
-  for (int m = 0; m < SINC_TAPS; m++) {
-    int tap = m - (SINC_HALF - 1);
-    double x = (double)tap - frac;
-    double arg = 2.0 * M_PI * fc * x;
-    double s = (fabs(x) < 1e-9) ? 1.0 : (sin(arg) / arg);
-    double u = ((double)m - frac) / (double)(SINC_TAPS - 1);
-    double w =
-        (u >= 0.0 && u <= 1.0)
-            ? (0.42 - 0.5 * cos(2.0 * M_PI * u) + 0.08 * cos(4.0 * M_PI * u))
-            : 0.0;
-    weights[m] = s * w;
-    wsum += weights[m];
-  }
-  if (wsum != 0.0) {
-    double inv_wsum = 1.0 / wsum;
-    for (int m = 0; m < SINC_TAPS; m++)
-      weights[m] *= inv_wsum;
-  }
-}
-
 static void push_kiwi_iq(KiwiSdrSession *k, const uint8_t *pkt, size_t len) {
   if (!(pkt[3] & 0x08u) || len <= 20 || ((len - 20) & 3u) != 0)
     return;
@@ -369,7 +348,7 @@ static void push_kiwi_iq(KiwiSdrSession *k, const uint8_t *pkt, size_t len) {
     k->q_hist[k->hist_head] = (double)qr * (1.0 / 32768.0);
     while (k->resamp_pos < 1.0) {
       double weights[SINC_TAPS];
-      compute_sinc_weights(k->resamp_pos, fc, weights);
+      compute_sinc_weights(k->resamp_pos, fc, weights, SINC_TAPS);
       double i_acc = 0.0, q_acc = 0.0;
       for (int m = 0; m < SINC_TAPS; m++) {
         int idx = (k->hist_head - (SINC_TAPS - 1) + m) & (SINC_TAPS - 1);
@@ -393,6 +372,7 @@ static void push_kiwi_iq(KiwiSdrSession *k, const uint8_t *pkt, size_t len) {
     ring_push(k, mono, out_n);
   }
 }
+
 static void *kiwisdr_playout(void *p) {
   KiwiSdrSession *k = (KiwiSdrSession *)p;
   float blk[HOP_SIZE] = {0};

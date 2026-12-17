@@ -1,5 +1,6 @@
 #define _DEFAULT_SOURCE
 #include "audio_internal.h"
+#include "window.h"
 #include "mon_out.h"
 #include <math.h>
 #include <stdio.h>
@@ -24,45 +25,6 @@ static void detect_iq_wav_width(DecoderState *state, const char *wav_path) {
   ma_mutex_lock(&state->state_mutex);
   state->active_bins = clamped;
   ma_mutex_unlock(&state->state_mutex);
-}
-
-void mix_iq_to_if(const float *iq_in, float *mono_out, ma_uint32 frames,
-                  double offset_khz, double *phase, double *agc_peak) {
-  const double shift_hz = 1500.0 - (offset_khz * 1000.0);
-  const double dphi = (2.0 * M_PI * shift_hz) / SAMPLE_RATE;
-  double step_r = cos(dphi), step_i = sin(dphi);
-  double wr = cos(*phase), wi = sin(*phase);
-
-  for (ma_uint32 i = 0; i < frames; i++) {
-    double si = (double)iq_in[2 * i];
-    double sq = (double)iq_in[2 * i + 1];
-    double y = si * wr - sq * wi;
-
-    double ay = fabs(y);
-    if (ay > *agc_peak)
-      *agc_peak = 0.99 * (*agc_peak) + 0.01 * ay;
-    else
-      *agc_peak *= 0.9999998;
-    if (*agc_peak < 1e-4)
-      *agc_peak = 1e-4;
-
-    double gain = 0.35 / (*agc_peak);
-    if (gain > 2500.0)
-      gain = 2500.0;
-    mono_out[i] = (float)(y * gain);
-
-    double nwr = wr * step_r - wi * step_i;
-    wi = wr * step_i + wi * step_r;
-    wr = nwr;
-    if ((i & 63) == 63) {
-      double inv_norm = 1.5 - 0.5 * (wr * wr + wi * wi);
-      wr *= inv_norm;
-      wi *= inv_norm;
-    }
-  }
-  *phase = fmod(*phase + dphi * frames, 2.0 * M_PI);
-  if (*phase < 0.0)
-    *phase += 2.0 * M_PI;
 }
 
 static void feed_wav_decoder(DecoderState *state, ma_decoder *decoder,

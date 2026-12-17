@@ -2,6 +2,7 @@
 #include "rtlsdr_in.h"
 #include "audio_internal.h"
 #include "morse.h"
+#include "window.h"
 #include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -40,8 +41,8 @@ struct RtlSdrSession {
   pthread_t thread;
   atomic_int stop_flag;
   int thread_running, num_gains, gains[64];
-  uint32_t fs_hz, resamp_acc, count_in;
-  double dc_i, dc_q, acc_i, acc_q, stg1_i, stg1_q, iq_phase, agc_peak;
+  uint32_t fs_hz;
+  SdrPolyDecimator decim;
 };
 
 int rtlsdr_in_get_gain_count(RtlSdrSession *rtl) {
@@ -123,45 +124,11 @@ static void rtlsdr_rx_cb(unsigned char *buf, uint32_t len, void *ctx) {
   double offset_khz = rtl->state->iq_offset_khz;
   ma_mutex_unlock(&rtl->state->state_mutex);
 
-  uint32_t total_iq = len / 2, out_n = 0;
-  float iq_dec[2048], mono[1024];
   double step_ms = ((double)HOP_SIZE / SAMPLE_RATE) * 1000.0;
-  for (uint32_t n = 0; n < total_iq; n++) {
-    double vi = ((double)buf[2 * n] - 127.5) * (1.0 / 127.5),
-           vq = ((double)buf[2 * n + 1] - 127.5) * (1.0 / 127.5);
-    rtl->dc_i += 0.0005 * (vi - rtl->dc_i);
-    rtl->dc_q += 0.0005 * (vq - rtl->dc_q);
-    rtl->acc_i += (vi - rtl->dc_i);
-    rtl->acc_q += (vq - rtl->dc_q);
-    rtl->count_in++;
-    rtl->resamp_acc += SAMPLE_RATE;
-    if (rtl->resamp_acc >= rtl->fs_hz) {
-      rtl->resamp_acc -= rtl->fs_hz;
-      if (rtl->count_in == 0)
-        continue;
-      double inv_c = 1.0 / (double)rtl->count_in;
-      double d1_i = rtl->acc_i * inv_c, d1_q = rtl->acc_q * inv_c;
-      rtl->acc_i = 0.0;
-      rtl->acc_q = 0.0;
-      rtl->count_in = 0;
-      iq_dec[2 * out_n] = (float)(0.5 * (d1_i + rtl->stg1_i));
-      iq_dec[2 * out_n + 1] = (float)(0.5 * (d1_q + rtl->stg1_q));
-      rtl->stg1_i = d1_i;
-      rtl->stg1_q = d1_q;
-      if (++out_n == 1024) {
-        mix_iq_to_if(iq_dec, mono, out_n, offset_khz, &rtl->iq_phase,
-                     &rtl->agc_peak);
-        audio_process_chunk(rtl->state, mono, out_n, step_ms);
-        out_n = 0;
-      }
-    }
-  }
-  if (out_n > 0) {
-    mix_iq_to_if(iq_dec, mono, out_n, offset_khz, &rtl->iq_phase,
-                 &rtl->agc_peak);
-    audio_process_chunk(rtl->state, mono, out_n, step_ms);
-  }
+  sdr_decim_process_u8(&rtl->decim, rtl->state, buf, len / 2, offset_khz,
+                       step_ms);
 }
+
 static void *rtlsdr_worker(void *p) {
   RtlSdrSession *rtl = (RtlSdrSession *)p;
   if (!atomic_load(&rtl->stop_flag))
@@ -181,7 +148,6 @@ RtlSdrSession *rtlsdr_in_start(DecoderState *state, int rate_index) {
   if (!rtl)
     return NULL;
   rtl->state = state;
-  rtl->agc_peak = 1e-4;
   atomic_init(&rtl->stop_flag, 0);
   if (rtlsdr_open(&rtl->dev, (uint32_t)state->rtlsdr_dev_index) < 0) {
     free(rtl);
@@ -195,6 +161,8 @@ RtlSdrSession *rtlsdr_in_start(DecoderState *state, int rate_index) {
   }
 
   rtl->fs_hz = rtlsdr_in_get_rate_hz(rate_index);
+  sdr_decim_init(&rtl->decim, rtl->fs_hz, SAMPLE_RATE);
+
   if (state->rtlsdr_ppm != 0)
     rtlsdr_set_freq_correction(rtl->dev, state->rtlsdr_ppm);
   if (state->rtlsdr_direct > 0)

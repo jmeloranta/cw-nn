@@ -3,6 +3,7 @@
 #include "audio_internal.h"
 #include "morse.h"
 #include "rtlsdr_in.h"
+#include "window.h"
 #include <arpa/inet.h>
 #include <math.h>
 #include <netdb.h>
@@ -34,8 +35,8 @@ struct RtlTcpSession {
   atomic_int stop_flag;
   pthread_t thread;
   pthread_mutex_t tx_lock;
-  uint32_t fs_hz, resamp_acc, count_in;
-  double dc_i, dc_q, acc_i, acc_q, stg1_i, stg1_q, iq_phase, agc_peak;
+  uint32_t fs_hz;
+  SdrPolyDecimator decim;
 };
 
 static int send_cmd(RtlTcpSession *tcp, uint8_t cmd, uint32_t param) {
@@ -148,7 +149,6 @@ void rtltcp_in_set_freq_khz(RtlTcpSession *tcp, double user_khz) {
 static void *rtltcp_worker(void *p) {
   RtlTcpSession *tcp = (RtlTcpSession *)p;
   uint8_t buf[32768];
-  float iq_dec[2048], mono[1024];
   double step_ms = ((double)HOP_SIZE / SAMPLE_RATE) * 1000.0;
   size_t carry = 0;
   while (!atomic_load(&tcp->stop_flag)) {
@@ -161,42 +161,8 @@ static void *rtltcp_worker(void *p) {
 
     size_t total = carry + (size_t)n, pairs = total / 2;
     carry = total & 1u;
-    uint32_t out_n = 0;
-    for (size_t i = 0; i < pairs; i++) {
-      double vi = ((double)buf[2 * i] - 127.5) * (1.0 / 127.5),
-             vq = ((double)buf[2 * i + 1] - 127.5) * (1.0 / 127.5);
-      tcp->dc_i += 0.0005 * (vi - tcp->dc_i);
-      tcp->dc_q += 0.0005 * (vq - tcp->dc_q);
-      tcp->acc_i += (vi - tcp->dc_i);
-      tcp->acc_q += (vq - tcp->dc_q);
-      tcp->count_in++;
-      tcp->resamp_acc += SAMPLE_RATE;
-      if (tcp->resamp_acc >= tcp->fs_hz) {
-        tcp->resamp_acc -= tcp->fs_hz;
-        if (tcp->count_in == 0)
-          continue;
-        double inv_c = 1.0 / (double)tcp->count_in, d1_i = tcp->acc_i * inv_c,
-               d1_q = tcp->acc_q * inv_c;
-        tcp->acc_i = 0.0;
-        tcp->acc_q = 0.0;
-        tcp->count_in = 0;
-        iq_dec[2 * out_n] = (float)(0.5 * (d1_i + tcp->stg1_i));
-        iq_dec[2 * out_n + 1] = (float)(0.5 * (d1_q + tcp->stg1_q));
-        tcp->stg1_i = d1_i;
-        tcp->stg1_q = d1_q;
-        if (++out_n == 1024) {
-          mix_iq_to_if(iq_dec, mono, out_n, offset_khz, &tcp->iq_phase,
-                       &tcp->agc_peak);
-          audio_process_chunk(tcp->state, mono, out_n, step_ms);
-          out_n = 0;
-        }
-      }
-    }
-    if (out_n > 0) {
-      mix_iq_to_if(iq_dec, mono, out_n, offset_khz, &tcp->iq_phase,
-                   &tcp->agc_peak);
-      audio_process_chunk(tcp->state, mono, out_n, step_ms);
-    }
+    sdr_decim_process_u8(&tcp->decim, tcp->state, buf, pairs, offset_khz,
+                         step_ms);
     if (carry)
       buf[0] = buf[total - 1];
   }
@@ -271,11 +237,12 @@ RtlTcpSession *rtltcp_in_start(DecoderState *state, int rate_index) {
   atomic_init(&tcp->stop_flag, 0);
   tcp->state = state;
   tcp->sock_fd = fd;
-  tcp->agc_peak = 1e-4;
   uint32_t tuner_type = ((uint32_t)hdr[4] << 24) | ((uint32_t)hdr[5] << 16) |
                         ((uint32_t)hdr[6] << 8) | hdr[7];
   populate_tuner_gains(tcp, tuner_type);
   tcp->fs_hz = rtlsdr_in_get_rate_hz(rate_index);
+  sdr_decim_init(&tcp->decim, tcp->fs_hz, SAMPLE_RATE);
+
   send_cmd(tcp, 0x02, tcp->fs_hz);
   if (state->rtlsdr_ppm != 0)
     send_cmd(tcp, 0x05, (uint32_t)state->rtlsdr_ppm);
