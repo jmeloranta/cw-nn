@@ -2,18 +2,20 @@
 
 A high-performance, real-time, multi-channel Morse code (CW) skimmer written in
 C11 with a GTK4 waterfall/spectrum UI, DX Cluster Telnet server, scriptable Lua
-token, spot-trigger, and online-verification policy hooks, and a hybrid acoustic + neural network decoding pipeline.
+token, spot-trigger, and online-verification policy hooks, and a hybrid acoustic +
+neural network decoding pipeline.
 
 ## Features
 - **Wideband Multi-Channel Tracking:** Simultaneously acquires, tracks, and
   decodes dozens of CW signals across audio WAVs, RTL-SDR / `rtl_tcp` I/Q
-  streams, or KiwiSDR receivers.
+  streams, or KiwiSDR receivers using shared Hann/Blackman-sinc resampling and
+  polyphase I/Q decimation (`window.c`).
 - **Hybrid Neural Network & Viterbi Decoding:** Combines a 16-channel
   spectro-temporal + envelope neural network (`v10` CNN) and an 18-channel
-  `CTC v4` BiGRU (40 classes, including beat-note channels `cur_dphi` and
-  `cur_par`) in `nn_morse.c` with 12-beam `MASTER.SCP` and ITU
-  callsign-structure CTC search, multi-hypothesis speed locking
-  (`speed_lock.c`), neural WPM estimation (`nn_wpm.c`), and cross-word
+  `CTC v4` BiGRU (40 classes, including inter-hop phase velocity `cur_dphi`) in
+  `nn_morse.c` with 12-beam `MASTER.SCP` and ITU callsign-structure CTC
+  search, pre-trigger neural replay (`dsp_acq.c`), multi-hypothesis speed
+  locking (`speed_lock.c`), neural WPM estimation (`nn_wpm.c`), and cross-word
   candidate reranking (`nn_rerank.c`).
 - **Lua Post-Processing & Spot Extraction (`lua_post.c`):** Pre-warms
   per-tracker isolated Lua VMs (plus a private verification worker VM) with
@@ -30,9 +32,12 @@ token, spot-trigger, and online-verification policy hooks, and a hybrid acoustic
   transient errors). Filtering rules live in Lua, and runtime controls (enable
   toggle, cache counts, and `Clear Cache`) live in the GTK4 `Settings` popover.
 - **Co-Channel & Pileup Separation:** Uses sub-bin 3-probe phasor cancellation
-  (`correlator_probe.c`), dual low/high-threshold co-channel shadow trackers
-  (`cochannel_shadow.c`), QSB trough envelope tracking (`correlator.c`), and
-  active-subband QRN impulse blanking (`dsp.c`).
+  with 2x2 Hermitian Gram projection for close-spaced (`8`–`45 Hz`) simultaneous
+  keying (`correlator_probe.c`), dual low/high-threshold co-channel shadow
+  trackers including zero-beat high-contrast pileups (`cochannel_shadow.c`,
+  `dsp.c`), QSB trough envelope tracking (`correlator.c`), and toggleable
+  active-subband QRN impulse blanking (`dsp.c`, `--nb` / `--no-nb`,
+  `--nb-level`, and toolbar `NB` + `Settings` controls).
 - **Steady-State Plateau SNR & Clean Spotting:** Measures signal strength from
   steady-state key-down plateaus, keeps duplicate re-spot prevention (256-entry
   spot history ring) and worked-station / `--strict-db` filtering in C
@@ -40,8 +45,9 @@ token, spot-trigger, and online-verification policy hooks, and a hybrid acoustic
 - **Zero Python Dependencies:** Synthetic training data generation (including
   Watterson HF fading/multipath simulation) and model training are implemented
   in pure OpenMP-accelerated C.
-- **DX Cluster & Logging:** Built-in Telnet DX spot server, CSV spot logging,
-  and `MASTER.SCP` callsign database validation.
+- **DX Cluster & Logging:** Built-in Telnet DX spot server (gating broadcasts on
+  client callsign login), CSV spot logging, and `MASTER.SCP` callsign database
+  validation.
 
 ## Dependencies
 - **Compiler & Build:** `gcc` (with `-std=c11` and `-fopenmp`), `make`,
@@ -91,10 +97,14 @@ make train
 # Headless mode using the classical Viterbi decoder (no neural network)
 ./skimmer -q --no-nn --lua scripts/general.lua test_track1.wav
 
+# Customize or disable the broadband QRN impulse noise blanker at launch
+./skimmer --nb --nb-level 4.0
+./skimmer --no-nb
+
 # Disable background HamDB lookups at launch
 CWSKIMMER_NO_ONLINE_VERIFY=1 ./skimmer -q --nn test_contest.wav
 
-# Launch the GTK4 graphical waterfall & channel monitor (switch Lua & HamDB in Settings)
+# Launch the GTK4 graphical waterfall & channel monitor (switch Lua, NB Level & HamDB in Settings)
 ./skimmer
 ```
 
@@ -104,15 +114,17 @@ CWSKIMMER_NO_ONLINE_VERIFY=1 ./skimmer -q --nn test_contest.wav
   default `extract_spots(ctx)` trigger extraction, and HamDB verification hooks.
 - `scripts/iaru.lua`: Wraps `scripts/contest.lua` with 5..6 character `*HQ`
   callsign handling (even when unlisted in `MASTER.SCP` or HamDB), ITU zone
-  (`1`–`90`) cut-digit parsing, and IARU member-society abbreviations.
+  (`1`–`90`) cut-digit parsing (with post-RST prosign guards), and IARU
+  member-society abbreviations.
 - `scripts/cqww.lua`: Wraps `scripts/contest.lua` with soft CQ zone (`1`–`40`)
   prefix cross-checks across all 40 zones, opt-in secondary exchange fallback
   (`exchange_fallback = true`), and zone-verified online spot allowance.
 - `scripts/general.lua`: Preserves Q-codes, ragchew vocabulary, prosigns, and
   short CW notation alongside general-band QSO text.
 - `scripts/common.lua`: Shared helpers (`split_portable`, `is_dit_noise`,
-  `extract_spots`, `is_us_prefix`, `should_online_verify`, and
-  `filter_online_spot`), resolved automatically via `package.path`.
+  `extract_spots` supporting `CQ`, `TEST`, `QRZ?`, `TU`, `DE`, and `<CALL> 5NN`
+  exchanges, `is_us_prefix`, `should_online_verify`, and `filter_online_spot`),
+  resolved automatically via `package.path`.
 
 ## Regression Tests
 The `Makefile` includes synthetic multi-station test generators covering QSB
