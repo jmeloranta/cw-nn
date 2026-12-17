@@ -65,39 +65,26 @@ double eval_station_correlator_snr(const DecoderState *state,
   if (band_noise_floor < 1e-6)
     band_noise_floor = 1e-6;
 
-  double est_contrast =
-      (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
-
-  int close_qrm = 0;
-  for (int j = 0; j < MAX_STATIONS; j++) {
-    const StationTracker *other = &state->stations[j];
-    if (other == st || !other->active || !other->verified)
-      continue;
-    double adf = fabs(other->kf_freq_hz - st->kf_freq_hz);
-    if (adf >= 8.0 && adf <= 110.0) {
-      close_qrm = 1;
-      break;
-    }
-  }
+  int close_qrm = st->qrm_collision;
   if (!close_qrm && st->verified && st->early_redecoded) {
-    int min_d = (est_contrast > 15.0) ? 7 : 5;
-    int max_d = (int)(110.0 / BIN_HZ) + 1;
+    int max_d = (int)(220.0 / BIN_HZ) + 1;
     int hot_nb = 0;
     for (int d = -max_d; d <= max_d; d++) {
-      if (d > -min_d && d < min_d)
-        continue;
       int nb = b_idx + d;
-      if (nb >= 0 && nb < NUM_BINS &&
+      if ((d < -4 || d > 4) && nb >= 0 && nb < NUM_BINS &&
           state->display_spectrum[nb] > band_noise_floor * 4.5 &&
           state->display_spectrum[nb] > st->env_high * 0.50) {
         hot_nb++;
       }
     }
-    if (hot_nb >= 1 && hot_nb <= 6)
+    if (hot_nb >= 1 && hot_nb <= 8)
       close_qrm = 1;
   }
-  st->qrm_collision = close_qrm;
+  if (close_qrm)
+    st->qrm_collision = 1;
 
+  double est_contrast =
+      (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
   int is_weak_sig = (est_contrast < 4.8 && st->est_dot_ms >= 42.0);
   double long_thresh = st->prev_long_win ? 70.0 : 80.0;
   int use_long_win = (st->verified && st->early_redecoded &&
@@ -112,6 +99,7 @@ double eval_station_correlator_snr(const DecoderState *state,
                                       &sum_i, &sum_q, &mag_l, &mag_c, &mag_r);
   st->last_corr_mag = mag;
   st->last_neighbor_mag = (mag_l > mag_r) ? mag_l : mag_r;
+
   update_envelope_slicer(st, mag, band_noise_floor, dt_s);
 
   if (st->is_tone_active && st->active_ms >= 20.0) {
@@ -156,14 +144,10 @@ double eval_station_correlator_snr(const DecoderState *state,
 
   double contrast = st->env_high / st->env_low;
   if (contrast > 4.6 && det_mag > min_mag_gate) {
-    double eff_high = (st->env_high > st->env_low * 22.0)
-                          ? (st->env_low * 22.0)
-                          : st->env_high;
-    double eff_contrast = eff_high / st->env_low;
-    double alpha_hi = 0.34 + ((eff_contrast - 4.6) / 16.0) * 0.035;
+    double alpha_hi = 0.34 + ((contrast - 4.6) / 16.0) * 0.035;
     if (alpha_hi > 0.375)
       alpha_hi = 0.375;
-    double slicer = alpha_hi * eff_high + (1.0 - alpha_hi) * st->env_low;
+    double slicer = alpha_hi * st->env_high + (1.0 - alpha_hi) * st->env_low;
     double sliced_snr = (det_mag / slicer) * 3.8;
     double blend = (contrast >= 5.2) ? 1.0 : ((contrast - 4.6) / 0.6);
     return (1.0 - blend) * local_snr + blend * sliced_snr;

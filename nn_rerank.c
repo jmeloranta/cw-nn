@@ -83,6 +83,21 @@ double nn_rerank_score_seq(const char *seq) {
   return nll / (double)(len - 1);
 }
 
+static int calldb_tok_match(const char *tok) {
+  if (calldb_exists(tok))
+    return 1;
+  const char *slash = strchr(tok, '/');
+  if (!slash)
+    return 0;
+  int blen = (int)(slash - tok);
+  if (blen < 3 || blen >= 16)
+    return 0;
+  char base[16];
+  memcpy(base, tok, (size_t)blen);
+  base[blen] = '\0';
+  return calldb_exists(base);
+}
+
 static double calldb_seq_bonus(const char *seq) {
   if (calldb_count() <= 0 || !seq || !seq[0])
     return 0.0;
@@ -91,8 +106,8 @@ static double calldb_seq_bonus(const char *seq) {
   double bonus = 0.0;
   char *saveptr = NULL, *tok = strtok_r(buf, " ", &saveptr);
   while (tok) {
-    if (strlen(tok) >= 4 && calldb_exists(tok))
-      bonus -= 0.35;
+    if (strlen(tok) >= 4 && calldb_tok_match(tok))
+      bonus -= 0.85;
     tok = strtok_r(NULL, " ", &saveptr);
   }
   return bonus;
