@@ -115,7 +115,7 @@ static int call_in_db_or_base(const char *call) {
 }
 
 static int has_nearby_spot(const DecoderState *state, double freq_hz,
-                           double tol_hz, int cand_in_db) {
+                           double tol_hz, int cand_in_db, const char *call) {
   time_t now = time(NULL);
   int limit = (state->spot_count < MAX_SPOTS) ? state->spot_count : MAX_SPOTS;
   for (int i = 0; i < limit; i++) {
@@ -123,8 +123,14 @@ static int has_nearby_spot(const DecoderState *state, double freq_hz,
       continue;
     if (cand_in_db && !state->spots[i].in_db)
       continue;
-    if (fabs(state->spots[i].freq_hz - freq_hz) < tol_hz)
+    if (fabs(state->spots[i].freq_hz - freq_hz) < tol_hz) {
+      if (cand_in_db && call && state->spots[i].in_db &&
+          strcmp(state->spots[i].callsign, call) != 0 &&
+          !is_near_duplicate_call(state->spots[i].callsign, call) &&
+          strncmp(state->spots[i].callsign, call, 3) != 0)
+        continue;
       return 1;
+    }
   }
   return 0;
 }
@@ -304,8 +310,8 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st) {
   for (int i = 0; i < n_hits; i++) {
     int in_db = call_in_db_or_base(hits[i].callsign);
     double near_tol = in_db ? 4.5 : 32.0;
-    if (hits[i].near_check &&
-        has_nearby_spot(state, st->kf_freq_hz, near_tol, in_db))
+    if (hits[i].near_check && has_nearby_spot(state, st->kf_freq_hz, near_tol,
+                                              in_db, hits[i].callsign))
       continue;
     record_spot(state, st, hits[i].callsign, hits[i].mode_tag,
                 hits[i].strong_ctx);
