@@ -2,6 +2,7 @@
 #include "window.h"
 #include "audio_internal.h"
 #include "morse.h"
+#include "wav_rec.h"
 #include <math.h>
 #include <string.h>
 
@@ -138,6 +139,7 @@ void sdr_decim_process_u8(SdrPolyDecimator *d, DecoderState *state,
       d->phase_pos += d->phase_step;
 
       if (++out_n == 1024) {
+        wav_rec_push_f32(state, iq_dec, out_n, 2);
         mix_iq_to_if(iq_dec, mono, out_n, offset_khz, &d->iq_phase,
                      &d->agc_peak);
         audio_process_chunk(state, mono, out_n, step_ms);
@@ -148,6 +150,7 @@ void sdr_decim_process_u8(SdrPolyDecimator *d, DecoderState *state,
   }
 
   if (out_n > 0) {
+    wav_rec_push_f32(state, iq_dec, out_n, 2);
     mix_iq_to_if(iq_dec, mono, out_n, offset_khz, &d->iq_phase, &d->agc_peak);
     audio_process_chunk(state, mono, out_n, step_ms);
   }

@@ -2,6 +2,7 @@
 #include "nn_wpm.h"
 #include "ui_export.h"
 #include "ui_toolbar_internal.h"
+#include "wav_rec.h"
 #include <math.h>
 #include <stdio.h>
 
@@ -18,6 +19,28 @@ static void on_gain_changed(GObject *obj, GParamSpec *pspec,
                             gpointer user_data);
 static void on_width_changed(GObject *obj, GParamSpec *pspec,
                              gpointer user_data);
+
+static void on_rec_toggled(GtkToggleButton *btn, gpointer user_data) {
+  UiToolbar *tb = (UiToolbar *)user_data;
+  if (!tb || tb->updating || !tb->state)
+    return;
+  int want_on = gtk_toggle_button_get_active(btn) ? 1 : 0;
+  if (want_on) {
+    char path[512];
+    if (wav_rec_start(tb->state, NULL, path, sizeof(path))) {
+      gtk_button_set_label(GTK_BUTTON(btn), "Stop Rec");
+      gtk_widget_add_css_class(GTK_WIDGET(btn), "destructive-action");
+    } else {
+      tb->updating = 1;
+      gtk_toggle_button_set_active(btn, FALSE);
+      tb->updating = 0;
+    }
+  } else {
+    wav_rec_stop(tb->state);
+    gtk_button_set_label(GTK_BUTTON(btn), "Rec");
+    gtk_widget_remove_css_class(GTK_WIDGET(btn), "destructive-action");
+  }
+}
 
 void ui_toolbar_apply_width_khz(DecoderState *state, double w_khz) {
   int bins = (int)llround((w_khz * 1000.0) / BIN_HZ) - MIN_BIN + 1;
@@ -88,6 +111,7 @@ static void sync_width_options(UiToolbar *tb, int rate_idx) {
                                     G_CALLBACK(on_width_changed), tb);
   ui_toolbar_apply_width_khz(tb->state, k_width_khz[sel]);
 }
+
 void ui_toolbar_refresh_source_bar(UiToolbar *tb, int default_dev) {
   if (!tb || !tb->state || !tb->session)
     return;
@@ -146,6 +170,18 @@ void ui_toolbar_refresh_source_bar(UiToolbar *tb, int default_dev) {
     tb->gains_synced = 0;
     sync_gain_options(tb);
     sync_width_options(tb, sel_dev);
+  }
+  if (tb->rec_toggle) {
+    int rec = wav_rec_is_active(state);
+    tb->updating = 1;
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(tb->rec_toggle), rec != 0);
+    tb->updating = 0;
+    gtk_button_set_label(GTK_BUTTON(tb->rec_toggle), rec ? "Stop Rec" : "Rec");
+    if (rec)
+      gtk_widget_add_css_class(tb->rec_toggle, "destructive-action");
+    else
+      gtk_widget_remove_css_class(tb->rec_toggle, "destructive-action");
+    gtk_widget_set_sensitive(tb->rec_toggle, !state->is_wav_mode);
   }
 }
 
@@ -405,6 +441,12 @@ UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
   GtkWidget *clear_btn = gtk_button_new_with_label("Clear");
   g_signal_connect(clear_btn, "clicked", G_CALLBACK(on_clear_clicked), tb);
   gtk_box_append(GTK_BOX(bar), clear_btn);
+  tb->rec_toggle = gtk_toggle_button_new_with_label("Rec");
+  gtk_widget_set_tooltip_text(
+      tb->rec_toggle, "Record live stream to WAV for offline decoder testing");
+  gtk_widget_set_sensitive(tb->rec_toggle, !state->is_wav_mode);
+  g_signal_connect(tb->rec_toggle, "toggled", G_CALLBACK(on_rec_toggled), tb);
+  gtk_box_append(GTK_BOX(bar), tb->rec_toggle);
   GtkWidget *export_btn = gtk_button_new_with_label("Export Info");
   g_signal_connect(export_btn, "clicked", G_CALLBACK(on_export_clicked), tb);
   gtk_box_append(GTK_BOX(bar), export_btn);

@@ -11,6 +11,7 @@
 #include "skimmer.h"
 #include "telnet_spot.h"
 #include "ui.h"
+#include "wav_rec.h"
 #include "window.h"
 #include <ctype.h>
 #include <errno.h>
@@ -141,6 +142,8 @@ static void print_usage(const char *prog) {
   printf("      --ppm <ppm>          Crystal error in PPM (default: 0)\n");
   printf("      --upconverter <khz>  HF upconverter LO freq in kHz\n");
   printf("      --monitor / --no-monitor  Toggle speaker monitor audio\n");
+  printf("      --record [path]      Record live stream to WAV (auto-named if "
+         "omitted)\n");
   printf("  -l, --log <path>         Decoded text log file\n");
   printf("  -c, --csv <path>         DX spot CSV log file\n");
   printf("  -q, --quiet              Headless mode (no GUI)\n");
@@ -256,6 +259,14 @@ static int parse_args(int argc, char **argv, DecoderState *state,
       state->monitor_audio = 1;
     } else if (strcmp(a, "--no-monitor") == 0) {
       state->monitor_audio = 0;
+    } else if (strcmp(a, "--record") == 0) {
+      state->is_recording = 1;
+      if (has_val && argv[i + 1][0] != '-')
+        snprintf(state->record_path, sizeof(state->record_path), "%s",
+                 argv[++i]);
+    } else if (strncmp(a, "--record=", 9) == 0) {
+      state->is_recording = 1;
+      snprintf(state->record_path, sizeof(state->record_path), "%s", a + 9);
     } else if ((strcmp(a, "-l") == 0 || strcmp(a, "--log") == 0) && has_val) {
       snprintf(state->log_path, sizeof(state->log_path), "%s", argv[++i]);
     } else if ((strcmp(a, "-c") == 0 || strcmp(a, "--csv") == 0) && has_val) {
@@ -281,7 +292,6 @@ static int parse_args(int argc, char **argv, DecoderState *state,
   }
   return 0;
 }
-
 int main(int argc, char **argv) {
   struct sigaction sa;
   setenv("OMP_WAIT_POLICY", "PASSIVE", 0);
@@ -292,7 +302,6 @@ int main(int argc, char **argv) {
   sa.sa_handler = handle_sigint;
   sigaction(SIGINT, &sa, NULL);
   sigaction(SIGTERM, &sa, NULL);
-
   DecoderState *state = calloc(1, sizeof(DecoderState));
   if (!state)
     return 1;
@@ -378,6 +387,10 @@ int main(int argc, char **argv) {
             strerror(errno));
   if (state->telnet_port > 0 && telnet_spot_start(state->telnet_port) < 0)
     fprintf(stderr, "[TELNET] Failed to bind port %d\n", state->telnet_port);
+  int auto_rec = state->is_recording;
+  state->is_recording = 0;
+  if (auto_rec && wav_path == NULL)
+    wav_rec_start(state, state->record_path, NULL, 0);
   int ok = 0;
   if (state->quiet_mode) {
     if (state->kiwisdr_mode)
@@ -397,6 +410,7 @@ int main(int argc, char **argv) {
       audio_session_destroy(sess);
     }
   }
+  wav_rec_stop(state);
   ma_mutex_lock(&state->state_mutex);
   for (int i = 0; i < MAX_STATIONS; i++) {
     StationTracker *st = &state->stations[i];

@@ -9,7 +9,7 @@ struct UiToolbar {
   GtkWidget *source_btn, *device_dropdown, *band_dropdown, *freq_spin,
       *gain_dropdown, *width_dropdown;
   GtkWidget *level_bar, *level_label, *sql_scale, *sql_value_label,
-      *auto_toggle, *nb_toggle, *nn_toggle, *wpm_toggle;
+      *auto_toggle, *nb_toggle, *nn_toggle, *wpm_toggle, *rec_toggle;
   /* Source popover widgets */
   GtkWidget *source_popover, *wav_path_entry, *wav_iq_check, *rtl_idx_spin,
       *rtl_direct_dd, *rtl_ppm_spin, *rtltcp_entry, *kiwi_host_entry,

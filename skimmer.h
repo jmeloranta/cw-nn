@@ -191,6 +191,8 @@ typedef struct {
 
   char source_name[128];
   int is_wav_mode;
+  int is_recording;
+  char record_path[512];
   atomic_int playback_finished;
   FILE *log_file;
   FILE *spot_file;

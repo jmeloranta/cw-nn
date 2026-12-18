@@ -4,6 +4,7 @@
 #include "audio_internal.h"
 #include "dsp.h"
 #include "mon_out.h"
+#include "wav_rec.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,6 +14,8 @@ static char g_switched_wav[4096];
 
 void audio_process_chunk(DecoderState *state, const float *samples,
                          ma_uint32 frame_count, double step_ms) {
+
+  wav_rec_push_f32(state, samples, frame_count, 1);
   mon_out_push(state, samples, frame_count);
   for (ma_uint32 i = 0; i < frame_count; i++) {
     float s = samples[i];
@@ -169,6 +172,18 @@ int audio_session_start(AudioSession *sess, int device_index) {
   ensure_capture_context(sess);
   if (!sess->has_context || sess->capture_count == 0)
     return 0;
+
+  if (device_index < 0) {
+    for (ma_uint32 i = 0; i < sess->capture_count; i++) {
+      if (sess->capture_infos[i].isDefault) {
+        device_index = (int)i;
+        break;
+      }
+    }
+    if (device_index < 0)
+      device_index = 0;
+  }
+
   ma_device_config dev_cfg = ma_device_config_init(ma_device_type_capture);
   dev_cfg.capture.format = ma_format_f32;
   dev_cfg.capture.channels = 1;
@@ -198,6 +213,7 @@ int audio_session_switch_source(AudioSession *sess, const char *wav_path,
                                 int device_index) {
   if (!sess || !sess->state)
     return 0;
+  wav_rec_stop(sess->state);
   audio_session_stop(sess);
 
   DecoderState *st = sess->state;
@@ -286,7 +302,6 @@ const char *audio_session_get_gain_label(AudioSession *sess, int index,
   return rtlsdr_in_get_gain_label(sess ? sess->rtl_sess : NULL, index, buf, sz,
                                   is_selected);
 }
-
 void audio_session_set_gain_index(AudioSession *sess, int index) {
   if (sess && sess->kiwi_sess)
     kiwisdr_in_set_gain_index(sess->kiwi_sess, index);
@@ -295,7 +310,6 @@ void audio_session_set_gain_index(AudioSession *sess, int index) {
   else if (sess && sess->rtl_sess)
     rtlsdr_in_set_gain_index(sess->rtl_sess, index);
 }
-
 void audio_session_stop(AudioSession *sess) {
   if (!sess)
     return;
@@ -322,10 +336,10 @@ void audio_session_stop(AudioSession *sess) {
   }
   mon_out_stop();
 }
-
 void audio_session_destroy(AudioSession *sess) {
   if (!sess)
     return;
+  wav_rec_stop(sess->state);
   audio_session_stop(sess);
   if (sess->has_context) {
     ma_context_uninit(&sess->context);

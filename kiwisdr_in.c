@@ -2,6 +2,7 @@
 #include "kiwisdr_in.h"
 #include "audio_internal.h"
 #include "morse.h"
+#include "wav_rec.h"
 #include "window.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -360,6 +361,7 @@ static void push_kiwi_iq(KiwiSdrSession *k, const uint8_t *pkt, size_t len) {
       iq_up[2 * out_n + 1] = (float)q_acc;
       k->resamp_pos += step;
       if (++out_n == 1024) {
+        wav_rec_push_f32(k->state, iq_up, out_n, 2);
         mix_iq_to_if(iq_up, mono, out_n, off_khz, &k->iq_phase, &k->agc_peak);
         ring_push(k, mono, out_n);
         out_n = 0;
@@ -368,6 +370,7 @@ static void push_kiwi_iq(KiwiSdrSession *k, const uint8_t *pkt, size_t len) {
     k->resamp_pos -= 1.0;
   }
   if (out_n > 0) {
+    wav_rec_push_f32(k->state, iq_up, out_n, 2);
     mix_iq_to_if(iq_up, mono, out_n, off_khz, &k->iq_phase, &k->agc_peak);
     ring_push(k, mono, out_n);
   }
