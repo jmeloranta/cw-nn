@@ -117,8 +117,6 @@ static void print_usage(const char *prog) {
       "      --call <callsign>    Station callsign (KiwiSDR + RBN spotter)\n");
   printf("  -s, --squelch <snr>      Base SNR threshold (default: 3.8)\n");
   printf("      --no-auto            Disable auto-squelch on startup\n");
-  printf("      --nb / --no-nb       Enable/disable QRN noise blanker "
-         "(default: on)\n");
   printf("  -f, --freq <khz>         VFO / I/Q center freq in kHz\n");
   printf("  -w, --width <khz>        Passband width in kHz (2.0..85.0)\n");
   printf("  -d, --db <path>          Callsign DB (default: MASTER.SCP)\n");
