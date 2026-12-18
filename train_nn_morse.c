@@ -238,6 +238,7 @@ static void fwd_cls_from_hid(const float hid[NN_HID_DIM], const float *wh_cls,
   }
   softmax_lp(out_lp, n_cls);
 }
+
 static float fwd_tone(const Net *m, const float x[NN_TONE_WIN][NN_FEAT_DIM],
                       float h1[NN_TONE_WIN][NN_TONE_CH],
                       float h2[NN_TONE_WIN][NN_TONE_CH]) {
@@ -356,6 +357,7 @@ static void bwd_head_joint(const Net *m, Net *g,
       }
     }
 }
+
 static void step_sample(const Net *m, Net *g, const ElemRec *r, uint32_t *rng,
                         float inv_bs) {
   float xm[NN_WIN_TICKS][NN_FEAT_DIM], xg[NN_WIN_TICKS][NN_FEAT_DIM],
@@ -365,6 +367,18 @@ static void step_sample(const Net *m, Net *g, const ElemRec *r, uint32_t *rng,
       xm[t][c] = r->x_mark[t][c] + rand_n(rng) * 0.015f;
       xg[t][c] = r->x_gap[t][c] + rand_n(rng) * 0.015f;
     }
+  /* QSB trough / noise-blanker hit masking on 1-2 ticks */
+  if (rand_u(rng) < 0.45f) {
+    int mw = 1 + (int)(rng_next(rng) & 1u);
+    int mt = 4 + (int)(rng_next(rng) % (uint32_t)(NN_WIN_TICKS - mw - 6));
+    float att = 0.20f + 0.25f * rand_u(rng);
+    for (int dt = 0; dt < mw; dt++) {
+      xm[mt + dt][0] *= att;
+      for (int b = 4; b < 9; b++)
+        xm[mt + dt][b] *= att;
+      xm[mt + dt][15] *= att;
+    }
+  }
   for (int t = 0; t < NN_TONE_WIN; t++)
     for (int c = 0; c < NN_FEAT_DIM; c++)
       xt[t][c] = r->x_tone[t][c] + rand_n(rng) * 0.015f;
@@ -505,7 +519,7 @@ static void export_header(const Net *m, const char *path, int n_tot, int epochs,
   fprintf(fp, "static const float B_TO = %.6ff;\n", m->bto);
   fprintf(fp, "\n#pragma GCC diagnostic pop\n#endif\n");
   fclose(fp);
-  printf("[TRAIN] Exported v9 3-layer + char-head weights to %s\n", path);
+  printf("[TRAIN] Exported v10 3-layer + char-head weights to %s\n", path);
 }
 
 int main(int argc, char **argv) {
@@ -533,7 +547,7 @@ int main(int argc, char **argv) {
     perm[j] = t;
   }
   int n_val = n_tot / 10, n_tr = n_tot - n_val, steps = epochs * (n_tr / bs),
-      step = 0;
+      warmup_steps = (n_tr / bs > 1) ? (n_tr / bs) : 1, step = 0;
   Net net, best_net, grad;
   init_net(&net, &rng);
   best_net = net;
@@ -563,9 +577,18 @@ int main(int argc, char **argv) {
           g[p] += ((float *)&lg)[p];
       }
       step++;
-      float lr = 1e-4f + 0.5f * (2.5e-3f - 1e-4f) *
-                             (1.0f + cosf((float)M_PI * (float)step /
-                                          (float)(steps > 1 ? steps : 1)));
+      float lr;
+      if (step <= warmup_steps) {
+        lr = 1e-4f + (2.5e-3f - 1e-4f) * ((float)step / (float)warmup_steps);
+      } else {
+        int decay_steps =
+            (steps - warmup_steps > 1) ? (steps - warmup_steps) : 1;
+        float prog = (float)(step - warmup_steps) / (float)decay_steps;
+        if (prog > 1.0f)
+          prog = 1.0f;
+        lr = 1e-4f +
+             0.5f * (2.5e-3f - 1e-4f) * (1.0f + cosf((float)M_PI * prog));
+      }
       float bc1 = 1.0f - powf(0.9f, (float)step),
             bc2 = 1.0f - powf(0.999f, (float)step);
       for (int p = 0; p < N_PARAMS; p++) {

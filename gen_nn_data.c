@@ -19,6 +19,7 @@ int compare_doubles(const void *a, const void *b) {
 #define NOISE_TBL_SIZE 16384
 #define NOISE_TBL_MASK (NOISE_TBL_SIZE - 1)
 #define MAX_REAL_SAMPLES (SAMPLE_RATE * 24)
+#define WATTERSON_DELAY_MAX 64
 
 static const char ALPHA[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/?";
 static double g_gz_coeff[NUM_BINS], g_gz_cos[NUM_BINS], g_gz_sin[NUM_BINS];
@@ -37,6 +38,10 @@ static inline double rand_u(uint32_t *s) {
 }
 static inline double rand_range(uint32_t *s, double lo, double hi) {
   return lo + rand_u(s) * (hi - lo);
+}
+static inline double rand_gauss(uint32_t *s) {
+  double u1 = rand_u(s) + 1e-12, u2 = rand_u(s);
+  return sqrt(-2.0 * log(u1)) * cos(2.0 * M_PI * u2);
 }
 
 static void load_real_noise_wav(const char *path) {
@@ -169,10 +174,31 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
 
 typedef struct {
   double freq_hz, qrm_hz, qrm_ratio, sig_amp, phase, qrm_phase, real_gain,
-      fade_gain, qrn_imp_amp, qsb_hz, qsb_depth, qsb_t;
+      fade_gain, qrn_imp_amp, qsb_hz, qsb_depth, qsb_t, qrm_dot_s;
+  int use_watterson, delay_taps, d_head;
+  double watt_alpha, watt_beta, path2_gain;
+  double g1_i, g1_q, g2_i, g2_q;
+  double dline_i[WATTERSON_DELAY_MAX], dline_q[WATTERSON_DELAY_MAX];
   int has_qrm, qrm_on, qrm_rem, use_real, qrn_imp_rem;
+  uint32_t qrm_bits;
   size_t real_pos;
 } SimChan;
+
+static void advance_morse_qrm(uint32_t *rng, SimChan *sc) {
+  sc->qrm_on = !sc->qrm_on;
+  if (sc->qrm_on) {
+    int is_dah = (sc->qrm_bits & 1u) != 0u;
+    sc->qrm_bits = (sc->qrm_bits >> 1) | ((rng_next(rng) & 1u) << 31);
+    double units = is_dah ? 3.0 : 1.0;
+    sc->qrm_rem = (int)(units * sc->qrm_dot_s * SAMPLE_RATE);
+  } else {
+    uint32_t r = rng_next(rng) % 10u;
+    double units = (r < 5u) ? 1.0 : ((r < 8u) ? 3.0 : 6.0);
+    sc->qrm_rem = (int)(units * sc->qrm_dot_s * SAMPLE_RATE);
+  }
+  if (sc->qrm_rem < SIM_STRIDE * 2)
+    sc->qrm_rem = SIM_STRIDE * 2;
+}
 
 static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
                      const float *ntbl, SimChan *sc, int down, int nsamp) {
@@ -189,29 +215,48 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
   for (int i = 0; i < nsamp; i += SIM_STRIDE) {
     double sig = 0.0, qrm = 0.0;
     sc->qsb_t += dt;
+    double e = 0.0;
     if (down) {
-      double e = (i < ramp) ? (0.5 * (1.0 - cos(M_PI * i / (double)ramp)))
-                            : ((i >= nsamp - ramp)
-                                   ? (0.5 * (1.0 - cos(M_PI * (nsamp - 1 - i) /
-                                                       (double)ramp)))
-                                   : 1.0);
-      double qsb = 1.0 - sc->qsb_depth * 0.5 *
-                             (1.0 - cos(2.0 * M_PI * sc->qsb_hz * sc->qsb_t));
-      sig = sc->sig_amp * sc->fade_gain * qsb * e * sp_i;
-      double nr = sp_r * ss_r - sp_i * ss_i;
-      sp_i = sp_r * ss_i + sp_i * ss_r;
-      sp_r = nr;
+      e = (i < ramp)
+              ? (0.5 * (1.0 - cos(M_PI * i / (double)ramp)))
+              : ((i >= nsamp - ramp)
+                     ? (0.5 *
+                        (1.0 - cos(M_PI * (nsamp - 1 - i) / (double)ramp)))
+                     : 1.0);
     }
+    double qsb = 1.0 - sc->qsb_depth * 0.5 *
+                           (1.0 - cos(2.0 * M_PI * sc->qsb_hz * sc->qsb_t));
+    double amp_e = sc->sig_amp * sc->fade_gain * qsb * e;
+    double bb_i = amp_e * sp_r;
+    double bb_q = amp_e * sp_i;
+    if (sc->use_watterson) {
+      sc->g1_i = sc->watt_alpha * sc->g1_i + sc->watt_beta * rand_gauss(rng);
+      sc->g1_q = sc->watt_alpha * sc->g1_q + sc->watt_beta * rand_gauss(rng);
+      sc->g2_i = sc->watt_alpha * sc->g2_i + sc->watt_beta * rand_gauss(rng);
+      sc->g2_q = sc->watt_alpha * sc->g2_q + sc->watt_beta * rand_gauss(rng);
+      sc->dline_i[sc->d_head] = bb_i;
+      sc->dline_q[sc->d_head] = bb_q;
+      int tap2 = (sc->d_head + WATTERSON_DELAY_MAX - sc->delay_taps) %
+                 WATTERSON_DELAY_MAX;
+      sc->d_head = (sc->d_head + 1) % WATTERSON_DELAY_MAX;
+      double p1_q = sc->g1_i * bb_q + sc->g1_q * bb_i;
+      double p2_q = sc->path2_gain * (sc->g2_i * sc->dline_q[tap2] +
+                                      sc->g2_q * sc->dline_i[tap2]);
+      sig = 0.75 * (p1_q + p2_q);
+    } else {
+      sig = bb_q;
+    }
+    double nr = sp_r * ss_r - sp_i * ss_i;
+    sp_i = sp_r * ss_i + sp_i * ss_r;
+    sp_r = nr;
     if (sc->has_qrm) {
-      if ((sc->qrm_rem -= SIM_STRIDE) <= 0) {
-        sc->qrm_on = !sc->qrm_on;
-        sc->qrm_rem = (int)(rand_range(rng, 0.02, 0.12) * SAMPLE_RATE);
-      }
+      if ((sc->qrm_rem -= SIM_STRIDE) <= 0)
+        advance_morse_qrm(rng, sc);
       if (sc->qrm_on) {
         qrm = qamp * qp_i;
-        double nr = qp_r * qs_r - qp_i * qs_i;
+        double qnr = qp_r * qs_r - qp_i * qs_i;
         qp_i = qp_r * qs_i + qp_i * qs_r;
-        qp_r = nr;
+        qp_r = qnr;
       }
     }
     double bg = (sc->use_real && g_real_buf)
@@ -233,12 +278,10 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
       step_sim_frame(dec, st, step_ms);
     }
   }
-  sc->phase =
-      down ? atan2(sp_i, sp_r)
-           : fmod(sc->phase + (2.0 * M_PI * sc->freq_hz / SAMPLE_RATE) * nsamp,
-                  2.0 * M_PI);
+  sc->phase = atan2(sp_i, sp_r);
   sc->qrm_phase = atan2(qp_i, qp_r);
 }
+
 typedef struct {
   int32_t mark_y, gap_y, tone_y, char_y;
   float tf_mark[NN_TIMING_DIM], tf_gap[NN_TIMING_DIM];
@@ -296,11 +339,23 @@ int main(int argc, char **argv) {
       double fhz = rand_range(&rng, 240.0, 4600.0),
              snr = rand_range(&rng, 2.0, 34.0);
       int use_real = (g_real_buf != NULL && rand_u(&rng) < 0.65);
+      int use_watt = (rand_u(&rng) < 0.45);
       double qrm_off =
           (tgt_m == 2) ? ((rand_u(&rng) < 0.50) ? rand_range(&rng, 22.0, 68.0)
                                                 : rand_range(&rng, 70.0, 220.0))
                        : rand_range(&rng, 22.0, 140.0);
       int has_flutter = (hard_contest && rand_u(&rng) < 0.45);
+      double qrm_wpm = rand_range(&rng, 16.0, 42.0);
+      double dt_step = (double)SIM_STRIDE / SAMPLE_RATE;
+      double alpha = exp(-M_PI *
+                         (hard_contest ? rand_range(&rng, 1.2, 3.5)
+                                       : rand_range(&rng, 0.3, 1.4)) *
+                         dt_step);
+      int dtaps = (int)llround(rand_range(&rng, 0.0005, 0.0030) / dt_step);
+      dtaps = (dtaps < 1)
+                  ? 1
+                  : ((dtaps >= WATTERSON_DELAY_MAX) ? WATTERSON_DELAY_MAX - 1
+                                                    : dtaps);
       SimChan sc = {
           .freq_hz = fhz,
           .qrm_hz = fhz + ((rand_u(&rng) < 0.5) ? -1.0 : 1.0) * qrm_off,
@@ -313,9 +368,20 @@ int main(int argc, char **argv) {
           .qsb_hz = has_flutter ? rand_range(&rng, 2.5, 4.5) : 0.2,
           .qsb_depth = has_flutter ? rand_range(&rng, 0.35, 0.60) : 0.0,
           .qsb_t = rand_range(&rng, 0.0, 6.28),
+          .qrm_dot_s = 1.2 / qrm_wpm,
+          .use_watterson = use_watt,
+          .delay_taps = dtaps,
+          .watt_alpha = alpha,
+          .watt_beta = sqrt(1.0 - alpha * alpha) * 0.70710678,
+          .path2_gain = rand_range(&rng, 0.35, 0.85),
+          .g1_i = 0.7 + 0.3 * rand_gauss(&rng),
+          .g1_q = 0.3 * rand_gauss(&rng),
+          .g2_i = 0.5 * rand_gauss(&rng),
+          .g2_q = 0.5 * rand_gauss(&rng),
           .has_qrm = (tgt_m == 2 || rand_u(&rng) < 0.45),
           .qrm_on = (tgt_m == 2),
           .qrm_rem = (int)(0.04 * SAMPLE_RATE),
+          .qrm_bits = rng_next(&rng),
           .use_real = use_real,
           .real_pos =
               use_real
