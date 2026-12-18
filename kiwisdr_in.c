@@ -2,6 +2,7 @@
 #include "kiwisdr_in.h"
 #include "audio_internal.h"
 #include "morse.h"
+#include "ui_kiwisdr.h"
 #include "wav_rec.h"
 #include "window.h"
 #include <errno.h>
@@ -41,7 +42,7 @@ struct KiwiSdrSession {
   DecoderState *state;
   char host[128], port[16];
   const char *ws_pfx;
-  int sock_fd, rx_running, tx_running, has_seq, has_user_khz;
+  int sock_fd, wf_fd, rx_running, tx_running, has_seq, has_user_khz;
   atomic_int stop_flag, flush_req, skip_pkts, fade_rem, reset_dsp;
   pthread_t rx_thread, tx_thread;
   pthread_mutex_t tx_lock;
@@ -73,6 +74,34 @@ static void kiwi_set_status(KiwiSdrSession *k, const char *fmt, ...) {
   snprintf(k->state->last_spot_banner, sizeof(k->state->last_spot_banner), "%s",
            msg);
   ma_mutex_unlock(&k->state->state_mutex);
+}
+
+static void make_ws_key(char out[28]) {
+  static const char b64[] =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  uint8_t rnd[16];
+  uint64_t seed = now_ns() ^ ((uint64_t)getpid() << 16);
+  for (int i = 0; i < 16; i++) {
+    seed ^= seed << 13;
+    seed ^= seed >> 7;
+    seed ^= seed << 17;
+    rnd[i] = (uint8_t)(seed & 0xFFu);
+  }
+  int j = 0;
+  for (int i = 0; i < 15; i += 3) {
+    uint32_t v = ((uint32_t)rnd[i] << 16) | ((uint32_t)rnd[i + 1] << 8) |
+                 (uint32_t)rnd[i + 2];
+    out[j++] = b64[(v >> 18) & 0x3Fu];
+    out[j++] = b64[(v >> 12) & 0x3Fu];
+    out[j++] = b64[(v >> 6) & 0x3Fu];
+    out[j++] = b64[v & 0x3Fu];
+  }
+  uint32_t last = (uint32_t)rnd[15] << 16;
+  out[j++] = b64[(last >> 18) & 0x3Fu];
+  out[j++] = b64[(last >> 12) & 0x3Fu];
+  out[j++] = '=';
+  out[j++] = '=';
+  out[j] = '\0';
 }
 
 static int ws_send_locked(int fd, uint8_t op, const void *data, size_t len) {
@@ -241,6 +270,7 @@ void kiwisdr_in_set_freq_khz(KiwiSdrSession *kiwi, double user_khz) {
   pthread_mutex_lock(&kiwi->tx_lock);
   kiwi->last_user_khz = user_khz;
   kiwi->has_user_khz = 1;
+  int has_wf = kiwi->wf_fd >= 0;
   pthread_mutex_unlock(&kiwi->tx_lock);
 
   if (changed) {
@@ -254,6 +284,10 @@ void kiwisdr_in_set_freq_khz(KiwiSdrSession *kiwi, double user_khz) {
   snprintf(cmd, sizeof(cmd), "SET mod=iq low_cut=-5000 high_cut=5000 freq=%.3f",
            rf_khz);
   ws_send_text(kiwi, &kiwi->sock_fd, cmd);
+  if (has_wf) {
+    snprintf(cmd, sizeof(cmd), "SET zoom=8 cf=%.3f", rf_khz);
+    ws_send_text(kiwi, &kiwi->wf_fd, cmd);
+  }
   int idx = (gain_tenths >= 0) ? ((gain_tenths / 10 - 50) / 5) : 3;
   kiwisdr_in_set_gain_index(kiwi, idx);
 }
@@ -275,9 +309,33 @@ static void kiwi_send_init(KiwiSdrSession *k, double user_khz) {
   ws_send_text(k, &k->sock_fd, "SET geo=USA");
   ws_send_text(k, &k->sock_fd, "SET compression=0");
   kiwisdr_in_set_freq_khz(k, user_khz);
+  ws_send_text(k, &k->sock_fd, "SET GET_USERS");
   ws_send_text(k, &k->sock_fd, "SET keepalive");
 }
 
+static void kiwi_send_wf_init(KiwiSdrSession *k, double user_khz) {
+  if (k->wf_fd < 0)
+    return;
+  char ident[64], zcmd[64], call[24] = {0};
+  double up_khz = 0.0;
+  ma_mutex_lock(&k->state->state_mutex);
+  snprintf(call, sizeof(call), "%s", k->state->my_call);
+  up_khz = k->state->upconverter_khz;
+  ma_mutex_unlock(&k->state->state_mutex);
+
+  snprintf(ident, sizeof(ident), "SET ident_user=%s",
+           call[0] ? call : "CWSkimmer");
+  snprintf(zcmd, sizeof(zcmd), "SET zoom=8 cf=%.3f",
+           user_khz + KIWI_CENTER_OFFSET_KHZ + up_khz);
+
+  ws_send_text(k, &k->wf_fd, "SET send_dB=1");
+  ws_send_text(k, &k->wf_fd, ident);
+  ws_send_text(k, &k->wf_fd, zcmd);
+  ws_send_text(k, &k->wf_fd, "SET maxdb=0 mindb=-100");
+  ws_send_text(k, &k->wf_fd, "SET wf_speed=1");
+  ws_send_text(k, &k->wf_fd, "SET wf_comp=0");
+  ws_send_text(k, &k->wf_fd, "SET keepalive");
+}
 static void ring_push(KiwiSdrSession *k, float *s, uint32_t n) {
   int rem = atomic_load(&k->fade_rem);
   if (rem > 0) {
@@ -294,7 +352,6 @@ static void ring_push(KiwiSdrSession *k, float *s, uint32_t n) {
     k->ring[h & RING_MASK] = s[i];
   atomic_store_explicit(&k->r_head, h, memory_order_release);
 }
-
 static void push_kiwi_iq(KiwiSdrSession *k, const uint8_t *pkt, size_t len) {
   if (!(pkt[3] & 0x08u) || len <= 20 || ((len - 20) & 3u) != 0)
     return;
@@ -375,7 +432,6 @@ static void push_kiwi_iq(KiwiSdrSession *k, const uint8_t *pkt, size_t len) {
     ring_push(k, mono, out_n);
   }
 }
-
 static void *kiwisdr_playout(void *p) {
   KiwiSdrSession *k = (KiwiSdrSession *)p;
   float blk[HOP_SIZE] = {0};
@@ -488,13 +544,20 @@ static int open_kiwi_ws(KiwiSdrSession *k, const char *prefix, long long ts,
   freeaddrinfo(res);
   if (fd < 0)
     return -1;
-  char req[512], resp[1024] = {0};
+  char ws_key[28];
+  make_ws_key(ws_key);
+  char req[768], resp[1024] = {0};
   snprintf(req, sizeof(req),
-           "GET %s/%lld/%s HTTP/1.1\r\nHost: %s:%s\r\nOrigin: "
-           "http://%s:%s\r\nUpgrade: websocket\r\nConnection: "
-           "Upgrade\r\nSec-WebSocket-Key: "
-           "dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
-           prefix, ts, ep, k->host, k->port, k->host, k->port);
+           "GET %s/%lld/%s HTTP/1.1\r\n"
+           "Host: %s:%s\r\n"
+           "User-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+           "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36\r\n"
+           "Origin: http://%s:%s\r\n"
+           "Upgrade: websocket\r\n"
+           "Connection: Upgrade\r\n"
+           "Sec-WebSocket-Key: %s\r\n"
+           "Sec-WebSocket-Version: 13\r\n\r\n",
+           prefix, ts, ep, k->host, k->port, k->host, k->port, ws_key);
   if (send(fd, req, strlen(req), MSG_NOSIGNAL) <= 0) {
     close(fd);
     return -1;
@@ -522,14 +585,85 @@ static int open_kiwi_ws(KiwiSdrSession *k, const char *prefix, long long ts,
 static void close_kiwi_fd(KiwiSdrSession *k) {
   pthread_mutex_lock(&k->tx_lock);
   int sfd = k->sock_fd;
+  int wfd = k->wf_fd;
   k->sock_fd = -1;
+  k->wf_fd = -1;
   pthread_mutex_unlock(&k->tx_lock);
   if (sfd >= 0) {
     shutdown(sfd, SHUT_RDWR);
     close(sfd);
   }
+  if (wfd >= 0) {
+    shutdown(wfd, SHUT_RDWR);
+    close(wfd);
+  }
+}
+/* Returns 1 if server allows external API (or status unreachable),
+• 0 if server explicitly reports ext_api=0 or offline=yes. */
+static int kiwi_check_ext_api(KiwiSdrSession *k) {
+  struct addrinfo hints = {.ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM},
+                  *res = NULL;
+  if (getaddrinfo(k->host, k->port, &hints, &res) != 0)
+    return 1;
+  int fd = -1;
+  for (struct addrinfo *rp = res; rp && !atomic_load(&k->stop_flag);
+       rp = rp->ai_next) {
+    fd = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
+    if (fd >= 0 && connect_with_timeout(fd, rp->ai_addr, rp->ai_addrlen,
+                                        &k->stop_flag) == 0) {
+      struct timeval rto = {.tv_sec = 2, .tv_usec = 0};
+      setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &rto, sizeof(rto));
+      setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &rto, sizeof(rto));
+      break;
+    }
+    if (fd >= 0) {
+      close(fd);
+      fd = -1;
+    }
+  }
+  freeaddrinfo(res);
+  if (fd < 0)
+    return 1;
+  char req[256], buf[4096];
+  snprintf(req, sizeof(req),
+           "GET /status HTTP/1.0\r\nHost: %s:%s\r\nConnection: close\r\n\r\n",
+           k->host, k->port);
+  if (send(fd, req, strlen(req), MSG_NOSIGNAL) <= 0) {
+    close(fd);
+    return 1;
+  }
+  size_t got = 0;
+  while (got + 1 < sizeof(buf)) {
+    ssize_t n = recv(fd, buf + got, sizeof(buf) - 1 - got, 0);
+    if (n <= 0)
+      break;
+    got += (size_t)n;
+  }
+  close(fd);
+  buf[got] = '\0';
+  char *body = strstr(buf, "\r\n\r\n");
+  if (!body)
+    return 1;
+  body += 4;
+  char *ea = strstr(body, "ext_api=");
+  if (ea && atoi(ea + 8) <= 0) {
+    fprintf(stderr,
+            "[KIWISDR] %s:%s has ext_api=0 (non-Kiwi apps disabled by owner)\n",
+            k->host, k->port);
+    kiwi_set_status(k, "Refused: %s:%s sets ext_api=0 (pick another)", k->host,
+                    k->port);
+    ui_kiwisdr_mark_refused(k->host, k->port);
+    return 0;
+  }
+  if (strstr(body, "offline=yes")) {
+    kiwi_set_status(k, "Offline: KiwiSDR %s:%s", k->host, k->port);
+    return 0;
+  }
+  return 1;
 }
 static int kiwi_connect(KiwiSdrSession *k) {
+  if (!kiwi_check_ext_api(k))
+    return -1;
   struct timeval tv;
   gettimeofday(&tv, NULL);
   long long ts = (long long)tv.tv_sec * 1000LL + tv.tv_usec / 1000LL;
@@ -542,14 +676,18 @@ static int kiwi_connect(KiwiSdrSession *k) {
   }
   if (fd < 0)
     return -1;
+  int wfd = open_kiwi_ws(k, pfx, ts, "W/F");
   pthread_mutex_lock(&k->tx_lock);
   if (atomic_load(&k->stop_flag)) {
     pthread_mutex_unlock(&k->tx_lock);
     close(fd);
+    if (wfd >= 0)
+      close(wfd);
     return -1;
   }
   k->ws_pfx = pfx;
   k->sock_fd = fd;
+  k->wf_fd = wfd;
   k->has_seq = 0;
   atomic_store(&k->skip_pkts, 3);
   atomic_store(&k->reset_dsp, 1);
@@ -562,6 +700,10 @@ static int kiwi_connect(KiwiSdrSession *k) {
            k->state->kiwisdr_pwd[0] ? k->state->kiwisdr_pwd : "#");
   ws_send_text(k, &k->sock_fd, auth);
   ws_send_text(k, &k->sock_fd, "SET browser=Mozilla/5.0");
+  if (wfd >= 0) {
+    ws_send_text(k, &k->wf_fd, auth);
+    ws_send_text(k, &k->wf_fd, "SET browser=Mozilla/5.0");
+  }
   return 0;
 }
 static void *kiwisdr_worker(void *p) {
@@ -572,10 +714,10 @@ static void *kiwisdr_worker(void *p) {
   uint64_t last_ka = conn_ns;
   int busy_slots = 0;
   int init_sent = 0;
+  int wf_init_sent = 0;
   if (kiwi_connect(k) < 0) {
     if (!atomic_load(&k->stop_flag)) {
       fprintf(stderr, "[KIWISDR] Connect failed (%s:%s)\n", k->host, k->port);
-      kiwi_set_status(k, "Failed: KiwiSDR %s:%s", k->host, k->port);
     }
     atomic_store(&k->stop_flag, 1);
     return NULL;
@@ -585,13 +727,34 @@ static void *kiwisdr_worker(void *p) {
   while (!atomic_load(&k->stop_flag)) {
     pthread_mutex_lock(&k->tx_lock);
     int sfd = k->sock_fd;
+    int wfd = k->wf_fd;
     pthread_mutex_unlock(&k->tx_lock);
     if (sfd < 0)
       break;
-    struct pollfd pfd = {.fd = sfd, .events = POLLIN};
-    if (poll(&pfd, 1, 200) < 0)
+    struct pollfd pfds[2] = {{.fd = sfd, .events = POLLIN},
+                             {.fd = wfd, .events = POLLIN}};
+    nfds_t nfds = (wfd >= 0) ? 2 : 1;
+    if (poll(pfds, nfds, 200) < 0)
       break;
-    if (pfd.revents & (POLLIN | POLLHUP | POLLERR)) {
+    if (wfd >= 0 && (pfds[1].revents & (POLLIN | POLLHUP | POLLERR))) {
+      size_t wlen = 0;
+      int wop = ws_recv_frame(wfd, msg, sizeof(msg) - 1, &wlen);
+      if (wop < 0 || wop == 8) {
+        pthread_mutex_lock(&k->tx_lock);
+        if (k->wf_fd == wfd)
+          k->wf_fd = -1;
+        pthread_mutex_unlock(&k->tx_lock);
+        shutdown(wfd, SHUT_RDWR);
+        close(wfd);
+        wfd = -1;
+      } else if (wop == 9) {
+        ws_send_fd(k, &k->wf_fd, 0x0A, msg, wlen);
+      } else if (!wf_init_sent && wlen > 0) {
+        wf_init_sent = 1;
+        kiwi_send_wf_init(k, get_user_khz_locked(k));
+      }
+    }
+    if (pfds[0].revents & (POLLIN | POLLHUP | POLLERR)) {
       int op = ws_recv_frame(sfd, msg, sizeof(msg) - 1, &len);
       if (op < 0 || op == 8) {
         if (atomic_load(&k->stop_flag))
@@ -613,6 +776,7 @@ static void *kiwisdr_worker(void *p) {
           kiwi_set_status(
               k, "Disconnected: %s:%s refused non-Kiwi client (pick another)",
               k->host, k->port);
+          ui_kiwisdr_mark_refused(k->host, k->port);
           close_kiwi_fd(k);
           break;
         }
@@ -625,6 +789,7 @@ static void *kiwisdr_worker(void *p) {
                           k->port, wait_s);
         busy_slots = 0;
         init_sent = 0;
+        wf_init_sent = 0;
         fprintf(stderr, "[KIWISDR] Reconnecting in %us (op=%d)...\n", wait_s,
                 op);
         close_kiwi_fd(k);
@@ -673,8 +838,11 @@ static void *kiwisdr_worker(void *p) {
       }
     }
     uint64_t now = now_ns();
-    if (now - last_ka >= 1000000000ull) {
+    if (now - last_ka >= 5000000000ull) {
       ws_send_text(k, &k->sock_fd, "SET keepalive");
+      ws_send_text(k, &k->sock_fd, "SET GET_USERS");
+      if (wfd >= 0)
+        ws_send_text(k, &k->wf_fd, "SET keepalive");
       last_ka = now;
     }
   }
@@ -715,6 +883,7 @@ KiwiSdrSession *kiwisdr_in_start(DecoderState *state) {
   }
   k->state = state;
   k->sock_fd = -1;
+  k->wf_fd = -1;
   k->fs_hz = 12000.0;
   k->agc_peak = 0.05;
   snprintf(state->source_name, sizeof(state->source_name),

@@ -1,0 +1,281 @@
+#define _DEFAULT_SOURCE
+#include "wav_rec.h"
+#include <math.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#define REC_RING_BYTES (1024u * 1024u * 4u) /* 4 MB (~5.4 s stereo 192 kHz) */
+
+typedef struct {
+  FILE *fp;
+  ma_rb rb;
+  pthread_t writer_thread;
+  atomic_int active;
+  atomic_int stop_req;
+  int thread_started;
+  uint32_t sample_rate;
+  uint16_t channels;
+  uint64_t data_bytes;
+  char path[512];
+} WavRecorder;
+
+static WavRecorder g_rec;
+static ma_mutex g_rec_lock;
+static int g_rec_lock_init = 0;
+
+static void ensure_lock(void) {
+  if (!g_rec_lock_init) {
+    ma_mutex_init(&g_rec_lock);
+    g_rec_lock_init = 1;
+  }
+}
+
+static void write_u16_le(FILE *fp, uint16_t v) {
+  uint8_t b[2] = {(uint8_t)(v & 0xFFu), (uint8_t)((v >> 8) & 0xFFu)};
+  fwrite(b, 1, 2, fp);
+}
+
+static void write_u32_le(FILE *fp, uint32_t v) {
+  uint8_t b[4] = {(uint8_t)(v & 0xFFu), (uint8_t)((v >> 8) & 0xFFu),
+                  (uint8_t)((v >> 16) & 0xFFu), (uint8_t)((v >> 24) & 0xFFu)};
+  fwrite(b, 1, 4, fp);
+}
+
+static void write_wav_header(FILE *fp, uint32_t sample_rate, uint16_t channels,
+                             uint32_t data_bytes) {
+  uint16_t block_align = (uint16_t)(channels * sizeof(int16_t));
+  uint32_t byte_rate = sample_rate * block_align;
+  fseek(fp, 0, SEEK_SET);
+  fwrite("RIFF", 1, 4, fp);
+  write_u32_le(fp, 36u + data_bytes);
+  fwrite("WAVEfmt ", 1, 8, fp);
+  write_u32_le(fp, 16u);
+  write_u16_le(fp, 1u); /* PCM */
+  write_u16_le(fp, channels);
+  write_u32_le(fp, sample_rate);
+  write_u32_le(fp, byte_rate);
+  write_u16_le(fp, block_align);
+  write_u16_le(fp, 16u);
+  fwrite("data", 1, 4, fp);
+  write_u32_le(fp, data_bytes);
+}
+
+static void build_auto_filename(DecoderState *state, int is_iq, char *buf,
+                                size_t sz) {
+  time_t now = time(NULL);
+  struct tm utc;
+  gmtime_r(&now, &utc);
+  char ts[32];
+  strftime(ts, sizeof(ts), "%Y%m%d_%H%M%SZ", &utc);
+
+  const char *src = "audio";
+  double center_khz = 0.0;
+  ma_mutex_lock(&state->state_mutex);
+  if (state->kiwisdr_mode)
+    src = "kiwisdr";
+  else if (state->rtltcp_mode)
+    src = "rtltcp";
+  else if (state->rtlsdr_mode)
+    src = "rtlsdr";
+  if (state->dial_khz > 0.0)
+    center_khz = state->dial_khz - state->iq_offset_khz + 1.5;
+  ma_mutex_unlock(&state->state_mutex);
+
+  if (center_khz > 10.0) {
+    snprintf(buf, sz, "cwcap_%s_%s_%.0fkHz_%s.wav", src, is_iq ? "iq" : "mono",
+             center_khz, ts);
+  } else {
+    snprintf(buf, sz, "cwcap_%s_%s_%s.wav", src, is_iq ? "iq" : "mono", ts);
+  }
+}
+
+static void drain_ring_to_file(WavRecorder *r) {
+  for (;;) {
+    size_t avail = ma_rb_available_read(&r->rb);
+    if (avail == 0)
+      break;
+    size_t to_read = avail;
+    void *ptr = NULL;
+    if (ma_rb_acquire_read(&r->rb, &to_read, &ptr) != MA_SUCCESS ||
+        to_read == 0)
+      break;
+    size_t written = fwrite(ptr, 1, to_read, r->fp);
+    ma_rb_commit_read(&r->rb, to_read);
+    r->data_bytes += written;
+  }
+}
+
+static void *rec_writer_main(void *ctx) {
+  WavRecorder *r = (WavRecorder *)ctx;
+  uint64_t since_patch = 0;
+  while (!atomic_load(&r->stop_req)) {
+    uint64_t prev = r->data_bytes;
+    drain_ring_to_file(r);
+    since_patch += (r->data_bytes - prev);
+    /* Periodically patch header every ~2 MB so crashes still yield valid WAV */
+    if (since_patch >= 2u * 1024u * 1024u) {
+      uint32_t clamped = (r->data_bytes > 0xFFFFFFFFULL - 36ULL)
+                             ? (0xFFFFFFFFU - 36U)
+                             : (uint32_t)r->data_bytes;
+      write_wav_header(r->fp, r->sample_rate, r->channels, clamped);
+      fseek(r->fp, 0, SEEK_END);
+      fflush(r->fp);
+      since_patch = 0;
+    }
+    usleep(10000);
+  }
+  drain_ring_to_file(r);
+  return NULL;
+}
+
+int wav_rec_start(DecoderState *state, const char *custom_path, char *out_path,
+                  size_t out_path_sz) {
+  if (!state)
+    return 0;
+  ensure_lock();
+  ma_mutex_lock(&g_rec_lock);
+  if (atomic_load(&g_rec.active) || state->is_wav_mode) {
+    ma_mutex_unlock(&g_rec_lock);
+    return 0;
+  }
+
+  memset(&g_rec, 0, sizeof(g_rec));
+  int is_iq =
+      (state->rtlsdr_mode || state->rtltcp_mode || state->kiwisdr_mode) ? 1 : 0;
+  g_rec.sample_rate = SAMPLE_RATE;
+  g_rec.channels = is_iq ? 2 : 1;
+
+  if (custom_path && custom_path[0])
+    snprintf(g_rec.path, sizeof(g_rec.path), "%s", custom_path);
+  else
+    build_auto_filename(state, is_iq, g_rec.path, sizeof(g_rec.path));
+
+  g_rec.fp = fopen(g_rec.path, "wb");
+  if (!g_rec.fp) {
+    fprintf(stderr, "[REC] Failed to open %s for writing\n", g_rec.path);
+    ma_mutex_unlock(&g_rec_lock);
+    return 0;
+  }
+
+  if (ma_rb_init(REC_RING_BYTES, NULL, NULL, &g_rec.rb) != MA_SUCCESS) {
+    fclose(g_rec.fp);
+    g_rec.fp = NULL;
+    ma_mutex_unlock(&g_rec_lock);
+    return 0;
+  }
+
+  write_wav_header(g_rec.fp, g_rec.sample_rate, g_rec.channels, 0);
+  atomic_init(&g_rec.stop_req, 0);
+  atomic_init(&g_rec.active, 1);
+
+  if (pthread_create(&g_rec.writer_thread, NULL, rec_writer_main, &g_rec) !=
+      0) {
+    atomic_store(&g_rec.active, 0);
+    ma_rb_uninit(&g_rec.rb);
+    fclose(g_rec.fp);
+    g_rec.fp = NULL;
+    ma_mutex_unlock(&g_rec_lock);
+    return 0;
+  }
+  g_rec.thread_started = 1;
+
+  ma_mutex_lock(&state->state_mutex);
+  state->is_recording = 1;
+  snprintf(state->record_path, sizeof(state->record_path), "%s", g_rec.path);
+  snprintf(state->last_spot_banner, sizeof(state->last_spot_banner),
+           "REC: %.88s", g_rec.path);
+  ma_mutex_unlock(&state->state_mutex);
+
+  if (out_path && out_path_sz > 0)
+    snprintf(out_path, out_path_sz, "%s", g_rec.path);
+  fprintf(stderr, "[REC] Recording %s (%u Hz, %u ch) -> %s\n",
+          is_iq ? "I/Q" : "audio", g_rec.sample_rate, g_rec.channels,
+          g_rec.path);
+  ma_mutex_unlock(&g_rec_lock);
+  return 1;
+}
+
+void wav_rec_stop(DecoderState *state) {
+  ensure_lock();
+  ma_mutex_lock(&g_rec_lock);
+  if (!atomic_exchange(&g_rec.active, 0)) {
+    ma_mutex_unlock(&g_rec_lock);
+    return;
+  }
+  atomic_store(&g_rec.stop_req, 1);
+  if (g_rec.thread_started) {
+    pthread_join(g_rec.writer_thread, NULL);
+    g_rec.thread_started = 0;
+  }
+  if (g_rec.fp) {
+    uint32_t clamped = (g_rec.data_bytes > 0xFFFFFFFFULL - 36ULL)
+                           ? (0xFFFFFFFFU - 36U)
+                           : (uint32_t)g_rec.data_bytes;
+    write_wav_header(g_rec.fp, g_rec.sample_rate, g_rec.channels, clamped);
+    fclose(g_rec.fp);
+    g_rec.fp = NULL;
+  }
+  ma_rb_uninit(&g_rec.rb);
+
+  double sec = (double)g_rec.data_bytes /
+               (double)(g_rec.sample_rate * g_rec.channels * sizeof(int16_t));
+  fprintf(stderr, "[REC] Saved %.1f s -> %s\n", sec, g_rec.path);
+
+  if (state) {
+    ma_mutex_lock(&state->state_mutex);
+    state->is_recording = 0;
+    snprintf(state->last_spot_banner, sizeof(state->last_spot_banner),
+             "Saved %.1fs -> %.72s", sec, g_rec.path);
+    ma_mutex_unlock(&state->state_mutex);
+  }
+  ma_mutex_unlock(&g_rec_lock);
+}
+
+void wav_rec_push_f32(DecoderState *state, const float *samples,
+                      size_t frame_count, int channels) {
+  if (!state || !samples || frame_count == 0)
+    return;
+  if (!atomic_load_explicit(&g_rec.active, memory_order_acquire))
+    return;
+  if ((int)g_rec.channels != channels)
+    return;
+
+  int16_t pcm[4096];
+  size_t total = frame_count * (size_t)channels;
+  size_t off = 0;
+  while (off < total) {
+    size_t chunk = total - off;
+    if (chunk > 4096)
+      chunk = 4096;
+    for (size_t i = 0; i < chunk; i++) {
+      float v = samples[off + i];
+      if (v > 1.0f)
+        v = 1.0f;
+      else if (v < -1.0f)
+        v = -1.0f;
+      pcm[i] = (int16_t)lrintf(v * 32767.0f);
+    }
+    size_t bytes = chunk * sizeof(int16_t);
+    size_t written_bytes = 0;
+    while (written_bytes < bytes) {
+      size_t req = bytes - written_bytes;
+      void *dst = NULL;
+      if (ma_rb_acquire_write(&g_rec.rb, &req, &dst) != MA_SUCCESS || req == 0)
+        break;
+      memcpy(dst, (const uint8_t *)pcm + written_bytes, req);
+      ma_rb_commit_write(&g_rec.rb, req);
+      written_bytes += req;
+    }
+    off += chunk;
+  }
+}
+
+int wav_rec_is_active(DecoderState *state) {
+  (void)state;
+  return atomic_load_explicit(&g_rec.active, memory_order_acquire) != 0;
+}
