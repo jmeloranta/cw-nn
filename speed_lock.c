@@ -385,7 +385,6 @@ static int calldb_match_or_base(const char *call) {
   base[blen] = '\0';
   return calldb_exists(base);
 }
-
 void flush_viterbi_window(DecoderState *state, StationTracker *st,
                           int add_word_space) {
   if (st->viterbi_len <= 0) {
@@ -509,7 +508,7 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
                                  sizeof(pure_word), &pure_dot, &pure_dah);
     if (pure_word[0] != '\0' && !has_bad_qmark(pure_word) &&
         !is_sidelobe_dit_chatter(pure_word) &&
-        (calldb_match_or_base(pure_word) || is_valid_cw_abbrev(pure_word))) {
+        calldb_match_or_base(pure_word)) {
       snprintf(decoded_word, sizeof(decoded_word), "%s", pure_word);
       win_dot = pure_dot;
       win_dah = pure_dah;
@@ -618,6 +617,29 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
     }
   }
   nn_morse_ctc_reset(&st->nn);
+  if (state->use_nn_decoder && !is_valid_cw_abbrev(decoded_word) &&
+      !calldb_match_or_base(decoded_word) && st->viterbi_len >= 4) {
+    char pure_word[64];
+    double pure_dot = st->est_dot_ms;
+    double pure_dah = (st->est_dah_ms > st->est_dot_ms * 2.0)
+                          ? st->est_dah_ms
+                          : (st->est_dot_ms * 3.0);
+    double pure_cg = (st->est_char_gap_ms > pure_dot * 3.4)
+                         ? st->est_char_gap_ms
+                         : (pure_dot * 3.0);
+    nn_morse_bind_viterbi(NULL);
+    decode_with_speed_hypotheses(st->viterbi_durs, st->viterbi_gaps,
+                                 st->viterbi_len, pure_dot, pure_dah, pure_cg,
+                                 st->viterbi_lead_gap_ms, pure_word,
+                                 sizeof(pure_word), &pure_dot, &pure_dah);
+    if (pure_word[0] != '\0' && !has_bad_qmark(pure_word) &&
+        !is_sidelobe_dit_chatter(pure_word) &&
+        calldb_match_or_base(pure_word)) {
+      snprintf(decoded_word, sizeof(decoded_word), "%s", pure_word);
+      win_dot = pure_dot;
+      win_dah = pure_dah;
+    }
+  }
   if (!used_caller_hyp && st->viterbi_len >= 4) {
     double ref_dot =
         (st->locked_dot_ms > 1.0) ? st->locked_dot_ms : st->est_dot_ms;
