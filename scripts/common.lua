@@ -116,7 +116,7 @@ function M.extract_spots(ctx, opts)
       elseif in_db and hits >= 2
           and (i == s or tokens[i - 1] ~= "DE") then
         emit(tok, "QSO", true, true)
-      elseif in_db and next_done and rst_set[nxt:sub(1, 3)]
+      elseif in_db and next_done and rst_set[nxt:sub(1, 3)] and not (function() for k = s, i - 1 do if is_spot_call(tokens[k]) and tokens[k] ~= tok then return true end end return false end)()
           and (i == s or tokens[i - 1] ~= "DE")
           and parse_ex(tokens, i) ~= "QSO" then
         emit(tok, "QSO", true, true)

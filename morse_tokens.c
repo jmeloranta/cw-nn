@@ -277,6 +277,35 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
     return;
   }
   if (calldb_count() > 0 && len >= 9 && !calldb_exists(in_word)) {
+    static const char *seps[] = {"TEST", "TU", "CQ", "DE"};
+    for (size_t si = 0; si < 4; si++) {
+      size_t slen = strlen(seps[si]);
+      const char *hit = strstr(in_word + 4, seps[si]);
+      if (hit && (size_t)(hit - in_word) <= 7 && strlen(hit + slen) >= 4 &&
+          strlen(hit + slen) <= 7) {
+        char lcall[16], rcall[16];
+        snprintf(lcall, sizeof(lcall), "%.*s", (int)(hit - in_word), in_word);
+        snprintf(rcall, sizeof(rcall), "%s", hit + slen);
+        if (has_callsign_shape(lcall) && calldb_exists(lcall) &&
+            has_callsign_shape(rcall) && calldb_exists(rcall)) {
+          snprintf(out_word, out_cap, "%s %s %s", lcall, seps[si], rcall);
+          return;
+        }
+      }
+    }
+    if (len >= 12 && strcmp(in_word + len - 4, "TEST") == 0 &&
+        ((len - 4) % 2) == 0) {
+      size_t half = (len - 4) / 2;
+      if (half >= 4 && half <= 7 &&
+          strncmp(in_word, in_word + half, half) == 0) {
+        char call[16];
+        snprintf(call, sizeof(call), "%.*s", (int)half, in_word);
+        if (has_callsign_shape(call) && calldb_exists(call)) {
+          snprintf(out_word, out_cap, "%s %s TEST", call, call);
+          return;
+        }
+      }
+    }
     for (size_t pos = 1; pos + 8 <= len; pos++) {
       for (size_t clen = 4; clen <= 7 && pos + clen + 4 <= len; clen++) {
         if (strncmp(in_word + pos + clen, "TEST", 4) == 0) {
@@ -323,6 +352,7 @@ static int encode_word_elems(const char *w, char *out, size_t cap) {
   out[p] = '\0';
   return (int)p;
 }
+
 static int elem_dist_le1(const char *a, int l1, const char *b, int l2) {
   if (l1 == l2) {
     int d = 0;
