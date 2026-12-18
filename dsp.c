@@ -13,12 +13,11 @@ void mask_guard_band(double *mags, int center_bin) {
   }
 }
 
-static int detect_adjacent_station_qrm(const DecoderState *state,
-                                       const double *snap_freq, int idx) {
-  double my_freq = snap_freq[idx];
+static int detect_adjacent_station_qrm(const StationSnap *snap, int idx) {
+  double my_freq = snap[idx].freq_hz;
   for (int j = 0; j < MAX_STATIONS; j++) {
-    if (j != idx && state->stations[j].active && state->stations[j].verified &&
-        fabs(snap_freq[j] - my_freq) < 200.0)
+    if (j != idx && snap[j].active && snap[j].verified &&
+        fabs(snap[j].freq_hz - my_freq) < 200.0)
       return 1;
   }
   return 0;
@@ -68,9 +67,14 @@ static void step_station_group(DecoderState *state, const double *raw_mags,
                                int verified_pass, double effective_sql,
                                double step_ms, double dt_s) {
   int active_idx[MAX_STATIONS], active_cnt = 0;
-  double snap_freq[MAX_STATIONS];
+  StationSnap snap[MAX_STATIONS];
   for (int i = 0; i < MAX_STATIONS; i++) {
-    snap_freq[i] = state->stations[i].kf_freq_hz;
+    snap[i].freq_hz = state->stations[i].kf_freq_hz;
+    snap[i].iq_phase = state->stations[i].iq_phase;
+    snap[i].env_high = state->stations[i].env_high;
+    snap[i].env_low = state->stations[i].env_low;
+    snap[i].active = (uint8_t)(state->stations[i].active != 0);
+    snap[i].verified = (uint8_t)(state->stations[i].verified != 0);
     if (state->stations[i].active &&
         (state->stations[i].verified != 0) == verified_pass)
       active_idx[active_cnt++] = i;
@@ -91,9 +95,9 @@ static void step_station_group(DecoderState *state, const double *raw_mags,
     double fft_snr = 0.0;
     update_station_frequency(st, snap_mags, state->local_noise_floor, dt_s,
                              &fft_snr);
-    if (detect_adjacent_station_qrm(state, snap_freq, i))
+    if (detect_adjacent_station_qrm(snap, i))
       st->qrm_collision = 1;
-    double corr_snr = eval_station_correlator_snr(state, st, dt_s);
+    double corr_snr = eval_station_correlator_snr(state, snap, i, st, dt_s);
     if (nn_active && (st->nn.enabled ||
                       (st->verified && st->env_high > st->env_low * 2.6))) {
       if (!st->nn.enabled)

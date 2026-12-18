@@ -49,6 +49,7 @@ static void update_envelope_slicer(StationTracker *st, double mag,
 }
 
 double eval_station_correlator_snr(const DecoderState *state,
+                                   const StationSnap *snap, int st_idx,
                                    StationTracker *st, double dt_s) {
   double dphi = (2.0 * M_PI * st->kf_freq_hz) / SAMPLE_RATE;
   st->iq_phase = fmod(st->iq_phase + dphi * HOP_SIZE, 2.0 * M_PI);
@@ -95,13 +96,13 @@ double eval_station_correlator_snr(const DecoderState *state,
     st->prev_long_win = use_long_win;
   }
   double sum_i = 0.0, sum_q = 0.0, mag_l = 0.0, mag_c = 0.0, mag_r = 0.0;
-  double mag = correlator_eval_3probe(state, st, use_long_win, close_qrm,
-                                      &sum_i, &sum_q, &mag_l, &mag_c, &mag_r);
+  double mag = correlator_eval_3probe(state, snap, st_idx, st, use_long_win,
+                                      close_qrm, &sum_i, &sum_q, &mag_l, &mag_c,
+                                      &mag_r);
   st->last_corr_mag = mag;
   st->last_neighbor_mag = (mag_l > mag_r) ? mag_l : mag_r;
 
   update_envelope_slicer(st, mag, band_noise_floor, dt_s);
-
   if (st->is_tone_active && st->active_ms >= 20.0) {
     double max_plateau = st->env_high * 1.45;
     double clamped_mag = (mag < max_plateau) ? mag : max_plateau;

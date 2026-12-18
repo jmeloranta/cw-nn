@@ -3,6 +3,15 @@
 
 #include "skimmer.h"
 
+typedef struct {
+  double freq_hz;
+  double iq_phase;
+  double env_high;
+  double env_low;
+  uint8_t active;
+  uint8_t verified;
+} StationSnap;
+
 void fft_radix2(double *real, double *imag, int n);
 double bin_to_hz(int bin_idx);
 double interpolate_subbin_hz(const double *mags, int bin_idx);
@@ -19,6 +28,7 @@ void update_station_frequency(StationTracker *st, const double *masked_mags,
                               double *out_eff_snr);
 
 double eval_station_correlator_snr(const DecoderState *state,
+                                   const StationSnap *snap, int st_idx,
                                    StationTracker *st, double dt_s);
 int bayesian_tone_detect(StationTracker *st, double snr, double squelch_snr);
 
