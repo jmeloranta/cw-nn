@@ -72,7 +72,7 @@ function pick_token(ctx)
     in_log = token_in_log(ctx.log_buf, v_base),
   }}
 
-  if ctc ~= "" and not is_dit_noise(ctc) then
+  if not cands[1].in_scp and ctc ~= "" and not is_dit_noise(ctc) then
     local c_base = split_portable(ctc)
     local c_scp = has_db and cw.in_scp(c_base)
     local fd = cw.morse_dist(v_base, c_base)

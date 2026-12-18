@@ -103,7 +103,7 @@ function M.extract_spots(ctx, opts)
     local next_done = (i + 1 < n) or ended_space
 
     if is_spot_call(tok) then
-      local in_db = cw.has_db() and cw.in_scp(tok)
+      local in_db = cw.has_db() and (cw.in_scp(tok) or cw.in_scp(M.split_portable(tok)))
       local hits = count_hits(tok)
       local is_hq = (#tok >= 5 and #tok <= 6 and tok:sub(-2) == "HQ")
       if (nxt == "TEST" or nxt == "QRZ?")

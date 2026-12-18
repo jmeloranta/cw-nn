@@ -137,7 +137,6 @@ static double score_early_dot_hypothesis(const StationTracker *st,
   }
   return (words > 0) ? (total_cost / (double)words) : 1e9;
 }
-
 void redecode_early_characters(DecoderState *state, StationTracker *st) {
   if (!st || st->early_redecoded || st->early_buf_len < 6)
     return;
@@ -257,7 +256,6 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
   st->viterbi_lead_gap_ms = lead_gap;
   st->early_redecoded = 1;
 }
-
 static int is_sidelobe_dit_chatter(const char *w) {
   size_t len = strlen(w), dits = 0;
   if (len < 7 || strchr(w, ' ') != NULL)
@@ -370,6 +368,22 @@ static void extract_last_log_token(const StationTracker *st, char *out,
   }
 }
 
+static int calldb_match_or_base(const char *call) {
+  if (calldb_count() <= 0 || !has_callsign_shape(call))
+    return 0;
+  if (calldb_exists(call))
+    return 1;
+  const char *slash = strchr(call, '/');
+  if (!slash)
+    return 0;
+  int blen = (int)(slash - call);
+  if (blen < 3 || blen >= 16)
+    return 0;
+  char base[16];
+  memcpy(base, call, (size_t)blen);
+  base[blen] = '\0';
+  return calldb_exists(base);
+}
 void flush_viterbi_window(DecoderState *state, StationTracker *st,
                           int add_word_space) {
   if (st->viterbi_len <= 0) {
@@ -483,20 +497,18 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
     }
   }
   nn_morse_bind_viterbi(NULL);
-  if (use_nn && !is_known_token(decoded_word)) {
-    char ac_word[64];
-    double ac_dot = word_dot, ac_dah = word_dah;
+  if (use_nn && !is_valid_cw_abbrev(decoded_word) &&
+      !calldb_match_or_base(decoded_word)) {
+    char pure_word[64];
+    double pure_dot = word_dot, pure_dah = word_dah;
     decode_with_speed_hypotheses(st->viterbi_durs, st->viterbi_gaps,
                                  st->viterbi_len, word_dot, word_dah, word_cgap,
-                                 st->viterbi_lead_gap_ms, ac_word,
-                                 sizeof(ac_word), &ac_dot, &ac_dah);
-    if (ac_word[0] != '\0' && !has_bad_qmark(ac_word) &&
-        !is_sidelobe_dit_chatter(ac_word) &&
-        (is_valid_cw_abbrev(ac_word) ||
-         (has_callsign_shape(ac_word) && calldb_exists(ac_word)))) {
-      snprintf(decoded_word, sizeof(decoded_word), "%s", ac_word);
-      win_dot = ac_dot;
-      win_dah = ac_dah;
+                                 st->viterbi_lead_gap_ms, pure_word,
+                                 sizeof(pure_word), &pure_dot, &pure_dah);
+    if (pure_word[0] != '\0' && !has_bad_qmark(pure_word) &&
+        !is_sidelobe_dit_chatter(pure_word) &&
+        calldb_match_or_base(pure_word)) {
+      snprintf(decoded_word, sizeof(decoded_word), "%s", pure_word);
     }
   }
   int used_caller_hyp = 0;
@@ -530,8 +542,7 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
       st->early_redecoded && st->viterbi_len >= 3 &&
       strchr(decoded_word, ' ') == NULL) {
     int vit_is_abbrev = is_valid_cw_abbrev(decoded_word);
-    int vit_in_scp = (calldb_count() > 0 && has_callsign_shape(decoded_word) &&
-                      calldb_exists(decoded_word));
+    int vit_in_scp = calldb_match_or_base(decoded_word);
     if (!vit_is_abbrev && !vit_in_scp) {
       int clen = nn_morse_ctc_decode_scaled(
           &st->nn, win_dot, win_ctc_word, sizeof(win_ctc_word), &win_ctc_conf);
