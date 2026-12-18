@@ -24,6 +24,8 @@ static time_t spot_times[MAX_SPOTS];
 static RecentSpotEntry recent_hist[RECENT_SPOT_HIST];
 static int recent_hist_head = 0;
 
+static int call_in_db_or_base(const char *call);
+
 static int was_recently_spotted(const char *call, double freq_hz, time_t now) {
   for (int i = 0; i < RECENT_SPOT_HIST; i++) {
     if (recent_hist[i].callsign[0] == '\0')
@@ -58,10 +60,10 @@ static int is_near_duplicate_call(const char *a, const char *b) {
   if (la < 4 || lb < 4)
     return 0;
   if (la == lb) {
-    if (calldb_count() > 0 && calldb_exists(a) && calldb_exists(b) &&
+    if (calldb_count() > 0 && call_in_db_or_base(a) && call_in_db_or_base(b) &&
         strcmp(a, b) != 0)
       return 0;
-    if (strcmp(a + la - 3, b + lb - 3) == 0)
+    if (la >= 5 && strcmp(a + la - 3, b + lb - 3) == 0)
       return 1;
     int diffs = 0;
     for (size_t i = 0; i < la; i++)
@@ -113,17 +115,20 @@ static int call_in_db_or_base(const char *call) {
 }
 
 static int has_nearby_spot(const DecoderState *state, double freq_hz,
-                           double tol_hz) {
+                           double tol_hz, int cand_in_db) {
   time_t now = time(NULL);
   int limit = (state->spot_count < MAX_SPOTS) ? state->spot_count : MAX_SPOTS;
   for (int i = 0; i < limit; i++) {
     if (spot_times[i] > 0 && (now - spot_times[i]) > SPOT_EXPIRY_SEC)
+      continue;
+    if (cand_in_db && !state->spots[i].in_db)
       continue;
     if (fabs(state->spots[i].freq_hz - freq_hz) < tol_hz)
       return 1;
   }
   return 0;
 }
+
 static void record_spot(DecoderState *state, const StationTracker *st,
                         const char *call, const char *mode_tag,
                         int strong_ctx) {
@@ -286,7 +291,8 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st) {
   for (int i = 0; i < n_hits; i++) {
     int in_db = call_in_db_or_base(hits[i].callsign);
     double near_tol = in_db ? 4.5 : 32.0;
-    if (hits[i].near_check && has_nearby_spot(state, st->kf_freq_hz, near_tol))
+    if (hits[i].near_check &&
+        has_nearby_spot(state, st->kf_freq_hz, near_tol, in_db))
       continue;
     record_spot(state, st, hits[i].callsign, hits[i].mode_tag,
                 hits[i].strong_ctx);

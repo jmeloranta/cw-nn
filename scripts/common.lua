@@ -10,6 +10,17 @@ function M.split_portable(tok)
   return tok, ""
 end
 
+local function in_scp_or_base(tok)
+  if not cw.has_db() then
+    return false
+  end
+  if cw.in_scp(tok) then
+    return true
+  end
+  local base = M.split_portable(tok)
+  return base ~= tok and cw.in_scp(base)
+end
+
 function M.is_dit_noise(w)
   local n = #w
   if n == 0 or w == "TEST" then
@@ -31,6 +42,7 @@ local DEFAULT_PROG_TAGS = {
 }
 local DEFAULT_CQ_END = {
   TEST = true, CQ = true, K = true, Z = true, PSE = true, AR = true,
+  ["QRZ?"] = true, QRZ = true, KN = true, BK = true,
 }
 local DEFAULT_RST = { ["5NN"] = true, ["599"] = true }
 local DEFAULT_CQ_START = { CQ = true, TEST = true, ["QRZ?"] = true }
@@ -103,7 +115,7 @@ function M.extract_spots(ctx, opts)
     local next_done = (i + 1 < n) or ended_space
 
     if is_spot_call(tok) then
-      local in_db = cw.has_db() and (cw.in_scp(tok) or cw.in_scp(M.split_portable(tok)))
+      local in_db = in_scp_or_base(tok)
       local hits = count_hits(tok)
       local is_hq = (#tok >= 5 and #tok <= 6 and tok:sub(-2) == "HQ")
       if (nxt == "TEST" or nxt == "QRZ?")
@@ -128,13 +140,13 @@ function M.extract_spots(ctx, opts)
         end
       end
     elseif next_done and tok == "TU" and is_spot_call(nxt)
-        and cw.has_db() and cw.in_scp(nxt)
+        and in_scp_or_base(nxt)
         and (i + 2 > n or not rst_set[tokens[i + 2]:sub(1, 3)]) then
       emit(nxt, "TEST", true, true)
     elseif next_done and tok == "DE"
         and (i == s or is_spot_call(tokens[i - 1]))
         and is_spot_call(nxt) then
-      local nxt_in_db = cw.has_db() and cw.in_scp(nxt)
+      local nxt_in_db = in_scp_or_base(nxt)
       if nxt_in_db then
         emit(nxt, "QSO", true, false)
       elseif ex_fallback then
@@ -183,7 +195,7 @@ function M.extract_spots(ctx, opts)
           confirmed = true
         end
         if prog and at_end then confirmed, has_end = true, true end
-        if not confirmed and cw.has_db() and cw.in_scp(cand) then
+        if not confirmed and in_scp_or_base(cand) then
           if count_hits(cand) >= 2 or (cand_idx == n and at_end)
               or (i > s and (tokens[i - 1] == "TU"
                              or tokens[i - 1] == "R")) then
@@ -196,7 +208,7 @@ function M.extract_spots(ctx, opts)
         elseif cand_idx + 2 <= n
             and is_spot_call(tokens[cand_idx + 1])
             and cq_end[tokens[cand_idx + 2]]
-            and ((cw.has_db() and cw.in_scp(tokens[cand_idx + 1]))
+            and (in_scp_or_base(tokens[cand_idx + 1])
                  or (has_de and #cand == #tokens[cand_idx + 1]
                      and cw.morse_dist(cand, tokens[cand_idx + 1]) <= 2)) then
           emit(tokens[cand_idx + 1], tag, true, tok == "TEST" and i > s)
