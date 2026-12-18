@@ -218,7 +218,7 @@ nn-contest-test: $(TARGET) test_contest.wav
 iaru-contest-test: $(TARGET) Winrad_20090913_202519Z_7020kHz.wav
 	@set -e; \
 	echo "=== Winrad_20090913_202519Z_7020kHz.wav (Viterbi, iaru.lua) ==="; \
-	out=$$(./$(TARGET) -q --no-nn --iq --lua scripts/iaru.lua Winrad_20090913_202519Z_7020kHz.wav); \
+	out=$$(./$(TARGET) -q --no-nb --no-nn --iq --lua scripts/iaru.lua Winrad_20090913_202519Z_7020kHz.wav); \
 	spots=$$(echo "$$out" | grep -E '\[SPOT.?\] ' | awk '{print $$3}' | sort -u | wc -l); \
 	scp_spots=$$(echo "$$out" | grep -E '\[SPOT\*\] ' | awk '{print $$3}' | sort -u | wc -l); \
 	hamdb_spots=$$(echo "$$out" | grep -E '^\[HAMDB\*\] ' | awk '{print $$2}' | sort -u | wc -l); \
@@ -230,7 +230,7 @@ iaru-contest-test: $(TARGET) Winrad_20090913_202519Z_7020kHz.wav
 nn-iaru-contest-test: $(TARGET) Winrad_20090913_202519Z_7020kHz.wav
 	@set -e; \
 	echo "=== Winrad_20090913_202519Z_7020kHz.wav (NN, iaru.lua) ==="; \
-	out=$$(./$(TARGET) -q --nn --iq --lua scripts/iaru.lua Winrad_20090913_202519Z_7020kHz.wav); \
+	out=$$(./$(TARGET) -q --no-nb --nn --iq --lua scripts/iaru.lua Winrad_20090913_202519Z_7020kHz.wav); \
 	spots=$$(echo "$$out" | grep -E '\[SPOT.?\] ' | awk '{print $$3}' | sort -u | wc -l); \
 	scp_spots=$$(echo "$$out" | grep -E '\[SPOT\*\] ' | awk '{print $$3}' | sort -u | wc -l); \
 	hamdb_spots=$$(echo "$$out" | grep -E '^\[HAMDB\*\] ' | awk '{print $$2}' | sort -u | wc -l); \
