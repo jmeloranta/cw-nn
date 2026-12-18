@@ -192,6 +192,19 @@ static void record_spot(DecoderState *state, const StationTracker *st,
       return;
     }
     size_t old_l = strlen(state->spots[i].callsign), new_l = strlen(call);
+    int base_to_port = (df < 45.0 && new_l > old_l &&
+                        strncmp(state->spots[i].callsign, call, old_l) == 0 &&
+                        call[old_l] == '/');
+    int port_to_base = (df < 45.0 && old_l > new_l &&
+                        strncmp(call, state->spots[i].callsign, new_l) == 0 &&
+                        state->spots[i].callsign[new_l] == '/');
+    if (base_to_port) {
+      upgrade_slot = i;
+      break;
+    }
+    if (port_to_base) {
+      return;
+    }
     int same_pfx = (df < 25.0 && old_l >= 4 && new_l >= 4 &&
                     strncmp(state->spots[i].callsign, call, 3) == 0);
     int both_distinct_db = (in_db && state->spots[i].in_db &&
