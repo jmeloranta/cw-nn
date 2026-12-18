@@ -173,6 +173,9 @@ typedef struct {
   char log_path[256];
   char csv_path[256];
   char lua_path[256];
+  char config_path[512];
+  char wav_path[512];
+  int audio_dev_index;
 
   double running_rms;
   double peak_dbfs;

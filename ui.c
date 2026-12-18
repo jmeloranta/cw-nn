@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "config.h"
 #include "telnet_spot.h"
 #include "ui_channels.h"
 #include "ui_spectrum.h"
@@ -83,11 +84,17 @@ static gboolean on_window_close_request(GtkWindow *win, gpointer user_data) {
   if (g_ctx.session) {
     audio_session_stop(g_ctx.session);
   }
+  if (g_ctx.state) {
+    ma_mutex_lock(&g_ctx.state->state_mutex);
+    config_save(g_ctx.state);
+    ma_mutex_unlock(&g_ctx.state->state_mutex);
+  }
   g_ctx.toolbar = NULL;
   g_ctx.channels = NULL;
   g_ctx.spectrum = NULL;
   return FALSE;
 }
+
 static void apply_dark_css(void) {
   GtkSettings *settings = gtk_settings_get_default();
   if (settings) {
@@ -122,7 +129,6 @@ static void apply_dark_css(void) {
       GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
   g_object_unref(provider);
 }
-
 static void on_app_activate(GtkApplication *app, gpointer user_data) {
   (void)user_data;
   apply_dark_css();

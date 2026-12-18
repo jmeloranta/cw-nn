@@ -1,6 +1,7 @@
 #define _DEFAULT_SOURCE
 #include "audio.h"
 #include "calldb.h"
+#include "config.h"
 #include "kiwisdr_in.h"
 #include "morse.h"
 #include "morse_internal.h"
@@ -22,7 +23,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <time.h>
 
 static void set_my_call(DecoderState *st, const char *src) {
@@ -69,50 +69,24 @@ static int parse_int_arg(const char *s, int *out) {
   return 1;
 }
 
-static void load_saved_call(DecoderState *st) {
-  const char *home = getenv("HOME");
-  if (!st || !home || !home[0])
-    return;
-  char path[512], line[128];
-  snprintf(path, sizeof(path), "%s/.config/cwskimmer.conf", home);
-  FILE *fp = fopen(path, "r");
-  if (!fp)
-    return;
-  while (fgets(line, sizeof(line), fp)) {
-    if (strncmp(line, "call=", 5) == 0) {
-      char *val = line + 5;
-      val[strcspn(val, "\r\n \t")] = '\0';
-      if (val[0])
-        set_my_call(st, val);
-    } else if (strncmp(line, "telnet_port=", 12) == 0) {
-      int p = 0;
-      char *val = line + 12;
-      val[strcspn(val, "\r\n \t")] = '\0';
-      if (val[0] && parse_int_arg(val, &p) && p >= 0 && p <= 65535)
-        st->telnet_port = p;
+static int prescan_config_arg(int argc, char **argv, DecoderState *state) {
+  int explicit_cfg = 0;
+  for (int i = 1; i < argc; i++) {
+    if (strcmp(argv[i], "--config") == 0 && i + 1 < argc) {
+      config_set_path(state, argv[++i]);
+      explicit_cfg = 1;
+    } else if (strncmp(argv[i], "--config=", 9) == 0 && argv[i][9] != '\0') {
+      config_set_path(state, argv[i] + 9);
+      explicit_cfg = 1;
     }
   }
-  fclose(fp);
-}
-
-static void save_call_config(const DecoderState *st) {
-  const char *home = getenv("HOME");
-  if (!st || !home || !home[0])
-    return;
-  char dir[512], path[512];
-  snprintf(dir, sizeof(dir), "%s/.config", home);
-  (void)mkdir(dir, 0755);
-  snprintf(path, sizeof(path), "%s/.config/cwskimmer.conf", home);
-  FILE *fp = fopen(path, "w");
-  if (!fp)
-    return;
-  fprintf(fp, "call=%s\n", st->my_call);
-  fprintf(fp, "telnet_port=%d\n", st->telnet_port);
-  fclose(fp);
+  return explicit_cfg;
 }
 
 static void print_usage(const char *prog) {
   printf("Usage: %s [options] [input.wav]\n", prog);
+  printf("      --config <path>      Config file path (default: "
+         "~/.config/cwskimmer.conf)\n");
   printf(
       "      --call <callsign>    Station callsign (KiwiSDR + RBN spotter)\n");
   printf("  -s, --squelch <snr>      Base SNR threshold (default: 3.8)\n");
@@ -148,14 +122,17 @@ static void print_usage(const char *prog) {
   printf("      --debug-elements     Print element timings on speed lock\n");
   printf("  -h, --help               Show this help message\n");
 }
-
 static int parse_args(int argc, char **argv, DecoderState *state,
                       const char **wav_path, int *width_explicit) {
   for (int i = 1; i < argc; i++) {
     const char *a = argv[i];
     int has_val = (i + 1 < argc), iv = 0;
     double dv = 0.0;
-    if (strcmp(a, "--call") == 0 && has_val) {
+    if (strcmp(a, "--config") == 0 && has_val) {
+      config_set_path(state, argv[++i]);
+    } else if (strncmp(a, "--config=", 9) == 0) {
+      config_set_path(state, a + 9);
+    } else if (strcmp(a, "--call") == 0 && has_val) {
       set_my_call(state, argv[++i]);
     } else if (strncmp(a, "--call=", 7) == 0) {
       set_my_call(state, a + 7);
@@ -217,6 +194,9 @@ static int parse_args(int argc, char **argv, DecoderState *state,
       state->iq_offset_khz = dv;
     } else if (strcmp(a, "--rtlsdr") == 0) {
       state->rtlsdr_mode = 1;
+      state->rtltcp_mode = 0;
+      state->kiwisdr_mode = 0;
+      state->is_wav_mode = 0;
       state->iq_mode = 1;
       if (has_val && isdigit((unsigned char)argv[i + 1][0])) {
         if (!parse_int_arg(argv[++i], &iv) || iv < 0)
@@ -226,11 +206,15 @@ static int parse_args(int argc, char **argv, DecoderState *state,
     } else if (strcmp(a, "--rtltcp") == 0 && has_val) {
       state->rtltcp_mode = 1;
       state->rtlsdr_mode = 1;
+      state->kiwisdr_mode = 0;
+      state->is_wav_mode = 0;
       state->iq_mode = 1;
       snprintf(state->rtltcp_host, sizeof(state->rtltcp_host), "%s", argv[++i]);
     } else if (strcmp(a, "--kiwisdr") == 0 && has_val) {
       state->kiwisdr_mode = 1;
       state->rtlsdr_mode = 1;
+      state->rtltcp_mode = 0;
+      state->is_wav_mode = 0;
       state->iq_mode = 1;
       state->monitor_audio = 1;
       snprintf(state->kiwisdr_host, sizeof(state->kiwisdr_host), "%s",
@@ -276,12 +260,17 @@ static int parse_args(int argc, char **argv, DecoderState *state,
     } else if (strcmp(a, "-h") == 0 || strcmp(a, "--help") == 0) {
       print_usage(argv[0]);
       return 1;
-    } else if (a[0] != '-' && !state->rtlsdr_mode) {
+    } else if (a[0] != '-') {
       if (*wav_path) {
         fprintf(stderr, "Error: Unexpected extra argument '%s'\n", a);
         return -1;
       }
+      state->rtlsdr_mode = 0;
+      state->rtltcp_mode = 0;
+      state->kiwisdr_mode = 0;
+      state->is_wav_mode = 1;
       *wav_path = a;
+      snprintf(state->wav_path, sizeof(state->wav_path), "%s", a);
     } else {
       fprintf(stderr, "Error: Invalid or unexpected option '%s'\n", a);
       print_usage(argv[0]);
@@ -290,6 +279,7 @@ static int parse_args(int argc, char **argv, DecoderState *state,
   }
   return 0;
 }
+
 int main(int argc, char **argv) {
   struct sigaction sa;
   setenv("OMP_WAIT_POLICY", "PASSIVE", 0);
@@ -314,6 +304,7 @@ int main(int argc, char **argv) {
   state->use_nn_decoder = nn_morse_weights_loaded() ? 1 : 0;
   state->use_nn_wpm = nn_wpm_weights_loaded() ? 1 : 0;
   state->peak_dbfs = -60.0;
+  state->audio_dev_index = -1;
   state->rtlsdr_gain_tenths = -1;
   snprintf(state->db_path, sizeof(state->db_path), "MASTER.SCP");
   snprintf(state->log_path, sizeof(state->log_path), "cw_skimmer_log.txt");
@@ -321,23 +312,33 @@ int main(int argc, char **argv) {
   snprintf(state->lua_path, sizeof(state->lua_path), "scripts/contest.lua");
   snprintf(state->last_spot_banner, sizeof(state->last_spot_banner),
            "Listening for CQ / QRZ / Callsigns...");
-  load_saved_call(state);
+
+  online_verify_init();
+  config_init_default_path(state);
+  int explicit_cfg = prescan_config_arg(argc, argv, state);
+  const char *test_env = getenv("CWSKIMMER_NO_ONLINE_VERIFY");
+  int is_test_run = (test_env && test_env[0] == '1' && !explicit_cfg);
+  if (!is_test_run)
+    config_load(state);
+
   const char *wav_path = NULL;
-  int width_explicit = 0;
+  int width_explicit = (state->active_bins != 413) ? 1 : 0;
   int arg_rc = parse_args(argc, argv, state, &wav_path, &width_explicit);
   if (arg_rc != 0) {
+    online_verify_shutdown();
     free(state);
     return arg_rc > 0 ? 0 : 1;
   }
-  if (state->my_call[0] || state->telnet_port > 0)
-    save_call_config(state);
+  if (!wav_path && state->is_wav_mode && state->wav_path[0])
+    wav_path = state->wav_path;
+
   if (cw_lua_set_script(state->lua_path) != 0 ||
       cw_lua_validate_script(state->lua_path) != 0) {
+    online_verify_shutdown();
     free(state);
     return 1;
   }
   cw_lua_prewarm_all(state->stations, sizeof(state->stations[0]), MAX_STATIONS);
-  online_verify_init();
   if (state->quiet_mode)
     fprintf(stderr, "[LUA] Loaded %s\n", state->lua_path);
   if (state->quiet_mode)
@@ -348,6 +349,8 @@ int main(int argc, char **argv) {
     state->dial_khz = 7020.0;
   if (state->iq_mode && state->dial_khz > 1.5)
     state->dial_khz += state->iq_offset_khz - 1.5;
+  if (!is_test_run && (explicit_cfg || argc > 1))
+    config_save(state);
   if (state->use_nn_decoder && !nn_morse_weights_loaded())
     fprintf(stderr, "[NN] Warning: nn_weights.h not compiled in.\n");
   if (state->use_nn_wpm && !nn_wpm_weights_loaded())

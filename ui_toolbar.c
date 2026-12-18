@@ -1,3 +1,4 @@
+#include "config.h"
 #include "morse.h"
 #include "nn_wpm.h"
 #include "ui_export.h"
@@ -19,6 +20,14 @@ static void on_gain_changed(GObject *obj, GParamSpec *pspec,
                             gpointer user_data);
 static void on_width_changed(GObject *obj, GParamSpec *pspec,
                              gpointer user_data);
+
+static void save_toolbar_config(UiToolbar *tb) {
+  if (!tb || !tb->state)
+    return;
+  ma_mutex_lock(&tb->state->state_mutex);
+  config_save(tb->state);
+  ma_mutex_unlock(&tb->state->state_mutex);
+}
 
 static void on_rec_toggled(GtkToggleButton *btn, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
@@ -202,11 +211,17 @@ static void on_device_changed(GObject *obj, GParamSpec *pspec,
     return;
   guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(obj));
   if (sel != GTK_INVALID_LIST_POSITION) {
+    if (!tb->state->rtlsdr_mode) {
+      ma_mutex_lock(&tb->state->state_mutex);
+      tb->state->audio_dev_index = (int)sel;
+      ma_mutex_unlock(&tb->state->state_mutex);
+    }
     audio_session_start(tb->session, (int)sel);
     if (tb->state->rtlsdr_mode) {
       sync_width_options(tb, (int)sel);
       sync_gain_options(tb);
     }
+    save_toolbar_config(tb);
   }
 }
 
@@ -221,8 +236,10 @@ static void on_band_changed(GObject *obj, GParamSpec *pspec,
 
 static void on_freq_changed(GtkSpinButton *spin, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
-  if (tb && !tb->updating && tb->session)
+  if (tb && !tb->updating && tb->session) {
     audio_session_set_freq_khz(tb->session, gtk_spin_button_get_value(spin));
+    save_toolbar_config(tb);
+  }
 }
 
 static void on_gain_changed(GObject *obj, GParamSpec *pspec,
@@ -230,8 +247,10 @@ static void on_gain_changed(GObject *obj, GParamSpec *pspec,
   (void)pspec;
   UiToolbar *tb = (UiToolbar *)user_data;
   guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(obj));
-  if (tb && !tb->updating && tb->session && sel != GTK_INVALID_LIST_POSITION)
+  if (tb && !tb->updating && tb->session && sel != GTK_INVALID_LIST_POSITION) {
     audio_session_set_gain_index(tb->session, (int)sel);
+    save_toolbar_config(tb);
+  }
 }
 
 static void on_width_changed(GObject *obj, GParamSpec *pspec,
@@ -239,14 +258,17 @@ static void on_width_changed(GObject *obj, GParamSpec *pspec,
   (void)pspec;
   UiToolbar *tb = (UiToolbar *)user_data;
   guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(obj));
-  if (tb && !tb->updating && tb->state && sel < G_N_ELEMENTS(k_width_khz))
+  if (tb && !tb->updating && tb->state && sel < G_N_ELEMENTS(k_width_khz)) {
     ui_toolbar_apply_width_khz(tb->state, k_width_khz[sel]);
+    save_toolbar_config(tb);
+  }
 }
 static void on_squelch_changed(GtkRange *range, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
   if (tb && !tb->updating && tb->state) {
     ma_mutex_lock(&tb->state->state_mutex);
     tb->state->squelch_snr = gtk_range_get_value(range);
+    config_save(tb->state);
     ma_mutex_unlock(&tb->state->state_mutex);
   }
 }
@@ -256,6 +278,7 @@ static void on_auto_toggled(GtkToggleButton *btn, gpointer user_data) {
   if (tb && !tb->updating && tb->state) {
     ma_mutex_lock(&tb->state->state_mutex);
     tb->state->auto_squelch = gtk_toggle_button_get_active(btn) ? 1 : 0;
+    config_save(tb->state);
     ma_mutex_unlock(&tb->state->state_mutex);
   }
 }
@@ -270,6 +293,7 @@ static void on_nb_toggled(GtkToggleButton *btn, gpointer user_data) {
       tb->state->consecutive_blanked = 0;
       tb->state->qrn_hold_frames = 0;
     }
+    config_save(tb->state);
     ma_mutex_unlock(&tb->state->state_mutex);
   }
 }
@@ -290,6 +314,7 @@ static void on_nn_toggled(GtkToggleButton *btn, gpointer user_data) {
     else
       tb->state->stations[i].nn.enabled = 0;
   }
+  config_save(tb->state);
   ma_mutex_unlock(&tb->state->state_mutex);
 }
 
@@ -301,6 +326,7 @@ static void on_wpm_toggled(GtkToggleButton *btn, gpointer user_data) {
   gtk_button_set_label(GTK_BUTTON(btn), on ? "wpm+nn" : "wpm");
   ma_mutex_lock(&tb->state->state_mutex);
   tb->state->use_nn_wpm = on;
+  config_save(tb->state);
   ma_mutex_unlock(&tb->state->state_mutex);
 }
 
@@ -332,12 +358,17 @@ UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
   int default_dev = 0;
   if (!state->is_wav_mode) {
     int count = audio_session_get_device_count(session);
-    for (int i = 0; i < count; i++) {
-      int d = 0;
-      audio_session_get_device_name(session, i, &d);
-      if (d) {
-        default_dev = i;
-        break;
+    if (!state->rtlsdr_mode && state->audio_dev_index >= 0 &&
+        state->audio_dev_index < count) {
+      default_dev = state->audio_dev_index;
+    } else {
+      for (int i = 0; i < count; i++) {
+        int d = 0;
+        audio_session_get_device_name(session, i, &d);
+        if (d) {
+          default_dev = i;
+          break;
+        }
       }
     }
   }
@@ -348,7 +379,7 @@ UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
   g_signal_connect(tb->device_dropdown, "notify::selected",
                    G_CALLBACK(on_device_changed), tb);
   gtk_box_append(GTK_BOX(bar), tb->device_dropdown);
-  double init_khz = (state->dial_khz > 0.0)
+  double init_khz = (state->dial_khz > 1.5)
                         ? (state->dial_khz - state->iq_offset_khz + 1.5)
                         : 7020.0;
   guint init_band = 2;

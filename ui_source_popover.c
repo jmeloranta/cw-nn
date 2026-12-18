@@ -1,3 +1,4 @@
+#include "config.h"
 #include "ui_kiwisdr.h"
 #include "ui_toolbar_internal.h"
 #include <stdio.h>
@@ -5,6 +6,14 @@
 
 static const char *k_direct_names[] = {"Off (Quadrature)", "Direct I",
                                        "Direct Q", NULL};
+
+static void save_source_config(DecoderState *st) {
+  if (!st)
+    return;
+  ma_mutex_lock(&st->state_mutex);
+  config_save(st);
+  ma_mutex_unlock(&st->state_mutex);
+}
 
 static void on_src_soundcard_clicked(GtkButton *btn, gpointer user_data) {
   (void)btn;
@@ -16,17 +25,19 @@ static void on_src_soundcard_clicked(GtkButton *btn, gpointer user_data) {
   st->rtlsdr_mode = 0;
   st->rtltcp_mode = 0;
   st->kiwisdr_mode = 0;
+  st->is_wav_mode = 0;
   st->iq_mode = 0;
   ma_mutex_lock(&st->state_mutex);
   st->dial_khz = 0.0;
   st->spot_count = 0;
   ma_mutex_unlock(&st->state_mutex);
   ui_toolbar_apply_width_khz(st, 5.0);
-  if (!audio_session_switch_source(tb->session, NULL, -1))
+  if (!audio_session_switch_source(tb->session, NULL, st->audio_dev_index))
     ui_toolbar_set_status_banner(st, "Failed to open audio capture device.");
   else
     ui_toolbar_set_status_banner(st, "Listening on Soundcard (5 kHz)...");
-  ui_toolbar_refresh_source_bar(tb, -1);
+  ui_toolbar_refresh_source_bar(tb, st->audio_dev_index);
+  save_source_config(st);
   gtk_popover_popdown(GTK_POPOVER(tb->source_popover));
 }
 
@@ -45,7 +56,9 @@ static void on_src_wav_open_clicked(GtkButton *btn, gpointer user_data) {
   st->rtlsdr_mode = 0;
   st->rtltcp_mode = 0;
   st->kiwisdr_mode = 0;
+  st->is_wav_mode = 1;
   st->iq_mode = iq;
+  snprintf(st->wav_path, sizeof(st->wav_path), "%s", path);
   ma_mutex_lock(&st->state_mutex);
   st->dial_khz = 0.0;
   st->spot_count = 0;
@@ -61,6 +74,7 @@ static void on_src_wav_open_clicked(GtkButton *btn, gpointer user_data) {
   else
     ui_toolbar_set_status_banner(st, "Playing WAV file...");
   ui_toolbar_refresh_source_bar(tb, 0);
+  save_source_config(st);
   gtk_popover_popdown(GTK_POPOVER(tb->source_popover));
 }
 
@@ -110,6 +124,7 @@ static void on_src_rtlsdr_clicked(GtkButton *btn, gpointer user_data) {
   st->rtlsdr_mode = 1;
   st->rtltcp_mode = 0;
   st->kiwisdr_mode = 0;
+  st->is_wav_mode = 0;
   st->iq_mode = 1;
   st->rtlsdr_dev_index =
       gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(tb->rtl_idx_spin));
@@ -131,8 +146,10 @@ static void on_src_rtlsdr_clicked(GtkButton *btn, gpointer user_data) {
   else
     ui_toolbar_set_status_banner(st, "Connected to RTL-SDR...");
   ui_toolbar_refresh_source_bar(tb, 1);
+  save_source_config(st);
   gtk_popover_popdown(GTK_POPOVER(tb->source_popover));
 }
+
 static void on_src_rtltcp_clicked(GtkButton *btn, gpointer user_data) {
   (void)btn;
   UiToolbar *tb = (UiToolbar *)user_data;
@@ -146,6 +163,7 @@ static void on_src_rtltcp_clicked(GtkButton *btn, gpointer user_data) {
   st->rtlsdr_mode = 1;
   st->rtltcp_mode = 1;
   st->kiwisdr_mode = 0;
+  st->is_wav_mode = 0;
   st->iq_mode = 1;
   snprintf(st->rtltcp_host, sizeof(st->rtltcp_host), "%s", host);
   double tune_khz =
@@ -161,6 +179,7 @@ static void on_src_rtltcp_clicked(GtkButton *btn, gpointer user_data) {
   else
     ui_toolbar_set_status_banner(st, "Connected to rtl_tcp...");
   ui_toolbar_refresh_source_bar(tb, 1);
+  save_source_config(st);
   gtk_popover_popdown(GTK_POPOVER(tb->source_popover));
 }
 
@@ -181,6 +200,7 @@ static void on_src_kiwisdr_clicked(GtkButton *btn, gpointer user_data) {
   st->rtlsdr_mode = 1;
   st->rtltcp_mode = 0;
   st->kiwisdr_mode = 1;
+  st->is_wav_mode = 0;
   st->iq_mode = 1;
   st->monitor_audio = 1;
   snprintf(st->kiwisdr_host, sizeof(st->kiwisdr_host), "%s", host);
@@ -198,6 +218,7 @@ static void on_src_kiwisdr_clicked(GtkButton *btn, gpointer user_data) {
   else
     ui_toolbar_set_status_banner(st, "Connecting to KiwiSDR...");
   ui_toolbar_refresh_source_bar(tb, 0);
+  save_source_config(st);
   gtk_popover_popdown(GTK_POPOVER(tb->source_popover));
 }
 
@@ -241,6 +262,9 @@ GtkWidget *ui_toolbar_build_source_button(UiToolbar *tb) {
   tb->wav_path_entry = gtk_entry_new();
   gtk_entry_set_placeholder_text(GTK_ENTRY(tb->wav_path_entry),
                                  "path/to/recording.wav");
+  if (tb->state->wav_path[0])
+    gtk_editable_set_text(GTK_EDITABLE(tb->wav_path_entry),
+                          tb->state->wav_path);
   gtk_widget_set_hexpand(tb->wav_path_entry, TRUE);
   gtk_box_append(GTK_BOX(wav_row), tb->wav_path_entry);
   GtkWidget *browse_btn = gtk_button_new_with_label("Browse...");

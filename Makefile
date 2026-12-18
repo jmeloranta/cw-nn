@@ -30,7 +30,7 @@ APP_C = main.c fft.c dsp.c dsp_acq.c tracker.c correlator.c correlator_probe.c \
         rtlsdr_in.c rtltcp_in.c kiwisdr_in.c nn_morse.c nn_wpm.c nn_rerank.c \
         lua_post.c ui.c ui_toolbar.c ui_spectrum.c ui_waterfall.c ui_channels.c \
         ui_markup.c ui_export.c cochannel_shadow.c online_verify.c ui_kiwisdr.c window.c \
-        ui_source_popover.c ui_settings_popover.c wav_rec.c
+        ui_source_popover.c ui_settings_popover.c wav_rec.c config.c
 
 APP_H = skimmer.h dsp.h dsp_internal.h correlator_internal.h morse.h morse_internal.h \
         speed_lock_internal.h viterbi_internal.h viterbi_grid.h morse_emit_internal.h \
@@ -38,7 +38,7 @@ APP_H = skimmer.h dsp.h dsp_internal.h correlator_internal.h morse.h morse_inter
         telnet_spot.h rtlsdr_in.h rtltcp_in.h kiwisdr_in.h nn_morse.h nn_wpm.h \
         nn_rerank.h lua_post.h ui.h ui_toolbar.h ui_spectrum.h ui_spectrum_internal.h \
         ui_channels.h ui_markup.h ui_export.h cochannel_shadow.h online_verify.h ui_kiwisdr.h window.h  \
-        ui_toolbar_internal.h wav_rec.h
+        ui_toolbar_internal.h wav_rec.h config.h
 
 OBJS = $(APP_C:.c=.o)
 DEPS = $(OBJS:.o=.d)

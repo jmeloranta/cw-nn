@@ -1,4 +1,5 @@
 #include "calldb.h"
+#include "config.h"
 #include "lua_post.h"
 #include "mon_out.h"
 #include "online_verify.h"
@@ -8,26 +9,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 
 static const char *k_mon_bw_names[] = {"100 Hz", "150 Hz", "250 Hz", "400 Hz",
                                        "500 Hz", "700 Hz", NULL};
 static const double k_mon_bw_hz[] = {100.0, 150.0, 250.0, 400.0, 500.0, 700.0};
 
-static void save_call_config_ui(const char *call, int telnet_port) {
-  const char *home = getenv("HOME");
-  if (!home || !home[0])
+static void save_ui_config(UiToolbar *tb) {
+  if (!tb || !tb->state)
     return;
-  char dir[512], path[512];
-  snprintf(dir, sizeof(dir), "%s/.config", home);
-  (void)mkdir(dir, 0755);
-  snprintf(path, sizeof(path), "%s/.config/cwskimmer.conf", home);
-  FILE *fp = fopen(path, "w");
-  if (!fp)
-    return;
-  fprintf(fp, "call=%s\n", call ? call : "");
-  fprintf(fp, "telnet_port=%d\n", telnet_port);
-  fclose(fp);
+  ma_mutex_lock(&tb->state->state_mutex);
+  config_save(tb->state);
+  ma_mutex_unlock(&tb->state->state_mutex);
 }
 
 static void on_mon_toggled(GtkCheckButton *btn, gpointer user_data) {
@@ -37,6 +29,7 @@ static void on_mon_toggled(GtkCheckButton *btn, gpointer user_data) {
   int on = gtk_check_button_get_active(btn) ? 1 : 0;
   ma_mutex_lock(&tb->state->state_mutex);
   tb->state->monitor_audio = on;
+  config_save(tb->state);
   ma_mutex_unlock(&tb->state->state_mutex);
   if (on)
     mon_out_start(tb->state);
@@ -52,6 +45,7 @@ static void on_mon_bw_changed(GObject *obj, GParamSpec *pspec,
   if (tb && !tb->updating && tb->state && sel < G_N_ELEMENTS(k_mon_bw_hz)) {
     ma_mutex_lock(&tb->state->state_mutex);
     tb->state->monitor_bw_hz = k_mon_bw_hz[sel];
+    config_save(tb->state);
     ma_mutex_unlock(&tb->state->state_mutex);
   }
 }
@@ -62,6 +56,7 @@ static void on_mon_hz_changed(GtkSpinButton *spin, gpointer user_data) {
     return;
   ma_mutex_lock(&tb->state->state_mutex);
   tb->state->monitor_hz = gtk_spin_button_get_value(spin);
+  config_save(tb->state);
   ma_mutex_unlock(&tb->state->state_mutex);
 }
 
@@ -72,6 +67,7 @@ static void on_strict_toggled(GtkCheckButton *btn, gpointer user_data) {
   int on = gtk_check_button_get_active(btn) ? 1 : 0;
   ma_mutex_lock(&tb->state->state_mutex);
   tb->state->strict_db = on;
+  config_save(tb->state);
   ma_mutex_unlock(&tb->state->state_mutex);
 }
 
@@ -81,6 +77,7 @@ static void on_nb_level_changed(GtkSpinButton *spin, gpointer user_data) {
     return;
   ma_mutex_lock(&tb->state->state_mutex);
   tb->state->nb_thresh = gtk_spin_button_get_value(spin);
+  config_save(tb->state);
   ma_mutex_unlock(&tb->state->state_mutex);
 }
 
@@ -96,6 +93,7 @@ static void on_vfo_spin_changed(GtkSpinButton *spin, gpointer user_data) {
     tb->state->dial_khz = khz;
     ma_mutex_unlock(&tb->state->state_mutex);
   }
+  save_ui_config(tb);
 }
 
 static void on_width_spin_changed(GtkSpinButton *spin, gpointer user_data) {
@@ -103,6 +101,7 @@ static void on_width_spin_changed(GtkSpinButton *spin, gpointer user_data) {
   if (!tb || tb->updating || !tb->state)
     return;
   ui_toolbar_apply_width_khz(tb->state, gtk_spin_button_get_value(spin));
+  save_ui_config(tb);
 }
 
 static void on_iq_offset_changed(GtkSpinButton *spin, gpointer user_data) {
@@ -111,21 +110,20 @@ static void on_iq_offset_changed(GtkSpinButton *spin, gpointer user_data) {
     return;
   ma_mutex_lock(&tb->state->state_mutex);
   tb->state->iq_offset_khz = gtk_spin_button_get_value(spin);
+  config_save(tb->state);
   ma_mutex_unlock(&tb->state->state_mutex);
 }
+
 static void on_telnet_port_changed(GtkSpinButton *spin, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
   if (!tb || tb->updating || !tb->state)
     return;
   int port = gtk_spin_button_get_value_as_int(spin);
-  char call_copy[sizeof(tb->state->my_call)];
   ma_mutex_lock(&tb->state->state_mutex);
   tb->state->telnet_port = port;
-  snprintf(call_copy, sizeof(call_copy), "%s", tb->state->my_call);
+  config_save(tb->state);
   ma_mutex_unlock(&tb->state->state_mutex);
-  save_call_config_ui(call_copy, port);
 }
-
 static void on_telnet_toggled(GtkToggleButton *btn, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
   if (!tb || tb->updating || !tb->state)
@@ -135,8 +133,10 @@ static void on_telnet_toggled(GtkToggleButton *btn, gpointer user_data) {
     int port =
         gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(tb->telnet_port_spin));
     if (telnet_spot_start(port) == 0) {
+      ma_mutex_lock(&tb->state->state_mutex);
       tb->state->telnet_port = port;
-      save_call_config_ui(tb->state->my_call, port);
+      config_save(tb->state);
+      ma_mutex_unlock(&tb->state->state_mutex);
       gtk_button_set_label(GTK_BUTTON(btn), "Running");
       gtk_widget_set_sensitive(tb->telnet_port_spin, FALSE);
     } else {
@@ -146,11 +146,11 @@ static void on_telnet_toggled(GtkToggleButton *btn, gpointer user_data) {
       gtk_button_set_label(GTK_BUTTON(btn), "Port Busy");
     }
   } else {
-    int port =
-        gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(tb->telnet_port_spin));
     telnet_spot_stop();
+    ma_mutex_lock(&tb->state->state_mutex);
     tb->state->telnet_port = 0;
-    save_call_config_ui(tb->state->my_call, port);
+    config_save(tb->state);
+    ma_mutex_unlock(&tb->state->state_mutex);
     gtk_button_set_label(GTK_BUTTON(btn), "Start");
     gtk_widget_set_sensitive(tb->telnet_port_spin, TRUE);
   }
@@ -167,6 +167,7 @@ static void on_db_reload_clicked(GtkButton *btn, gpointer user_data) {
   ma_mutex_lock(&tb->state->state_mutex);
   snprintf(tb->state->db_path, sizeof(tb->state->db_path), "%s", path);
   int n = calldb_load(tb->state->db_path);
+  config_save(tb->state);
   ma_mutex_unlock(&tb->state->state_mutex);
   char sbuf[48];
   if (n > 0)
@@ -191,12 +192,14 @@ static void apply_lua_script_path(UiToolbar *tb, const char *path) {
   const char *base = strrchr(path, '/');
   base = base ? (base + 1) : path;
   if (strcmp(base, "common.lua") == 0) {
-    gtk_label_set_text(GTK_LABEL(tb->lua_status), "Helper module (not a rule set)");
+    gtk_label_set_text(GTK_LABEL(tb->lua_status),
+                       "Helper module (not a rule set)");
     if (tb->lua_entry)
       gtk_editable_set_text(GTK_EDITABLE(tb->lua_entry), tb->state->lua_path);
     show_lua_error_popup(
         tb->lua_entry, "Cannot Select common.lua",
-        "scripts/common.lua is a shared helper module and not a standalone rule "
+        "scripts/common.lua is a shared helper module and not a standalone "
+        "rule "
         "set. Please select a profile such as contest.lua, general.lua, "
         "iaru.lua, cqww.lua, or cq_only.lua.");
     return;
@@ -204,6 +207,7 @@ static void apply_lua_script_path(UiToolbar *tb, const char *path) {
   if (cw_lua_switch_script(path) == 0) {
     ma_mutex_lock(&tb->state->state_mutex);
     snprintf(tb->state->lua_path, sizeof(tb->state->lua_path), "%s", path);
+    config_save(tb->state);
     ma_mutex_unlock(&tb->state->state_mutex);
     gtk_label_set_text(GTK_LABEL(tb->lua_status), "Loaded");
   } else {
@@ -255,7 +259,6 @@ static void on_lua_browse_clicked(GtkButton *btn, gpointer user_data) {
                        on_lua_file_selected, tb);
   g_object_unref(dlg);
 }
-
 static void update_hamdb_status(UiToolbar *tb) {
   if (!tb || !tb->hamdb_status)
     return;
@@ -266,11 +269,13 @@ static void update_hamdb_status(UiToolbar *tb) {
            invalid);
   gtk_label_set_text(GTK_LABEL(tb->hamdb_status), buf);
 }
+
 static void on_hamdb_toggled(GtkCheckButton *btn, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
   if (!tb || tb->updating)
     return;
   online_verify_set_enabled(gtk_check_button_get_active(btn) ? 1 : 0);
+  save_ui_config(tb);
 }
 
 static void on_hamdb_clear_clicked(GtkButton *btn, gpointer user_data) {
@@ -285,8 +290,6 @@ static void on_call_changed(GtkEditable *ed, gpointer user_data) {
   if (!tb || tb->updating || !tb->state)
     return;
   const char *txt = gtk_editable_get_text(ed);
-  char copy[sizeof(tb->state->my_call)];
-  int tport = 0;
   ma_mutex_lock(&tb->state->state_mutex);
   size_t j = 0;
   while (txt && txt[j] && j + 1 < sizeof(tb->state->my_call)) {
@@ -295,10 +298,8 @@ static void on_call_changed(GtkEditable *ed, gpointer user_data) {
         (char)((ch >= 'a' && ch <= 'z') ? (ch - 'a' + 'A') : ch);
   }
   tb->state->my_call[j] = '\0';
-  snprintf(copy, sizeof(copy), "%s", tb->state->my_call);
-  tport = tb->state->telnet_port;
+  config_save(tb->state);
   ma_mutex_unlock(&tb->state->state_mutex);
-  save_call_config_ui(copy, tport);
 }
 
 static void sync_settings_popover(UiToolbar *tb) {
@@ -366,11 +367,11 @@ static void sync_settings_popover(UiToolbar *tb) {
   update_hamdb_status(tb);
   tb->updating = 0;
 }
-
 static void on_settings_popover_shown(GtkWidget *popover, gpointer user_data) {
   (void)popover;
   sync_settings_popover((UiToolbar *)user_data);
 }
+
 GtkWidget *ui_toolbar_build_settings_button(UiToolbar *tb) {
   GtkWidget *menu_btn = gtk_menu_button_new();
   gtk_menu_button_set_label(GTK_MENU_BUTTON(menu_btn), "Settings");
