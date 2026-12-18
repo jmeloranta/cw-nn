@@ -385,6 +385,7 @@ static int calldb_match_or_base(const char *call) {
   base[blen] = '\0';
   return calldb_exists(base);
 }
+
 void flush_viterbi_window(DecoderState *state, StationTracker *st,
                           int add_word_space) {
   if (st->viterbi_len <= 0) {
@@ -543,9 +544,10 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
   }
   if (state->use_nn_decoder && nn_morse_ctc_weights_loaded() &&
       st->early_redecoded && st->viterbi_len >= 3 &&
-      strchr(decoded_word, ' ') == NULL) {
-    int vit_is_abbrev = is_valid_cw_abbrev(decoded_word);
-    int vit_in_scp = calldb_match_or_base(decoded_word);
+      (strchr(decoded_word, ' ') == NULL || !used_caller_hyp)) {
+    int has_sp = (strchr(decoded_word, ' ') != NULL);
+    int vit_is_abbrev = !has_sp && is_valid_cw_abbrev(decoded_word);
+    int vit_in_scp = !has_sp && calldb_match_or_base(decoded_word);
     if (!vit_is_abbrev && !vit_in_scp) {
       int clen = nn_morse_ctc_decode_scaled(
           &st->nn, win_dot, win_ctc_word, sizeof(win_ctc_word), &win_ctc_conf);
