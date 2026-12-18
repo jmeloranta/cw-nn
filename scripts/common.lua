@@ -1,5 +1,9 @@
 -- Shared token and spot-trigger helpers for CWSkimmer Lua profiles.
 
+if debug and debug.getinfo(2, "S") == nil then
+  error("scripts/common.lua is a shared helper module, not a standalone rule set")
+end
+
 local M = {}
 
 function M.split_portable(tok)
