@@ -12,6 +12,10 @@ local CUT_DIGIT = {
   ["4"] = "4", E = "5", ["6"] = "6", B = "7", D = "8", N = "9",
 }
 
+local RST_TOK = {
+  ["5NN"] = true, ["599"] = true, ENN = true, HNN = true, SNN = true, VNN = true,
+}
+
 local POST_RST_WORDS = {
   TU = true, DE = true, R = true, RR = true, K = true,
   BK = true, AR = true, SK = true, ["73"] = true, TEST = true, CQ = true,
@@ -99,6 +103,7 @@ local PREFIX_ZONES = {
   YR = { [20] = true }, LZ = { [20] = true }, SV = { [20] = true },
   TA = { [20] = true }, ["5B"] = { [20] = true }, ["4X"] = { [20] = true },
   ["4Z"] = { [20] = true }, OD = { [20] = true },
+
   -- Middle East & Asia (Zones 17, 21..28)
   UN = { [17] = true }, UP = { [17] = true }, UQ = { [17] = true },
   UK = { [17] = true }, EY = { [17] = true }, EZ = { [17] = true },
@@ -167,8 +172,9 @@ local function zones_for_call(call)
       if z then return z end
     end
   end
-  return nil
+  return lookup_exact_prefix(common.split_portable(call))
 end
+
 local function parse_zone(tok)
   if not tok or #tok < 1 or #tok > 2 then return nil, nil end
   local out = {}
@@ -187,7 +193,7 @@ end
 local function after_rst(log_buf)
   if not log_buf or log_buf == "" then return false end
   local last = log_buf:match("(%S+)%s*$")
-  return last == "5NN" or last == "599"
+  return last ~= nil and RST_TOK[last] == true
 end
 
 function pick_token(ctx)
@@ -216,7 +222,7 @@ local function parse_cqww_exchange(tokens, idx)
   local t1 = tokens[idx + 1]
   if not t1 then return "QSO" end
   local pfx = t1:sub(1, 3)
-  if pfx ~= "5NN" and pfx ~= "599" then return "QSO" end
+  if not RST_TOK[pfx] then return "QSO" end
   local ex = (#t1 > 3) and t1:sub(4, 9) or tokens[idx + 2]
   if not ex or ex == "" or POST_RST_WORDS[ex] then return "QSO" end
   local z, zs = parse_zone(ex)
@@ -228,6 +234,7 @@ end
 
 function extract_spots(ctx)
   return common.extract_spots(ctx, {
+    rst_tokens = RST_TOK,
     exchange_fallback = true,
     parse_exchange = parse_cqww_exchange,
   })
