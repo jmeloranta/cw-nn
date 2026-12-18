@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "nn_rerank.h"
 #include "calldb.h"
+#include <ctype.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -98,17 +99,42 @@ static int calldb_tok_match(const char *tok) {
   return calldb_exists(base);
 }
 
-static double calldb_seq_bonus(const char *seq) {
-  if (calldb_count() <= 0 || !seq || !seq[0])
+static int looks_like_call(const char *tok) {
+  int len = (int)strlen(tok), letters = 0, digits = 0;
+  if (len < 3 || len > 10)
+    return 0;
+  for (int i = 0; i < len; i++) {
+    if (tok[i] >= 'A' && tok[i] <= 'Z')
+      letters++;
+    else if (tok[i] >= '0' && tok[i] <= '9')
+      digits++;
+  }
+  return (letters >= 2 && digits >= 1 && digits <= 2);
+}
+
+static double calldb_and_repeat_bonus(const char *seq) {
+  if (!seq || !seq[0])
     return 0.0;
-  char buf[72];
+  char buf[72], toks[16][24];
+  int ntok = 0, has_db = (calldb_count() > 0);
   snprintf(buf, sizeof(buf), "%s", seq);
   double bonus = 0.0;
   char *saveptr = NULL, *tok = strtok_r(buf, " ", &saveptr);
-  while (tok) {
-    if (strlen(tok) >= 4 && calldb_tok_match(tok))
+  while (tok && ntok < 16) {
+    if (has_db && strlen(tok) >= 4 && calldb_tok_match(tok))
       bonus -= 0.85;
+    snprintf(toks[ntok++], 24, "%s", tok);
     tok = strtok_r(NULL, " ", &saveptr);
+  }
+  for (int i = 0; i + 1 < ntok; i++) {
+    if (!looks_like_call(toks[i]))
+      continue;
+    for (int j = i + 1; j < ntok; j++) {
+      if (strcmp(toks[i], toks[j]) == 0) {
+        bonus -= 0.55;
+        break;
+      }
+    }
   }
   return bonus;
 }
@@ -119,10 +145,10 @@ int nn_rerank_pick_best(const char cands[4][72], const double *costs,
     return 0;
   int best = 0;
   double best_tot = costs[0] + 0.42 * nn_rerank_score_seq(cands[0]) +
-                    calldb_seq_bonus(cands[0]);
+                    calldb_and_repeat_bonus(cands[0]);
   for (int k = 1; k < n_cands; k++) {
     double tot = costs[k] + 0.42 * nn_rerank_score_seq(cands[k]) +
-                 calldb_seq_bonus(cands[k]);
+                 calldb_and_repeat_bonus(cands[k]);
     if (tot < best_tot) {
       best_tot = tot;
       best = k;

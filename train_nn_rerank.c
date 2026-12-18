@@ -1,5 +1,6 @@
 #define _DEFAULT_SOURCE
 #include "nn_rerank.h"
+#include <ctype.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -18,6 +19,9 @@ typedef struct {
 } Net;
 _Static_assert(sizeof(Net) == N_PARAMS * sizeof(float), "Net padding");
 
+static char (*g_scp_calls)[16] = NULL;
+static int g_scp_count = 0;
+
 static const char *PRE[] = {
     "K",  "W",  "N",  "AA", "AB", "AC", "AD", "DL", "DK", "DJ", "DF", "DM",
     "G",  "M",  "GM", "GW", "F",  "TM", "I",  "IK", "IZ", "IU", "EA", "EB",
@@ -28,7 +32,8 @@ static const char *PRE[] = {
     "VK", "ZL", "VE", "VA", "PY", "LU", "CE", "EI"};
 static const char *EXCH[] = {"CQ",   "TEST", "DE", "TU", "5NN",  "599",  "579",
                              "QRZ?", "AGN",  "NR", "73", "R",    "QSL",  "K",
-                             "BK",   "SRI",  "FB", "OM", "5NNA", "5NN28"};
+                             "BK",   "SRI",  "FB", "OM", "5NNA", "5NN28",
+                             "RSGB", "DARC", "SRAL", "ARRL", "CRC", "VERON"};
 
 static inline uint32_t rng_next(uint32_t *s) {
   uint32_t x = *s;
@@ -60,7 +65,59 @@ static int tok_id(char ch) {
   return 0;
 }
 
+static void load_scp_vocab(const char *path) {
+  FILE *fp = fopen(path, "r");
+  if (!fp)
+    return;
+  int cap = 65536;
+  g_scp_calls = malloc((size_t)cap * 16);
+  if (!g_scp_calls) {
+    fclose(fp);
+    return;
+  }
+  char line[64];
+  while (fgets(line, sizeof(line), fp)) {
+    char *p = line;
+    while (*p == ' ' || *p == '\t')
+      p++;
+    if (*p == '#' || *p == ';' || *p == '\r' || *p == '\n' || *p == '\0')
+      continue;
+    char norm[16] = {0};
+    size_t j = 0;
+    for (size_t i = 0; p[i] && j < 10; i++) {
+      unsigned char c = (unsigned char)p[i];
+      if (isalnum(c) || c == '/')
+        norm[j++] = (char)toupper(c);
+    }
+    if (j >= 3 && j <= 10) {
+      if (g_scp_count >= cap) {
+        cap *= 2;
+        char (*tmp)[16] = realloc(g_scp_calls, (size_t)cap * 16);
+        if (!tmp)
+          break;
+        g_scp_calls = tmp;
+      }
+      memcpy(g_scp_calls[g_scp_count++], norm, 16);
+    }
+  }
+  fclose(fp);
+  if (g_scp_count > 0)
+    printf("[TRAIN-RERANK] Loaded %d callsigns from %s\n", g_scp_count, path);
+}
+
 static void gen_call(uint32_t *rng, char out[24]) {
+  if (g_scp_count > 0 && rand_u(rng) < 0.80f) {
+    const char *base = g_scp_calls[rng_next(rng) % (uint32_t)g_scp_count];
+    if (strchr(base, '/') == NULL && strlen(base) <= 6 && rand_u(rng) < 0.10f) {
+      const char *port = (rand_u(rng) < 0.45f)
+                             ? "/P"
+                             : ((rand_u(rng) < 0.6f) ? "/QRP" : "/M");
+      snprintf(out, 24, "%s%s", base, port);
+    } else {
+      snprintf(out, 24, "%s", base);
+    }
+    return;
+  }
   const char *p = PRE[rng_next(rng) % (sizeof(PRE) / sizeof(PRE[0]))];
   char area = (char)('0' + (rng_next(rng) % 10u));
   int slen = 1 + (int)(rng_next(rng) % 3u);
@@ -78,12 +135,11 @@ static void gen_call(uint32_t *rng, char out[24]) {
     snprintf(out, 24, "%s%c%s%s", p, area, suf, port);
   }
 }
-
 static void gen_utterance(uint32_t *rng, char out[72]) {
   char c1[24], c2[24];
   gen_call(rng, c1);
   gen_call(rng, c2);
-  int m = (int)(rng_next(rng) % 6u);
+  int m = (int)(rng_next(rng) % 8u);
   if (m == 0)
     snprintf(out, 72, "CQ %s %s TEST", c1, c1);
   else if (m == 1)
@@ -95,8 +151,12 @@ static void gen_utterance(uint32_t *rng, char out[72]) {
   else if (m == 4)
     snprintf(out, 72, "%s DE %s 5NN %s", c1, c2,
              EXCH[rng_next(rng) % (sizeof(EXCH) / sizeof(EXCH[0]))]);
-  else
+  else if (m == 5)
     snprintf(out, 72, "R %s TU 73", c1);
+  else if (m == 6)
+    snprintf(out, 72, "CQ DX DE %s %s K", c1, c1);
+  else
+    snprintf(out, 72, "%s 599 %03u TU", c1, 1 + (rng_next(rng) % 999u));
 }
 
 static float train_seq(const Net *m, Net *g, const char *seq, float inv_bs) {
@@ -166,6 +226,7 @@ static void export_arr(FILE *fp, const char *decl, const float *a, int n) {
 }
 
 int main(void) {
+  load_scp_vocab("MASTER.SCP");
   Net net, grad;
   memset(&net, 0, sizeof(net));
   uint32_t rng = 0x20261210u;
@@ -178,7 +239,7 @@ int main(void) {
   float *w = (float *)&net, *g = (float *)&grad,
         *m1 = calloc(N_PARAMS, sizeof(float)),
         *m2 = calloc(N_PARAMS, sizeof(float));
-  int steps = 1600, bs = 128;
+  int steps = 2000, bs = 128;
   for (int step = 1; step <= steps; step++) {
     memset(&grad, 0, sizeof(grad));
     double b_loss = 0.0;
@@ -188,7 +249,6 @@ int main(void) {
       memset(&lg, 0, sizeof(lg));
       uint32_t lrng = 0x9E3779B9u ^ (uint32_t)(step * 747796405u);
 #pragma omp for schedule(static)
-
       for (int i = 0; i < bs; i++) {
         char seq[72];
         gen_utterance(&lrng, seq);
@@ -237,6 +297,7 @@ int main(void) {
     fclose(fp);
     printf("[TRAIN-RERANK] Exported nn_rerank_weights.h\n");
   }
+  free(g_scp_calls);
   free(m1);
   free(m2);
   return 0;
