@@ -10,6 +10,14 @@ neural network decoding pipeline.
   decodes dozens of CW signals across audio WAVs, RTL-SDR / `rtl_tcp` I/Q
   streams, or KiwiSDR receivers using shared Hann/Blackman-sinc resampling and
   polyphase I/Q decimation (`window.c`).
+- **Live Stream WAV Recorder (`wav_rec.c`):** Captures raw, pre-DSP 192 kHz
+  16-bit PCM `.wav` recordings (2-channel stereo I/Q for RTL-SDR, `rtl_tcp`,
+  and KiwiSDR; 1-channel audio for sound cards) via the GTK4 toolbar `Rec`
+  button or `--record [path]` for offline decoder tuning and regression tests.
+- **KiwiSDR Server Browser & `ext_api` Probing (`ui_kiwisdr.c`,
+  `kiwisdr_in.c`):** Discovers public KiwiSDR nodes with local disk caching
+  (`~/.cache/cwskimmer_kiwisdr.js`), parallel `/status` probing to filter out
+  `ext_api=0` nodes, and one-click `Auto-Connect Open API` selection.
 - **Hybrid Neural Network & Viterbi Decoding:** Combines a 16-channel
   spectro-temporal + envelope neural network (`v10` CNN) and an 18-channel
   `CTC v4` BiGRU (40 classes, including inter-hop phase velocity `cur_dphi`) in
@@ -35,9 +43,10 @@ neural network decoding pipeline.
   with 2x2 Hermitian Gram projection for close-spaced (`8`–`45 Hz`) simultaneous
   keying (`correlator_probe.c`), dual low/high-threshold co-channel shadow
   trackers including zero-beat high-contrast pileups (`cochannel_shadow.c`,
-  `dsp.c`), QSB trough envelope tracking (`correlator.c`), and toggleable
-  active-subband QRN impulse blanking (`dsp.c`, `--nb` / `--no-nb`,
-  `--nb-level`, and toolbar `NB` + `Settings` controls).
+  `dsp.c`), QSB trough envelope tracking (`correlator.c`), and toggleable QRN
+  impulse blanking across both the FFT decoder (`dsp.c`) and speaker monitor
+  (`mon_out.c`, `--nb` / `--no-nb`, `--nb-level`, and toolbar `NB` +
+  `Settings` controls).
 - **Steady-State Plateau SNR & Clean Spotting:** Measures signal strength from
   steady-state key-down plateaus, keeps duplicate re-spot prevention (256-entry
   spot history ring) and worked-station / `--strict-db` filtering in C
@@ -54,8 +63,9 @@ neural network decoding pipeline.
   `pkg-config`
 - **Libraries:** `gtk4` (`libgtk-4-dev`), Lua (`lua5.4`, `lua5.3`, `lua`, or
   `luajit` development package via `pkg-config`), `libm`, `libpthread`, `libdl`
-- **Optional Network Verification:** `libcurl` (`libcurl4-openssl-dev`) for
-  background HamDB lookups on non-`MASTER.SCP` spots (disable at launch with
+- **Optional Network Support:** `libcurl` (`libcurl4-openssl-dev`) for
+  public KiwiSDR server directory refreshes and background HamDB lookups on
+  non-`MASTER.SCP` spots (disable HamDB lookups at launch with
   `CWSKIMMER_NO_ONLINE_VERIFY=1` or toggle live in `Settings`)
 - **Optional Hardware Support:** `librtlsdr` (`librtlsdr-dev`) for direct
   RTL-SDR USB dongle capture
@@ -96,6 +106,15 @@ make train
 
 # Headless mode using the classical Viterbi decoder (no neural network)
 ./skimmer -q --no-nn --lua scripts/general.lua test_track1.wav
+
+# Record a live stream (KiwiSDR, rtl_tcp, RTL-SDR, or sound card) to WAV
+./skimmer -q --kiwisdr kiwi.example.org:8073 -f 7020 --record
+./skimmer -q --rtltcp 127.0.0.1:1234 -f 14025 --record capture_20m.wav
+./skimmer -q --record audio_capture.wav
+
+# Replay a recorded 2-channel SDR I/Q capture or 1-channel audio capture
+./skimmer -q --nn --iq cwcap_kiwisdr_iq_7020kHz_20261218_020000Z.wav
+./skimmer -q --nn audio_capture.wav
 
 # Customize or disable the broadband QRN impulse noise blanker at launch
 ./skimmer --nb --nb-level 4.0
@@ -178,5 +197,4 @@ arrays unless needed, as `make format` automatically excludes them.)*
 - `Winrad_20090913_202519Z_7020kHz.wav` (48 kHz I/Q recording centered on
   7020 kHz, recorded 2009-09-13 at 20:25:19Z during a 2009 IARU Region 1 CW
   contest using a crystal-controlled SDR and an 80/40/30 m trap inverted-V
-  dipole at 9 m) courtesy of Klaus, DK3QN
-  ([DK3QN SDR .wav files](https://dk3qn.com "DK3QN SDR wav files")).
+  dipole at 9 m) courtesy of Klaus, DK3QN (DK3QN SDR .wav files).
