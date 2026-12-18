@@ -34,6 +34,8 @@ static double g_lpf3_i = 0.0, g_lpf3_q = 0.0;
 static double g_lpf4_i = 0.0, g_lpf4_q = 0.0;
 static double g_acc_i = 0.0, g_acc_q = 0.0;
 static double g_agc = 0.02;
+static double g_nb_env = 0.0;
+static int g_nb_hold = 0;
 static int g_cnt = 0;
 
 unsigned int mon_out_buffered(void) {
@@ -110,6 +112,8 @@ static void mon_out_start_locked(DecoderState *state) {
   g_acc_i = 0.0;
   g_acc_q = 0.0;
   g_agc = 0.02;
+  g_nb_env = 0.0;
+  g_nb_hold = 0;
   g_cnt = 0;
 
   ma_device_config cfg = ma_device_config_init(ma_device_type_playback);
@@ -135,6 +139,7 @@ static void mon_out_start_locked(DecoderState *state) {
   }
   atomic_store_explicit(&g_open, 1, memory_order_release);
 }
+
 void mon_out_push(const DecoderState *state, const float *samples,
                   ma_uint32 frame_count) {
   if (!state || !state->monitor_audio || state->quiet_mode || !samples)
@@ -187,10 +192,49 @@ void mon_out_push(const DecoderState *state, const float *samples,
   if (alpha > 0.08)
     alpha = 0.08;
 
+  int nb_on = state->noise_blanker != 0;
+  double nb_level = (state->nb_thresh >= 2.0 && state->nb_thresh <= 8.0)
+                        ? state->nb_thresh
+                        : 3.5;
+  /* Pure sine peak power = 2.0x mean-square; (3.5 * 0.95)^2 = 11.0x gates QRN
+   * without clipping CW tones */
+  double nb_sq_mult = (nb_level * 0.95) * (nb_level * 0.95);
+
+  if (g_nb_env <= 0.0 && frame_count > 0) {
+    double sum_x2 = 0.0;
+    for (ma_uint32 i = 0; i < frame_count; i++) {
+      double v = (double)samples[i];
+      sum_x2 += v * v;
+    }
+    double mean_x2 = sum_x2 / (double)frame_count;
+    g_nb_env = (mean_x2 > 1e-8) ? mean_x2 : 1e-6;
+  }
+
   int bfo_steps = 0;
+  int blanked_in_decim = 0;
 
   for (ma_uint32 i = 0; i < frame_count; i++) {
     double x = (double)samples[i];
+    double x2 = x * x;
+
+    int is_impulse = (g_nb_env > 1e-10 && x2 > g_nb_env * nb_sq_mult);
+    double tracked_x2 = is_impulse ? (g_nb_env * nb_sq_mult) : x2;
+    double env_a = (tracked_x2 < g_nb_env) ? 0.002 : 0.0008;
+    g_nb_env += env_a * (tracked_x2 - g_nb_env);
+
+    if (nb_on) {
+      if (is_impulse) {
+        g_nb_hold = 32; /* ~0.17 ms gate at 192 kHz */
+      }
+      if (g_nb_hold > 0) {
+        g_nb_hold--;
+        x = 0.0;
+        blanked_in_decim++;
+      }
+    } else {
+      g_nb_hold = 0;
+    }
+
     double mix_i = x * wr;
     double mix_q = -x * wi;
 
@@ -228,13 +272,16 @@ void mon_out_push(const DecoderState *state, const float *samples,
         bi *= inv_b;
       }
 
-      double aa = fabs(audio);
-      if (aa > g_agc)
-        g_agc = 0.992 * g_agc + 0.008 * aa;
-      else
-        g_agc *= 0.99992;
-      if (g_agc < 0.008)
-        g_agc = 0.008;
+      if (blanked_in_decim == 0) {
+        double aa = fabs(audio);
+        if (aa > g_agc)
+          g_agc = 0.992 * g_agc + 0.008 * aa;
+        else
+          g_agc *= 0.99992;
+        if (g_agc < 0.008)
+          g_agc = 0.008;
+      }
+      blanked_in_decim = 0;
 
       float s = (float)(audio * (0.28 / g_agc));
       if (s > 0.85f || s < -0.85f)
