@@ -17,11 +17,24 @@ static char g_lua_script_path[512];
 static _Atomic unsigned int g_lua_gen = 1;
 static unsigned int g_slot_gen[MAX_STATIONS];
 
+static int is_helper_module_path(const char *path) {
+  if (!path)
+    return 0;
+  const char *base = strrchr(path, '/');
+  base = base ? (base + 1) : path;
+  return strcmp(base, "common.lua") == 0;
+}
+
 int cw_lua_set_script(const char *path) {
   if (!path || !path[0]) {
     g_lua_script_path[0] = '\0';
     atomic_fetch_add(&g_lua_gen, 1);
     return 0;
+  }
+  if (is_helper_module_path(path)) {
+    fprintf(stderr, "[LUA] %s is a helper module, not a standalone rule set\n",
+            path);
+    return -1;
   }
   size_t n = strlen(path);
   if (n >= sizeof(g_lua_script_path))
@@ -142,6 +155,11 @@ static void prepend_lua_package_path(lua_State *L, const char *script_path) {
 int cw_lua_validate_script(const char *path) {
   if (!path || !path[0])
     return 0;
+  if (is_helper_module_path(path)) {
+    fprintf(stderr, "[LUA] %s is a helper module, not a standalone rule set\n",
+            path);
+    return -1;
+  }
   lua_State *L = luaL_newstate();
   if (!L)
     return -1;
@@ -151,6 +169,18 @@ int cw_lua_validate_script(const char *path) {
   if (luaL_dofile(L, path) != LUA_OK) {
     fprintf(stderr, "[LUA] invalid script (%s): %s\n", path,
             lua_tostring(L, -1));
+    lua_close(L);
+    return -1;
+  }
+  lua_getglobal(L, "extract_spots");
+  int has_extract = lua_isfunction(L, -1);
+  lua_pop(L, 1);
+  lua_getglobal(L, "pick_token");
+  int has_pick = lua_isfunction(L, -1);
+  lua_pop(L, 1);
+  if (!has_extract && !has_pick) {
+    fprintf(stderr, "[LUA] %s defines neither extract_spots nor pick_token\n",
+            path);
     lua_close(L);
     return -1;
   }

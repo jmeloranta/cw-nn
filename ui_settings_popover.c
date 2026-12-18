@@ -176,9 +176,31 @@ static void on_db_reload_clicked(GtkButton *btn, gpointer user_data) {
   gtk_label_set_text(GTK_LABEL(tb->db_status), sbuf);
 }
 
+static void show_lua_error_popup(GtkWidget *anchor, const char *title,
+                                 const char *detail) {
+  GtkRoot *r = anchor ? gtk_widget_get_root(anchor) : NULL;
+  GtkAlertDialog *dlg = gtk_alert_dialog_new("%s", title);
+  gtk_alert_dialog_set_detail(dlg, detail);
+  gtk_alert_dialog_show(dlg, GTK_IS_WINDOW(r) ? GTK_WINDOW(r) : NULL);
+  g_object_unref(dlg);
+}
+
 static void apply_lua_script_path(UiToolbar *tb, const char *path) {
   if (!tb || !tb->state || !tb->lua_status || !path || path[0] == '\0')
     return;
+  const char *base = strrchr(path, '/');
+  base = base ? (base + 1) : path;
+  if (strcmp(base, "common.lua") == 0) {
+    gtk_label_set_text(GTK_LABEL(tb->lua_status), "Helper module (not a rule set)");
+    if (tb->lua_entry)
+      gtk_editable_set_text(GTK_EDITABLE(tb->lua_entry), tb->state->lua_path);
+    show_lua_error_popup(
+        tb->lua_entry, "Cannot Select common.lua",
+        "scripts/common.lua is a shared helper module and not a standalone rule "
+        "set. Please select a profile such as contest.lua, general.lua, "
+        "iaru.lua, cqww.lua, or cq_only.lua.");
+    return;
+  }
   if (cw_lua_switch_script(path) == 0) {
     ma_mutex_lock(&tb->state->state_mutex);
     snprintf(tb->state->lua_path, sizeof(tb->state->lua_path), "%s", path);
@@ -186,6 +208,10 @@ static void apply_lua_script_path(UiToolbar *tb, const char *path) {
     gtk_label_set_text(GTK_LABEL(tb->lua_status), "Loaded");
   } else {
     gtk_label_set_text(GTK_LABEL(tb->lua_status), "Invalid Lua script");
+    show_lua_error_popup(
+        tb->lua_entry, "Invalid Lua Script",
+        "The selected Lua file failed syntax validation or does not define "
+        "extract_spots / pick_token.");
   }
 }
 
