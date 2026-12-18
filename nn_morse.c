@@ -838,8 +838,8 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
             memcpy(nseq, b->seq, bl);
             nseq[bl] = ch;
             nseq[bl + 1] = '\0';
-            float nlm = b->lm + (ctc_prefix_lm_bonus(nseq, (int)bl + 1) -
-                                 prev_pfx_lm);
+            float nlm =
+                b->lm + (ctc_prefix_lm_bonus(nseq, (int)bl + 1) - prev_pfx_lm);
             ctc_beam_insert(next_beams, &n_next, 48, nseq, (int)bl + 1, -1e30f,
                             b->pb + logp[c], nlm);
           }

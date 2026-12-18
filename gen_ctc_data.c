@@ -263,14 +263,33 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
 
 typedef struct {
   double freq_hz, drift_hz_s, qrm_hz, qrm_ratio, sig_amp, phase, qrm_phase,
-      real_gain, elapsed_s;
+      real_gain, elapsed_s, qrm_dot_s, qrn_imp_amp;
   int use_watterson, delay_taps, d_head;
   double watt_alpha, watt_beta, path2_gain;
   double g1_i, g1_q, g2_i, g2_q;
   double dline_i[WATTERSON_DELAY_MAX], dline_q[WATTERSON_DELAY_MAX];
-  int has_qrm, qrm_on, qrm_rem, use_real, frame_stride, tick_counter;
+  int has_qrm, qrm_on, qrm_rem, qrm_state, qrn_imp_rem, use_real, frame_stride,
+      tick_counter;
+  uint32_t qrm_bits;
   size_t real_pos;
 } SimChan;
+
+static void advance_morse_qrm(uint32_t *rng, SimChan *sc) {
+  /* Alternate mark (dit=1, dah=3 units) and space (1, 3, or 7 units) */
+  sc->qrm_on = !sc->qrm_on;
+  if (sc->qrm_on) {
+    int is_dah = (sc->qrm_bits & 1u) != 0u;
+    sc->qrm_bits = (sc->qrm_bits >> 1) | ((rng_next(rng) & 1u) << 31);
+    double units = is_dah ? 3.0 : 1.0;
+    sc->qrm_rem = (int)(units * sc->qrm_dot_s * SAMPLE_RATE);
+  } else {
+    uint32_t r = rng_next(rng) % 10u;
+    double units = (r < 5u) ? 1.0 : ((r < 8u) ? 3.0 : 6.0);
+    sc->qrm_rem = (int)(units * sc->qrm_dot_s * SAMPLE_RATE);
+  }
+  if (sc->qrm_rem < SIM_STRIDE * 2)
+    sc->qrm_rem = SIM_STRIDE * 2;
+}
 
 static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
                      const float *ntbl, SimChan *sc, int down, int nsamp,
@@ -317,10 +336,8 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
       sig = bb_q;
     }
     if (sc->has_qrm) {
-      if ((sc->qrm_rem -= SIM_STRIDE) <= 0) {
-        sc->qrm_on = !sc->qrm_on;
-        sc->qrm_rem = (int)(rand_range(rng, 0.02, 0.12) * SAMPLE_RATE);
-      }
+      if ((sc->qrm_rem -= SIM_STRIDE) <= 0)
+        advance_morse_qrm(rng, sc);
       if (sc->qrm_on) {
         qrm = qamp * qp_i;
         double nr = qp_r * qs_r - qp_i * qs_i;
@@ -331,6 +348,13 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
     double bg = (sc->use_real && g_real_buf)
                     ? (sc->real_gain * (double)g_real_buf[sc->real_pos])
                     : (0.04 * (double)ntbl[ni]);
+    if (sc->qrn_imp_rem > 0) {
+      bg += sc->qrn_imp_amp * (double)ntbl[(ni + 317u) & NOISE_TBL_MASK];
+      sc->qrn_imp_rem -= SIM_STRIDE;
+    } else if (record && (rng_next(rng) & 0x3FFFu) == 0u) {
+      sc->qrn_imp_amp = rand_range(rng, 0.28, 0.72);
+      sc->qrn_imp_rem = (int)(rand_range(rng, 0.0015, 0.0040) * SAMPLE_RATE);
+    }
     if (sc->use_real && g_real_len > 0 &&
         (sc->real_pos += SIM_STRIDE) >= g_real_len)
       sc->real_pos -= g_real_len;
@@ -396,6 +420,7 @@ static void pick_word(uint32_t *rng, char out[16]) {
   }
   pick_call(rng, out);
 }
+
 static void pick_phrase(uint32_t *rng, char out[CTC_MAX_LABEL + 1]) {
   char c1[16], c2[16], tmp[64];
   pick_word(rng, c1);
@@ -439,6 +464,18 @@ static void pick_phrase(uint32_t *rng, char out[CTC_MAX_LABEL + 1]) {
     memcpy(out, c1, n);
     out[n] = '\0';
   }
+}
+
+static int is_rubber_stamp_word(const char *phrase, int start, int end) {
+  int wlen = end - start;
+  if (wlen == 2 && memcmp(phrase + start, "TU", 2) == 0)
+    return 1;
+  if (wlen == 3 && (memcmp(phrase + start, "5NN", 3) == 0 ||
+                    memcmp(phrase + start, "599", 3) == 0))
+    return 1;
+  if (wlen == 4 && memcmp(phrase + start, "TEST", 4) == 0)
+    return 1;
+  return 0;
 }
 
 int main(int argc, char **argv) {
@@ -508,6 +545,7 @@ int main(int argc, char **argv) {
                 ? ((rand_u(&rng) < 0.45) ? rand_range(&rng, 1.40, 3.15)
                                          : rand_range(&rng, 0.35, 1.00))
                 : rand_range(&rng, 0.35, hard ? 1.35 : 0.90);
+        double qrm_wpm = rand_range(&rng, 16.0, 42.0);
         double dt_step = (double)SIM_STRIDE / SAMPLE_RATE;
         double alpha = exp(
             -M_PI *
@@ -527,6 +565,7 @@ int main(int argc, char **argv) {
             .phase = rand_range(&rng, 0.0, 6.28),
             .qrm_phase = rand_range(&rng, 0.0, 6.28),
             .real_gain = rand_range(&rng, 0.5, 1.2),
+            .qrm_dot_s = 1.2 / qrm_wpm,
             .use_watterson = use_watt,
             .delay_taps = dtaps,
             .watt_alpha = alpha,
@@ -539,6 +578,7 @@ int main(int argc, char **argv) {
             .has_qrm = close_pileup || (rand_u(&rng) < 0.45),
             .qrm_on = (rand_u(&rng) < 0.5),
             .qrm_rem = (int)(0.05 * SAMPLE_RATE),
+            .qrm_bits = rng_next(&rng),
             .use_real = use_real,
             .frame_stride = fstride,
             .real_pos =
@@ -575,13 +615,24 @@ int main(int argc, char **argv) {
                  ((int)((dot * 3.0 / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
         double wpm_slope =
             (hard && rand_u(&rng) < 0.25) ? rand_range(&rng, -0.04, 0.04) : 0.0;
+        double burst_scale = 1.0;
         int lcnt = 0, truncated = 0;
         for (int c = 0; c < plen && lcnt < CTC_MAX_LABEL; c++) {
-          double cur_dot = dot * (1.0 + wpm_slope * (c % 10));
+          if (c == 0 || phrase[c - 1] == ' ') {
+            int we = c;
+            while (we < plen && phrase[we] != ' ')
+              we++;
+            if (is_multi && is_rubber_stamp_word(phrase, c, we) &&
+                rand_u(&rng) < 0.45)
+              burst_scale = rand_range(&rng, 0.68, 0.85);
+            else
+              burst_scale = 1.0;
+          }
+          double cur_dot = dot * burst_scale * (1.0 + wpm_slope * (c % 10));
           cur_dot =
-              (cur_dot < 24.0) ? 24.0 : ((cur_dot > 110.0) ? 110.0 : cur_dot);
+              (cur_dot < 20.0) ? 20.0 : ((cur_dot > 110.0) ? 110.0 : cur_dot);
           if (phrase[c] == ' ') {
-            double wg = cur_dot * rand_range(&rng, 3.80, 7.50);
+            double wg = dot * rand_range(&rng, 3.60, 7.20);
             feed_seg(dec, &st, &rng, ntbl, &sc, 0,
                      ((int)((wg / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
             if (recs[n].n_frames >= CTC_MAX_FRAMES) {
@@ -624,7 +675,7 @@ int main(int argc, char **argv) {
                      &recs[n], 1);
           else if (c + 1 == plen)
             feed_seg(dec, &st, &rng, ntbl, &sc, 0,
-                     ((int)((cur_dot * rand_range(&rng, 3.5, 4.5) / 1000.0) *
+                     ((int)((dot * rand_range(&rng, 3.5, 4.5) / 1000.0) *
                             SAMPLE_RATE)) &
                          ~3,
                      &recs[n], 1);

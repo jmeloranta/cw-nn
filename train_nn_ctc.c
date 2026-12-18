@@ -93,6 +93,7 @@ static void init_ctc_net(CtcNet *m, uint32_t *rng) {
     m->bbz[h] = 1.5f;
   }
 }
+
 static int ctc_fwd(const CtcNet *m,
                    const float frames[CTC_MAX_FRAMES][NN_CTC_FEAT_DIM],
                    int n_frames, CtcCache *ca) {
@@ -404,6 +405,7 @@ static void export_ctc_header(const CtcNet *m, const char *path, int n_tot,
   fclose(fp);
   printf("[TRAIN-CTC] Exported %d params to %s\n", CTC_N_PARAMS, path);
 }
+
 int main(int argc, char **argv) {
   const char *data_path = (argc > 1) ? argv[1] : "nn_ctc_data.bin";
   int epochs = (argc > 2) ? atoi(argv[2]) : 20, bs = 64;
@@ -437,7 +439,7 @@ int main(int argc, char **argv) {
   }
 
   int n_val = n_tot / 10, n_tr = n_tot - n_val, steps = epochs * (n_tr / bs),
-      step = 0;
+      warmup_steps = (n_tr / bs > 1) ? (n_tr / bs) : 1, step = 0;
   CtcNet *net = calloc(1, sizeof(CtcNet));
   CtcNet *best_net = calloc(1, sizeof(CtcNet));
   CtcNet *grad = calloc(1, sizeof(CtcNet));
@@ -482,6 +484,22 @@ int main(int argc, char **argv) {
           for (int t = 0; t < nf; t++)
             for (int c = 0; c < NN_CTC_FEAT_DIM; c++)
               jframes[t][c] = r->frames[t][c] + rand_n(&lrng) * 0.015f;
+          /* SpecAugment temporal masking: 1-2 short QSB/blanker drops */
+          if (nf > 24 && (rng_next(&lrng) % 10u) < 6u) {
+            int n_masks = 1 + (int)(rng_next(&lrng) & 1u);
+            for (int mk = 0; mk < n_masks; mk++) {
+              int mw = 1 + (int)(rng_next(&lrng) % 3u);
+              int mt = 2 + (int)(rng_next(&lrng) % (uint32_t)(nf - mw - 4));
+              float att =
+                  0.15f + 0.25f * ((float)(rng_next(&lrng) & 0xFFu) / 255.0f);
+              for (int dt = 0; dt < mw; dt++) {
+                jframes[mt + dt][0] *= att;
+                for (int b = 4; b < 9; b++)
+                  jframes[mt + dt][b] *= att;
+                jframes[mt + dt][15] *= att;
+              }
+            }
+          }
           int T = ctc_fwd(net, jframes, nf, ca);
           float l = ctc_loss_and_grad(ca, T, r->labels, r->label_len, dlogits);
           if (l > 0.0f) {
@@ -499,9 +517,18 @@ int main(int argc, char **argv) {
         free(lg);
       }
       step++;
-      float lr = 2e-4f + 0.5f * (3.5e-3f - 2e-4f) *
-                             (1.0f + cosf((float)M_PI * (float)step /
-                                          (float)(steps > 1 ? steps : 1)));
+      float lr;
+      if (step <= warmup_steps) {
+        lr = 2e-4f + (3.5e-3f - 2e-4f) * ((float)step / (float)warmup_steps);
+      } else {
+        int decay_steps =
+            (steps - warmup_steps > 1) ? (steps - warmup_steps) : 1;
+        float prog = (float)(step - warmup_steps) / (float)decay_steps;
+        if (prog > 1.0f)
+          prog = 1.0f;
+        lr = 2e-4f +
+             0.5f * (3.5e-3f - 2e-4f) * (1.0f + cosf((float)M_PI * prog));
+      }
       float bc1 = 1.0f - powf(0.9f, (float)step),
             bc2 = 1.0f - powf(0.999f, (float)step);
       float gnorm = 0.0f;
