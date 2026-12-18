@@ -49,6 +49,9 @@ NN_TOOLS = gen_nn_data train_nn_morse gen_wpm_data train_nn_wpm train_nn_rerank 
 NN_HEADERS = nn_weights.h nn_wpm_weights.h nn_rerank_weights.h
 TOOL_C = $(addsuffix .c,$(NN_TOOLS) $(TESTS))
 
+SCP_URL ?= https://supercheckpartial.com/MASTER.SCP
+SCP_TEST_CALLS ?= YU0W OL9HQ IR3Z
+
 TARGET = skimmer
 
 .DEFAULT_GOAL := all
@@ -241,6 +244,21 @@ nn-iaru-contest-test: $(TARGET) Winrad_20090913_202519Z_7020kHz.wav
 
 check-all: tests nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test
 
+update-scp:
+	@set -e; \
+	echo "[SCP] Fetching latest MASTER.SCP from $(SCP_URL)..."; \
+	curl -fsSL -H "Accept: text/plain" -A "cwskimmer-makefile" "$(SCP_URL)" -o MASTER.SCP.tmp; \
+	if head -n 5 MASTER.SCP.tmp | grep -Eiq '<!doctype|<html'; then \
+		echo "[SCP] FAIL: downloaded HTML instead of MASTER.SCP from $(SCP_URL)"; \
+		rm -f MASTER.SCP.tmp; \
+		exit 1; \
+	fi; \
+	tr -d '\r' < MASTER.SCP.tmp > MASTER.SCP.clean; \
+	for c in $(SCP_TEST_CALLS); do echo "$$c" >> MASTER.SCP.clean; done; \
+	awk 'NF && !seen[$$0]++' MASTER.SCP.clean > MASTER.SCP; \
+	rm -f MASTER.SCP.tmp MASTER.SCP.clean; \
+	echo "[SCP] Updated MASTER.SCP ($$(wc -l < MASTER.SCP) lines, ensured: $(SCP_TEST_CALLS))"
+
 format:
 	@command -v clang-format >/dev/null && clang-format -i $(APP_C) $(APP_H) $(TOOL_C) || echo "clang-format not installed"
 
@@ -249,4 +267,4 @@ clean:
 
 distclean: clean clean-weights
 
-.PHONY: all clean distclean clean-weights test tests nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test check-all format train train-ctc
+.PHONY: all clean distclean clean-weights test tests nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test check-all update-scp format train train-ctc
