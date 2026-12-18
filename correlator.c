@@ -96,9 +96,9 @@ double eval_station_correlator_snr(const DecoderState *state,
     st->prev_long_win = use_long_win;
   }
   double sum_i = 0.0, sum_q = 0.0, mag_l = 0.0, mag_c = 0.0, mag_r = 0.0;
-  double mag = correlator_eval_3probe(state, snap, st_idx, st, use_long_win,
-                                      close_qrm, &sum_i, &sum_q, &mag_l, &mag_c,
-                                      &mag_r);
+  double mag =
+      correlator_eval_3probe(state, snap, st_idx, st, use_long_win, close_qrm,
+                             &sum_i, &sum_q, &mag_l, &mag_c, &mag_r);
   st->last_corr_mag = mag;
   st->last_neighbor_mag = (mag_l > mag_r) ? mag_l : mag_r;
 

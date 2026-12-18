@@ -30,10 +30,10 @@ static const char *PRE[] = {
     "OR", "OZ", "OU", "SM", "SK", "LA", "LB", "OH", "OG", "YL", "ES", "LY",
     "UR", "UT", "UW", "UX", "UA", "RA", "RK", "RU", "RW", "JA", "JH", "JR",
     "VK", "ZL", "VE", "VA", "PY", "LU", "CE", "EI"};
-static const char *EXCH[] = {"CQ",   "TEST", "DE", "TU", "5NN",  "599",  "579",
-                             "QRZ?", "AGN",  "NR", "73", "R",    "QSL",  "K",
-                             "BK",   "SRI",  "FB", "OM", "5NNA", "5NN28",
-                             "RSGB", "DARC", "SRAL", "ARRL", "CRC", "VERON"};
+static const char *EXCH[] = {
+    "CQ",   "TEST",  "DE",   "TU",   "5NN",  "599",  "579", "QRZ?", "AGN",
+    "NR",   "73",    "R",    "QSL",  "K",    "BK",   "SRI", "FB",   "OM",
+    "5NNA", "5NN28", "RSGB", "DARC", "SRAL", "ARRL", "CRC", "VERON"};
 
 static inline uint32_t rng_next(uint32_t *s) {
   uint32_t x = *s;
@@ -109,9 +109,8 @@ static void gen_call(uint32_t *rng, char out[24]) {
   if (g_scp_count > 0 && rand_u(rng) < 0.80f) {
     const char *base = g_scp_calls[rng_next(rng) % (uint32_t)g_scp_count];
     if (strchr(base, '/') == NULL && strlen(base) <= 6 && rand_u(rng) < 0.10f) {
-      const char *port = (rand_u(rng) < 0.45f)
-                             ? "/P"
-                             : ((rand_u(rng) < 0.6f) ? "/QRP" : "/M");
+      const char *port =
+          (rand_u(rng) < 0.45f) ? "/P" : ((rand_u(rng) < 0.6f) ? "/QRP" : "/M");
       snprintf(out, 24, "%s%s", base, port);
     } else {
       snprintf(out, 24, "%s", base);

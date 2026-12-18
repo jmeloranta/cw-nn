@@ -228,9 +228,9 @@ double correlator_eval_3probe(const DecoderState *state,
   }
 
   double ci = 0.0, cq = 0.0;
-  double mag_c = eval_probe_mag_buf(state, snap, st_idx, st, win_buf,
-                                    use_long_win, close_qrm, st->kf_freq_hz,
-                                    st->iq_phase, &ci, &cq);
+  double mag_c =
+      eval_probe_mag_buf(state, snap, st_idx, st, win_buf, use_long_win,
+                         close_qrm, st->kf_freq_hz, st->iq_phase, &ci, &cq);
   if (out_i)
     *out_i = ci;
   if (out_q)

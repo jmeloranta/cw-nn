@@ -256,6 +256,7 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
   st->viterbi_lead_gap_ms = lead_gap;
   st->early_redecoded = 1;
 }
+
 static int is_sidelobe_dit_chatter(const char *w) {
   size_t len = strlen(w), dits = 0;
   if (len < 7 || strchr(w, ' ') != NULL)
@@ -384,6 +385,7 @@ static int calldb_match_or_base(const char *call) {
   base[blen] = '\0';
   return calldb_exists(base);
 }
+
 void flush_viterbi_window(DecoderState *state, StationTracker *st,
                           int add_word_space) {
   if (st->viterbi_len <= 0) {
@@ -507,8 +509,10 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
                                  sizeof(pure_word), &pure_dot, &pure_dah);
     if (pure_word[0] != '\0' && !has_bad_qmark(pure_word) &&
         !is_sidelobe_dit_chatter(pure_word) &&
-        calldb_match_or_base(pure_word)) {
+        (calldb_match_or_base(pure_word) || is_valid_cw_abbrev(pure_word))) {
       snprintf(decoded_word, sizeof(decoded_word), "%s", pure_word);
+      win_dot = pure_dot;
+      win_dah = pure_dah;
     }
   }
   int used_caller_hyp = 0;
@@ -606,7 +610,7 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
       costs[0] = win_vit_cost;
       double safe_conf =
           (win_ctc_ok && win_ctc_conf > 0.05f) ? (double)win_ctc_conf : 0.35;
-      costs[1] = -log(safe_conf) * (double)strlen(lua_word);
+      costs[1] = -log(safe_conf) * 0.85;
       int pick = nn_rerank_pick_best(cands, costs, 2);
       snprintf(decoded_word, sizeof(decoded_word), "%s", raw_cands[pick]);
     } else {
