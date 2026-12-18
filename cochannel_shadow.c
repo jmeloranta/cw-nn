@@ -82,7 +82,7 @@ static void shadow_flush_word(DecoderState *state, StationTracker *st,
            (int)sizeof(sh->last_spotted) - 1, word);
   double saved_dot = st->est_dot_ms;
   st->est_dot_ms = sh->dot_ms;
-  const char *prefix = "DE ";
+  const char *prefix = "CQ DE ";
   for (size_t i = 0; prefix[i]; i++) {
     append_char_display(st, prefix[i]);
     append_char_log(st, prefix[i]);
