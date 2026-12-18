@@ -497,11 +497,11 @@ int main(int argc, char **argv) {
         double qsk_frac =
             (hard && rand_u(&rng) < 0.35) ? rand_range(&rng, 0.15, 0.42) : 0.0;
         double fhz = rand_range(&rng, 240.0, 4600.0);
-        double snr = rand_range(&rng, 6.0, 32.0);
+        double snr = rand_range(&rng, 5.0, 48.0);
         int use_real = (g_real_buf != NULL && rand_u(&rng) < 0.65);
         int use_watt = (rand_u(&rng) < 0.45),
-            close_pileup = (rand_u(&rng) < 0.50);
-        double qrm_off = close_pileup ? rand_range(&rng, 15.0, 45.0)
+            close_pileup = (rand_u(&rng) < 0.55);
+        double qrm_off = close_pileup ? rand_range(&rng, 3.0, 45.0)
                                       : rand_range(&rng, 45.0, 220.0);
         double qrm_ratio =
             close_pileup
