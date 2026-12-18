@@ -164,9 +164,19 @@ int main(int argc, char **argv) {
     return 1;
   int n_tot = (int)hdr[0], n_val = n_tot / 10, n_tr = n_tot - n_val;
   WpmRec *recs = malloc((size_t)n_tot * sizeof(WpmRec));
-  if (!recs || fread(recs, sizeof(WpmRec), (size_t)n_tot, fp) != (size_t)n_tot)
+  int *perm = malloc((size_t)n_tot * sizeof(int));
+  if (!recs || !perm ||
+      fread(recs, sizeof(WpmRec), (size_t)n_tot, fp) != (size_t)n_tot)
     return 1;
   fclose(fp);
+  for (int i = 0; i < n_tot; i++)
+    perm[i] = i;
+  for (int i = n_tot - 1; i > 0; i--) {
+    int j = (int)(rng_next(&rng) % (uint32_t)(i + 1));
+    int t = perm[i];
+    perm[i] = perm[j];
+    perm[j] = t;
+  }
   Net net = {0}, best = {0}, grad;
   for (int i = 0; i < N_P; i++)
     ((float *)&net)[i] = (rand_u(&rng) - 0.5f) * 0.25f;
@@ -174,7 +184,14 @@ int main(int argc, char **argv) {
   net.bo[1] = 3.0f;
   float *w = (float *)&net, *g = (float *)&grad, *m1 = calloc(N_P, 4),
         *m2 = calloc(N_P, 4), best_mae = 1e9f;
+  int steps = epochs * (n_tr / bs);
   for (int ep = 1, st = 0; ep <= epochs; ep++) {
+    for (int i = n_tr - 1; i > 0; i--) {
+      int j = (int)(rng_next(&rng) % (uint32_t)(i + 1));
+      int t = perm[n_val + i];
+      perm[n_val + i] = perm[n_val + j];
+      perm[n_val + j] = t;
+    }
     for (int s = 0; s + bs <= n_tr; s += bs, st++) {
       memset(&grad, 0, sizeof(grad));
 #pragma omp parallel
@@ -182,15 +199,18 @@ int main(int argc, char **argv) {
         Net lg = {0};
 #pragma omp for schedule(static)
         for (int i = 0; i < bs; i++)
-          fwd_bwd(&net, &lg, &recs[n_val + s + i], 1.0f / bs, NULL);
+          fwd_bwd(&net, &lg, &recs[perm[n_val + s + i]], 1.0f / bs, NULL);
 #pragma omp critical
         for (int p = 0; p < N_P; p++)
           g[p] += ((float *)&lg)[p];
       }
-      float lr = 3e-3f * (1.0f - 0.95f * (float)ep / epochs),
+      float lr = 1e-4f + 0.5f * (3e-3f - 1e-4f) *
+                             (1.0f + cosf((float)M_PI * (float)(st + 1) /
+                                          (float)(steps > 1 ? steps : 1))),
             bc1 = 1.0f - powf(0.9f, st + 1.0f),
             bc2 = 1.0f - powf(0.999f, st + 1.0f);
       for (int p = 0; p < N_P; p++) {
+        w[p] *= (1.0f - lr * 1e-4f);
         m1[p] = 0.9f * m1[p] + 0.1f * g[p];
         m2[p] = 0.999f * m2[p] + 0.001f * g[p] * g[p];
         w[p] -= lr * (m1[p] / bc1) / (sqrtf(m2[p] / bc2) + 1e-8f);
@@ -199,7 +219,7 @@ int main(int argc, char **argv) {
     double mae = 0.0;
     for (int i = 0; i < n_val; i++) {
       float ew = 0.0f;
-      fwd_bwd(&net, NULL, &recs[i], 1.0f, &ew);
+      fwd_bwd(&net, NULL, &recs[perm[i]], 1.0f, &ew);
       mae += ew;
     }
     mae /= n_val;
@@ -231,6 +251,7 @@ int main(int argc, char **argv) {
   fclose(fp);
   free(m1);
   free(m2);
+  free(perm);
   free(recs);
   return 0;
 }

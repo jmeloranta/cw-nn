@@ -43,7 +43,7 @@ int main(int argc, char **argv) {
   for (int n = 0; n < total; n++) {
     uint32_t rng = 0xA5A51234u ^ (uint32_t)(n * 2654435761u);
     int hard = (n % 3 == 0);
-    int mid_shift = (n % 4 == 0);
+    int mid_shift = (n % 5 == 0);
     double wpm = rand_range(&rng, 10.0, 50.0), dot = 1200.0 / wpm;
     double dah_r =
         hard ? rand_range(&rng, 2.55, 4.30) : rand_range(&rng, 2.75, 3.35);
@@ -51,8 +51,9 @@ int main(int argc, char **argv) {
            jit = rand_range(&rng, 0.01, hard ? 0.17 : 0.11);
     double farn = (rand_u(&rng) < 0.30) ? rand_range(&rng, 1.15, 1.85) : 1.0;
     double stretch = rand_range(&rng, -3.5, 4.5);
-    double durs[NN_WPM_WIN], gaps[NN_WPM_WIN];
-    int cnt = 0, word_start = 1, shifted = 0;
+    double durs[NN_WPM_WIN], gaps[NN_WPM_WIN], dot_at[NN_WPM_WIN];
+    int cnt = 0, word_start = 1, shifted = 0, burst_rem = 0;
+    double burst_mult = 1.0;
     double cur_gap = dot * rand_range(&rng, 4.5, 9.0) * farn;
     while (cnt < NN_WPM_WIN) {
       if (cnt > 4 && rand_u(&rng) < 0.18) {
@@ -68,11 +69,18 @@ int main(int argc, char **argv) {
             wpm = 50.0;
           dot = 1200.0 / wpm;
           shifted = 1;
+        } else if (hard && burst_rem == 0 && cnt >= 6 && rand_u(&rng) < 0.25) {
+          /* Temporary 3-5 element rubber-stamp burst (e.g. 5NN / TU) */
+          burst_rem = 3 + (int)(rng_next(&rng) % 3u);
+          burst_mult = rand_range(&rng, 0.68, 0.85);
         }
       }
       const char *pat = encode_symbol(ALPHA[rng_next(&rng) % 38u]);
       for (int k = 0; pat[k] && cnt < NN_WPM_WIN; k++) {
-        double base = (pat[k] == '-') ? (dot * dah_r) : dot;
+        double eff_dot = (burst_rem > 0) ? (dot * burst_mult) : dot;
+        if (burst_rem > 0)
+          burst_rem--;
+        double base = (pat[k] == '-') ? (eff_dot * dah_r) : eff_dot;
         double d =
             base * kwt * rand_range(&rng, 1.0 - jit, 1.0 + jit) + stretch;
         if (word_start && k == 0 && hard && rand_u(&rng) < 0.35)
@@ -83,11 +91,12 @@ int main(int argc, char **argv) {
           d *= rand_range(&rng, 0.45, 0.70);
         durs[cnt] = d;
         gaps[cnt] = cur_gap;
+        dot_at[cnt] = dot;
         cnt++;
         word_start = 0;
-        double eg = dot * (2.0 - (dah_r / 3.0));
-        if (eg < dot * 0.65)
-          eg = dot * 0.65;
+        double eg = eff_dot * (2.0 - (dah_r / 3.0));
+        if (eg < eff_dot * 0.65)
+          eg = eff_dot * 0.65;
         cur_gap = pat[k + 1] ? (eg * rand_range(&rng, 0.85, 1.18))
                              : (dot * rand_range(&rng, 2.75, 3.65) * farn);
       }
@@ -95,7 +104,7 @@ int main(int argc, char **argv) {
     int use_n = (int)rand_range(&rng, 6.0, (double)NN_WPM_WIN + 0.99);
     if (use_n > NN_WPM_WIN)
       use_n = NN_WPM_WIN;
-    recs[n].tgt_log_dot = logf((float)dot);
+    recs[n].tgt_log_dot = logf((float)dot_at[use_n - 1]);
     recs[n].tgt_dah_ratio = (float)dah_r;
     nn_wpm_build_input(durs, gaps, use_n, recs[n].x);
   }
