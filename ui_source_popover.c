@@ -434,7 +434,8 @@ GtkWidget *ui_toolbar_build_source_button(UiToolbar *tb) {
   gtk_box_append(GTK_BOX(p_spy), tb->spy_int16_check);
 
   GtkWidget *spy_btn = gtk_button_new_with_label("Connect SpyServer");
-  g_signal_connect(spy_btn, "clicked", G_CALLBACK(on_src_spyserver_clicked), tb);
+  g_signal_connect(spy_btn, "clicked", G_CALLBACK(on_src_spyserver_clicked),
+                   tb);
   gtk_box_append(GTK_BOX(p_spy), spy_btn);
   gtk_stack_add_titled(GTK_STACK(stack), p_spy, "spy", "SpyServer");
   if (tb->state->spyserver_mode)

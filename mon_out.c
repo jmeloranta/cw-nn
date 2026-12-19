@@ -12,9 +12,11 @@
 #define MON_MASK (MON_RING - 1)
 #define MON_DECIM (SAMPLE_RATE / MON_RATE)
 #define MON_PITCH_HZ 650.0
-#define MON_PREFILL 14400  /* 300 ms initial jitter buffer at 48 kHz */
-#define MON_REBUFFER 960   /*  20 ms recovery cushion after underrun */
-#define MON_MAX_FILL 28800 /* 600 ms max latency cap */
+#define MON_PREFILL 19200 /* 400 ms initial jitter buffer at 48 kHz */
+#define MON_REBUFFER 9600 /* 200 ms recovery cushion after underrun */
+#define MON_LOW_WATER                                                          \
+  12000 /* 250 ms: gently insert 1 sample to prevent drain */
+#define MON_HIGH_WATER 28800 /* 600 ms: gently skip 1 sample to prevent lag */
 
 static pthread_mutex_t g_mon_lock = PTHREAD_MUTEX_INITIALIZER;
 static ma_device g_dev;
@@ -22,11 +24,11 @@ static atomic_int g_open = 0;
 static atomic_int g_started = 0;
 static atomic_int g_init_failed = 0;
 static atomic_int g_flush_req = 0;
-static atomic_uint g_trim_req = 0;
 static float g_ring[MON_RING];
 static atomic_uint g_head = 0;
 static atomic_uint g_tail = 0;
 static float g_last_sample = 0.0f;
+static int g_drift_div = 0;
 
 static double g_prev_mon_hz = 0.0;
 static double g_lo_phase = 0.0;
@@ -64,17 +66,6 @@ static void mon_cb(ma_device *dev, void *pOut, const void *pIn,
     t = h;
     atomic_store_explicit(&g_tail, t, memory_order_release);
     atomic_store_explicit(&g_started, 0, memory_order_relaxed);
-    atomic_store_explicit(&g_trim_req, 0, memory_order_relaxed);
-  } else {
-    unsigned int trim =
-        atomic_exchange_explicit(&g_trim_req, 0, memory_order_acq_rel);
-    if (trim > 0) {
-      unsigned int cur_avail = h - t;
-      if (trim > cur_avail)
-        trim = cur_avail;
-      t += trim;
-      atomic_store_explicit(&g_tail, t, memory_order_release);
-    }
   }
   unsigned int avail = h - t;
   int st = atomic_load_explicit(&g_started, memory_order_relaxed);
@@ -117,8 +108,8 @@ static void mon_out_start_locked(DecoderState *state) {
   atomic_store(&g_tail, 0);
   atomic_store(&g_started, 0);
   atomic_store(&g_flush_req, 0);
-  atomic_store(&g_trim_req, 0);
   g_last_sample = 0.0f;
+  g_drift_div = 0;
   g_prev_mon_hz = 0.0;
   g_lo_phase = 0.0;
   g_bfo_phase = 0.0;
@@ -174,17 +165,13 @@ void mon_out_push(const DecoderState *state, const float *samples,
   unsigned int h = atomic_load_explicit(&g_head, memory_order_relaxed);
   unsigned int t = atomic_load_explicit(&g_tail, memory_order_acquire);
 
-  if ((h - t) > MON_MAX_FILL) {
-    atomic_store_explicit(&g_trim_req, 1, 
-                          memory_order_release);
-  }
-
   double mon_hz = (state->monitor_hz >= 150.0 && state->monitor_hz <= 85000.0)
                       ? state->monitor_hz
                       : 1500.0;
   if (g_prev_mon_hz > 0.0 && fabs(mon_hz - g_prev_mon_hz) > 1.0) {
     atomic_store_explicit(&g_flush_req, 1, memory_order_release);
     t = h;
+    g_drift_div = 0;
     g_agc = 0.003;
     g_lpf1_i = g_lpf1_q = 0.0;
     g_lpf2_i = g_lpf2_q = 0.0;
@@ -219,8 +206,6 @@ void mon_out_push(const DecoderState *state, const float *samples,
   double nb_level = (state->nb_thresh >= 2.0 && state->nb_thresh <= 8.0)
                         ? state->nb_thresh
                         : 3.5;
-  /* Pure sine peak power = 2.0x mean-square; (3.5 * 0.95)^2 = 11.0x gates QRN
-   * without clipping CW tones */
   double nb_sq_mult = (nb_level * 0.95) * (nb_level * 0.95);
 
   if (g_nb_env <= 0.0 && frame_count > 0) {
@@ -235,6 +220,7 @@ void mon_out_push(const DecoderState *state, const float *samples,
 
   int bfo_steps = 0;
   int blanked_in_decim = 0;
+  int started = atomic_load_explicit(&g_started, memory_order_relaxed);
 
   for (ma_uint32 i = 0; i < frame_count; i++) {
     double x = (double)samples[i];
@@ -247,7 +233,7 @@ void mon_out_push(const DecoderState *state, const float *samples,
 
     if (nb_on) {
       if (is_impulse) {
-        g_nb_hold = 32; /* ~0.17 ms gate at 192 kHz */
+        g_nb_hold = 32;
       }
       if (g_nb_hold > 0) {
         g_nb_hold--;
@@ -309,9 +295,28 @@ void mon_out_push(const DecoderState *state, const float *samples,
       float s = (float)(audio * (0.28 / g_agc));
       if (s > 0.85f || s < -0.85f)
         s = tanhf(s);
-      if ((h - t) < MON_RING) {
-        g_ring[h & MON_MASK] = s;
-        h++;
+
+      unsigned int used = h - t;
+      int slip = 0;
+      if (started == 1 && ++g_drift_div >= 480) {
+        g_drift_div = 0;
+        if (used < MON_LOW_WATER)
+          slip = 1; /* insert 1 sample (~100 ppm boost) */
+        else if (used > MON_HIGH_WATER)
+          slip = -1; /* skip 1 sample (~100 ppm trim) */
+      }
+
+      if (slip == -1) {
+        /* Skip this sample to absorb faster remote SDR clock */
+      } else {
+        if ((h - t) < MON_RING) {
+          g_ring[h & MON_MASK] = s;
+          h++;
+        }
+        if (slip == 1 && (h - t) < MON_RING) {
+          g_ring[h & MON_MASK] = s;
+          h++;
+        }
       }
       g_acc_i = 0.0;
       g_acc_q = 0.0;
