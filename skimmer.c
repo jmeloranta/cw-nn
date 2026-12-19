@@ -353,9 +353,8 @@ static int parse_args(int argc, char **argv, DecoderState *state,
   return 0;
 }
 
-static void autodetect_iq_wav_filename(DecoderState *state,
-                                       const char *wav_path, int freq_explicit,
-                                       int offset_explicit) {
+static void autodetect_iq_wav_filename(DecoderState *state, const char *wav_path,
+                                       int freq_explicit, int offset_explicit) {
   if (!state || !wav_path || !wav_path[0])
     return;
   const char *base = strrchr(wav_path, '/');
@@ -379,25 +378,29 @@ static void autodetect_iq_wav_filename(DecoderState *state,
   if (center_khz <= 10.0)
     return;
 
+  int is_kiwi_cap = (strncmp(base, "cwcap_kiwisdr_", 14) == 0);
   int is_cwcap_sdr = (strncmp(base, "cwcap_spyserver_", 16) == 0 ||
                       strncmp(base, "cwcap_rtlsdr_", 13) == 0 ||
-                      strncmp(base, "cwcap_rtltcp_", 13) == 0 ||
-                      strncmp(base, "cwcap_kiwisdr_", 14) == 0);
+                      strncmp(base, "cwcap_rtltcp_", 13) == 0 || is_kiwi_cap);
   if (!offset_explicit && state->iq_offset_khz == 0.0 && is_cwcap_sdr) {
-    static const double cw_edges[] = {1800.0,  3500.0,  7000.0,
-                                      10100.0, 14000.0, 18068.0,
-                                      21000.0, 24890.0, 28000.0};
-    for (size_t i = 0; i < sizeof(cw_edges) / sizeof(cw_edges[0]); i++) {
-      double delta = center_khz - cw_edges[i];
-      if (delta >= 5.0 && delta <= 105.0) {
-        state->iq_offset_khz = -delta;
-        break;
+    if (is_kiwi_cap) {
+      state->iq_offset_khz = -3.5;
+    } else {
+      static const double cw_edges[] = {1800.0,  3500.0,  7000.0,  10100.0,
+                                        14000.0, 18068.0, 21000.0, 24890.0,
+                                        28000.0};
+      for (size_t i = 0; i < sizeof(cw_edges) / sizeof(cw_edges[0]); i++) {
+        double delta = center_khz - cw_edges[i];
+        if (delta >= 5.0 && delta <= 105.0) {
+          state->iq_offset_khz = -delta;
+          break;
+        }
       }
     }
   }
 
   if (!freq_explicit && state->dial_khz <= 0.0)
-    state->dial_khz = center_khz;
+    state->dial_khz = is_kiwi_cap ? (center_khz + 3.5) : center_khz;
 }
 
 int main(int argc, char **argv) {

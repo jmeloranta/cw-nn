@@ -8,6 +8,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <math.h>
 
 static void detect_iq_wav_width(DecoderState *state, const char *wav_path) {
   if (!state || !state->iq_mode || state->active_bins > 0 || !wav_path)
@@ -21,7 +22,7 @@ static void detect_iq_wav_width(DecoderState *state, const char *wav_path) {
     ma_decoder_uninit(&probe);
   }
   double max_w = (fabs(state->iq_offset_khz) > 0.1) ? 44000.0 : 85000.0;
-  double w_hz = fmin(max_w, fmax(2000.0, native_rate * 0.5));
+  double w_hz = fmin(max_w, fmax(2000.0, native_rate));
   int bins = (int)llround(w_hz / BIN_HZ) - MIN_BIN + 1;
   int clamped = (bins < 160) ? 160 : ((bins > NUM_BINS) ? NUM_BINS : bins);
   ma_mutex_lock(&state->state_mutex);
@@ -118,6 +119,7 @@ void wav_worker_run(AudioSession *sess) {
     return;
   const char *base = strrchr(sess->wav_path, '/');
   base = base ? (base + 1) : sess->wav_path;
+  int is_kiwi_cap = (strncmp(base, "cwcap_kiwisdr_", 14) == 0);
   if (strstr(base, "_iq_") != NULL) {
     ma_mutex_lock(&sess->state->state_mutex);
     sess->state->iq_mode = 1;
@@ -135,25 +137,39 @@ void wav_worker_run(AudioSession *sess) {
     }
     int is_cwcap_sdr = (strncmp(base, "cwcap_spyserver_", 16) == 0 ||
                         strncmp(base, "cwcap_rtlsdr_", 13) == 0 ||
-                        strncmp(base, "cwcap_rtltcp_", 13) == 0 ||
-                        strncmp(base, "cwcap_kiwisdr_", 14) == 0);
+                        strncmp(base, "cwcap_rtltcp_", 13) == 0 || is_kiwi_cap);
     if (center_khz > 10.0 && is_cwcap_sdr &&
         sess->state->iq_offset_khz == 0.0) {
-      static const double cw_edges[] = {1800.0,  3500.0,  7000.0,
-                                        10100.0, 14000.0, 18068.0,
-                                        21000.0, 24890.0, 28000.0};
-      for (size_t i = 0; i < sizeof(cw_edges) / sizeof(cw_edges[0]); i++) {
-        double delta = center_khz - cw_edges[i];
-        if (delta >= 5.0 && delta <= 105.0) {
-          sess->state->iq_offset_khz = -delta;
-          sess->state->dial_khz = center_khz + sess->state->iq_offset_khz - 1.5;
-          break;
+      if (is_kiwi_cap) {
+        sess->state->iq_offset_khz = -3.5;
+        sess->state->dial_khz = center_khz - 1.5;
+      } else {
+        static const double cw_edges[] = {1800.0,  3500.0,  7000.0,  10100.0,
+                                          14000.0, 18068.0, 21000.0, 24890.0,
+                                          28000.0};
+        for (size_t i = 0; i < sizeof(cw_edges) / sizeof(cw_edges[0]); i++) {
+          double delta = center_khz - cw_edges[i];
+          if (delta >= 5.0 && delta <= 105.0) {
+            sess->state->iq_offset_khz = -delta;
+            sess->state->dial_khz =
+                center_khz + sess->state->iq_offset_khz - 1.5;
+            break;
+          }
         }
       }
     }
     ma_mutex_unlock(&sess->state->state_mutex);
   }
   detect_iq_wav_width(sess->state, sess->wav_path);
+
+  if (is_kiwi_cap) {
+    int bins = (int)llround(10000.0 / BIN_HZ) - MIN_BIN + 1;
+    if (bins < 160)
+      bins = 160;
+    ma_mutex_lock(&sess->state->state_mutex);
+    sess->state->active_bins = bins;
+    ma_mutex_unlock(&sess->state->state_mutex);
+  }
 
   ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 0, SAMPLE_RATE);
   ma_decoder decoder;
