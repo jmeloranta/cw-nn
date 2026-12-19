@@ -444,7 +444,7 @@ static void *spyserver_net_worker(void *p) {
       int64_t diff_hz = (int64_t)sync->IQCenterFrequency - (int64_t)target_hz;
       if (diff_hz < 0)
         diff_hz = -diff_hz;
-      int retry_tune = (in_range && diff_hz > 100 && spy->sync_retries < 5);
+      int retry_tune = (in_range && diff_hz > 100 && spy->sync_retries < 2);
       if (retry_tune)
         spy->sync_retries++;
       int retries = spy->sync_retries;
