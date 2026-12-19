@@ -43,5 +43,8 @@ void window_init_hann(double *dst, int len);
 void sdr_decim_process_s16(SdrPolyDecimator *d, DecoderState *state,
                            const int16_t *iq_s16, size_t num_pairs,
                            double offset_khz, double step_ms);
+void sdr_decim_process_f32(SdrPolyDecimator *d, DecoderState *state,
+                           const float *iq_f32, size_t num_pairs,
+                           double offset_khz, double step_ms);
 
 #endif // WINDOW_H
