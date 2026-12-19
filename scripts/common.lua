@@ -85,7 +85,8 @@ function M.extract_spots(ctx, opts)
   local cq_end = opts.cq_end or DEFAULT_CQ_END
   local rst_set = opts.rst_tokens or DEFAULT_RST
   local cq_start = opts.cq_start or DEFAULT_CQ_START
-  local ex_fallback = opts.exchange_fallback == true
+  local allow_qso = opts.allow_qso_spots == true
+  local ex_fallback = allow_qso and (opts.exchange_fallback == true)
   local parse_ex = opts.parse_exchange or function(toks, idx)
     return default_parse_exchange(toks, idx, rst_set)
   end
@@ -129,10 +130,10 @@ function M.extract_spots(ctx, opts)
       elseif in_db and next_done and i <= s + 1 and nxt == tok
           and (i == s or tokens[i - 1] ~= "DE") then
         emit(tok, "TEST", true, true)
-      elseif in_db and hits >= 2
+      elseif allow_qso and in_db and hits >= 2
           and (i == s or tokens[i - 1] ~= "DE") then
         emit(tok, "QSO", true, true)
-      elseif in_db and next_done and rst_set[nxt:sub(1, 3)]
+      elseif allow_qso and in_db and next_done and rst_set[nxt:sub(1, 3)]
           and not (function() for k = s, i - 1 do if is_spot_call(tokens[k]) and tokens[k] ~= tok then return true end end return false end)()
           and (i == s or tokens[i - 1] ~= "DE")
           and parse_ex(tokens, i) ~= "QSO" then
@@ -148,7 +149,7 @@ function M.extract_spots(ctx, opts)
         and in_scp_or_base(nxt)
         and (i + 2 > n or not rst_set[tokens[i + 2]:sub(1, 3)]) then
       emit(nxt, "TEST", true, true)
-    elseif next_done and tok == "DE"
+    elseif allow_qso and next_done and tok == "DE"
         and (i == s or is_spot_call(tokens[i - 1]))
         and is_spot_call(nxt) then
       local nxt_in_db = in_scp_or_base(nxt)
@@ -181,7 +182,9 @@ function M.extract_spots(ctx, opts)
         end
       end
       local cand = tokens[cand_idx]
-      if cand and is_spot_call(cand) then
+      local cand_nxt = tokens[cand_idx + 1]
+      local is_rst_reply = cand_nxt ~= nil and rst_set[cand_nxt:sub(1, 3)] == true
+      if cand and is_spot_call(cand) and not is_rst_reply then
         local confirmed, has_end = false, false
         local prog = prog_tags[tag] == true
         local at_end = (cand_idx < n) or ended_space
@@ -202,10 +205,7 @@ function M.extract_spots(ctx, opts)
         if not confirmed and in_scp_or_base(cand) then
           if count_hits(cand) >= 2 or (cand_idx == n and at_end)
               or (i > s and (tokens[i - 1] == "TU"
-                             or tokens[i - 1] == "R"))
-              or (has_de and cand_idx + 1 <= n
-                  and rst_set[tokens[cand_idx + 1]:sub(1, 3)]
-                  and parse_ex(tokens, cand_idx) ~= "QSO") then
+                             or tokens[i - 1] == "R")) then
             confirmed = true
           end
         end

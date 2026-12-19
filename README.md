@@ -7,17 +7,21 @@ neural network decoding pipeline.
 
 ## Features
 - **Wideband Multi-Channel Tracking:** Simultaneously acquires, tracks, and
-  decodes dozens of CW signals across audio WAVs, RTL-SDR / `rtl_tcp` I/Q
-  streams, or KiwiSDR receivers using shared Hann/Blackman-sinc resampling and
-  polyphase I/Q decimation (`window.c`).
-- **Live Stream WAV Recorder (`wav_rec.c`):** Captures raw, pre-DSP 192 kHz
-  16-bit PCM `.wav` recordings (2-channel stereo I/Q for RTL-SDR, `rtl_tcp`,
+  decodes dozens of CW signals across audio WAVs, Airspy SpyServer streams
+  (`spyserver_in.c`, `ui_spyserver.c` with automatic DDC panning), RTL-SDR /
+  `rtl_tcp` I/Q streams, or KiwiSDR receivers using shared Hann/Blackman-sinc
+  resampling and polyphase I/Q decimation (`window.c`).
+- **Live Stream WAV Recorder (`wav_rec.c`):** Captures pre-DSP 192 kHz 16-bit
+  PCM `.wav` recordings (2-channel stereo I/Q for SpyServer, RTL-SDR, `rtl_tcp`,
   and KiwiSDR; 1-channel audio for sound cards) via the GTK4 toolbar `Rec`
-  button or `--record [path]` for offline decoder tuning and regression tests.
-- **KiwiSDR Server Browser & `ext_api` Probing (`ui_kiwisdr.c`,
-  `kiwisdr_in.c`):** Discovers public KiwiSDR nodes with local disk caching
+  button or `--record [path]`. Auto-named SpyServer recordings update their
+  filename to the actual hardware LO center frequency upon sync and auto-detect
+  `--iq`, `-f`, and `--iq-offset` on playback (`main.c`, `audio_wav.c`).
+- **KiwiSDR & SpyServer Browsers (`ui_kiwisdr.c`, `ui_spyserver.c`):**
+  Discovers public KiwiSDR nodes with local disk caching
   (`~/.cache/cwskimmer_kiwisdr.js`), parallel `/status` probing to filter out
-  `ext_api=0` nodes, and one-click `Auto-Connect Open API` selection.
+  `ext_api=0` nodes, and one-click `Auto-Connect Open API` selection, alongside
+  SpyServer host connection and gain/format controls.
 - **Hybrid Neural Network & Viterbi Decoding:** Combines a 16-channel
   spectro-temporal + envelope neural network (`v10` CNN) and an 18-channel
   `CTC v4` BiGRU (40 classes, including inter-hop phase velocity `cur_dphi`) in
@@ -107,12 +111,16 @@ make train
 # Headless mode using the classical Viterbi decoder (no neural network)
 ./skimmer -q --no-nn --lua scripts/general.lua test_track1.wav
 
-# Record a live stream (KiwiSDR, rtl_tcp, RTL-SDR, or sound card) to WAV
+# Capture or record live I/Q from Airspy SpyServer, KiwiSDR, rtl_tcp, or RTL-SDR
+./skimmer -q --spyserver 127.0.0.1:5555 -f 7000 --nn --no-nb --record
 ./skimmer -q --kiwisdr kiwi.example.org:8073 -f 7020 --record
 ./skimmer -q --rtltcp 127.0.0.1:1234 -f 14025 --record capture_20m.wav
 ./skimmer -q --record audio_capture.wav
 
-# Replay a recorded 2-channel SDR I/Q capture or 1-channel audio capture
+# Replay an auto-named SpyServer I/Q capture (auto-detects --iq, -f, and --iq-offset)
+./skimmer -q --nn --no-nb cwcap_spyserver_iq_7020kHz_20261219_061323Z.wav
+
+# Replay a generic 2-channel SDR I/Q capture or 1-channel audio capture
 ./skimmer -q --nn --iq cwcap_kiwisdr_iq_7020kHz_20261218_020000Z.wav
 ./skimmer -q --nn audio_capture.wav
 
@@ -130,20 +138,21 @@ CWSKIMMER_NO_ONLINE_VERIFY=1 ./skimmer -q --nn test_contest.wav
 ## Lua Profiles
 - `scripts/contest.lua` (default): Contest arbitration across Viterbi, CTC, and
   `MASTER.SCP` neighbor candidates, `SNN`/`VNN`/`HNN` -> `5NN` normalization,
-  default `extract_spots(ctx)` trigger extraction, and HamDB verification hooks.
+  run-station-only `extract_spots(ctx)` trigger extraction, and HamDB
+  verification hooks.
 - `scripts/iaru.lua`: Wraps `scripts/contest.lua` with 5..6 character `*HQ`
   callsign handling (even when unlisted in `MASTER.SCP` or HamDB), ITU zone
   (`1`–`90`) cut-digit parsing (with post-RST prosign guards), and IARU
-  member-society abbreviations.
+  member-society abbreviations, spotting active run stations only.
 - `scripts/cqww.lua`: Wraps `scripts/contest.lua` with soft CQ zone (`1`–`40`)
-  prefix cross-checks across all 40 zones, opt-in secondary exchange fallback
-  (`exchange_fallback = true`), and zone-verified online spot allowance.
+  prefix cross-checks across all 40 zones and run-station-only spot triggers.
 - `scripts/general.lua`: Preserves Q-codes, ragchew vocabulary, prosigns, and
-  short CW notation alongside general-band QSO text.
+  short CW notation alongside general-band QSO spotting (`allow_qso_spots = true`).
 - `scripts/common.lua`: Shared helpers (`split_portable`, `is_dit_noise`,
-  `extract_spots` supporting `CQ`, `TEST`, `QRZ?`, `TU`, `DE`, and `<CALL> 5NN`
-  exchanges, `is_us_prefix`, `should_online_verify`, and `filter_online_spot`),
-  resolved automatically via `package.path`.
+  `extract_spots` supporting run-station triggers `CQ`, `TEST`, `QRZ?`, and `TU`,
+  plus opt-in `allow_qso_spots` for `DE` and `<CALL> 5NN` QSO exchanges,
+  `is_us_prefix`, `should_online_verify`, and `filter_online_spot`), resolved
+  automatically via `package.path`.
 
 ## Regression Tests
 The `Makefile` includes synthetic multi-station test generators covering QSB
@@ -183,18 +192,3 @@ clang-format -i *.c *.h
 clang-format --dry-run --Werror *.c *.h
 ```
 
-*(Note: Avoid running `clang-format` on large auto-generated `nn_*_weights.h`
-arrays unless needed, as `make format` automatically excludes them.)*
-
-## Cleaning Build Artifacts
-- `make clean`: Removes object files, binaries, and generated test WAVs
-  (preserves trained `nn_*_weights.h` headers).
-- `make clean-weights`: Removes generated training `.bin` datasets and
-  `nn_*_weights.h` headers.
-- `make distclean`: Runs both `clean` and `clean-weights`.
-
-## Acknowledgments
-- `Winrad_20090913_202519Z_7020kHz.wav` (48 kHz I/Q recording centered on
-  7020 kHz, recorded 2009-09-13 at 20:25:19Z during a 2009 IARU Region 1 CW
-  contest using a crystal-controlled SDR and an 80/40/30 m trap inverted-V
-  dipole at 9 m) courtesy of Klaus, DK3QN (DK3QN SDR .wav files).

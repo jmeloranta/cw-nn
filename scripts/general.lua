@@ -103,7 +103,7 @@ function pick_token(ctx)
 end
 
 function extract_spots(ctx)
-  return common.extract_spots(ctx)
+  return common.extract_spots(ctx, { allow_qso_spots = true })
 end
 
 function should_online_verify(base)
