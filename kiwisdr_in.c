@@ -664,6 +664,7 @@ static int kiwi_check_ext_api(KiwiSdrSession *k) {
   }
   return 1;
 }
+
 static int kiwi_connect(KiwiSdrSession *k) {
   if (!kiwi_check_ext_api(k))
     return -1;
@@ -677,8 +678,12 @@ static int kiwi_connect(KiwiSdrSession *k) {
     pfx = "";
     fd = open_kiwi_ws(k, pfx, ts, "SND");
   }
-  if (fd < 0)
+  if (fd < 0) {
+    if (!atomic_load(&k->stop_flag))
+      kiwi_set_status(k, "Failed: Cannot reach KiwiSDR %s:%s", k->host,
+                      k->port);
     return -1;
+  }
   int wfd = open_kiwi_ws(k, pfx, ts, "W/F");
   pthread_mutex_lock(&k->tx_lock);
   if (atomic_load(&k->stop_flag)) {
@@ -709,6 +714,7 @@ static int kiwi_connect(KiwiSdrSession *k) {
   }
   return 0;
 }
+
 static void *kiwisdr_worker(void *p) {
   KiwiSdrSession *k = (KiwiSdrSession *)p;
   static _Thread_local uint8_t msg[65536];
@@ -718,9 +724,11 @@ static void *kiwisdr_worker(void *p) {
   int busy_slots = 0;
   int init_sent = 0;
   int wf_init_sent = 0;
+
   if (kiwi_connect(k) < 0) {
     if (!atomic_load(&k->stop_flag)) {
-      fprintf(stderr, "[KIWISDR] Connect failed (%s:%s)\n", k->host, k->port);
+      fprintf(stderr, "[KIWISDR] Initial connect failed (%s:%s)\n", k->host,
+              k->port);
     }
     atomic_store(&k->stop_flag, 1);
     return NULL;
