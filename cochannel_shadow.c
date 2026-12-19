@@ -75,7 +75,7 @@ static void shadow_flush_word(DecoderState *state, StationTracker *st,
     return;
 
   double speed_diff = fabs(sh->dot_ms - st->est_dot_ms) / st->est_dot_ms;
-  if (speed_diff < 0.14 && wlen < 5)
+  if (speed_diff < 0.14)
     return;
 
   snprintf(sh->last_spotted, sizeof(sh->last_spotted), "%.*s",
