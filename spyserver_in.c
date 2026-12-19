@@ -124,6 +124,8 @@ struct SpyServerSession {
   uint32_t fs_hz;
   uint32_t iq_format;
   uint32_t target_hz;
+  double wanted_edge_khz;
+  double dynamic_shift_khz;
   int sync_retries;
   int have_sync;
   uint32_t can_control;
@@ -136,6 +138,11 @@ static inline double spy_center_shift_khz(uint32_t fs_hz) {
   if (half_khz > 20.0)
     half_khz = 20.0;
   return (half_khz >= 5.0) ? half_khz : 0.0;
+}
+
+static inline double spy_max_pan_khz(uint32_t fs_hz) {
+  double half_fs = ((double)fs_hz / 1000.0) * 0.48;
+  return (half_fs > 105.0) ? 105.0 : half_fs;
 }
 
 static int send_all(int fd, const void *buf, size_t len) {
@@ -252,6 +259,8 @@ void spyserver_in_set_freq_khz(SpyServerSession *spy, double user_khz) {
   uint32_t hz32 = (uint32_t)hz_d;
 
   pthread_mutex_lock(&spy->tx_lock);
+  spy->wanted_edge_khz = user_khz;
+  spy->dynamic_shift_khz = shift_khz;
   int locked_out = (spy->have_sync && !spy->can_control && spy->max_iq_hz > 0 &&
                     (hz32 < spy->min_iq_hz || hz32 > spy->max_iq_hz));
   uint32_t min_iq = spy->min_iq_hz;
@@ -324,7 +333,6 @@ static void *spyserver_dsp_worker(void *p) {
   if (!chunk)
     return NULL;
   double step_ms = ((double)HOP_SIZE / SAMPLE_RATE) * 1000.0;
-  double shift_khz = spy_center_shift_khz(spy->fs_hz);
 
   while (!atomic_load(&spy->stop_flag)) {
     uint32_t fmt = atomic_load_explicit(&spy->ring_fmt, memory_order_relaxed);
@@ -370,6 +378,10 @@ static void *spyserver_dsp_worker(void *p) {
     }
     atomic_store_explicit(&spy->ring_tail, t + take, memory_order_release);
 
+    pthread_mutex_lock(&spy->tx_lock);
+    double shift_khz = spy->dynamic_shift_khz;
+    pthread_mutex_unlock(&spy->tx_lock);
+
     ma_mutex_lock(&spy->state->state_mutex);
     double offset_khz = spy->state->iq_offset_khz - shift_khz;
     ma_mutex_unlock(&spy->state->state_mutex);
@@ -410,7 +422,8 @@ static void *spyserver_net_worker(void *p) {
       break;
     if (hdr.BodySize > 0 && recv_all(spy->sock_fd, body, hdr.BodySize) < 0)
       break;
-    double shift_khz = spy_center_shift_khz(spy->fs_hz);
+    double default_shift = spy_center_shift_khz(spy->fs_hz);
+    double max_pan = spy_max_pan_khz(spy->fs_hz);
     if (hdr.MessageType == SPYSERVER_MSG_CLIENT_SYNC &&
         hdr.BodySize >= sizeof(SpyClientSync)) {
       const SpyClientSync *sync = (const SpyClientSync *)body;
@@ -420,6 +433,7 @@ static void *spyserver_net_worker(void *p) {
       spy->min_iq_hz = sync->MinimumIQCenterFrequency;
       spy->max_iq_hz = sync->MaximumIQCenterFrequency;
       uint32_t target_hz = spy->target_hz;
+      double wanted_edge = spy->wanted_edge_khz;
       int in_range = (target_hz >= sync->MinimumIQCenterFrequency &&
                       target_hz <= sync->MaximumIQCenterFrequency);
       int64_t diff_hz = (int64_t)sync->IQCenterFrequency - (int64_t)target_hz;
@@ -431,6 +445,13 @@ static void *spyserver_net_worker(void *p) {
         spy_set_setting_locked(spy, SPYSERVER_SETTING_IQ_FREQUENCY, target_hz);
       }
       int retries = spy->sync_retries;
+      double actual_iq_khz = (double)sync->IQCenterFrequency / 1000.0;
+      double pan_delta = actual_iq_khz - wanted_edge;
+      int can_pan = (sync->IQCenterFrequency > 0 && wanted_edge > 0.0 &&
+                     fabs(pan_delta) <= max_pan);
+      double applied_shift = can_pan ? pan_delta : default_shift;
+      if (!retry_tune && sync->IQCenterFrequency > 0)
+        spy->dynamic_shift_khz = applied_shift;
       pthread_mutex_unlock(&spy->tx_lock);
       fprintf(
           stderr,
@@ -438,22 +459,18 @@ static void *spyserver_net_worker(void *p) {
           sync->CanControl, sync->DeviceCenterFrequency,
           sync->IQCenterFrequency, sync->MinimumIQCenterFrequency,
           sync->MaximumIQCenterFrequency);
-      if ((!sync->CanControl && !in_range) ||
-          (!retry_tune && diff_hz > 1000 && retries >= 2)) {
-        ma_mutex_lock(&spy->state->state_mutex);
-        snprintf(
-            spy->state->last_spot_banner, sizeof(spy->state->last_spot_banner),
-            "SpyServer pinned by host at %.1f kHz (cannot tune to %.1f kHz)",
-            ((double)sync->IQCenterFrequency / 1000.0) - shift_khz,
-            ((double)target_hz / 1000.0) - shift_khz);
-        ma_mutex_unlock(&spy->state->state_mutex);
-      }
       if (!retry_tune && sync->IQCenterFrequency > 0) {
-        double actual_edge_khz =
-            ((double)sync->IQCenterFrequency / 1000.0) - shift_khz;
+        double actual_edge_khz = actual_iq_khz - applied_shift;
         ma_mutex_lock(&spy->state->state_mutex);
         spy->state->dial_khz = actual_edge_khz - spy->state->upconverter_khz +
                                spy->state->iq_offset_khz - 1.5;
+        if (!can_pan && ((!sync->CanControl && !in_range) ||
+                         (diff_hz > 1000 && retries >= 2))) {
+          snprintf(spy->state->last_spot_banner,
+                   sizeof(spy->state->last_spot_banner),
+                   "SpyServer pinned at %.1f kHz (out of pan range for %.1f kHz)",
+                   actual_iq_khz, wanted_edge);
+        }
         ma_mutex_unlock(&spy->state->state_mutex);
       }
     } else if ((hdr.MessageType == SPYSERVER_MSG_FLOAT_IQ &&
@@ -476,10 +493,10 @@ static void *spyserver_net_worker(void *p) {
       iq_ring_push(spy, body, aligned, hdr.MessageType);
     }
   }
+  atomic_store(&spy->stop_flag, 1);
   free(body);
   return NULL;
 }
-
 static int connect_host_port(const char *spec, const char *default_port) {
   char host[128], port[16];
   snprintf(host, sizeof(host), "%s", spec);
@@ -527,6 +544,7 @@ static int connect_host_port(const char *spec, const char *default_port) {
   freeaddrinfo(res);
   return fd;
 }
+
 SpyServerSession *spyserver_in_start(DecoderState *state) {
   if (!state || !state->spyserver_host[0])
     return NULL;
@@ -627,6 +645,7 @@ SpyServerSession *spyserver_in_start(DecoderState *state) {
   spy->sock_fd = fd;
   spy->dev = dinfo;
   spy->fs_hz = out_rate;
+  spy->dynamic_shift_khz = spy_center_shift_khz(out_rate);
   uint32_t pref_fmt = state->spyserver_int16 ? SPYSERVER_STREAM_FORMAT_INT16
                                              : SPYSERVER_STREAM_FORMAT_UINT8;
   spy->iq_format =
@@ -685,6 +704,7 @@ SpyServerSession *spyserver_in_start(DecoderState *state) {
   spyserver_in_set_freq_khz(spy, user_khz);
   return spy;
 }
+
 void spyserver_in_stop(SpyServerSession *spy) {
   if (!spy)
     return;
@@ -729,7 +749,7 @@ int run_spyserver_quiet(DecoderState *state,
   SpyServerSession *spy = spyserver_in_start(state);
   if (!spy)
     return 0;
-  while (*keep_running)
+  while (*keep_running && !atomic_load(&spy->stop_flag))
     usleep(65000);
   spyserver_in_stop(spy);
   return 1;
