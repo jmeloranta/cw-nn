@@ -293,7 +293,7 @@ void process_fft_frame(DecoderState *state, double step_ms) {
     state->acq_accum[b] = (0.55 * state->acq_accum[b]) + (0.45 * inst_snr);
   }
 
-  if (state->frame_count >= 20 && state->avg_noise_floor >= 0.03) {
+  if (state->frame_count >= 20 && state->avg_noise_floor >= 0.002) {
     acquire_new_stations(state, residual_mags, state->bin_cooldown,
                          band_max_mag, effective_sql, step_ms);
   }

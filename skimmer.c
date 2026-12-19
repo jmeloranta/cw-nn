@@ -264,6 +264,10 @@ static int parse_args(int argc, char **argv, DecoderState *state,
     } else if (strcmp(a, "--spyserver-gain") == 0 && has_val &&
                parse_int_arg(argv[++i], &iv)) {
       state->spyserver_gain = iv;
+    } else if (strcmp(a, "--spyserver-int16") == 0) {
+      state->spyserver_int16 = 1;
+    } else if (strcmp(a, "--spyserver-uint8") == 0) {
+      state->spyserver_int16 = 0;
     } else if (strcmp(a, "--rtltcp") == 0 && has_val) {
       state->rtltcp_mode = 1;
       state->rtlsdr_mode = 1;
@@ -424,6 +428,7 @@ int main(int argc, char **argv) {
   state->audio_dev_index = -1;
   state->rtlsdr_gain_tenths = -1;
   state->spyserver_gain = -1;
+  state->spyserver_int16 = 1;
   snprintf(state->db_path, sizeof(state->db_path), "MASTER.SCP");
   snprintf(state->log_path, sizeof(state->log_path), "cw_skimmer_log.txt");
   snprintf(state->csv_path, sizeof(state->csv_path), "cw_spots.csv");

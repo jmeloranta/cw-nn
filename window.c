@@ -45,23 +45,53 @@ void mix_iq_to_if(const float *iq_in, float *mono_out, uint32_t frames,
   double step_r = cos(dphi), step_i = sin(dphi);
   double wr = cos(*phase), wi = sin(*phase);
 
+  /* Complex 2-pole image-reject filter centered at +26 kHz (passes 0..+52 kHz
+   * at unity gain while attenuating the negative-frequency image sideband). */
+  const double c_hz = 26000.0;
+  const double bw_hz = 26000.0;
+  const double alpha = 1.0 - exp(-2.0 * M_PI * bw_hz / SAMPLE_RATE);
+  const double rot = (2.0 * M_PI * c_hz) / SAMPLE_RATE;
+  const double rot_r = cos(rot), rot_i = sin(rot);
+  static _Thread_local double z1_r = 0.0, z1_i = 0.0, z2_r = 0.0, z2_i = 0.0;
+
+  double peak = (*agc_peak > 0.0035) ? *agc_peak : 0.0035;
+
   for (uint32_t i = 0; i < frames; i++) {
     double si = (double)iq_in[2 * i];
     double sq = (double)iq_in[2 * i + 1];
-    double y = si * wr - sq * wi;
 
+    /* Complex frequency translation */
+    double ri = si * wr - sq * wi;
+    double rq = si * wi + sq * wr;
+
+    /* Shift center (-26 kHz) -> 2-pole lowpass -> shift back (+26 kHz) */
+    double dr = ri * rot_r + rq * rot_i;
+    double di = rq * rot_r - ri * rot_i;
+    z1_r += alpha * (dr - z1_r);
+    z1_i += alpha * (di - z1_i);
+    z2_r += alpha * (z1_r - z2_r);
+    z2_i += alpha * (z1_i - z2_i);
+    double y = z2_r * rot_r - z2_i * rot_i;
+
+    /* Quiet-band AGC threshold (peak >= 0.0035, max gain 80x) keeps 10m/15m
+     * in linear fixed gain unless a genuinely strong signal arrives */
     double ay = fabs(y);
-    if (ay > *agc_peak)
-      *agc_peak = 0.9985 * (*agc_peak) + 0.0015 * ay;
+    if (ay > peak)
+      peak = 0.99985 * peak + 0.00015 * ay;
     else
-      *agc_peak *= 0.9999995;
-    if (*agc_peak < 1e-4)
-      *agc_peak = 1e-4;
+      peak *= 0.9999992;
+    if (peak < 0.0035)
+      peak = 0.0035;
 
-    double gain = 0.35 / (*agc_peak);
-    if (gain > 2500.0)
-      gain = 2500.0;
-    mono_out[i] = (float)(y * gain);
+    double gain = 0.28 / peak;
+    if (gain > 80.0)
+      gain = 80.0;
+    double out = y * gain;
+    if (out > 1.0)
+      out = 1.0;
+    else if (out < -1.0)
+      out = -1.0;
+    mono_out[i] = (float)out;
 
     double nwr = wr * step_r - wi * step_i;
     wi = wr * step_i + wi * step_r;
@@ -72,6 +102,7 @@ void mix_iq_to_if(const float *iq_in, float *mono_out, uint32_t frames,
       wi *= inv_norm;
     }
   }
+  *agc_peak = peak;
   *phase = fmod(*phase + dphi * frames, 2.0 * M_PI);
   if (*phase < 0.0)
     *phase += 2.0 * M_PI;
