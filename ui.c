@@ -129,6 +129,7 @@ static void apply_dark_css(void) {
       GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
   g_object_unref(provider);
 }
+
 static void on_app_activate(GtkApplication *app, gpointer user_data) {
   (void)user_data;
   apply_dark_css();
@@ -168,7 +169,7 @@ static void on_app_activate(GtkApplication *app, gpointer user_data) {
 
   audio_session_start(g_ctx.session,
                       g_ctx.state->is_wav_mode ? -1 : default_dev);
-  g_ctx.tick_id = g_timeout_add(60, on_ui_tick, NULL);
+  g_ctx.tick_id = g_timeout_add(80, on_ui_tick, NULL);
 
   gtk_window_present(GTK_WINDOW(window));
 }

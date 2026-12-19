@@ -299,8 +299,13 @@ static int parse_args(int argc, char **argv, DecoderState *state,
 int main(int argc, char **argv) {
   struct sigaction sa;
   setenv("OMP_WAIT_POLICY", "PASSIVE", 0);
-  if (omp_get_max_threads() > 4)
-    omp_set_num_threads(4);
+  int max_omp = omp_get_num_procs() / 2;
+  if (max_omp < 2)
+    max_omp = 2;
+  if (max_omp > 4)
+    max_omp = 4;
+  if (omp_get_max_threads() > max_omp)
+    omp_set_num_threads(max_omp);
   signal(SIGPIPE, SIG_IGN);
   memset(&sa, 0, sizeof(sa));
   sa.sa_handler = handle_sigint;

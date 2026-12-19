@@ -12,7 +12,7 @@
 #define MON_MASK (MON_RING - 1)
 #define MON_DECIM (SAMPLE_RATE / MON_RATE)
 #define MON_PITCH_HZ 650.0
-#define MON_PREFILL 16384
+#define MON_PREFILL 14400 /* 300 ms initial jitter buffer at 48 kHz */
 
 static pthread_mutex_t g_mon_lock = PTHREAD_MUTEX_INITIALIZER;
 static ma_device g_dev;
@@ -82,8 +82,7 @@ static void mon_cb(ma_device *dev, void *pOut, const void *pIn,
       out[i] = g_last_sample;
     }
     atomic_store_explicit(&g_tail, t + avail, memory_order_release);
-    if (avail == 0)
-      atomic_store_explicit(&g_started, 0, memory_order_relaxed);
+    /* Keep g_started = 1 so audio resumes immediately on next sample */
     return;
   }
 
@@ -121,8 +120,8 @@ static void mon_out_start_locked(DecoderState *state) {
   cfg.playback.format = ma_format_f32;
   cfg.playback.channels = 1;
   cfg.sampleRate = MON_RATE;
-  cfg.periodSizeInMilliseconds = 20;
-  cfg.periods = 3;
+  cfg.periodSizeInMilliseconds = 10;
+  cfg.periods = 4;
   cfg.performanceProfile = ma_performance_profile_low_latency;
   cfg.dataCallback = mon_cb;
 

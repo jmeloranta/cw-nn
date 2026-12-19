@@ -131,11 +131,27 @@ static void draw_grid_and_curve(UiSpectrum *sp, cairo_t *cr, int width,
   cairo_line_to(cr, width, spec_h);
   cairo_stroke(cr);
 
+  int max_pts = width * 2;
+  if (max_pts < 2)
+    max_pts = 2;
+  int step = (nb > max_pts) ? (nb / max_pts) : 1;
+
   cairo_new_path(cr);
   cairo_move_to(cr, 0, spec_h);
-  for (int b = 0; b < nb; b++) {
-    double x = ((double)b / (nb - 1)) * width;
-    double norm = sp->smooth_spec[b] / peak;
+  for (int b = 0; b < nb; b += step) {
+    int end = b + step;
+    if (end > nb)
+      end = nb;
+    double val = sp->smooth_spec[b];
+    int peak_b = b;
+    for (int k = b + 1; k < end; k++) {
+      if (sp->smooth_spec[k] > val) {
+        val = sp->smooth_spec[k];
+        peak_b = k;
+      }
+    }
+    double x = ((double)peak_b / (nb - 1)) * width;
+    double norm = val / peak;
     if (!isfinite(norm) || norm < 0.0)
       norm = 0.0;
     if (norm > 1.0)
