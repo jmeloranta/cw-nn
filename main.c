@@ -126,6 +126,7 @@ static void print_usage(const char *prog) {
   printf("      --debug-elements     Print element timings on speed lock\n");
   printf("  -h, --help               Show this help message\n");
 }
+
 static int parse_args(int argc, char **argv, DecoderState *state,
                       const char **wav_path, int *width_explicit) {
   for (int i = 1; i < argc; i++) {
@@ -200,6 +201,7 @@ static int parse_args(int argc, char **argv, DecoderState *state,
       state->rtlsdr_mode = 1;
       state->rtltcp_mode = 0;
       state->kiwisdr_mode = 0;
+      state->spyserver_mode = 0;
       state->is_wav_mode = 0;
       state->iq_mode = 1;
       if (has_val && isdigit((unsigned char)argv[i + 1][0])) {
@@ -223,6 +225,7 @@ static int parse_args(int argc, char **argv, DecoderState *state,
       state->rtltcp_mode = 1;
       state->rtlsdr_mode = 1;
       state->kiwisdr_mode = 0;
+      state->spyserver_mode = 0;
       state->is_wav_mode = 0;
       state->iq_mode = 1;
       snprintf(state->rtltcp_host, sizeof(state->rtltcp_host), "%s", argv[++i]);
@@ -230,6 +233,7 @@ static int parse_args(int argc, char **argv, DecoderState *state,
       state->kiwisdr_mode = 1;
       state->rtlsdr_mode = 1;
       state->rtltcp_mode = 0;
+      state->spyserver_mode = 0;
       state->is_wav_mode = 0;
       state->iq_mode = 1;
       state->monitor_audio = 1;
@@ -284,6 +288,7 @@ static int parse_args(int argc, char **argv, DecoderState *state,
       state->rtlsdr_mode = 0;
       state->rtltcp_mode = 0;
       state->kiwisdr_mode = 0;
+      state->spyserver_mode = 0;
       state->is_wav_mode = 1;
       *wav_path = a;
       snprintf(state->wav_path, sizeof(state->wav_path), "%s", a);
