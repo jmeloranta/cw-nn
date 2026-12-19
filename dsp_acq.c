@@ -213,13 +213,13 @@ static int find_best_peak_bin(const DecoderState *state,
       continue;
 
     int far_ok = 1;
-    if (b >= 12 && residual_mags[b] < residual_mags[b - 12] * 14.0)
+    if (b >= 12 && residual_mags[b] < residual_mags[b - 12] * 7.5)
       far_ok = 0;
-    if (b + 12 < nbins && residual_mags[b] < residual_mags[b + 12] * 14.0)
+    if (b + 12 < nbins && residual_mags[b] < residual_mags[b + 12] * 7.5)
       far_ok = 0;
-    if (b >= 14 && residual_mags[b] < residual_mags[b - 14] * 11.0)
+    if (b >= 14 && residual_mags[b] < residual_mags[b - 14] * 6.0)
       far_ok = 0;
-    if (b + 14 < nbins && residual_mags[b] < residual_mags[b + 14] * 11.0)
+    if (b + 14 < nbins && residual_mags[b] < residual_mags[b + 14] * 6.0)
       far_ok = 0;
     if (far_ok && residual_mags[b] > rel_floor && inst_snr > best_score &&
         residual_mags[b] > residual_mags[b - 5] * 1.25 &&
@@ -234,9 +234,12 @@ static int find_best_peak_bin(const DecoderState *state,
 
 static int alloc_station_slot(DecoderState *state, int *bin_cooldown,
                               double cand_hz, double best_score, int force) {
+  int unverified_cnt = 0;
   for (int j = 0; j < MAX_STATIONS; j++) {
     if (!state->stations[j].active)
       continue;
+    if (!state->stations[j].verified)
+      unverified_cnt++;
     double min_sep =
         force ? 85.0 : (state->stations[j].verified ? 155.0 : 130.0);
     if (fabs(cand_hz - state->stations[j].kf_freq_hz) < min_sep) {
@@ -249,11 +252,16 @@ static int alloc_station_slot(DecoderState *state, int *bin_cooldown,
           if (cb >= 0 && cb < NUM_BINS && bin_cooldown[cb] < 250)
             bin_cooldown[cb] = 250;
         }
+        if (!state->stations[j].verified && unverified_cnt > 0)
+          unverified_cnt--;
         state->stations[j].active = 0;
       } else
         return -1;
     }
   }
+  if (!force && unverified_cnt >= 12)
+    return -1;
+
   for (int s = 0; s < MAX_STATIONS; s++)
     if (!state->stations[s].active)
       return s;

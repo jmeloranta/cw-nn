@@ -6,10 +6,13 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #define MON_RATE 48000
 #define MON_RING 131072
 #define MON_MASK (MON_RING - 1)
+#define MON_IN_RING 262144
+#define MON_IN_MASK (MON_IN_RING - 1)
 #define MON_DECIM (SAMPLE_RATE / MON_RATE)
 #define MON_PITCH_HZ 650.0
 #define MON_PREFILL 19200 /* 400 ms initial jitter buffer at 48 kHz */
@@ -19,11 +22,27 @@
 #define MON_HIGH_WATER 28800 /* 600 ms: gently skip 1 sample to prevent lag */
 
 static pthread_mutex_t g_mon_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_in_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_in_cond = PTHREAD_COND_INITIALIZER;
+static pthread_t g_mon_thread;
+static int g_thread_running = 0;
+static atomic_int g_thread_stop = 0;
+
 static ma_device g_dev;
 static atomic_int g_open = 0;
 static atomic_int g_started = 0;
 static atomic_int g_init_failed = 0;
 static atomic_int g_flush_req = 0;
+
+static float g_in_ring[MON_IN_RING];
+static atomic_uint g_in_head = 0;
+static atomic_uint g_in_tail = 0;
+
+static atomic_uint g_cfg_mon_hz_x10 = 15000;
+static atomic_uint g_cfg_bw_hz_x10 = 1500;
+static atomic_int g_cfg_nb_on = 1;
+static atomic_uint g_cfg_nb_thresh_x100 = 350;
+
 static float g_ring[MON_RING];
 static atomic_uint g_head = 0;
 static atomic_uint g_tail = 0;
@@ -100,74 +119,16 @@ static void mon_cb(ma_device *dev, void *pOut, const void *pIn,
   atomic_store_explicit(&g_tail, t + frameCount, memory_order_release);
 }
 
-static void mon_out_start_locked(DecoderState *state) {
-  if (atomic_load(&g_open) || !state || !state->monitor_audio ||
-      state->quiet_mode)
-    return;
-  atomic_store(&g_head, 0);
-  atomic_store(&g_tail, 0);
-  atomic_store(&g_started, 0);
-  atomic_store(&g_flush_req, 0);
-  g_last_sample = 0.0f;
-  g_drift_div = 0;
-  g_prev_mon_hz = 0.0;
-  g_lo_phase = 0.0;
-  g_bfo_phase = 0.0;
-  g_lpf1_i = g_lpf1_q = 0.0;
-  g_lpf2_i = g_lpf2_q = 0.0;
-  g_lpf3_i = g_lpf3_q = 0.0;
-  g_lpf4_i = g_lpf4_q = 0.0;
-  g_acc_i = 0.0;
-  g_acc_q = 0.0;
-  g_agc = 0.003;
-  g_nb_env = 0.0;
-  g_nb_hold = 0;
-  g_cnt = 0;
-
-  ma_device_config cfg = ma_device_config_init(ma_device_type_playback);
-  cfg.playback.format = ma_format_f32;
-  cfg.playback.channels = 1;
-  cfg.sampleRate = MON_RATE;
-  cfg.periodSizeInMilliseconds = 20;
-  cfg.periods = 4;
-  cfg.performanceProfile = ma_performance_profile_low_latency;
-  cfg.dataCallback = mon_cb;
-
-  if (ma_device_init(NULL, &cfg, &g_dev) != MA_SUCCESS) {
-    atomic_store(&g_init_failed, 1);
-    fprintf(stderr, "[MON] Failed to init audio playback device.\n");
-    return;
-  }
-  atomic_store(&g_init_failed, 0);
-  if (ma_device_start(&g_dev) != MA_SUCCESS) {
-    atomic_store(&g_init_failed, 1);
-    fprintf(stderr, "[MON] Failed to start audio playback device.\n");
-    ma_device_uninit(&g_dev);
-    return;
-  }
-  atomic_store_explicit(&g_open, 1, memory_order_release);
-}
-
-void mon_out_push(const DecoderState *state, const float *samples,
-                  ma_uint32 frame_count) {
-  if (!state || !state->monitor_audio || state->quiet_mode || !samples)
-    return;
-  if (!atomic_load_explicit(&g_open, memory_order_acquire)) {
-    if (!atomic_load(&g_init_failed) &&
-        pthread_mutex_trylock(&g_mon_lock) == 0) {
-      if (!atomic_load(&g_init_failed))
-        mon_out_start_locked((DecoderState *)state);
-      pthread_mutex_unlock(&g_mon_lock);
-    }
-    if (!atomic_load_explicit(&g_open, memory_order_acquire))
-      return;
-  }
+static void mon_process_block(const float *samples, unsigned int frame_count) {
   unsigned int h = atomic_load_explicit(&g_head, memory_order_relaxed);
   unsigned int t = atomic_load_explicit(&g_tail, memory_order_acquire);
 
-  double mon_hz = (state->monitor_hz >= 150.0 && state->monitor_hz <= 85000.0)
-                      ? state->monitor_hz
-                      : 1500.0;
+  double mon_hz =
+      (double)atomic_load_explicit(&g_cfg_mon_hz_x10, memory_order_relaxed) *
+      0.1;
+  if (mon_hz < 150.0 || mon_hz > 85000.0)
+    mon_hz = 1500.0;
+
   if (g_prev_mon_hz > 0.0 && fabs(mon_hz - g_prev_mon_hz) > 1.0) {
     atomic_store_explicit(&g_flush_req, 1, memory_order_release);
     t = h;
@@ -191,10 +152,11 @@ void mon_out_push(const DecoderState *state, const float *samples,
   double br = cos(g_bfo_phase), bi = sin(g_bfo_phase);
 
   double bw_hz =
-      (state->monitor_bw_hz >= 40.0 && state->monitor_bw_hz <= 1000.0)
-          ? state->monitor_bw_hz
-          : 150.0;
-  /* 4-pole cascaded IIR -3 dB cutoff: f_c = (bw_hz / 2) / 0.4349 */
+      (double)atomic_load_explicit(&g_cfg_bw_hz_x10, memory_order_relaxed) *
+      0.1;
+  if (bw_hz < 40.0 || bw_hz > 1000.0)
+    bw_hz = 150.0;
+
   double fc = (bw_hz * 0.5) / 0.4349;
   double alpha = (2.0 * M_PI * fc) / SAMPLE_RATE;
   if (alpha < 0.0008)
@@ -202,15 +164,17 @@ void mon_out_push(const DecoderState *state, const float *samples,
   if (alpha > 0.08)
     alpha = 0.08;
 
-  int nb_on = state->noise_blanker != 0;
-  double nb_level = (state->nb_thresh >= 2.0 && state->nb_thresh <= 8.0)
-                        ? state->nb_thresh
-                        : 3.5;
+  int nb_on = atomic_load_explicit(&g_cfg_nb_on, memory_order_relaxed) != 0;
+  double nb_level = (double)atomic_load_explicit(&g_cfg_nb_thresh_x100,
+                                                 memory_order_relaxed) *
+                    0.01;
+  if (nb_level < 2.0 || nb_level > 8.0)
+    nb_level = 3.5;
   double nb_sq_mult = (nb_level * 0.95) * (nb_level * 0.95);
 
   if (g_nb_env <= 0.0 && frame_count > 0) {
     double sum_x2 = 0.0;
-    for (ma_uint32 i = 0; i < frame_count; i++) {
+    for (unsigned int i = 0; i < frame_count; i++) {
       double v = (double)samples[i];
       sum_x2 += v * v;
     }
@@ -222,7 +186,7 @@ void mon_out_push(const DecoderState *state, const float *samples,
   int blanked_in_decim = 0;
   int started = atomic_load_explicit(&g_started, memory_order_relaxed);
 
-  for (ma_uint32 i = 0; i < frame_count; i++) {
+  for (unsigned int i = 0; i < frame_count; i++) {
     double x = (double)samples[i];
     double x2 = x * x;
 
@@ -232,9 +196,8 @@ void mon_out_push(const DecoderState *state, const float *samples,
     g_nb_env += env_a * (tracked_x2 - g_nb_env);
 
     if (nb_on) {
-      if (is_impulse) {
+      if (is_impulse)
         g_nb_hold = 32;
-      }
       if (g_nb_hold > 0) {
         g_nb_hold--;
         x = 0.0;
@@ -301,14 +264,12 @@ void mon_out_push(const DecoderState *state, const float *samples,
       if (started == 1 && ++g_drift_div >= 480) {
         g_drift_div = 0;
         if (used < MON_LOW_WATER)
-          slip = 1; /* insert 1 sample (~100 ppm boost) */
+          slip = 1;
         else if (used > MON_HIGH_WATER)
-          slip = -1; /* skip 1 sample (~100 ppm trim) */
+          slip = -1;
       }
 
-      if (slip == -1) {
-        /* Skip this sample to absorb faster remote SDR clock */
-      } else {
+      if (slip != -1) {
         if ((h - t) < MON_RING) {
           g_ring[h & MON_MASK] = s;
           h++;
@@ -327,6 +288,152 @@ void mon_out_push(const DecoderState *state, const float *samples,
   g_bfo_phase = atan2(bi, br);
   atomic_store_explicit(&g_head, h, memory_order_release);
 }
+
+static void *mon_worker(void *arg) {
+  (void)arg;
+  float chunk[4096];
+  while (!atomic_load_explicit(&g_thread_stop, memory_order_acquire)) {
+    unsigned int h = atomic_load_explicit(&g_in_head, memory_order_acquire);
+    unsigned int t = atomic_load_explicit(&g_in_tail, memory_order_relaxed);
+    unsigned int avail = h - t;
+
+    if (avail < 960u) {
+      pthread_mutex_lock(&g_in_lock);
+      while (!atomic_load_explicit(&g_thread_stop, memory_order_acquire)) {
+        h = atomic_load_explicit(&g_in_head, memory_order_acquire);
+        t = atomic_load_explicit(&g_in_tail, memory_order_relaxed);
+        if ((h - t) >= 960u)
+          break;
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_nsec += 5000000L;
+        if (ts.tv_nsec >= 1000000000L) {
+          ts.tv_sec += 1;
+          ts.tv_nsec -= 1000000000L;
+        }
+        pthread_cond_timedwait(&g_in_cond, &g_in_lock, &ts);
+      }
+      pthread_mutex_unlock(&g_in_lock);
+      continue;
+    }
+
+    unsigned int take = (avail > 4096u) ? 4096u : avail;
+    unsigned int idx = t & MON_IN_MASK;
+    unsigned int first = MON_IN_RING - idx;
+    if (first >= take) {
+      memcpy(chunk, g_in_ring + idx, take * sizeof(float));
+    } else {
+      memcpy(chunk, g_in_ring + idx, first * sizeof(float));
+      memcpy(chunk + first, g_in_ring, (take - first) * sizeof(float));
+    }
+    atomic_store_explicit(&g_in_tail, t + take, memory_order_release);
+    mon_process_block(chunk, take);
+  }
+  return NULL;
+}
+static void mon_out_start_locked(DecoderState *state) {
+  if (atomic_load(&g_open) || !state || !state->monitor_audio ||
+      state->quiet_mode)
+    return;
+  atomic_store(&g_in_head, 0);
+  atomic_store(&g_in_tail, 0);
+  atomic_store(&g_head, 0);
+  atomic_store(&g_tail, 0);
+  atomic_store(&g_started, 0);
+  atomic_store(&g_flush_req, 0);
+  atomic_store(&g_thread_stop, 0);
+  g_last_sample = 0.0f;
+  g_drift_div = 0;
+  g_prev_mon_hz = 0.0;
+  g_lo_phase = 0.0;
+  g_bfo_phase = 0.0;
+  g_lpf1_i = g_lpf1_q = 0.0;
+  g_lpf2_i = g_lpf2_q = 0.0;
+  g_lpf3_i = g_lpf3_q = 0.0;
+  g_lpf4_i = g_lpf4_q = 0.0;
+  g_acc_i = 0.0;
+  g_acc_q = 0.0;
+  g_agc = 0.003;
+  g_nb_env = 0.0;
+  g_nb_hold = 0;
+  g_cnt = 0;
+  ma_device_config cfg = ma_device_config_init(ma_device_type_playback);
+  cfg.playback.format = ma_format_f32;
+  cfg.playback.channels = 1;
+  cfg.sampleRate = MON_RATE;
+  cfg.periodSizeInMilliseconds = 20;
+  cfg.periods = 4;
+  cfg.performanceProfile = ma_performance_profile_low_latency;
+  cfg.dataCallback = mon_cb;
+  if (ma_device_init(NULL, &cfg, &g_dev) != MA_SUCCESS) {
+    atomic_store(&g_init_failed, 1);
+    fprintf(stderr, "[MON] Failed to init audio playback device.\n");
+    return;
+  }
+  atomic_store(&g_init_failed, 0);
+  if (ma_device_start(&g_dev) != MA_SUCCESS) {
+    atomic_store(&g_init_failed, 1);
+    fprintf(stderr, "[MON] Failed to start audio playback device.\n");
+    ma_device_uninit(&g_dev);
+    return;
+  }
+  atomic_store_explicit(&g_open, 1, memory_order_release);
+  if (!g_thread_running) {
+    if (pthread_create(&g_mon_thread, NULL, mon_worker, NULL) == 0) {
+      g_thread_running = 1;
+    } else {
+      atomic_store_explicit(&g_open, 0, memory_order_release);
+      ma_device_uninit(&g_dev);
+      atomic_store(&g_init_failed, 1);
+    }
+  }
+}
+void mon_out_push(const DecoderState *state, const float *samples,
+                  ma_uint32 frame_count) {
+  if (!state || !state->monitor_audio || state->quiet_mode || !samples ||
+      frame_count == 0)
+    return;
+  if (!atomic_load_explicit(&g_open, memory_order_acquire)) {
+    if (!atomic_load(&g_init_failed) &&
+        pthread_mutex_trylock(&g_mon_lock) == 0) {
+      if (!atomic_load(&g_init_failed))
+        mon_out_start_locked((DecoderState *)state);
+      pthread_mutex_unlock(&g_mon_lock);
+    }
+    if (!atomic_load_explicit(&g_open, memory_order_acquire))
+      return;
+  }
+  atomic_store_explicit(&g_cfg_mon_hz_x10,
+                        (unsigned int)llround(state->monitor_hz * 10.0),
+                        memory_order_relaxed);
+  atomic_store_explicit(&g_cfg_bw_hz_x10,
+                        (unsigned int)llround(state->monitor_bw_hz * 10.0),
+                        memory_order_relaxed);
+  atomic_store_explicit(&g_cfg_nb_on, state->noise_blanker ? 1 : 0,
+                        memory_order_relaxed);
+  atomic_store_explicit(&g_cfg_nb_thresh_x100,
+                        (unsigned int)llround(state->nb_thresh * 100.0),
+                        memory_order_relaxed);
+  unsigned int h = atomic_load_explicit(&g_in_head, memory_order_relaxed);
+  unsigned int t = atomic_load_explicit(&g_in_tail, memory_order_acquire);
+  unsigned int used = h - t;
+  if (used + frame_count > MON_IN_RING)
+    return;
+  unsigned int idx = h & MON_IN_MASK;
+  unsigned int first = MON_IN_RING - idx;
+  if (first >= frame_count) {
+    memcpy(g_in_ring + idx, samples, frame_count * sizeof(float));
+  } else {
+    memcpy(g_in_ring + idx, samples, first * sizeof(float));
+    memcpy(g_in_ring, samples + first, (frame_count - first) * sizeof(float));
+  }
+  atomic_store_explicit(&g_in_head, h + frame_count, memory_order_release);
+  if (used < 4096u) {
+    pthread_mutex_lock(&g_in_lock);
+    pthread_cond_signal(&g_in_cond);
+    pthread_mutex_unlock(&g_in_lock);
+  }
+}
 void mon_out_start(DecoderState *state) {
   pthread_mutex_lock(&g_mon_lock);
   mon_out_start_locked(state);
@@ -335,6 +442,14 @@ void mon_out_start(DecoderState *state) {
 void mon_out_stop(void) {
   pthread_mutex_lock(&g_mon_lock);
   atomic_store(&g_init_failed, 0);
+  if (g_thread_running) {
+    atomic_store_explicit(&g_thread_stop, 1, memory_order_release);
+    pthread_mutex_lock(&g_in_lock);
+    pthread_cond_broadcast(&g_in_cond);
+    pthread_mutex_unlock(&g_in_lock);
+    pthread_join(g_mon_thread, NULL);
+    g_thread_running = 0;
+  }
   if (atomic_exchange_explicit(&g_open, 0, memory_order_acq_rel))
     ma_device_uninit(&g_dev);
   pthread_mutex_unlock(&g_mon_lock);
