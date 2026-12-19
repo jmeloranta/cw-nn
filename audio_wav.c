@@ -19,7 +19,8 @@ static void detect_iq_wav_width(DecoderState *state, const char *wav_path) {
       native_rate = (double)probe.outputSampleRate;
     ma_decoder_uninit(&probe);
   }
-  double w_hz = fmin(85000.0, fmax(2000.0, native_rate * 0.5));
+  double max_w = (fabs(state->iq_offset_khz) > 0.1) ? 44000.0 : 85000.0;
+  double w_hz = fmin(max_w, fmax(2000.0, native_rate * 0.5));
   int bins = (int)llround(w_hz / BIN_HZ) - MIN_BIN + 1;
   int clamped = (bins < 160) ? 160 : ((bins > NUM_BINS) ? NUM_BINS : bins);
   ma_mutex_lock(&state->state_mutex);
@@ -64,7 +65,9 @@ static void feed_wav_decoder(DecoderState *state, ma_decoder *decoder,
         }
         paced_frames += frames_read;
         if (cur_mon) {
-          while (should_continue(ctx) && mon_out_buffered() > 4800)
+          int mon_wait = 0;
+          while (should_continue(ctx) && mon_out_buffered() > 4800 &&
+                 mon_wait++ < 25)
             usleep(2000);
         } else {
           struct timespec now;

@@ -3,6 +3,7 @@
 #include "audio_internal.h"
 #include "morse.h"
 #include "window.h"
+#include "wav_rec.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -400,6 +401,7 @@ static void *spyserver_dsp_worker(void *p) {
   free(chunk);
   return NULL;
 }
+
 static void *spyserver_net_worker(void *p) {
   SpyServerSession *spy = (SpyServerSession *)p;
   uint8_t *body = malloc(SPYSERVER_MAX_BODY);
@@ -450,8 +452,10 @@ static void *spyserver_net_worker(void *p) {
       int can_pan = (sync->IQCenterFrequency > 0 && wanted_edge > 0.0 &&
                      fabs(pan_delta) <= max_pan);
       double applied_shift = can_pan ? pan_delta : default_shift;
-      if (!retry_tune && sync->IQCenterFrequency > 0)
+      if (!retry_tune && sync->IQCenterFrequency > 0) {
         spy->dynamic_shift_khz = applied_shift;
+        wav_rec_set_center_khz(spy->state, actual_iq_khz);
+      }
       pthread_mutex_unlock(&spy->tx_lock);
       fprintf(
           stderr,
@@ -497,6 +501,7 @@ static void *spyserver_net_worker(void *p) {
   free(body);
   return NULL;
 }
+
 static int connect_host_port(const char *spec, const char *default_port) {
   char host[128], port[16];
   snprintf(host, sizeof(host), "%s", spec);

@@ -22,4 +22,6 @@ void wav_rec_push_f32(DecoderState *state, const float *samples,
 /* Returns 1 if currently recording, 0 otherwise. */
 int wav_rec_is_active(DecoderState *state);
 
+void wav_rec_set_center_khz(DecoderState *state, double center_khz);
+
 #endif // WAV_REC_H

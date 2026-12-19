@@ -165,6 +165,7 @@ static void print_usage(const char *prog) {
 
 static int parse_args(int argc, char **argv, DecoderState *state,
                       const char **wav_path, int *width_explicit) {
+  int monitor_explicit = 0;
   for (int i = 1; i < argc; i++) {
     const char *a = argv[i];
     int has_val = (i + 1 < argc), iv = 0;
@@ -229,7 +230,8 @@ static int parse_args(int argc, char **argv, DecoderState *state,
       state->use_nn_wpm = 0;
     } else if (strcmp(a, "--iq") == 0) {
       state->iq_mode = 1;
-      state->monitor_audio = 1;
+      if (!monitor_explicit)
+        state->monitor_audio = 1;
     } else if (strcmp(a, "--iq-offset") == 0 && has_val &&
                parse_double_arg(argv[++i], &dv)) {
       state->iq_offset_khz = dv;
@@ -272,7 +274,8 @@ static int parse_args(int argc, char **argv, DecoderState *state,
       state->spyserver_mode = 0;
       state->is_wav_mode = 0;
       state->iq_mode = 1;
-      state->monitor_audio = 1;
+      if (!monitor_explicit)
+        state->monitor_audio = 1;
       snprintf(state->kiwisdr_host, sizeof(state->kiwisdr_host), "%s",
                argv[++i]);
       if (i + 1 < argc && argv[i + 1][0] != '-')
@@ -295,8 +298,10 @@ static int parse_args(int argc, char **argv, DecoderState *state,
       state->upconverter_khz = dv;
     } else if (strcmp(a, "--monitor") == 0) {
       state->monitor_audio = 1;
+      monitor_explicit = 1;
     } else if (strcmp(a, "--no-monitor") == 0) {
       state->monitor_audio = 0;
+      monitor_explicit = 1;
     } else if (strcmp(a, "--record") == 0) {
       state->is_recording = 1;
       if (has_val && argv[i + 1][0] != '-')
@@ -326,6 +331,8 @@ static int parse_args(int argc, char **argv, DecoderState *state,
       state->kiwisdr_mode = 0;
       state->spyserver_mode = 0;
       state->is_wav_mode = 1;
+      if (width_explicit && !(*width_explicit))
+        state->active_bins = 0;
       *wav_path = a;
       snprintf(state->wav_path, sizeof(state->wav_path), "%s", a);
     } else {

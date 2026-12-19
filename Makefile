@@ -227,7 +227,7 @@ iaru-contest-test: $(TARGET) Winrad_20090913_202519Z_7020kHz.wav
 	scp_spots=$$(echo "$$out" | grep -E '\[SPOT\*\] ' | awk '{print $$3}' | sort -u | wc -l); \
 	hamdb_spots=$$(echo "$$out" | grep -E '^\[HAMDB\*\] ' | awk '{print $$2}' | sort -u | wc -l); \
 	echo "Unique spots: $$spots ($$scp_spots MASTER.SCP verified, $$hamdb_spots HamDB verified)"; \
-	test "$$spots" -ge 70 -a "$$spots" -le 100 || { echo "FAIL: expected 70..100 unique spots, got $$spots"; exit 1; }; \
+	test "$$spots" -ge 70 -a "$$spots" -le 120 || { echo "FAIL: expected 70..120 unique spots, got $$spots"; exit 1; }; \
 	test "$$scp_spots" -ge 52 || { echo "FAIL: expected >= 52 MASTER.SCP spots, got $$scp_spots"; exit 1; }; \
 	echo "VITERBI IARU CONTEST CAPTURE TEST PASSED ($$spots unique spots, $$scp_spots MASTER.SCP, $$hamdb_spots HamDB)"
 

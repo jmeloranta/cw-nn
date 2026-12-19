@@ -18,10 +18,13 @@ typedef struct {
   atomic_int active;
   atomic_int stop_req;
   int thread_started;
+  int auto_named;
   uint32_t sample_rate;
   uint16_t channels;
   uint64_t data_bytes;
   char path[512];
+  char ts_tag[32];
+  char src_tag[24];
 } WavRecorder;
 
 static WavRecorder g_rec;
@@ -65,13 +68,21 @@ static void write_wav_header(FILE *fp, uint32_t sample_rate, uint16_t channels,
   write_u32_le(fp, data_bytes);
 }
 
-static void build_auto_filename(DecoderState *state, int is_iq, char *buf,
-                                size_t sz) {
+static void format_rec_filename(const char *src, int is_iq, double center_khz,
+                                const char *ts, char *buf, size_t sz) {
+  if (center_khz > 10.0) {
+    snprintf(buf, sz, "cwcap_%s_%s_%.0fkHz_%s.wav", src, is_iq ? "iq" : "mono",
+             center_khz, ts);
+  } else {
+    snprintf(buf, sz, "cwcap_%s_%s_%s.wav", src, is_iq ? "iq" : "mono", ts);
+  }
+}
+
+static void build_auto_filename(DecoderState *state, int is_iq, WavRecorder *r) {
   time_t now = time(NULL);
   struct tm utc;
   gmtime_r(&now, &utc);
-  char ts[32];
-  strftime(ts, sizeof(ts), "%Y%m%d_%H%M%SZ", &utc);
+  strftime(r->ts_tag, sizeof(r->ts_tag), "%Y%m%d_%H%M%SZ", &utc);
 
   const char *src = "audio";
   double center_khz = 0.0;
@@ -88,12 +99,34 @@ static void build_auto_filename(DecoderState *state, int is_iq, char *buf,
     center_khz = state->dial_khz - state->iq_offset_khz + 1.5;
   ma_mutex_unlock(&state->state_mutex);
 
-  if (center_khz > 10.0) {
-    snprintf(buf, sz, "cwcap_%s_%s_%.0fkHz_%s.wav", src, is_iq ? "iq" : "mono",
-             center_khz, ts);
-  } else {
-    snprintf(buf, sz, "cwcap_%s_%s_%s.wav", src, is_iq ? "iq" : "mono", ts);
+  snprintf(r->src_tag, sizeof(r->src_tag), "%s", src);
+  r->auto_named = 1;
+  format_rec_filename(r->src_tag, is_iq, center_khz, r->ts_tag, r->path,
+                      sizeof(r->path));
+}
+
+void wav_rec_set_center_khz(DecoderState *state, double center_khz) {
+  if (!state || center_khz <= 10.0)
+    return;
+  ensure_lock();
+  ma_mutex_lock(&g_rec_lock);
+  if (!atomic_load(&g_rec.active) || !g_rec.auto_named) {
+    ma_mutex_unlock(&g_rec_lock);
+    return;
   }
+  char new_path[512];
+  format_rec_filename(g_rec.src_tag, g_rec.channels == 2, center_khz,
+                      g_rec.ts_tag, new_path, sizeof(new_path));
+  if (strcmp(new_path, g_rec.path) != 0 && rename(g_rec.path, new_path) == 0) {
+    snprintf(g_rec.path, sizeof(g_rec.path), "%s", new_path);
+    ma_mutex_lock(&state->state_mutex);
+    snprintf(state->record_path, sizeof(state->record_path), "%s", g_rec.path);
+    snprintf(state->last_spot_banner, sizeof(state->last_spot_banner),
+             "REC: %.88s", g_rec.path);
+    ma_mutex_unlock(&state->state_mutex);
+    fprintf(stderr, "[REC] Updated center freq -> %s\n", g_rec.path);
+  }
+  ma_mutex_unlock(&g_rec_lock);
 }
 
 static void drain_ring_to_file(WavRecorder *r) {
@@ -157,7 +190,7 @@ int wav_rec_start(DecoderState *state, const char *custom_path, char *out_path,
   if (custom_path && custom_path[0])
     snprintf(g_rec.path, sizeof(g_rec.path), "%s", custom_path);
   else
-    build_auto_filename(state, is_iq, g_rec.path, sizeof(g_rec.path));
+    build_auto_filename(state, is_iq, &g_rec);
 
   g_rec.fp = fopen(g_rec.path, "wb");
   if (!g_rec.fp) {

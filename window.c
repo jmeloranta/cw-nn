@@ -52,7 +52,7 @@ void mix_iq_to_if(const float *iq_in, float *mono_out, uint32_t frames,
 
     double ay = fabs(y);
     if (ay > *agc_peak)
-      *agc_peak = 0.99 * (*agc_peak) + 0.01 * ay;
+      *agc_peak = 0.9985 * (*agc_peak) + 0.0015 * ay;
     else
       *agc_peak *= 0.9999995;
     if (*agc_peak < 1e-4)
@@ -77,6 +77,37 @@ void mix_iq_to_if(const float *iq_in, float *mono_out, uint32_t frames,
     *phase += 2.0 * M_PI;
 }
 
+static void sdr_decim_build_poly(SdrPolyDecimator *d, double max_pass_hz) {
+  double nyq_limit = (d->phase_step > 1.0) ? (0.42 / d->phase_step) : 0.42;
+  double fc = max_pass_hz / (double)d->fs_hz;
+  if (fc > nyq_limit)
+    fc = nyq_limit;
+  if (fc < 0.05)
+    fc = 0.05;
+  d->cur_fc = fc;
+
+  double tmp[SDR_DECIM_TAPS];
+  for (int p = 0; p < SDR_DECIM_PHASES; p++) {
+    double frac = (double)p / (double)SDR_DECIM_PHASES;
+    compute_sinc_weights(frac, fc, tmp, SDR_DECIM_TAPS);
+    for (int m = 0; m < SDR_DECIM_TAPS; m++)
+      d->poly[p][m] = (float)tmp[m];
+  }
+}
+
+static inline void sdr_decim_ensure_passband(SdrPolyDecimator *d,
+                                             double offset_khz) {
+  double need_hz = (fabs(offset_khz) + 48.0) * 1000.0;
+  if (need_hz < 52000.0)
+    need_hz = 52000.0;
+  double nyq_limit = (d->phase_step > 1.0) ? (0.42 / d->phase_step) : 0.42;
+  double want_fc = need_hz / (double)d->fs_hz;
+  if (want_fc > nyq_limit)
+    want_fc = nyq_limit;
+  if (fabs(want_fc - d->cur_fc) > 0.005)
+    sdr_decim_build_poly(d, need_hz);
+}
+
 void sdr_decim_init(SdrPolyDecimator *d, uint32_t fs_hz,
                     uint32_t target_rate_hz) {
   if (!d)
@@ -87,16 +118,7 @@ void sdr_decim_init(SdrPolyDecimator *d, uint32_t fs_hz,
   d->fs_hz = fs_hz;
   d->phase_step = (double)fs_hz / (double)target_rate_hz;
   d->agc_peak = 1e-4;
-
-  const double fc = (d->phase_step > 1.0) ? (0.42 / d->phase_step) : 0.42;
-  double tmp[SDR_DECIM_TAPS];
-
-  for (int p = 0; p < SDR_DECIM_PHASES; p++) {
-    double frac = (double)p / (double)SDR_DECIM_PHASES;
-    compute_sinc_weights(frac, fc, tmp, SDR_DECIM_TAPS);
-    for (int m = 0; m < SDR_DECIM_TAPS; m++)
-      d->poly[p][m] = (float)tmp[m];
-  }
+  sdr_decim_build_poly(d, 52000.0);
 }
 
 void sdr_decim_process_u8(SdrPolyDecimator *d, DecoderState *state,
@@ -104,6 +126,7 @@ void sdr_decim_process_u8(SdrPolyDecimator *d, DecoderState *state,
                           double offset_khz, double step_ms) {
   if (!d || !state || !iq_u8 || num_pairs == 0)
     return;
+  sdr_decim_ensure_passband(d, offset_khz);
 
   float iq_dec[2048], mono[1024];
   uint32_t out_n = 0;
@@ -161,6 +184,7 @@ void sdr_decim_process_s16(SdrPolyDecimator *d, DecoderState *state,
                            double offset_khz, double step_ms) {
   if (!d || !state || !iq_s16 || num_pairs == 0)
     return;
+  sdr_decim_ensure_passband(d, offset_khz);
 
   float iq_dec[2048], mono[1024];
   uint32_t out_n = 0;
@@ -218,6 +242,7 @@ void sdr_decim_process_f32(SdrPolyDecimator *d, DecoderState *state,
                            double offset_khz, double step_ms) {
   if (!d || !state || !iq_f32 || num_pairs == 0)
     return;
+  sdr_decim_ensure_passband(d, offset_khz);
 
   float iq_dec[2048], mono[1024];
   uint32_t out_n = 0;

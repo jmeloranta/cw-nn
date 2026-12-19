@@ -20,6 +20,7 @@ typedef struct {
   int hist_head;
   double iq_phase;
   double agc_peak;
+  double cur_fc;
   float poly[SDR_DECIM_PHASES][SDR_DECIM_TAPS];
 } SdrPolyDecimator;
 
