@@ -143,9 +143,11 @@ const char *audio_session_get_device_name(AudioSession *sess, int index,
     *is_default = sess->capture_infos[index].isDefault;
   return sess->capture_infos[index].name;
 }
-
 static ma_thread_result MA_THREADCALL wav_worker_thread(void *pUserData) {
-  wav_worker_run((AudioSession *)pUserData);
+  AudioSession *sess = (AudioSession *)pUserData;
+  if (sess && sess->state)
+    mon_out_start(sess->state);
+  wav_worker_run(sess);
   return (ma_thread_result)0;
 }
 
@@ -156,6 +158,16 @@ int audio_session_start(AudioSession *sess, int device_index) {
   atomic_store(&sess->stop_flag, 0);
   if (sess->state)
     atomic_store(&sess->state->playback_finished, 0);
+  if (sess->wav_path != NULL &&
+      !(sess->state && (sess->state->rtlsdr_mode || sess->state->rtltcp_mode ||
+                        sess->state->kiwisdr_mode ||
+                        sess->state->spyserver_mode))) {
+    if (ma_thread_create(&sess->wav_thread, ma_thread_priority_normal, 0,
+                         wav_worker_thread, sess, NULL) != MA_SUCCESS)
+      return 0;
+    sess->wav_thread_running = 1;
+    return 1;
+  }
   mon_out_start(sess->state);
   if (sess->state && sess->state->spyserver_mode) {
     sess->spy_sess = spyserver_in_start(sess->state);
@@ -172,13 +184,6 @@ int audio_session_start(AudioSession *sess, int device_index) {
   if (sess->state && sess->state->rtlsdr_mode) {
     sess->rtl_sess = rtlsdr_in_start(sess->state, device_index);
     return sess->rtl_sess != NULL;
-  }
-  if (sess->wav_path != NULL) {
-    if (ma_thread_create(&sess->wav_thread, ma_thread_priority_normal, 0,
-                         wav_worker_thread, sess, NULL) != MA_SUCCESS)
-      return 0;
-    sess->wav_thread_running = 1;
-    return 1;
   }
   ensure_capture_context(sess);
   if (!sess->has_context || sess->capture_count == 0)
@@ -276,7 +281,6 @@ int audio_session_switch_source(AudioSession *sess, const char *wav_path,
   }
   return audio_session_start(sess, dev);
 }
-
 void audio_session_set_freq_khz(AudioSession *sess, double user_khz) {
   if (!sess || !sess->state)
     return;
@@ -305,6 +309,7 @@ int audio_session_get_gain_count(AudioSession *sess) {
   return (sess && sess->rtl_sess) ? rtlsdr_in_get_gain_count(sess->rtl_sess)
                                   : 1;
 }
+
 const char *audio_session_get_gain_label(AudioSession *sess, int index,
                                          char *buf, size_t sz,
                                          int *is_selected) {
@@ -320,6 +325,7 @@ const char *audio_session_get_gain_label(AudioSession *sess, int index,
   return rtlsdr_in_get_gain_label(sess ? sess->rtl_sess : NULL, index, buf, sz,
                                   is_selected);
 }
+
 void audio_session_set_gain_index(AudioSession *sess, int index) {
   if (sess && sess->spy_sess)
     spyserver_in_set_gain_index(sess->spy_sess, index);
@@ -330,6 +336,7 @@ void audio_session_set_gain_index(AudioSession *sess, int index) {
   else if (sess && sess->rtl_sess)
     rtlsdr_in_set_gain_index(sess->rtl_sess, index);
 }
+
 void audio_session_stop(AudioSession *sess) {
   if (!sess)
     return;
@@ -360,6 +367,7 @@ void audio_session_stop(AudioSession *sess) {
   }
   mon_out_stop();
 }
+
 void audio_session_destroy(AudioSession *sess) {
   if (!sess)
     return;

@@ -138,7 +138,7 @@ static void on_app_activate(GtkApplication *app, gpointer user_data) {
   gtk_widget_add_css_class(window, "skimmer-main");
   gtk_window_set_title(GTK_WINDOW(window),
                        "Multi-Channel CW Skimmer (50 Hz – 5000 Hz)");
-  gtk_window_set_default_size(GTK_WINDOW(window), 1120, 760);
+  gtk_window_set_default_size(GTK_WINDOW(window), 1140, 760);
   g_signal_connect(window, "close-request", G_CALLBACK(on_window_close_request),
                    NULL);
 

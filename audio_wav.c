@@ -41,6 +41,7 @@ static void feed_wav_decoder(DecoderState *state, ma_decoder *decoder,
   clock_gettime(CLOCK_MONOTONIC, &t0);
   ma_uint64 paced_frames = 0;
   int prev_mon = state->monitor_audio;
+  int mon_stalled = 0;
 
   while (should_continue(ctx)) {
     ma_uint64 frames_read = 0;
@@ -63,15 +64,25 @@ static void feed_wav_decoder(DecoderState *state, ma_decoder *decoder,
         if (cur_mon != prev_mon) {
           clock_gettime(CLOCK_MONOTONIC, &t0);
           paced_frames = 0;
+          mon_stalled = 0;
           prev_mon = cur_mon;
         }
         paced_frames += frames_read;
         if (cur_mon) {
-          int mon_wait = 0;
-          while (should_continue(ctx) && mon_out_buffered() > 4800 &&
-                 mon_wait++ < 25)
-            usleep(2000);
-        } else {
+          if (!mon_stalled && mon_out_buffered() > 4800) {
+            int mon_wait = 0;
+            while (should_continue(ctx) && mon_out_buffered() > 4800 &&
+                   mon_wait++ < 25)
+              usleep(2000);
+            if (mon_wait >= 25)
+              mon_stalled = 1;
+          } else if (mon_stalled && mon_out_buffered() <= 4800) {
+            mon_stalled = 0;
+            clock_gettime(CLOCK_MONOTONIC, &t0);
+            paced_frames = 0;
+          }
+        }
+        if (!cur_mon || mon_stalled) {
           struct timespec now;
           clock_gettime(CLOCK_MONOTONIC, &now);
           double elapsed_us = (now.tv_sec - t0.tv_sec) * 1e6 +
