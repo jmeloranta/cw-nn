@@ -13,7 +13,7 @@
 #define MON_DECIM (SAMPLE_RATE / MON_RATE)
 #define MON_PITCH_HZ 650.0
 #define MON_PREFILL 14400  /* 300 ms initial jitter buffer at 48 kHz */
-#define MON_REBUFFER 3840  /*  80 ms recovery cushion after underrun */
+#define MON_REBUFFER 960   /*  20 ms recovery cushion after underrun */
 #define MON_MAX_FILL 28800 /* 600 ms max latency cap */
 
 static pthread_mutex_t g_mon_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -36,7 +36,7 @@ static double g_lpf2_i = 0.0, g_lpf2_q = 0.0;
 static double g_lpf3_i = 0.0, g_lpf3_q = 0.0;
 static double g_lpf4_i = 0.0, g_lpf4_q = 0.0;
 static double g_acc_i = 0.0, g_acc_q = 0.0;
-static double g_agc = 0.02;
+static double g_agc = 0.003;
 static double g_nb_env = 0.0;
 static int g_nb_hold = 0;
 static int g_cnt = 0;
@@ -128,7 +128,7 @@ static void mon_out_start_locked(DecoderState *state) {
   g_lpf4_i = g_lpf4_q = 0.0;
   g_acc_i = 0.0;
   g_acc_q = 0.0;
-  g_agc = 0.02;
+  g_agc = 0.003;
   g_nb_env = 0.0;
   g_nb_hold = 0;
   g_cnt = 0;
@@ -137,7 +137,7 @@ static void mon_out_start_locked(DecoderState *state) {
   cfg.playback.format = ma_format_f32;
   cfg.playback.channels = 1;
   cfg.sampleRate = MON_RATE;
-  cfg.periodSizeInMilliseconds = 10;
+  cfg.periodSizeInMilliseconds = 20;
   cfg.periods = 4;
   cfg.performanceProfile = ma_performance_profile_low_latency;
   cfg.dataCallback = mon_cb;
@@ -175,7 +175,7 @@ void mon_out_push(const DecoderState *state, const float *samples,
   unsigned int t = atomic_load_explicit(&g_tail, memory_order_acquire);
 
   if ((h - t) > MON_MAX_FILL) {
-    atomic_store_explicit(&g_trim_req, (h - t) - MON_PREFILL,
+    atomic_store_explicit(&g_trim_req, 1, 
                           memory_order_release);
   }
 
@@ -185,6 +185,7 @@ void mon_out_push(const DecoderState *state, const float *samples,
   if (g_prev_mon_hz > 0.0 && fabs(mon_hz - g_prev_mon_hz) > 1.0) {
     atomic_store_explicit(&g_flush_req, 1, memory_order_release);
     t = h;
+    g_agc = 0.003;
     g_lpf1_i = g_lpf1_q = 0.0;
     g_lpf2_i = g_lpf2_q = 0.0;
     g_lpf3_i = g_lpf3_q = 0.0;
@@ -299,9 +300,9 @@ void mon_out_push(const DecoderState *state, const float *samples,
         if (aa > g_agc)
           g_agc = 0.992 * g_agc + 0.008 * aa;
         else
-          g_agc *= 0.99992;
-        if (g_agc < 0.008)
-          g_agc = 0.008;
+          g_agc *= 0.9995;
+        if (g_agc < 0.0005)
+          g_agc = 0.0005;
       }
       blanked_in_decim = 0;
 

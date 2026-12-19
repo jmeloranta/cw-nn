@@ -312,7 +312,7 @@ static void iq_ring_push(SpyServerSession *spy, const uint8_t *data,
     memcpy(spy->iq_ring, data + first, len - first);
   }
   atomic_store_explicit(&spy->ring_head, h + len, memory_order_release);
-  if (used < 16384u) {
+  if (used < 8192u) {
     pthread_mutex_lock(&spy->ring_lock);
     pthread_cond_signal(&spy->ring_cond);
     pthread_mutex_unlock(&spy->ring_lock);
@@ -321,7 +321,7 @@ static void iq_ring_push(SpyServerSession *spy, const uint8_t *data,
 
 static void *spyserver_dsp_worker(void *p) {
   SpyServerSession *spy = (SpyServerSession *)p;
-  uint8_t *chunk = malloc(32768);
+  uint8_t *chunk = malloc(8192);
   if (!chunk)
     return NULL;
   double step_ms = ((double)HOP_SIZE / SAMPLE_RATE) * 1000.0;
@@ -331,7 +331,7 @@ static void *spyserver_dsp_worker(void *p) {
   while (!atomic_load(&spy->stop_flag)) {
     uint32_t fmt = atomic_load_explicit(&spy->ring_fmt, memory_order_relaxed);
     uint32_t align = (fmt == SPYSERVER_MSG_INT16_IQ) ? 4u : 2u;
-    uint32_t min_bytes = 1024u * align;
+    uint32_t min_bytes = 512u * align;
 
     uint32_t h = atomic_load_explicit(&spy->ring_head, memory_order_acquire);
     uint32_t t = atomic_load_explicit(&spy->ring_tail, memory_order_relaxed);
@@ -346,7 +346,7 @@ static void *spyserver_dsp_worker(void *p) {
           break;
         struct timespec ts;
         clock_gettime(CLOCK_REALTIME, &ts);
-        ts.tv_nsec += 10000000L;
+        ts.tv_nsec += 5000000L;
         if (ts.tv_nsec >= 1000000000L) {
           ts.tv_sec += 1;
           ts.tv_nsec -= 1000000000L;
@@ -356,12 +356,10 @@ static void *spyserver_dsp_worker(void *p) {
       pthread_mutex_unlock(&spy->ring_lock);
       continue;
     }
-
-    uint32_t take = (avail > 32768u) ? 32768u : avail;
+    uint32_t take = (avail > 4096u) ? 4096u : avail;
     take &= ~(align - 1u);
     if (take == 0)
       continue;
-
     uint32_t idx = t & SPYSERVER_IQ_RING_MASK;
     uint32_t first = SPYSERVER_IQ_RING_BYTES - idx;
     if (first >= take) {
@@ -371,11 +369,9 @@ static void *spyserver_dsp_worker(void *p) {
       memcpy(chunk + first, spy->iq_ring, take - first);
     }
     atomic_store_explicit(&spy->ring_tail, t + take, memory_order_release);
-
     ma_mutex_lock(&spy->state->state_mutex);
     double offset_khz = spy->state->iq_offset_khz - shift_khz;
     ma_mutex_unlock(&spy->state->state_mutex);
-
     if (fmt == SPYSERVER_MSG_INT16_IQ) {
       sdr_decim_process_s16(&spy->decim, spy->state, (const int16_t *)chunk,
                             take / 4u, offset_khz, step_ms);
@@ -384,8 +380,8 @@ static void *spyserver_dsp_worker(void *p) {
       for (uint32_t n = 0; n < pairs; n++) {
         double raw_i = (double)chunk[2u * n];
         double raw_q = (double)chunk[2u * n + 1u];
-        dc_i += 0.001 * (raw_i - dc_i);
-        dc_q += 0.001 * (raw_q - dc_q);
+        dc_i += 0.00002 * (raw_i - dc_i);
+        dc_q += 0.00002 * (raw_q - dc_q);
         int vi = (int)lrint(raw_i - dc_i) + 128;
         int vq = (int)lrint(raw_q - dc_q) + 128;
         if (vi < 0)
@@ -406,7 +402,6 @@ static void *spyserver_dsp_worker(void *p) {
   free(chunk);
   return NULL;
 }
-
 static void *spyserver_net_worker(void *p) {
   SpyServerSession *spy = (SpyServerSession *)p;
   uint8_t *body = malloc(SPYSERVER_MAX_BODY);
