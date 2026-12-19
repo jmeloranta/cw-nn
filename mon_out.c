@@ -65,7 +65,7 @@ static void mon_cb(ma_device *dev, void *pOut, const void *pIn,
   unsigned int avail = h - t;
 
   if (!atomic_load_explicit(&g_started, memory_order_relaxed)) {
-    if (avail < MON_PREFILL) {
+    if (avail < 2048) {
       memset(out, 0, frameCount * sizeof(float));
       return;
     }
@@ -82,7 +82,6 @@ static void mon_cb(ma_device *dev, void *pOut, const void *pIn,
       out[i] = g_last_sample;
     }
     atomic_store_explicit(&g_tail, t + avail, memory_order_release);
-    atomic_store_explicit(&g_started, 0, memory_order_relaxed);
     return;
   }
 

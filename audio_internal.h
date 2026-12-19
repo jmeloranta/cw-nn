@@ -5,6 +5,7 @@
 #include "kiwisdr_in.h"
 #include "rtlsdr_in.h"
 #include "rtltcp_in.h"
+#include "spyserver_in.h"
 
 struct AudioSession {
   DecoderState *state;
@@ -12,6 +13,7 @@ struct AudioSession {
   RtlSdrSession *rtl_sess;
   RtlTcpSession *tcp_sess;
   KiwiSdrSession *kiwi_sess;
+  SpyServerSession *spy_sess;
   ma_context context;
   int has_context;
   ma_device_info *capture_infos;

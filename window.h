@@ -40,4 +40,8 @@ void mix_iq_to_if(const float *iq_in, float *mono_out, uint32_t frames,
 /* Initializes a periodic/symmetric Hann window of length `len` in `dst`. */
 void window_init_hann(double *dst, int len);
 
+void sdr_decim_process_s16(SdrPolyDecimator *d, DecoderState *state,
+                           const int16_t *iq_s16, size_t num_pairs,
+                           double offset_khz, double step_ms);
+
 #endif // WINDOW_H

@@ -98,7 +98,10 @@ static void sync_gain_options(UiToolbar *tb) {
 static void sync_width_options(UiToolbar *tb, int rate_idx) {
   if (!tb || !tb->width_dropdown || !tb->state)
     return;
-  guint max_opts = (tb->state->kiwisdr_mode) ? 2 : ((rate_idx == 0) ? 4 : 6);
+  guint max_opts =
+      (tb->state->kiwisdr_mode)
+          ? 2
+          : ((!tb->state->spyserver_mode && rate_idx == 0) ? 4 : 6);
   ma_mutex_lock(&tb->state->state_mutex);
   int active_bins = tb->state->active_bins;
   ma_mutex_unlock(&tb->state->state_mutex);
@@ -126,7 +129,9 @@ void ui_toolbar_refresh_source_bar(UiToolbar *tb, int default_dev) {
     return;
   DecoderState *state = tb->state;
   const char *src_tag = "Audio";
-  if (state->kiwisdr_mode)
+  if (state->spyserver_mode)
+    src_tag = "SpyServer";
+  else if (state->kiwisdr_mode)
     src_tag = "KiwiSDR";
   else if (state->rtltcp_mode)
     src_tag = "rtl_tcp";
@@ -164,8 +169,9 @@ void ui_toolbar_refresh_source_bar(UiToolbar *tb, int default_dev) {
   g_object_unref(dev_list);
   gtk_drop_down_set_selected(GTK_DROP_DOWN(tb->device_dropdown),
                              (guint)sel_dev);
-  gtk_widget_set_sensitive(tb->device_dropdown,
-                           !state->is_wav_mode && !state->kiwisdr_mode);
+  gtk_widget_set_sensitive(tb->device_dropdown, !state->is_wav_mode &&
+                                                    !state->kiwisdr_mode &&
+                                                    !state->spyserver_mode);
   g_signal_handlers_unblock_by_func(tb->device_dropdown,
                                     G_CALLBACK(on_device_changed), tb);
 
@@ -207,7 +213,8 @@ static void on_device_changed(GObject *obj, GParamSpec *pspec,
   (void)pspec;
   UiToolbar *tb = (UiToolbar *)user_data;
   if (!tb || tb->updating || !tb->session || !tb->state ||
-      tb->state->is_wav_mode || tb->state->kiwisdr_mode)
+      tb->state->is_wav_mode || tb->state->kiwisdr_mode ||
+      tb->state->spyserver_mode)
     return;
   guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(obj));
   if (sel != GTK_INVALID_LIST_POSITION) {
@@ -272,7 +279,6 @@ static void on_squelch_changed(GtkRange *range, gpointer user_data) {
     ma_mutex_unlock(&tb->state->state_mutex);
   }
 }
-
 static void on_auto_toggled(GtkToggleButton *btn, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
   if (tb && !tb->updating && tb->state) {
@@ -282,7 +288,6 @@ static void on_auto_toggled(GtkToggleButton *btn, gpointer user_data) {
     ma_mutex_unlock(&tb->state->state_mutex);
   }
 }
-
 static void on_nb_toggled(GtkToggleButton *btn, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
   if (tb && !tb->updating && tb->state) {
@@ -297,7 +302,6 @@ static void on_nb_toggled(GtkToggleButton *btn, gpointer user_data) {
     ma_mutex_unlock(&tb->state->state_mutex);
   }
 }
-
 static void on_nn_toggled(GtkToggleButton *btn, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
   if (!tb || tb->updating || !tb->state)
@@ -317,7 +321,6 @@ static void on_nn_toggled(GtkToggleButton *btn, gpointer user_data) {
   config_save(tb->state);
   ma_mutex_unlock(&tb->state->state_mutex);
 }
-
 static void on_wpm_toggled(GtkToggleButton *btn, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
   if (!tb || tb->updating || !tb->state)
@@ -329,7 +332,6 @@ static void on_wpm_toggled(GtkToggleButton *btn, gpointer user_data) {
   config_save(tb->state);
   ma_mutex_unlock(&tb->state->state_mutex);
 }
-
 static void on_clear_clicked(GtkButton *btn, gpointer user_data) {
   (void)btn;
   UiToolbar *tb = (UiToolbar *)user_data;
@@ -344,7 +346,6 @@ static void on_clear_clicked(GtkButton *btn, gpointer user_data) {
     }
   ma_mutex_unlock(&tb->state->state_mutex);
 }
-
 UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
                              AudioSession *session, int *out_default_dev) {
   UiToolbar *tb = g_new0(UiToolbar, 1);
@@ -491,6 +492,31 @@ void ui_toolbar_update(UiToolbar *tb) {
   if (tb->state->rtlsdr_mode && !tb->gains_synced &&
       audio_session_get_gain_count(tb->session) > 1)
     sync_gain_options(tb);
+
+  if (tb->state->rtlsdr_mode && tb->freq_spin &&
+      !gtk_widget_has_focus(tb->freq_spin)) {
+    double cur_khz =
+        (tb->state->dial_khz > 1.5)
+            ? (tb->state->dial_khz - tb->state->iq_offset_khz + 1.5)
+            : 0.0;
+    if (cur_khz > 10.0 &&
+        fabs(gtk_spin_button_get_value(GTK_SPIN_BUTTON(tb->freq_spin)) -
+             cur_khz) > 0.2) {
+      tb->updating = 1;
+      gtk_spin_button_set_value(GTK_SPIN_BUTTON(tb->freq_spin), cur_khz);
+      if (tb->band_dropdown) {
+        for (guint b = 0; b < G_N_ELEMENTS(k_band_khz); b++) {
+          if (cur_khz >= k_band_khz[b] - 200.0 &&
+              cur_khz <= k_band_khz[b] + 500.0) {
+            gtk_drop_down_set_selected(GTK_DROP_DOWN(tb->band_dropdown), b);
+            break;
+          }
+        }
+      }
+      tb->updating = 0;
+    }
+  }
+
   DecoderState *state = tb->state;
   double disp_sql = state->squelch_snr +
                     (state->auto_squelch ? state->dyn_squelch_offset : 0.0);

@@ -76,7 +76,9 @@ static void build_auto_filename(DecoderState *state, int is_iq, char *buf,
   const char *src = "audio";
   double center_khz = 0.0;
   ma_mutex_lock(&state->state_mutex);
-  if (state->kiwisdr_mode)
+  if (state->spyserver_mode)
+    src = "spyserver";
+  else if (state->kiwisdr_mode)
     src = "kiwisdr";
   else if (state->rtltcp_mode)
     src = "rtltcp";
@@ -145,8 +147,10 @@ int wav_rec_start(DecoderState *state, const char *custom_path, char *out_path,
   }
 
   memset(&g_rec, 0, sizeof(g_rec));
-  int is_iq =
-      (state->rtlsdr_mode || state->rtltcp_mode || state->kiwisdr_mode) ? 1 : 0;
+  int is_iq = (state->rtlsdr_mode || state->rtltcp_mode ||
+               state->kiwisdr_mode || state->spyserver_mode)
+                  ? 1
+                  : 0;
   g_rec.sample_rate = SAMPLE_RATE;
   g_rec.channels = is_iq ? 2 : 1;
 

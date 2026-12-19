@@ -143,6 +143,7 @@ int config_load(DecoderState *state) {
       state->rtlsdr_mode = 0;
       state->rtltcp_mode = 0;
       state->kiwisdr_mode = 0;
+      state->spyserver_mode = 0;
       state->is_wav_mode = 0;
       if (strcmp(val, "wav") == 0) {
         state->is_wav_mode = 1;
@@ -156,6 +157,10 @@ int config_load(DecoderState *state) {
       } else if (strcmp(val, "kiwisdr") == 0) {
         state->rtlsdr_mode = 1;
         state->kiwisdr_mode = 1;
+        state->iq_mode = 1;
+      } else if (strcmp(val, "spyserver") == 0) {
+        state->rtlsdr_mode = 1;
+        state->spyserver_mode = 1;
         state->iq_mode = 1;
       }
     } else if (strcmp(key, "wav_path") == 0) {
@@ -183,6 +188,10 @@ int config_load(DecoderState *state) {
       snprintf(state->kiwisdr_host, sizeof(state->kiwisdr_host), "%s", val);
     } else if (strcmp(key, "kiwisdr_pwd") == 0) {
       snprintf(state->kiwisdr_pwd, sizeof(state->kiwisdr_pwd), "%s", val);
+    } else if (strcmp(key, "spyserver_host") == 0) {
+      snprintf(state->spyserver_host, sizeof(state->spyserver_host), "%s", val);
+    } else if (strcmp(key, "spyserver_gain") == 0 && parse_int(val, &iv)) {
+      state->spyserver_gain = iv;
     }
   }
   fclose(fp);
@@ -200,7 +209,9 @@ int config_save(const DecoderState *state) {
     return -1;
 
   const char *src_type = "soundcard";
-  if (state->kiwisdr_mode)
+  if (state->spyserver_mode)
+    src_type = "spyserver";
+  else if (state->kiwisdr_mode)
     src_type = "kiwisdr";
   else if (state->rtltcp_mode)
     src_type = "rtltcp";
@@ -249,7 +260,8 @@ int config_save(const DecoderState *state) {
   fprintf(fp, "rtltcp_host=%s\n", state->rtltcp_host);
   fprintf(fp, "kiwisdr_host=%s\n", state->kiwisdr_host);
   fprintf(fp, "kiwisdr_pwd=%s\n", state->kiwisdr_pwd);
-
+  fprintf(fp, "spyserver_host=%s\n", state->spyserver_host);
+  fprintf(fp, "spyserver_gain=%d\n", state->spyserver_gain);
   if (fclose(fp) != 0) {
     remove(tmp);
     return -1;

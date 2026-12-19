@@ -206,6 +206,9 @@ typedef struct {
   unsigned long frame_count;
   int bin_cooldown[NUM_BINS];
   uint8_t fail_count[NUM_BINS];
+  int spyserver_mode;
+  int spyserver_gain;
+  char spyserver_host[256];
 } DecoderState;
 
 int compare_doubles(const void *a, const void *b);

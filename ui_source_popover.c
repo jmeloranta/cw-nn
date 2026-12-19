@@ -1,5 +1,6 @@
 #include "config.h"
 #include "ui_kiwisdr.h"
+#include "ui_spyserver.h"
 #include "ui_toolbar_internal.h"
 #include <stdio.h>
 #include <string.h>
@@ -25,6 +26,7 @@ static void on_src_soundcard_clicked(GtkButton *btn, gpointer user_data) {
   st->rtlsdr_mode = 0;
   st->rtltcp_mode = 0;
   st->kiwisdr_mode = 0;
+  st->spyserver_mode = 0;
   st->is_wav_mode = 0;
   st->iq_mode = 0;
   ma_mutex_lock(&st->state_mutex);
@@ -56,6 +58,7 @@ static void on_src_wav_open_clicked(GtkButton *btn, gpointer user_data) {
   st->rtlsdr_mode = 0;
   st->rtltcp_mode = 0;
   st->kiwisdr_mode = 0;
+  st->spyserver_mode = 0;
   st->is_wav_mode = 1;
   st->iq_mode = iq;
   snprintf(st->wav_path, sizeof(st->wav_path), "%s", path);
@@ -124,6 +127,7 @@ static void on_src_rtlsdr_clicked(GtkButton *btn, gpointer user_data) {
   st->rtlsdr_mode = 1;
   st->rtltcp_mode = 0;
   st->kiwisdr_mode = 0;
+  st->spyserver_mode = 0;
   st->is_wav_mode = 0;
   st->iq_mode = 1;
   st->rtlsdr_dev_index =
@@ -163,6 +167,7 @@ static void on_src_rtltcp_clicked(GtkButton *btn, gpointer user_data) {
   st->rtlsdr_mode = 1;
   st->rtltcp_mode = 1;
   st->kiwisdr_mode = 0;
+  st->spyserver_mode = 0;
   st->is_wav_mode = 0;
   st->iq_mode = 1;
   snprintf(st->rtltcp_host, sizeof(st->rtltcp_host), "%s", host);
@@ -200,6 +205,7 @@ static void on_src_kiwisdr_clicked(GtkButton *btn, gpointer user_data) {
   st->rtlsdr_mode = 1;
   st->rtltcp_mode = 0;
   st->kiwisdr_mode = 1;
+  st->spyserver_mode = 0;
   st->is_wav_mode = 0;
   st->iq_mode = 1;
   st->monitor_audio = 1;
@@ -228,6 +234,47 @@ static void on_kiwisdr_picked(const char *host, int port, void *user_data) {
   on_src_kiwisdr_clicked(NULL, user_data);
 }
 
+static void on_src_spyserver_clicked(GtkButton *btn, gpointer user_data) {
+  (void)btn;
+  UiToolbar *tb = (UiToolbar *)user_data;
+  if (!tb || !tb->state || !tb->session || !tb->spy_host_entry)
+    return;
+  const char *host = gtk_editable_get_text(GTK_EDITABLE(tb->spy_host_entry));
+  if (!host || host[0] == '\0')
+    return;
+  audio_session_stop(tb->session);
+  DecoderState *st = tb->state;
+  st->rtlsdr_mode = 1;
+  st->rtltcp_mode = 0;
+  st->kiwisdr_mode = 0;
+  st->spyserver_mode = 1;
+  st->is_wav_mode = 0;
+  st->iq_mode = 1;
+  st->monitor_audio = 1;
+  snprintf(st->spyserver_host, sizeof(st->spyserver_host), "%s", host);
+  double tune_khz =
+      tb->freq_spin ? gtk_spin_button_get_value(GTK_SPIN_BUTTON(tb->freq_spin))
+                    : 7020.0;
+  ma_mutex_lock(&st->state_mutex);
+  st->dial_khz = tune_khz + st->iq_offset_khz - 1.5;
+  st->spot_count = 0;
+  ma_mutex_unlock(&st->state_mutex);
+  ui_toolbar_apply_width_khz(st, 80.0);
+  if (!audio_session_switch_source(tb->session, NULL, 0))
+    ui_toolbar_set_status_banner(st, "Failed to connect to SpyServer.");
+  else
+    ui_toolbar_set_status_banner(st, "Connected to SpyServer...");
+  ui_toolbar_refresh_source_bar(tb, 0);
+  save_source_config(st);
+  gtk_popover_popdown(GTK_POPOVER(tb->source_popover));
+}
+
+static void on_spyserver_picked(const char *host, int port, void *user_data) {
+  (void)host;
+  (void)port;
+  on_src_spyserver_clicked(NULL, user_data);
+}
+
 GtkWidget *ui_toolbar_build_source_button(UiToolbar *tb) {
   GtkWidget *btn = gtk_menu_button_new();
   tb->source_btn = btn;
@@ -246,7 +293,7 @@ GtkWidget *ui_toolbar_build_source_button(UiToolbar *tb) {
   gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(switcher), GTK_STACK(stack));
   gtk_box_append(GTK_BOX(box), switcher);
   gtk_box_append(GTK_BOX(box), stack);
-  /* Page 1: Soundcard */
+  // Page 1: Soundcard
   GtkWidget *p_snd = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
   GtkWidget *snd_lbl = gtk_label_new("Capture CW audio from system soundcard:");
   gtk_label_set_xalign(GTK_LABEL(snd_lbl), 0.0f);
@@ -256,7 +303,7 @@ GtkWidget *ui_toolbar_build_source_button(UiToolbar *tb) {
                    tb);
   gtk_box_append(GTK_BOX(p_snd), snd_btn);
   gtk_stack_add_titled(GTK_STACK(stack), p_snd, "snd", "Audio");
-  /* Page 2: WAV File */
+  // Page 2: WAV File
   GtkWidget *p_wav = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
   GtkWidget *wav_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
   tb->wav_path_entry = gtk_entry_new();
@@ -282,7 +329,7 @@ GtkWidget *ui_toolbar_build_source_button(UiToolbar *tb) {
                    tb);
   gtk_box_append(GTK_BOX(p_wav), open_wav_btn);
   gtk_stack_add_titled(GTK_STACK(stack), p_wav, "wav", "WAV");
-  /* Page 3: RTL-SDR USB */
+  // Page 3: RTL-SDR USB
   GtkWidget *p_rtl = gtk_grid_new();
   gtk_grid_set_row_spacing(GTK_GRID(p_rtl), 6);
   gtk_grid_set_column_spacing(GTK_GRID(p_rtl), 8);
@@ -305,7 +352,7 @@ GtkWidget *ui_toolbar_build_source_button(UiToolbar *tb) {
   g_signal_connect(rtl_btn, "clicked", G_CALLBACK(on_src_rtlsdr_clicked), tb);
   gtk_grid_attach(GTK_GRID(p_rtl), rtl_btn, 0, 3, 2, 1);
   gtk_stack_add_titled(GTK_STACK(stack), p_rtl, "rtl", "RTL-SDR");
-  /* Page 4: rtl_tcp */
+  // Page 4: rtl_tcp
   GtkWidget *p_tcp = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
   tb->rtltcp_entry = gtk_entry_new();
   gtk_entry_set_placeholder_text(GTK_ENTRY(tb->rtltcp_entry), "127.0.0.1:1234");
@@ -317,7 +364,7 @@ GtkWidget *ui_toolbar_build_source_button(UiToolbar *tb) {
   g_signal_connect(tcp_btn, "clicked", G_CALLBACK(on_src_rtltcp_clicked), tb);
   gtk_box_append(GTK_BOX(p_tcp), tcp_btn);
   gtk_stack_add_titled(GTK_STACK(stack), p_tcp, "tcp", "rtl_tcp");
-  /* Page 5: KiwiSDR */
+  // Page 5: KiwiSDR
   GtkWidget *p_kiwi = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
   GtkWidget *kiwi_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
   tb->kiwi_host_entry = gtk_entry_new();
@@ -343,7 +390,29 @@ GtkWidget *ui_toolbar_build_source_button(UiToolbar *tb) {
   g_signal_connect(kiwi_btn, "clicked", G_CALLBACK(on_src_kiwisdr_clicked), tb);
   gtk_box_append(GTK_BOX(p_kiwi), kiwi_btn);
   gtk_stack_add_titled(GTK_STACK(stack), p_kiwi, "kiwi", "KiwiSDR");
-  if (tb->state->kiwisdr_mode)
+  // Page 6: SpyServer
+  GtkWidget *p_spy = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+  GtkWidget *spy_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+  tb->spy_host_entry = gtk_entry_new();
+  gtk_entry_set_placeholder_text(GTK_ENTRY(tb->spy_host_entry),
+                                 "example.com:5555");
+  gtk_widget_set_hexpand(tb->spy_host_entry, TRUE);
+  if (tb->state->spyserver_host[0])
+    gtk_editable_set_text(GTK_EDITABLE(tb->spy_host_entry),
+                          tb->state->spyserver_host);
+  gtk_box_append(GTK_BOX(spy_row), tb->spy_host_entry);
+  GtkWidget *spy_browse = ui_spyserver_create_browse_button(
+      GTK_EDITABLE(tb->spy_host_entry), NULL, on_spyserver_picked, tb);
+  gtk_box_append(GTK_BOX(spy_row), spy_browse);
+  gtk_box_append(GTK_BOX(p_spy), spy_row);
+  GtkWidget *spy_btn = gtk_button_new_with_label("Connect SpyServer");
+  g_signal_connect(spy_btn, "clicked", G_CALLBACK(on_src_spyserver_clicked),
+                   tb);
+  gtk_box_append(GTK_BOX(p_spy), spy_btn);
+  gtk_stack_add_titled(GTK_STACK(stack), p_spy, "spy", "SpyServer");
+  if (tb->state->spyserver_mode)
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "spy");
+  else if (tb->state->kiwisdr_mode)
     gtk_stack_set_visible_child_name(GTK_STACK(stack), "kiwi");
   else if (tb->state->rtltcp_mode)
     gtk_stack_set_visible_child_name(GTK_STACK(stack), "tcp");

@@ -10,6 +10,7 @@
 #include "rtlsdr_in.h"
 #include "rtltcp_in.h"
 #include "skimmer.h"
+#include "spyserver_in.h"
 #include "telnet_spot.h"
 #include "ui.h"
 #include "wav_rec.h"
@@ -108,6 +109,9 @@ static void print_usage(const char *prog) {
   printf("      --rtlsdr [idx]       Capture live I/Q from RTL-SDR\n");
   printf("      --rtltcp <h[:p]>     Capture live I/Q from rtl_tcp\n");
   printf("      --kiwisdr <h[:p]> [pw] Capture live HF I/Q from KiwiSDR\n");
+  printf("      --spyserver <h[:p]>  Capture live I/Q from Airspy SpyServer\n");
+  printf(
+      "      --spyserver-gain <n> SpyServer gain step index (default: auto)\n");
   printf("      --rtlsdr-gain <db>   Manual gain in dB (default: auto)\n");
   printf("      --rtlsdr-direct <m>  Direct sampling: 0=off, 1=I, 2=Q\n");
   printf("      --tuner-bw <khz>     Tuner IF filter width in kHz\n");
@@ -203,6 +207,18 @@ static int parse_args(int argc, char **argv, DecoderState *state,
           return -1;
         state->rtlsdr_dev_index = iv;
       }
+    } else if (strcmp(a, "--spyserver") == 0 && has_val) {
+      state->spyserver_mode = 1;
+      state->rtlsdr_mode = 1;
+      state->rtltcp_mode = 0;
+      state->kiwisdr_mode = 0;
+      state->is_wav_mode = 0;
+      state->iq_mode = 1;
+      snprintf(state->spyserver_host, sizeof(state->spyserver_host), "%s",
+               argv[++i]);
+    } else if (strcmp(a, "--spyserver-gain") == 0 && has_val &&
+               parse_int_arg(argv[++i], &iv)) {
+      state->spyserver_gain = iv;
     } else if (strcmp(a, "--rtltcp") == 0 && has_val) {
       state->rtltcp_mode = 1;
       state->rtlsdr_mode = 1;
@@ -306,6 +322,7 @@ int main(int argc, char **argv) {
   state->peak_dbfs = -60.0;
   state->audio_dev_index = -1;
   state->rtlsdr_gain_tenths = -1;
+  state->spyserver_gain = -1;
   snprintf(state->db_path, sizeof(state->db_path), "MASTER.SCP");
   snprintf(state->log_path, sizeof(state->log_path), "cw_skimmer_log.txt");
   snprintf(state->csv_path, sizeof(state->csv_path), "cw_spots.csv");
@@ -394,7 +411,9 @@ int main(int argc, char **argv) {
     wav_rec_start(state, state->record_path, NULL, 0);
   int ok = 0;
   if (state->quiet_mode) {
-    if (state->kiwisdr_mode)
+    if (state->spyserver_mode)
+      ok = run_spyserver_quiet(state, &keep_running);
+    else if (state->kiwisdr_mode)
       ok = run_kiwisdr_quiet(state, &keep_running);
     else if (state->rtltcp_mode)
       ok = run_rtltcp_quiet(state, &keep_running);
