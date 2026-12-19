@@ -23,7 +23,7 @@
 #include <curl/curl.h>
 #endif
 
-#define SPYSERVER_LIST_URL "https://airspy.com"
+#define SPYSERVER_LIST_URL "https://airspy.com/directory/status.json"
 #define SPYSERVER_CACHE_REL "/.cache/cwskimmer_spyserver.json"
 #define SPYSERVER_CACHE_TTL_SEC 900
 #define SPYSERVER_MAX_BODY (8u * 1024u * 1024u)
