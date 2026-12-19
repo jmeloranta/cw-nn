@@ -127,7 +127,7 @@ function M.extract_spots(ctx, opts)
           and ((in_db and (#tok >= 4 or hits >= 2))
                or (not in_db and (hits >= 3 or (is_hq and hits >= 2)))) then
         emit(tok, "TEST", true, false)
-      elseif in_db and next_done and i <= s + 1 and nxt == tok
+      elseif allow_qso and in_db and next_done and i <= s + 1 and nxt == tok
           and (i == s or tokens[i - 1] ~= "DE") then
         emit(tok, "TEST", true, true)
       elseif allow_qso and in_db and hits >= 2
@@ -145,7 +145,7 @@ function M.extract_spots(ctx, opts)
           emit(tok, ex_tag, true, true)
         end
       end
-    elseif next_done and tok == "TU" and is_spot_call(nxt)
+    elseif allow_qso and next_done and tok == "TU" and is_spot_call(nxt)
         and in_scp_or_base(nxt)
         and (i + 2 > n or not rst_set[tokens[i + 2]:sub(1, 3)]) then
       emit(nxt, "TEST", true, true)
