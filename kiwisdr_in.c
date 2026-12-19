@@ -267,6 +267,9 @@ void kiwisdr_in_set_freq_khz(KiwiSdrSession *kiwi, double user_khz) {
   }
   ma_mutex_unlock(&kiwi->state->state_mutex);
 
+  if (changed)
+    wav_rec_set_center_khz(kiwi->state, user_khz);
+
   pthread_mutex_lock(&kiwi->tx_lock);
   kiwi->last_user_khz = user_khz;
   kiwi->has_user_khz = 1;

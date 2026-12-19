@@ -4,6 +4,7 @@
 #include "morse.h"
 #include "rtlsdr_in.h"
 #include "window.h"
+#include "wav_rec.h"
 #include <arpa/inet.h>
 #include <math.h>
 #include <netdb.h>
@@ -143,6 +144,7 @@ void rtltcp_in_set_freq_khz(RtlTcpSession *tcp, double user_khz) {
   tcp->state->dial_khz = user_khz + tcp->state->iq_offset_khz - 1.5;
   double up_khz = tcp->state->upconverter_khz;
   ma_mutex_unlock(&tcp->state->state_mutex);
+  wav_rec_set_center_khz(tcp->state, user_khz);
   send_cmd(tcp, 0x01, (uint32_t)llround((user_khz + up_khz) * 1000.0));
 }
 

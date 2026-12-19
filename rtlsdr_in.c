@@ -3,6 +3,7 @@
 #include "audio_internal.h"
 #include "morse.h"
 #include "window.h"
+#include "wav_rec.h"
 #include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -108,6 +109,7 @@ void rtlsdr_in_set_freq_khz(RtlSdrSession *rtl, double user_khz) {
   rtl->state->dial_khz = user_khz + rtl->state->iq_offset_khz - 1.5;
   double up_khz = rtl->state->upconverter_khz;
   ma_mutex_unlock(&rtl->state->state_mutex);
+  wav_rec_set_center_khz(rtl->state, user_khz);
   rtlsdr_set_center_freq(rtl->dev,
                          (uint32_t)llround((user_khz + up_khz) * 1000.0));
 }

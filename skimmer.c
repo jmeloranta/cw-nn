@@ -377,8 +377,12 @@ static void autodetect_iq_wav_filename(DecoderState *state, const char *wav_path
   }
   if (center_khz <= 10.0)
     return;
-  if (!offset_explicit && state->iq_offset_khz == 0.0 &&
-      strncmp(base, "cwcap_spyserver_", 16) == 0) {
+
+  int is_cwcap_sdr = (strncmp(base, "cwcap_spyserver_", 16) == 0 ||
+                      strncmp(base, "cwcap_rtlsdr_", 13) == 0 ||
+                      strncmp(base, "cwcap_rtltcp_", 13) == 0 ||
+                      strncmp(base, "cwcap_kiwisdr_", 14) == 0);
+  if (!offset_explicit && state->iq_offset_khz == 0.0 && is_cwcap_sdr) {
     static const double cw_edges[] = {1800.0,  3500.0,  7000.0,  10100.0,
                                       14000.0, 18068.0, 21000.0, 24890.0,
                                       28000.0};
