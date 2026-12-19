@@ -520,15 +520,14 @@ void ui_toolbar_update(UiToolbar *tb) {
       audio_session_get_gain_count(tb->session) > 1)
     sync_gain_options(tb);
 
-  if (tb->state->rtlsdr_mode && tb->freq_spin &&
-      !gtk_widget_has_focus(tb->freq_spin)) {
+  if (tb->state->rtlsdr_mode && tb->freq_spin) {
     double cur_khz =
         (tb->state->dial_khz > 1.5)
             ? (tb->state->dial_khz - tb->state->iq_offset_khz + 1.5)
             : 0.0;
-    if (cur_khz > 10.0 &&
-        fabs(gtk_spin_button_get_value(GTK_SPIN_BUTTON(tb->freq_spin)) -
-             cur_khz) > 0.2) {
+    double spin_khz =
+        gtk_spin_button_get_value(GTK_SPIN_BUTTON(tb->freq_spin));
+    if (cur_khz > 10.0 && fabs(spin_khz - cur_khz) > 0.25) {
       tb->updating = 1;
       gtk_spin_button_set_value(GTK_SPIN_BUTTON(tb->freq_spin), cur_khz);
       if (tb->band_dropdown) {

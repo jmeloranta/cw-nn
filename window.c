@@ -171,7 +171,7 @@ void sdr_decim_process_u8(SdrPolyDecimator *d, DecoderState *state,
 
     d->hist_head = (d->hist_head + 1) & SDR_DECIM_MASK;
     d->hist_i[d->hist_head] = vi - d->dc_i;
-    d->hist_q[d->hist_head] = -(vq - d->dc_q);
+    d->hist_q[d->hist_head] = vq - d->dc_q;
 
     while (d->phase_pos < 1.0) {
       int p = (int)(d->phase_pos * (double)SDR_DECIM_PHASES);
@@ -229,7 +229,7 @@ void sdr_decim_process_s16(SdrPolyDecimator *d, DecoderState *state,
 
     d->hist_head = (d->hist_head + 1) & SDR_DECIM_MASK;
     d->hist_i[d->hist_head] = vi - d->dc_i;
-    d->hist_q[d->hist_head] = -(vq - d->dc_q);
+    d->hist_q[d->hist_head] = vq - d->dc_q;
 
     while (d->phase_pos < 1.0) {
       int p = (int)(d->phase_pos * (double)SDR_DECIM_PHASES);

@@ -2,8 +2,8 @@
 #include "spyserver_in.h"
 #include "audio_internal.h"
 #include "morse.h"
-#include "window.h"
 #include "wav_rec.h"
+#include "window.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -123,6 +123,7 @@ struct SpyServerSession {
   atomic_uint ring_fmt;
   SpyDeviceInfo dev;
   uint32_t fs_hz;
+  uint32_t decim_stage;
   uint32_t iq_format;
   uint32_t target_hz;
   double wanted_edge_khz;
@@ -130,6 +131,7 @@ struct SpyServerSession {
   int sync_retries;
   int have_sync;
   uint32_t can_control;
+  uint32_t dev_center_hz;
   uint32_t min_iq_hz;
   uint32_t max_iq_hz;
   SdrPolyDecimator decim;
@@ -321,7 +323,7 @@ static void iq_ring_push(SpyServerSession *spy, const uint8_t *data,
     memcpy(spy->iq_ring, data + first, len - first);
   }
   atomic_store_explicit(&spy->ring_head, h + len, memory_order_release);
-  if (used < 8192u) {
+  if (used < 32768u) {
     pthread_mutex_lock(&spy->ring_lock);
     pthread_cond_signal(&spy->ring_cond);
     pthread_mutex_unlock(&spy->ring_lock);
@@ -340,7 +342,7 @@ static void *spyserver_dsp_worker(void *p) {
     uint32_t align = (fmt == SPYSERVER_MSG_FLOAT_IQ)
                          ? 8u
                          : ((fmt == SPYSERVER_MSG_INT16_IQ) ? 4u : 2u);
-    uint32_t min_bytes = 512u * align;
+    uint32_t min_bytes = 8192u * align;
 
     uint32_t h = atomic_load_explicit(&spy->ring_head, memory_order_acquire);
     uint32_t t = atomic_load_explicit(&spy->ring_tail, memory_order_relaxed);
@@ -432,6 +434,7 @@ static void *spyserver_net_worker(void *p) {
       pthread_mutex_lock(&spy->tx_lock);
       spy->have_sync = 1;
       spy->can_control = sync->CanControl;
+      spy->dev_center_hz = sync->DeviceCenterFrequency;
       spy->min_iq_hz = sync->MinimumIQCenterFrequency;
       spy->max_iq_hz = sync->MaximumIQCenterFrequency;
       uint32_t target_hz = spy->target_hz;
@@ -442,28 +445,36 @@ static void *spyserver_net_worker(void *p) {
       if (diff_hz < 0)
         diff_hz = -diff_hz;
       int retry_tune = (in_range && diff_hz > 100 && spy->sync_retries < 3);
-      if (retry_tune) {
+      if (retry_tune)
         spy->sync_retries++;
-        spy_set_setting_locked(spy, SPYSERVER_SETTING_IQ_FREQUENCY, target_hz);
-      }
       int retries = spy->sync_retries;
       double actual_iq_khz = (double)sync->IQCenterFrequency / 1000.0;
       double pan_delta = actual_iq_khz - wanted_edge;
       int can_pan = (sync->IQCenterFrequency > 0 && wanted_edge > 0.0 &&
                      fabs(pan_delta) <= max_pan);
       double applied_shift = can_pan ? pan_delta : default_shift;
-      if (!retry_tune && sync->IQCenterFrequency > 0) {
+      if (sync->IQCenterFrequency > 0) {
         spy->dynamic_shift_khz = applied_shift;
         wav_rec_set_center_khz(spy->state, actual_iq_khz);
       }
       pthread_mutex_unlock(&spy->tx_lock);
+
+      if (retry_tune) {
+        usleep(150000);
+        pthread_mutex_lock(&spy->tx_lock);
+        if (spy->sock_fd >= 0 && spy->target_hz == target_hz)
+          spy_set_setting_locked(spy, SPYSERVER_SETTING_IQ_FREQUENCY,
+                                 target_hz);
+        pthread_mutex_unlock(&spy->tx_lock);
+      }
+
       fprintf(
           stderr,
           "[SPYSERVER] SYNC: control=%u, dev=%u Hz, iq=%u Hz (range %u..%u)\n",
           sync->CanControl, sync->DeviceCenterFrequency,
           sync->IQCenterFrequency, sync->MinimumIQCenterFrequency,
           sync->MaximumIQCenterFrequency);
-      if (!retry_tune && sync->IQCenterFrequency > 0) {
+      if (sync->IQCenterFrequency > 0) {
         double actual_edge_khz = actual_iq_khz - applied_shift;
         ma_mutex_lock(&spy->state->state_mutex);
         spy->state->dial_khz = actual_edge_khz - spy->state->upconverter_khz +
@@ -616,7 +627,7 @@ SpyServerSession *spyserver_in_start(DecoderState *state) {
   uint32_t decim_stage = dinfo.MinimumIQDecimation;
   if (decim_stage > dinfo.DecimationStages)
     decim_stage = dinfo.DecimationStages;
-  uint32_t min_target_rate = state->spyserver_int16 ? 90000u : 180000u;
+  uint32_t min_target_rate = 90000u;
   for (uint32_t d = decim_stage; d <= dinfo.DecimationStages; d++) {
     uint32_t rate = dinfo.MaximumSampleRate >> d;
     if (rate >= min_target_rate)
@@ -650,6 +661,7 @@ SpyServerSession *spyserver_in_start(DecoderState *state) {
   spy->sock_fd = fd;
   spy->dev = dinfo;
   spy->fs_hz = out_rate;
+  spy->decim_stage = decim_stage;
   spy->dynamic_shift_khz = spy_center_shift_khz(out_rate);
   uint32_t pref_fmt = state->spyserver_int16 ? SPYSERVER_STREAM_FORMAT_INT16
                                              : SPYSERVER_STREAM_FORMAT_UINT8;
