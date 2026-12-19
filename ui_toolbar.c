@@ -525,8 +525,7 @@ void ui_toolbar_update(UiToolbar *tb) {
         (tb->state->dial_khz > 1.5)
             ? (tb->state->dial_khz - tb->state->iq_offset_khz + 1.5)
             : 0.0;
-    double spin_khz =
-        gtk_spin_button_get_value(GTK_SPIN_BUTTON(tb->freq_spin));
+    double spin_khz = gtk_spin_button_get_value(GTK_SPIN_BUTTON(tb->freq_spin));
     if (cur_khz > 10.0 && fabs(spin_khz - cur_khz) > 0.25) {
       tb->updating = 1;
       gtk_spin_button_set_value(GTK_SPIN_BUTTON(tb->freq_spin), cur_khz);

@@ -142,6 +142,7 @@ static void subtract_long_win_qrm(const DecoderState *state,
     *sum_q -= (amp_i * ki + amp_q * kr);
   }
 }
+
 static double eval_probe_mag_buf(const DecoderState *state,
                                  const StationSnap *snap, int st_idx,
                                  const StationTracker *st,
@@ -183,32 +184,38 @@ static void build_clean_waveform(const DecoderState *state,
 
   const StationSnap *cands[2];
   int n_cands = find_qrm_interferers(snap, st_idx, st, cands);
+  if (n_cands <= 0)
+    return;
+
   const double sub_scale = 2.0 / (double)SIC_SUB_LEN;
-  for (int c = 0; c < n_cands; c++) {
-    const StationSnap *qrm = cands[c];
-    double dphi = (2.0 * M_PI * qrm->freq_hz) / SAMPLE_RATE;
-    double step_phi = dphi * SIC_STRIDE;
-    double w_step_r = cos(step_phi), w_step_i = -sin(step_phi);
-    double sub_gate = qrm->env_low * (0.65 / (double)SIC_SUB_BLOCKS);
+  int passes = (n_cands > 1) ? 2 : 1;
+  for (int pass = 0; pass < passes; pass++) {
+    for (int c = 0; c < n_cands; c++) {
+      const StationSnap *qrm = cands[c];
+      double dphi = (2.0 * M_PI * qrm->freq_hz) / SAMPLE_RATE;
+      double step_phi = dphi * SIC_STRIDE;
+      double w_step_r = cos(step_phi), w_step_i = -sin(step_phi);
+      double sub_gate = qrm->env_low * (0.65 / (double)SIC_SUB_BLOCKS);
 
-    for (int b = 0; b < SIC_SUB_BLOCKS; b++) {
-      int off = b * SIC_SUB_LEN;
-      double p0 = qrm->iq_phase - dphi * off;
-      double qi = 0.0, qq = 0.0;
-      correlate_samples(clean_buf, NULL, SIC_SUB_LEN, off, WIN_SIZE, p0, dphi,
-                        &qi, &qq);
-      double qmag = hypot(qi, qq);
-      if (qmag <= sub_gate)
-        continue;
+      for (int b = 0; b < SIC_SUB_BLOCKS; b++) {
+        int off = b * SIC_SUB_LEN;
+        double p0 = qrm->iq_phase - dphi * off;
+        double qi = 0.0, qq = 0.0;
+        correlate_samples(clean_buf, NULL, SIC_SUB_LEN, off, WIN_SIZE, p0, dphi,
+                          &qi, &qq);
+        double qmag = hypot(qi, qq);
+        if (qmag <= sub_gate)
+          continue;
 
-      double amp_i = qi * sub_scale;
-      double amp_q = qq * sub_scale;
-      double wr = cos(p0), wi = sin(p0);
-      for (int n = 0; n < SIC_SUB_LEN; n += SIC_STRIDE) {
-        clean_buf[off + n] -= (float)(amp_i * wr - amp_q * wi);
-        double nr = wr * w_step_r - wi * w_step_i;
-        wi = wr * w_step_i + wi * w_step_r;
-        wr = nr;
+        double amp_i = qi * sub_scale;
+        double amp_q = qq * sub_scale;
+        double wr = cos(p0), wi = sin(p0);
+        for (int n = 0; n < SIC_SUB_LEN; n += SIC_STRIDE) {
+          clean_buf[off + n] -= (float)(amp_i * wr - amp_q * wi);
+          double nr = wr * w_step_r - wi * w_step_i;
+          wi = wr * w_step_i + wi * w_step_r;
+          wr = nr;
+        }
       }
     }
   }
@@ -273,7 +280,6 @@ double correlator_eval_3probe(const DecoderState *state,
   *out_mag_r = mag_r;
   return mag;
 }
-
 void correlator_pull_afc(StationTracker *st, int close_qrm, double mag_l,
                          double mag_c, double mag_r, double sum_i, double sum_q,
                          double dt_s) {

@@ -159,9 +159,9 @@ int audio_session_start(AudioSession *sess, int device_index) {
   if (sess->state)
     atomic_store(&sess->state->playback_finished, 0);
   if (sess->wav_path != NULL &&
-      !(sess->state && (sess->state->rtlsdr_mode || sess->state->rtltcp_mode ||
-                        sess->state->kiwisdr_mode ||
-                        sess->state->spyserver_mode))) {
+      !(sess->state &&
+        (sess->state->rtlsdr_mode || sess->state->rtltcp_mode ||
+         sess->state->kiwisdr_mode || sess->state->spyserver_mode))) {
     if (ma_thread_create(&sess->wav_thread, ma_thread_priority_normal, 0,
                          wav_worker_thread, sess, NULL) != MA_SUCCESS)
       return 0;

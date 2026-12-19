@@ -78,7 +78,8 @@ static void format_rec_filename(const char *src, int is_iq, double center_khz,
   }
 }
 
-static void build_auto_filename(DecoderState *state, int is_iq, WavRecorder *r) {
+static void build_auto_filename(DecoderState *state, int is_iq,
+                                WavRecorder *r) {
   time_t now = time(NULL);
   struct tm utc;
   gmtime_r(&now, &utc);

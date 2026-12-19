@@ -4,11 +4,10 @@
 #include "window.h"
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
-#include <stdlib.h>
-#include <string.h>
 
 static void detect_iq_wav_width(DecoderState *state, const char *wav_path) {
   if (!state || !state->iq_mode || state->active_bins > 0 || !wav_path)
@@ -140,9 +139,9 @@ void wav_worker_run(AudioSession *sess) {
                         strncmp(base, "cwcap_kiwisdr_", 14) == 0);
     if (center_khz > 10.0 && is_cwcap_sdr &&
         sess->state->iq_offset_khz == 0.0) {
-      static const double cw_edges[] = {1800.0,  3500.0,  7000.0,  10100.0,
-                                        14000.0, 18068.0, 21000.0, 24890.0,
-                                        28000.0};
+      static const double cw_edges[] = {1800.0,  3500.0,  7000.0,
+                                        10100.0, 14000.0, 18068.0,
+                                        21000.0, 24890.0, 28000.0};
       for (size_t i = 0; i < sizeof(cw_edges) / sizeof(cw_edges[0]); i++) {
         double delta = center_khz - cw_edges[i];
         if (delta >= 5.0 && delta <= 105.0) {

@@ -3,8 +3,8 @@
 #include "audio_internal.h"
 #include "morse.h"
 #include "rtlsdr_in.h"
-#include "window.h"
 #include "wav_rec.h"
+#include "window.h"
 #include <arpa/inet.h>
 #include <math.h>
 #include <netdb.h>

@@ -256,8 +256,7 @@ int config_save(const DecoderState *state) {
 
   fprintf(fp, "source_type=%s\n", src_type);
   fprintf(fp, "wav_path=\n");
-  fprintf(fp, "iq_mode=%d\n",
-          (strcmp(src_type, "soundcard") != 0) ? 1 : 0);
+  fprintf(fp, "iq_mode=%d\n", (strcmp(src_type, "soundcard") != 0) ? 1 : 0);
   fprintf(fp, "audio_dev_index=%d\n", state->audio_dev_index);
   fprintf(fp, "rtlsdr_dev_index=%d\n", state->rtlsdr_dev_index);
   fprintf(fp, "rtlsdr_gain_tenths=%d\n", state->rtlsdr_gain_tenths);

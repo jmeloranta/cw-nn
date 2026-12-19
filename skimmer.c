@@ -1,4 +1,5 @@
 #define _DEFAULT_SOURCE
+#include "skimmer.h"
 #include "audio.h"
 #include "calldb.h"
 #include "config.h"
@@ -9,7 +10,6 @@
 #include "online_verify.h"
 #include "rtlsdr_in.h"
 #include "rtltcp_in.h"
-#include "skimmer.h"
 #include "spyserver_in.h"
 #include "telnet_spot.h"
 #include "ui.h"
@@ -353,8 +353,9 @@ static int parse_args(int argc, char **argv, DecoderState *state,
   return 0;
 }
 
-static void autodetect_iq_wav_filename(DecoderState *state, const char *wav_path,
-                                       int freq_explicit, int offset_explicit) {
+static void autodetect_iq_wav_filename(DecoderState *state,
+                                       const char *wav_path, int freq_explicit,
+                                       int offset_explicit) {
   if (!state || !wav_path || !wav_path[0])
     return;
   const char *base = strrchr(wav_path, '/');
@@ -383,9 +384,9 @@ static void autodetect_iq_wav_filename(DecoderState *state, const char *wav_path
                       strncmp(base, "cwcap_rtltcp_", 13) == 0 ||
                       strncmp(base, "cwcap_kiwisdr_", 14) == 0);
   if (!offset_explicit && state->iq_offset_khz == 0.0 && is_cwcap_sdr) {
-    static const double cw_edges[] = {1800.0,  3500.0,  7000.0,  10100.0,
-                                      14000.0, 18068.0, 21000.0, 24890.0,
-                                      28000.0};
+    static const double cw_edges[] = {1800.0,  3500.0,  7000.0,
+                                      10100.0, 14000.0, 18068.0,
+                                      21000.0, 24890.0, 28000.0};
     for (size_t i = 0; i < sizeof(cw_edges) / sizeof(cw_edges[0]); i++) {
       double delta = center_khz - cw_edges[i];
       if (delta >= 5.0 && delta <= 105.0) {

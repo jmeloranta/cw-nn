@@ -2,8 +2,8 @@
 #include "rtlsdr_in.h"
 #include "audio_internal.h"
 #include "morse.h"
-#include "window.h"
 #include "wav_rec.h"
+#include "window.h"
 #include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>

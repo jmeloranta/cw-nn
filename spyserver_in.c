@@ -481,10 +481,11 @@ static void *spyserver_net_worker(void *p) {
                                spy->state->iq_offset_khz - 1.5;
         if (!can_pan && ((!sync->CanControl && !in_range) ||
                          (diff_hz > 1000 && retries >= 2))) {
-          snprintf(spy->state->last_spot_banner,
-                   sizeof(spy->state->last_spot_banner),
-                   "SpyServer pinned at %.1f kHz (out of pan range for %.1f kHz)",
-                   actual_iq_khz, wanted_edge);
+          snprintf(
+              spy->state->last_spot_banner,
+              sizeof(spy->state->last_spot_banner),
+              "SpyServer pinned at %.1f kHz (out of pan range for %.1f kHz)",
+              actual_iq_khz, wanted_edge);
         }
         ma_mutex_unlock(&spy->state->state_mutex);
       }
@@ -500,10 +501,10 @@ static void *spyserver_net_worker(void *p) {
       }
       expected_seq = hdr.SequenceNumber + 1;
       have_seq = 1;
-      uint32_t align = (hdr.MessageType == SPYSERVER_MSG_FLOAT_IQ)
-                           ? 8u
-                           : ((hdr.MessageType == SPYSERVER_MSG_INT16_IQ) ? 4u
-                                                                          : 2u);
+      uint32_t align =
+          (hdr.MessageType == SPYSERVER_MSG_FLOAT_IQ)
+              ? 8u
+              : ((hdr.MessageType == SPYSERVER_MSG_INT16_IQ) ? 4u : 2u);
       uint32_t aligned = hdr.BodySize & ~(align - 1u);
       iq_ring_push(spy, body, aligned, hdr.MessageType);
     }
@@ -667,11 +668,12 @@ SpyServerSession *spyserver_in_start(DecoderState *state) {
                                              : SPYSERVER_STREAM_FORMAT_UINT8;
   spy->iq_format =
       (dinfo.ForcedIQFormat != 0) ? dinfo.ForcedIQFormat : pref_fmt;
-  uint32_t init_msg_fmt = (spy->iq_format == SPYSERVER_STREAM_FORMAT_FLOAT)
-                              ? SPYSERVER_MSG_FLOAT_IQ
-                              : ((spy->iq_format == SPYSERVER_STREAM_FORMAT_INT16)
-                                     ? SPYSERVER_MSG_INT16_IQ
-                                     : SPYSERVER_MSG_UINT8_IQ);
+  uint32_t init_msg_fmt =
+      (spy->iq_format == SPYSERVER_STREAM_FORMAT_FLOAT)
+          ? SPYSERVER_MSG_FLOAT_IQ
+          : ((spy->iq_format == SPYSERVER_STREAM_FORMAT_INT16)
+                 ? SPYSERVER_MSG_INT16_IQ
+                 : SPYSERVER_MSG_UINT8_IQ);
   atomic_init(&spy->ring_fmt, init_msg_fmt);
   sdr_decim_init(&spy->decim, spy->fs_hz, SAMPLE_RATE);
   fprintf(stderr, "[SPYSERVER] %s: max=%u Hz, stage=%u/%u -> %.1f kSPS (%s)\n",
