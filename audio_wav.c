@@ -7,6 +7,8 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <stdlib.h>
+#include <string.h>
 
 static void detect_iq_wav_width(DecoderState *state, const char *wav_path) {
   if (!state || !state->iq_mode || state->active_bins > 0 || !wav_path)
@@ -102,16 +104,50 @@ static int session_active(void *ctx) {
 static int flag_active(void *ctx) { return *(volatile sig_atomic_t *)ctx != 0; }
 
 void wav_worker_run(AudioSession *sess) {
+  if (!sess || !sess->state || !sess->wav_path)
+    return;
+  const char *base = strrchr(sess->wav_path, '/');
+  base = base ? (base + 1) : sess->wav_path;
+  if (strstr(base, "_iq_") != NULL) {
+    ma_mutex_lock(&sess->state->state_mutex);
+    sess->state->iq_mode = 1;
+    const char *p = base;
+    double center_khz = 0.0;
+    while ((p = strchr(p, '_')) != NULL) {
+      p++;
+      char *end = NULL;
+      double v = strtod(p, &end);
+      if (end > p && v > 10.0 &&
+          (strncmp(end, "kHz", 3) == 0 || strncmp(end, "khz", 3) == 0)) {
+        center_khz = v;
+        break;
+      }
+    }
+    if (center_khz > 10.0 && strncmp(base, "cwcap_spyserver_", 16) == 0 &&
+        sess->state->iq_offset_khz == 0.0) {
+      static const double cw_edges[] = {1800.0,  3500.0,  7000.0,  10100.0,
+                                        14000.0, 18068.0, 21000.0, 24890.0,
+                                        28000.0};
+      for (size_t i = 0; i < sizeof(cw_edges) / sizeof(cw_edges[0]); i++) {
+        double delta = center_khz - cw_edges[i];
+        if (delta >= 5.0 && delta <= 105.0) {
+          sess->state->iq_offset_khz = -delta;
+          sess->state->dial_khz = center_khz + sess->state->iq_offset_khz - 1.5;
+          break;
+        }
+      }
+    }
+    ma_mutex_unlock(&sess->state->state_mutex);
+  }
   detect_iq_wav_width(sess->state, sess->wav_path);
-  ma_uint32 ch = sess->state->iq_mode ? 2 : 1;
-  ma_decoder_config dec_cfg =
-      ma_decoder_config_init(ma_format_f32, ch, SAMPLE_RATE);
+
+  ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 0, SAMPLE_RATE);
   ma_decoder decoder;
-  if (ma_decoder_init_file(sess->wav_path, &dec_cfg, &decoder) != MA_SUCCESS) {
-    fprintf(stderr, "Failed to open WAV file: %s\n", sess->wav_path);
-    atomic_store(&sess->state->playback_finished, 1);
+  if (ma_decoder_init_file(sess->wav_path, &cfg, &decoder) != MA_SUCCESS) {
+    fprintf(stderr, "[WAV] Failed to open %s\n", sess->wav_path);
     return;
   }
+
   feed_wav_decoder(sess->state, &decoder, 1, session_active, sess);
   ma_decoder_uninit(&decoder);
 }

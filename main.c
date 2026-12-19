@@ -164,7 +164,8 @@ static void print_usage(const char *prog) {
 }
 
 static int parse_args(int argc, char **argv, DecoderState *state,
-                      const char **wav_path, int *width_explicit) {
+                      const char **wav_path, int *width_explicit,
+                      int *freq_explicit, int *offset_explicit) {
   int monitor_explicit = 0;
   for (int i = 1; i < argc; i++) {
     const char *a = argv[i];
@@ -194,6 +195,8 @@ static int parse_args(int argc, char **argv, DecoderState *state,
     } else if ((strcmp(a, "-f") == 0 || strcmp(a, "--freq") == 0) && has_val &&
                parse_double_arg(argv[++i], &dv)) {
       state->dial_khz = dv;
+      if (freq_explicit)
+        *freq_explicit = 1;
     } else if ((strcmp(a, "-w") == 0 || strcmp(a, "--width") == 0) && has_val &&
                parse_double_arg(argv[++i], &dv)) {
       double w_khz = fmin(85.0, fmax(2.0, dv));
@@ -235,6 +238,8 @@ static int parse_args(int argc, char **argv, DecoderState *state,
     } else if (strcmp(a, "--iq-offset") == 0 && has_val &&
                parse_double_arg(argv[++i], &dv)) {
       state->iq_offset_khz = dv;
+      if (offset_explicit)
+        *offset_explicit = 1;
     } else if (strcmp(a, "--rtlsdr") == 0) {
       state->rtlsdr_mode = 1;
       state->rtltcp_mode = 0;
@@ -344,6 +349,48 @@ static int parse_args(int argc, char **argv, DecoderState *state,
   return 0;
 }
 
+static void autodetect_iq_wav_filename(DecoderState *state, const char *wav_path,
+                                       int freq_explicit, int offset_explicit) {
+  if (!state || !wav_path || !wav_path[0])
+    return;
+  const char *base = strrchr(wav_path, '/');
+  base = base ? (base + 1) : wav_path;
+
+  if (strstr(base, "_iq_") != NULL)
+    state->iq_mode = 1;
+
+  const char *p = base;
+  double center_khz = 0.0;
+  while ((p = strchr(p, '_')) != NULL) {
+    p++;
+    char *end = NULL;
+    double v = strtod(p, &end);
+    if (end > p && v > 10.0 &&
+        (strncmp(end, "kHz", 3) == 0 || strncmp(end, "khz", 3) == 0)) {
+      center_khz = v;
+      break;
+    }
+  }
+  if (center_khz <= 10.0)
+    return;
+  if (!offset_explicit && state->iq_offset_khz == 0.0 &&
+      strncmp(base, "cwcap_spyserver_", 16) == 0) {
+    static const double cw_edges[] = {1800.0,  3500.0,  7000.0,  10100.0,
+                                      14000.0, 18068.0, 21000.0, 24890.0,
+                                      28000.0};
+    for (size_t i = 0; i < sizeof(cw_edges) / sizeof(cw_edges[0]); i++) {
+      double delta = center_khz - cw_edges[i];
+      if (delta >= 5.0 && delta <= 105.0) {
+        state->iq_offset_khz = -delta;
+        break;
+      }
+    }
+  }
+
+  if (!freq_explicit && state->dial_khz <= 0.0)
+    state->dial_khz = center_khz;
+}
+
 int main(int argc, char **argv) {
   struct sigaction sa;
   setenv("OMP_WAIT_POLICY", "PASSIVE", 0);
@@ -396,7 +443,9 @@ int main(int argc, char **argv) {
 
   const char *wav_path = NULL;
   int width_explicit = (state->active_bins != 413) ? 1 : 0;
-  int arg_rc = parse_args(argc, argv, state, &wav_path, &width_explicit);
+  int freq_explicit = 0, offset_explicit = 0;
+  int arg_rc = parse_args(argc, argv, state, &wav_path, &width_explicit,
+                          &freq_explicit, &offset_explicit);
   if (arg_rc != 0) {
     online_verify_shutdown();
     free(state);
@@ -404,6 +453,8 @@ int main(int argc, char **argv) {
   }
   if (!wav_path && state->is_wav_mode && state->wav_path[0])
     wav_path = state->wav_path;
+  if (wav_path)
+    autodetect_iq_wav_filename(state, wav_path, freq_explicit, offset_explicit);
 
   if (cw_lua_set_script(state->lua_path) != 0 ||
       cw_lua_validate_script(state->lua_path) != 0) {
