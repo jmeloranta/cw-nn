@@ -23,7 +23,7 @@ ifeq ($(shell pkg-config --exists librtlsdr && echo 1),1)
     LDFLAGS += $(shell pkg-config --libs librtlsdr)
 endif
 
-APP_C = main.c fft.c dsp.c dsp_acq.c tracker.c correlator.c correlator_probe.c \
+APP_C = skimmer.c fft.c dsp.c dsp_acq.c tracker.c correlator.c correlator_probe.c \
         morse.c morse_table.c speed_lock.c speed_hyp.c viterbi.c viterbi_helper.c \
         viterbi_score.c viterbi_repair.c morse_emit.c morse_tokens.c morse_callcorr.c \
         spots.c spot_validate.c audio.c audio_wav.c mon_out.c calldb.c telnet_spot.c \
