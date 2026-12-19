@@ -16,7 +16,7 @@ neural network decoding pipeline.
   `rtl_tcp`, and KiwiSDR; 1-channel audio for sound cards) via the GTK4 toolbar
   `Rec` button or `--record [path]`. Auto-named SpyServer recordings update
   their filename to the actual Airspy LO center frequency upon sync and
-  auto-detect `--iq`, `-f`, and `--iq-offset` on playback (`main.c`,
+  auto-detect `--iq`, `-f`, and `--iq-offset` on playback (`skimmer.c`,
   `audio_wav.c`).
 - **Airspy SpyServer & KiwiSDR Browsers (`ui_spyserver.c`, `ui_kiwisdr.c`):**
   Connects to local or remote Airspy / Airspy HF+ SpyServers (`--spyserver`,
