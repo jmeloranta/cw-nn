@@ -442,6 +442,7 @@ static const char *skip_json_value(const char *p, const char *end) {
     p++;
   return p;
 }
+
 static void parse_kiwisdr_js(const char *text, size_t len, KiwiList *out) {
   const char *end = text + len;
   const char *scan = text;
@@ -539,6 +540,9 @@ static void parse_kiwisdr_js(const char *text, size_t len, KiwiList *out) {
         } else if (strcmp(key, "no_api") == 0) {
           e.no_api = (strcmp(sval, "yes") == 0 || strcmp(sval, "true") == 0 ||
                       strcmp(sval, "1") == 0);
+        } else if (strcmp(key, "ext_api") == 0) {
+          if (strtol(sval, NULL, 10) <= 0)
+            e.no_api = 1;
         }
       }
       free(sval);
@@ -583,6 +587,7 @@ static void parse_kiwisdr_js(const char *text, size_t len, KiwiList *out) {
     p = skip_ws(p, end);
   }
 }
+
 static int cache_path(char *buf, size_t sz) {
   const char *home = getenv("HOME");
   if (!home || !*home)
@@ -870,6 +875,7 @@ static gboolean on_fetch_done(gpointer data) {
   free(res);
   return G_SOURCE_REMOVE;
 }
+
 static void *fetch_worker(void *arg) {
   FetchResult *res = (FetchResult *)arg;
   char *body = NULL;
@@ -895,9 +901,10 @@ static void *fetch_worker(void *arg) {
   if (curl) {
     CurlBuf cb = {0};
     curl_easy_setopt(curl, CURLOPT_URL, KIWISDR_LIST_URL);
+    curl_easy_setopt(curl, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 4L);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 7L);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 8L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 25L);
     curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "CWSkimmer/1.0");
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_write_cb);
@@ -905,7 +912,7 @@ static void *fetch_worker(void *arg) {
     CURLcode rc = curl_easy_perform(curl);
     long code = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
-    if (rc == CURLE_OK && code >= 200 && code < 300 && cb.data) {
+    if (rc == CURLE_OK && code >= 200 && code < 300 && cb.data && cb.len > 64) {
       body = cb.data;
       blen = cb.len;
     } else {
@@ -938,6 +945,7 @@ static void *fetch_worker(void *arg) {
   g_idle_add(on_fetch_done, res);
   return NULL;
 }
+
 static void start_refresh(KiwiDialog *dlg, int force_net) {
   if (dlg->busy)
     return;
