@@ -6,14 +6,20 @@
 #include "wav_rec.h"
 #include "window.h"
 #include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <math.h>
 #include <netdb.h>
+#include <netinet/tcp.h>
+#include <poll.h>
 #include <pthread.h>
+#include <stdarg.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #ifndef MSG_NOSIGNAL
@@ -32,6 +38,7 @@ static const int k_r820t_gains[] = {
 
 struct RtlTcpSession {
   DecoderState *state;
+  char host_spec[128];
   int sock_fd, thread_running, num_gains, gains[64];
   atomic_int stop_flag;
   pthread_t thread;
@@ -40,26 +47,40 @@ struct RtlTcpSession {
   SdrPolyDecimator decim;
 };
 
-static int send_cmd(RtlTcpSession *tcp, uint8_t cmd, uint32_t param) {
-  if (!tcp)
+static void rtltcp_set_status(RtlTcpSession *tcp, const char *fmt, ...) {
+  if (!tcp || !tcp->state)
+    return;
+  char msg[96];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(msg, sizeof(msg), fmt, ap);
+  va_end(ap);
+  ma_mutex_lock(&tcp->state->state_mutex);
+  snprintf(tcp->state->last_spot_banner, sizeof(tcp->state->last_spot_banner),
+           "%s", msg);
+  ma_mutex_unlock(&tcp->state->state_mutex);
+}
+
+static int send_cmd_locked(int fd, uint8_t cmd, uint32_t param) {
+  if (fd < 0)
     return -1;
   uint8_t pkt[5] = {cmd, (uint8_t)(param >> 24), (uint8_t)(param >> 16),
                     (uint8_t)(param >> 8), (uint8_t)param};
-  pthread_mutex_lock(&tcp->tx_lock);
-  int fd = tcp->sock_fd, rc = 0;
-  if (fd < 0) {
-    pthread_mutex_unlock(&tcp->tx_lock);
-    return -1;
-  }
   size_t sent = 0;
   while (sent < 5) {
     ssize_t n = send(fd, pkt + sent, 5 - sent, MSG_NOSIGNAL);
-    if (n <= 0) {
-      rc = -1;
-      break;
-    }
+    if (n <= 0)
+      return -1;
     sent += (size_t)n;
   }
+  return 0;
+}
+
+static int send_cmd(RtlTcpSession *tcp, uint8_t cmd, uint32_t param) {
+  if (!tcp)
+    return -1;
+  pthread_mutex_lock(&tcp->tx_lock);
+  int rc = send_cmd_locked(tcp->sock_fd, cmd, param);
   pthread_mutex_unlock(&tcp->tx_lock);
   return rc;
 }
@@ -112,7 +133,6 @@ const char *rtltcp_in_get_gain_label(RtlTcpSession *tcp, int index, char *buf,
   snprintf(buf, sz, "%.1f dB", g / 10.0);
   return buf;
 }
-
 void rtltcp_in_set_gain_index(RtlTcpSession *tcp, int index) {
   if (!tcp || !tcp->state)
     return;
@@ -148,30 +168,37 @@ void rtltcp_in_set_freq_khz(RtlTcpSession *tcp, double user_khz) {
   send_cmd(tcp, 0x01, (uint32_t)llround((user_khz + up_khz) * 1000.0));
 }
 
-static void *rtltcp_worker(void *p) {
-  RtlTcpSession *tcp = (RtlTcpSession *)p;
-  uint8_t buf[32768];
-  double step_ms = ((double)HOP_SIZE / SAMPLE_RATE) * 1000.0;
-  size_t carry = 0;
-  while (!atomic_load(&tcp->stop_flag)) {
-    ssize_t n = recv(tcp->sock_fd, buf + carry, sizeof(buf) - carry, 0);
-    if (n <= 0)
-      break;
-    ma_mutex_lock(&tcp->state->state_mutex);
-    double offset_khz = tcp->state->iq_offset_khz;
-    ma_mutex_unlock(&tcp->state->state_mutex);
-
-    size_t total = carry + (size_t)n, pairs = total / 2;
-    carry = total & 1u;
-    sdr_decim_process_u8(&tcp->decim, tcp->state, buf, pairs, offset_khz,
-                         step_ms);
-    if (carry)
-      buf[0] = buf[total - 1];
+static int connect_with_timeout(int fd, const struct sockaddr *addr,
+                                socklen_t alen, atomic_int *stop_flag) {
+  int flags = fcntl(fd, F_GETFL, 0);
+  fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+  int rc = connect(fd, addr, alen);
+  if (rc < 0 && errno == EINPROGRESS) {
+    for (int ms = 0; ms < 4000 && !atomic_load(stop_flag); ms += 100) {
+      struct pollfd pfd = {.fd = fd, .events = POLLOUT};
+      int pr = poll(&pfd, 1, 100);
+      if (pr > 0) {
+        int err = 0;
+        socklen_t elen = sizeof(err);
+        rc =
+            (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &elen) == 0 && err == 0)
+                ? 0
+                : -1;
+        break;
+      }
+      if (pr < 0) {
+        rc = -1;
+        break;
+      }
+    }
+    if (atomic_load(stop_flag))
+      rc = -1;
   }
-  return NULL;
+  fcntl(fd, F_SETFL, flags);
+  return rc;
 }
 
-static int connect_host(const char *spec) {
+static int connect_host(const char *spec, atomic_int *stop_flag) {
   char host[128], port[16] = "1234";
   snprintf(host, sizeof(host), "%s", spec);
   char *colon = strrchr(host, ':');
@@ -188,14 +215,21 @@ static int connect_host(const char *spec) {
                   *res = NULL;
   if (getaddrinfo(host, port, &hints, &res) != 0)
     return -1;
-  int fd = -1;
-  for (struct addrinfo *rp = res; rp; rp = rp->ai_next) {
+  int fd = -1, one = 1;
+  for (struct addrinfo *rp = res; rp && !atomic_load(stop_flag);
+       rp = rp->ai_next) {
     fd = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
-    if (fd >= 0 && connect(fd, rp->ai_addr, rp->ai_addrlen) == 0) {
+    if (fd >= 0 && connect_with_timeout(fd, rp->ai_addr, rp->ai_addrlen,
+                                        stop_flag) == 0) {
+      setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+      int rcvbuf = 2097152;
+      setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
 #ifdef SO_NOSIGPIPE
-      int yes = 1;
-      setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof(yes));
+      setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
 #endif
+      struct timeval tv = {.tv_sec = 4, .tv_usec = 0};
+      setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+      setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
       break;
     }
     if (fd >= 0) {
@@ -207,61 +241,65 @@ static int connect_host(const char *spec) {
   return fd;
 }
 
-RtlTcpSession *rtltcp_in_start(DecoderState *state, int rate_index) {
-  if (!state || !state->rtltcp_host[0])
-    return NULL;
-  int fd = connect_host(state->rtltcp_host);
-  if (fd < 0) {
-    fprintf(stderr, "[RTL-TCP] Failed to connect to %s\n", state->rtltcp_host);
-    return NULL;
-  }
+static int rtltcp_connect_and_init(RtlTcpSession *tcp) {
+  if (atomic_load(&tcp->stop_flag))
+    return -1;
+  int fd = connect_host(tcp->host_spec, &tcp->stop_flag);
+  if (fd < 0)
+    return -1;
+
   uint8_t hdr[12];
   size_t got = 0;
-  while (got < 12) {
+  while (got < 12 && !atomic_load(&tcp->stop_flag)) {
     ssize_t r = recv(fd, hdr + got, 12 - got, 0);
+    if (r < 0 && errno == EINTR)
+      continue;
     if (r <= 0) {
       close(fd);
-      return NULL;
+      return -1;
     }
     got += (size_t)r;
   }
-  if (memcmp(hdr, "RTL0", 4) != 0) {
-    fprintf(stderr, "[RTL-TCP] Invalid header from %s\n", state->rtltcp_host);
+  if (got < 12 || memcmp(hdr, "RTL0", 4) != 0) {
+    fprintf(stderr, "[RTL-TCP] Invalid header from %s\n", tcp->host_spec);
     close(fd);
-    return NULL;
+    return -1;
   }
-  RtlTcpSession *tcp = calloc(1, sizeof(RtlTcpSession));
-  if (!tcp) {
-    close(fd);
-    return NULL;
-  }
-  pthread_mutex_init(&tcp->tx_lock, NULL);
-  atomic_init(&tcp->stop_flag, 0);
-  tcp->state = state;
-  tcp->sock_fd = fd;
   uint32_t tuner_type = ((uint32_t)hdr[4] << 24) | ((uint32_t)hdr[5] << 16) |
                         ((uint32_t)hdr[6] << 8) | hdr[7];
   populate_tuner_gains(tcp, tuner_type);
-  tcp->fs_hz = rtlsdr_in_get_rate_hz(rate_index);
-  sdr_decim_init(&tcp->decim, tcp->fs_hz, SAMPLE_RATE);
 
-  send_cmd(tcp, 0x02, tcp->fs_hz);
-  if (state->rtlsdr_ppm != 0)
-    send_cmd(tcp, 0x05, (uint32_t)state->rtlsdr_ppm);
-  if (state->rtlsdr_direct > 0)
-    send_cmd(tcp, 0x09, (uint32_t)state->rtlsdr_direct);
-  if (state->rtlsdr_bw_khz > 0)
-    send_cmd(tcp, 0x0e, (uint32_t)state->rtlsdr_bw_khz * 1000u);
-  send_cmd(tcp, 0x08, 0);
+  pthread_mutex_lock(&tcp->tx_lock);
+  if (atomic_load(&tcp->stop_flag)) {
+    pthread_mutex_unlock(&tcp->tx_lock);
+    close(fd);
+    return -1;
+  }
+  tcp->sock_fd = fd;
+  pthread_mutex_unlock(&tcp->tx_lock);
 
+  DecoderState *state = tcp->state;
   ma_mutex_lock(&state->state_mutex);
   double user_khz = (state->dial_khz > 0.0)
                         ? (state->dial_khz - state->iq_offset_khz + 1.5)
                         : 7020.0;
+  double up_khz = state->upconverter_khz;
   int init_gain = state->rtlsdr_gain_tenths;
+  int ppm = state->rtlsdr_ppm;
+  int direct = state->rtlsdr_direct;
+  int bw_khz = state->rtlsdr_bw_khz;
   ma_mutex_unlock(&state->state_mutex);
 
-  rtltcp_in_set_freq_khz(tcp, user_khz);
+  send_cmd(tcp, 0x02, tcp->fs_hz);
+  if (ppm != 0)
+    send_cmd(tcp, 0x05, (uint32_t)ppm);
+  if (direct > 0)
+    send_cmd(tcp, 0x09, (uint32_t)direct);
+  if (bw_khz > 0)
+    send_cmd(tcp, 0x0e, (uint32_t)bw_khz * 1000u);
+  send_cmd(tcp, 0x08, 0);
+  send_cmd(tcp, 0x01, (uint32_t)llround((user_khz + up_khz) * 1000.0));
+
   int g_idx = 0;
   if (init_gain >= 0 && tcp->num_gains > 0) {
     int best = 0, best_d = abs(tcp->gains[0] - init_gain);
@@ -275,11 +313,102 @@ RtlTcpSession *rtltcp_in_start(DecoderState *state, int rate_index) {
     g_idx = best + 1;
   }
   rtltcp_in_set_gain_index(tcp, g_idx);
+  rtltcp_set_status(tcp, "Connected: rtl_tcp %s", tcp->host_spec);
+  return 0;
+}
+
+static void close_tcp_fd(RtlTcpSession *tcp) {
+  pthread_mutex_lock(&tcp->tx_lock);
+  int fd = tcp->sock_fd;
+  tcp->sock_fd = -1;
+  pthread_mutex_unlock(&tcp->tx_lock);
+  if (fd >= 0) {
+    shutdown(fd, SHUT_RDWR);
+    close(fd);
+  }
+}
+
+static void *rtltcp_worker(void *p) {
+  RtlTcpSession *tcp = (RtlTcpSession *)p;
+  uint8_t buf[32768];
+  double step_ms = ((double)HOP_SIZE / SAMPLE_RATE) * 1000.0;
+
+  while (!atomic_load(&tcp->stop_flag)) {
+    if (rtltcp_connect_and_init(tcp) < 0) {
+      if (atomic_load(&tcp->stop_flag))
+        break;
+      fprintf(stderr, "[RTL-TCP] Connect failed (%s), retrying in 3s...\n",
+              tcp->host_spec);
+      rtltcp_set_status(tcp, "Failed: rtl_tcp %s unreachable (retrying...)",
+                        tcp->host_spec);
+      for (int s = 0; s < 30 && !atomic_load(&tcp->stop_flag); s++)
+        usleep(100000);
+      continue;
+    }
+
+    size_t carry = 0;
+    while (!atomic_load(&tcp->stop_flag)) {
+      pthread_mutex_lock(&tcp->tx_lock);
+      int fd = tcp->sock_fd;
+      pthread_mutex_unlock(&tcp->tx_lock);
+      if (fd < 0)
+        break;
+
+      ssize_t n = recv(fd, buf + carry, sizeof(buf) - carry, 0);
+      if (n < 0 && errno == EINTR)
+        continue;
+      if (n <= 0) {
+        if (!atomic_load(&tcp->stop_flag)) {
+          fprintf(stderr, "[RTL-TCP] Stream disconnected (%s), reconnecting...\n",
+                  tcp->host_spec);
+          rtltcp_set_status(tcp, "Disconnected: rtl_tcp %s (reconnecting...)",
+                            tcp->host_spec);
+        }
+        break;
+      }
+
+      ma_mutex_lock(&tcp->state->state_mutex);
+      double offset_khz = tcp->state->iq_offset_khz;
+      ma_mutex_unlock(&tcp->state->state_mutex);
+
+      size_t total = carry + (size_t)n, pairs = total / 2;
+      carry = total & 1u;
+      sdr_decim_process_u8(&tcp->decim, tcp->state, buf, pairs, offset_khz,
+                           step_ms);
+      if (carry)
+        buf[0] = buf[total - 1];
+    }
+
+    close_tcp_fd(tcp);
+    if (!atomic_load(&tcp->stop_flag)) {
+      for (int s = 0; s < 20 && !atomic_load(&tcp->stop_flag); s++)
+        usleep(100000);
+    }
+  }
+  return NULL;
+}
+
+RtlTcpSession *rtltcp_in_start(DecoderState *state, int rate_index) {
+  if (!state || !state->rtltcp_host[0])
+    return NULL;
+  RtlTcpSession *tcp = calloc(1, sizeof(RtlTcpSession));
+  if (!tcp)
+    return NULL;
+  pthread_mutex_init(&tcp->tx_lock, NULL);
+  atomic_init(&tcp->stop_flag, 0);
+  tcp->state = state;
+  tcp->sock_fd = -1;
+  snprintf(tcp->host_spec, sizeof(tcp->host_spec), "%s", state->rtltcp_host);
+  tcp->fs_hz = rtlsdr_in_get_rate_hz(rate_index);
+  sdr_decim_init(&tcp->decim, tcp->fs_hz, SAMPLE_RATE);
+  populate_tuner_gains(tcp, 0);
+
   snprintf(state->source_name, sizeof(state->source_name),
            "RTL-TCP %.100s (%.0f kSPS)", state->rtltcp_host,
            tcp->fs_hz / 1000.0);
+  rtltcp_set_status(tcp, "Connecting to rtl_tcp %s...", tcp->host_spec);
+
   if (pthread_create(&tcp->thread, NULL, rtltcp_worker, tcp) != 0) {
-    close(fd);
     pthread_mutex_destroy(&tcp->tx_lock);
     free(tcp);
     return NULL;
@@ -292,18 +421,11 @@ void rtltcp_in_stop(RtlTcpSession *tcp) {
   if (!tcp)
     return;
   atomic_store(&tcp->stop_flag, 1);
-  pthread_mutex_lock(&tcp->tx_lock);
-  int fd = tcp->sock_fd;
-  tcp->sock_fd = -1;
-  if (fd >= 0)
-    shutdown(fd, SHUT_RDWR);
-  pthread_mutex_unlock(&tcp->tx_lock);
+  close_tcp_fd(tcp);
   if (tcp->thread_running) {
     pthread_join(tcp->thread, NULL);
     tcp->thread_running = 0;
   }
-  if (fd >= 0)
-    close(fd);
   pthread_mutex_destroy(&tcp->tx_lock);
   free(tcp);
 }

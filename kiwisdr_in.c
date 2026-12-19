@@ -137,7 +137,6 @@ static int ws_send_fd(KiwiSdrSession *k, int *fd_ptr, uint8_t op,
 static int ws_send_text(KiwiSdrSession *k, int *fd_ptr, const char *txt) {
   return ws_send_fd(k, fd_ptr, 0x01, txt, strlen(txt));
 }
-
 static int recv_exact(int fd, void *buf, size_t n) {
   size_t got = 0;
   while (got < n) {
@@ -275,7 +274,6 @@ void kiwisdr_in_set_freq_khz(KiwiSdrSession *kiwi, double user_khz) {
   kiwi->has_user_khz = 1;
   int has_wf = kiwi->wf_fd >= 0;
   pthread_mutex_unlock(&kiwi->tx_lock);
-
   if (changed) {
     atomic_store(&kiwi->flush_req, 1);
     atomic_store(&kiwi->reset_dsp, 1);
@@ -339,6 +337,7 @@ static void kiwi_send_wf_init(KiwiSdrSession *k, double user_khz) {
   ws_send_text(k, &k->wf_fd, "SET wf_comp=0");
   ws_send_text(k, &k->wf_fd, "SET keepalive");
 }
+
 static void ring_push(KiwiSdrSession *k, float *s, uint32_t n) {
   int rem = atomic_load(&k->fade_rem);
   if (rem > 0) {
@@ -355,6 +354,7 @@ static void ring_push(KiwiSdrSession *k, float *s, uint32_t n) {
     k->ring[h & RING_MASK] = s[i];
   atomic_store_explicit(&k->r_head, h, memory_order_release);
 }
+
 static void push_kiwi_iq(KiwiSdrSession *k, const uint8_t *pkt, size_t len) {
   if (!(pkt[3] & 0x08u) || len <= 20 || ((len - 20) & 3u) != 0)
     return;
@@ -435,6 +435,7 @@ static void push_kiwi_iq(KiwiSdrSession *k, const uint8_t *pkt, size_t len) {
     ring_push(k, mono, out_n);
   }
 }
+
 static void *kiwisdr_playout(void *p) {
   KiwiSdrSession *k = (KiwiSdrSession *)p;
   float blk[HOP_SIZE] = {0};
@@ -487,13 +488,14 @@ static void *kiwisdr_playout(void *p) {
   }
   return NULL;
 }
+
 static int connect_with_timeout(int fd, const struct sockaddr *addr,
                                 socklen_t alen, atomic_int *stop_flag) {
   int flags = fcntl(fd, F_GETFL, 0);
   fcntl(fd, F_SETFL, flags | O_NONBLOCK);
   int rc = connect(fd, addr, alen);
   if (rc < 0 && errno == EINPROGRESS) {
-    for (int ms = 0; ms < 3500 && !atomic_load(stop_flag); ms += 100) {
+    for (int ms = 0; ms < 8000 && !atomic_load(stop_flag); ms += 100) {
       struct pollfd pfd = {.fd = fd, .events = POLLOUT};
       int pr = poll(&pfd, 1, 100);
       if (pr > 0) {
@@ -534,7 +536,7 @@ static int open_kiwi_ws(KiwiSdrSession *k, const char *prefix, long long ts,
 #ifdef SO_NOSIGPIPE
       setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
 #endif
-      struct timeval rto = {.tv_sec = 3, .tv_usec = 0};
+      struct timeval rto = {.tv_sec = 6, .tv_usec = 0};
       setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &rto, sizeof(rto));
       setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &rto, sizeof(rto));
       break;
@@ -585,6 +587,7 @@ static int open_kiwi_ws(KiwiSdrSession *k, const char *prefix, long long ts,
   }
   return fd;
 }
+
 static void close_kiwi_fd(KiwiSdrSession *k) {
   pthread_mutex_lock(&k->tx_lock);
   int sfd = k->sock_fd;
@@ -601,8 +604,10 @@ static void close_kiwi_fd(KiwiSdrSession *k) {
     close(wfd);
   }
 }
+
 /* Returns 1 if server allows external API (or status unreachable),
-• 0 if server explicitly reports ext_api=0 or offline=yes. */
+ * 0 if offline=yes (can retry),
+ * -1 if ext_api=0 (permanent refusal, do not retry). */
 static int kiwi_check_ext_api(KiwiSdrSession *k) {
   struct addrinfo hints = {.ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM},
                   *res = NULL;
@@ -614,7 +619,7 @@ static int kiwi_check_ext_api(KiwiSdrSession *k) {
     fd = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
     if (fd >= 0 && connect_with_timeout(fd, rp->ai_addr, rp->ai_addrlen,
                                         &k->stop_flag) == 0) {
-      struct timeval rto = {.tv_sec = 2, .tv_usec = 0};
+      struct timeval rto = {.tv_sec = 4, .tv_usec = 0};
       setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &rto, sizeof(rto));
       setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &rto, sizeof(rto));
       break;
@@ -656,17 +661,19 @@ static int kiwi_check_ext_api(KiwiSdrSession *k) {
     kiwi_set_status(k, "Refused: %s:%s sets ext_api=0 (pick another)", k->host,
                     k->port);
     ui_kiwisdr_mark_refused(k->host, k->port);
-    return 0;
+    return -1;
   }
   if (strstr(body, "offline=yes")) {
-    kiwi_set_status(k, "Offline: KiwiSDR %s:%s", k->host, k->port);
+    kiwi_set_status(k, "Offline: KiwiSDR %s:%s (retrying...)", k->host, k->port);
     return 0;
   }
   return 1;
 }
-
 static int kiwi_connect(KiwiSdrSession *k) {
-  if (!kiwi_check_ext_api(k))
+  int api_rc = kiwi_check_ext_api(k);
+  if (api_rc < 0)
+    return -2;
+  if (api_rc == 0)
     return -1;
   struct timeval tv;
   gettimeofday(&tv, NULL);
@@ -680,8 +687,8 @@ static int kiwi_connect(KiwiSdrSession *k) {
   }
   if (fd < 0) {
     if (!atomic_load(&k->stop_flag))
-      kiwi_set_status(k, "Failed: Cannot reach KiwiSDR %s:%s", k->host,
-                      k->port);
+      kiwi_set_status(k, "Timeout: KiwiSDR %s:%s unreachable (retrying...)",
+                      k->host, k->port);
     return -1;
   }
   int wfd = open_kiwi_ws(k, pfx, ts, "W/F");
@@ -725,14 +732,23 @@ static void *kiwisdr_worker(void *p) {
   int init_sent = 0;
   int wf_init_sent = 0;
 
-  if (kiwi_connect(k) < 0) {
-    if (!atomic_load(&k->stop_flag)) {
-      fprintf(stderr, "[KIWISDR] Initial connect failed (%s:%s)\n", k->host,
-              k->port);
-    }
+  int conn_rc = -1;
+  while (!atomic_load(&k->stop_flag)) {
+    conn_rc = kiwi_connect(k);
+    if (conn_rc == 0 || conn_rc == -2)
+      break;
+    fprintf(stderr, "[KIWISDR] Initial connect retry in 3s (%s:%s)...\n",
+            k->host, k->port);
+    for (int s = 0; s < 30 && !atomic_load(&k->stop_flag); s++)
+      usleep(100000);
+  }
+  if (conn_rc != 0 || atomic_load(&k->stop_flag)) {
+    if (!atomic_load(&k->stop_flag))
+      fprintf(stderr, "[KIWISDR] Connect refused (%s:%s)\n", k->host, k->port);
     atomic_store(&k->stop_flag, 1);
     return NULL;
   }
+
   conn_ns = now_ns();
   last_ka = conn_ns;
   while (!atomic_load(&k->stop_flag)) {
@@ -860,6 +876,7 @@ static void *kiwisdr_worker(void *p) {
   atomic_store(&k->stop_flag, 1);
   return NULL;
 }
+
 KiwiSdrSession *kiwisdr_in_start(DecoderState *state) {
   if (!state || !state->kiwisdr_host[0])
     return NULL;
@@ -912,6 +929,7 @@ KiwiSdrSession *kiwisdr_in_start(DecoderState *state) {
   k->rx_running = 1;
   return k;
 }
+
 void kiwisdr_in_stop(KiwiSdrSession *k) {
   if (!k)
     return;
@@ -941,6 +959,7 @@ void kiwisdr_in_stop(KiwiSdrSession *k) {
   }
   free(k);
 }
+
 int run_kiwisdr_quiet(DecoderState *state,
                       volatile sig_atomic_t *keep_running) {
   KiwiSdrSession *k = kiwisdr_in_start(state);
