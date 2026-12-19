@@ -185,7 +185,7 @@ UiChannels *ui_channels_create(GtkWidget *parent, DecoderState *state) {
   gtk_widget_set_vexpand(paned, TRUE);
   gtk_widget_set_margin_start(paned, 8);
   gtk_widget_set_margin_end(paned, 8);
-  gtk_paned_set_position(GTK_PANED(paned), 1080);
+  gtk_paned_set_position(GTK_PANED(paned), 820);
   g_object_set_data_full(G_OBJECT(paned), "ch-data", ch, g_free);
   gtk_box_append(GTK_BOX(parent), paned);
 
@@ -196,7 +196,7 @@ UiChannels *ui_channels_create(GtkWidget *parent, DecoderState *state) {
   gtk_widget_set_vexpand(left_scroll, TRUE);
   gtk_paned_set_start_child(GTK_PANED(paned), left_scroll);
   gtk_paned_set_resize_start_child(GTK_PANED(paned), TRUE);
-  gtk_paned_set_shrink_start_child(GTK_PANED(paned), FALSE);
+  gtk_paned_set_shrink_start_child(GTK_PANED(paned), TRUE);
 
   GtkWidget *rows_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
   gtk_widget_set_margin_end(rows_box, 6);
@@ -254,11 +254,11 @@ UiChannels *ui_channels_create(GtkWidget *parent, DecoderState *state) {
 
   GtkWidget *spots_frame = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
   gtk_widget_add_css_class(spots_frame, "spots-panel");
-  gtk_widget_set_size_request(spots_frame, 230, -1);
+  gtk_widget_set_size_request(spots_frame, 280, -1);
   gtk_widget_set_margin_start(spots_frame, 6);
   gtk_paned_set_end_child(GTK_PANED(paned), spots_frame);
   gtk_paned_set_resize_end_child(GTK_PANED(paned), FALSE);
-  gtk_paned_set_shrink_end_child(GTK_PANED(paned), TRUE);
+  gtk_paned_set_shrink_end_child(GTK_PANED(paned), FALSE);
 
   GtkWidget *spots_hdr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
   gtk_widget_add_css_class(spots_hdr, "spots-header");
