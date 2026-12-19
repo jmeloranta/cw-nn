@@ -12,7 +12,9 @@
 #define MON_MASK (MON_RING - 1)
 #define MON_DECIM (SAMPLE_RATE / MON_RATE)
 #define MON_PITCH_HZ 650.0
-#define MON_PREFILL 14400 /* 300 ms initial jitter buffer at 48 kHz */
+#define MON_PREFILL 14400  /* 300 ms initial jitter buffer at 48 kHz */
+#define MON_REBUFFER 3840  /*  80 ms recovery cushion after underrun */
+#define MON_MAX_FILL 28800 /* 600 ms max latency cap */
 
 static pthread_mutex_t g_mon_lock = PTHREAD_MUTEX_INITIALIZER;
 static ma_device g_dev;
@@ -20,6 +22,7 @@ static atomic_int g_open = 0;
 static atomic_int g_started = 0;
 static atomic_int g_init_failed = 0;
 static atomic_int g_flush_req = 0;
+static atomic_uint g_trim_req = 0;
 static float g_ring[MON_RING];
 static atomic_uint g_head = 0;
 static atomic_uint g_tail = 0;
@@ -61,11 +64,24 @@ static void mon_cb(ma_device *dev, void *pOut, const void *pIn,
     t = h;
     atomic_store_explicit(&g_tail, t, memory_order_release);
     atomic_store_explicit(&g_started, 0, memory_order_relaxed);
+    atomic_store_explicit(&g_trim_req, 0, memory_order_relaxed);
+  } else {
+    unsigned int trim =
+        atomic_exchange_explicit(&g_trim_req, 0, memory_order_acq_rel);
+    if (trim > 0) {
+      unsigned int cur_avail = h - t;
+      if (trim > cur_avail)
+        trim = cur_avail;
+      t += trim;
+      atomic_store_explicit(&g_tail, t, memory_order_release);
+    }
   }
   unsigned int avail = h - t;
+  int st = atomic_load_explicit(&g_started, memory_order_relaxed);
 
-  if (!atomic_load_explicit(&g_started, memory_order_relaxed)) {
-    if (avail < MON_PREFILL) {
+  if (st != 1) {
+    unsigned int target = (st == 2) ? MON_REBUFFER : MON_PREFILL;
+    if (avail < target) {
       memset(out, 0, frameCount * sizeof(float));
       return;
     }
@@ -82,7 +98,7 @@ static void mon_cb(ma_device *dev, void *pOut, const void *pIn,
       out[i] = g_last_sample;
     }
     atomic_store_explicit(&g_tail, t + avail, memory_order_release);
-    /* Keep g_started = 1 so audio resumes immediately on next sample */
+    atomic_store_explicit(&g_started, 2, memory_order_relaxed);
     return;
   }
 
@@ -101,6 +117,7 @@ static void mon_out_start_locked(DecoderState *state) {
   atomic_store(&g_tail, 0);
   atomic_store(&g_started, 0);
   atomic_store(&g_flush_req, 0);
+  atomic_store(&g_trim_req, 0);
   g_last_sample = 0.0f;
   g_prev_mon_hz = 0.0;
   g_lo_phase = 0.0;
@@ -156,6 +173,11 @@ void mon_out_push(const DecoderState *state, const float *samples,
   }
   unsigned int h = atomic_load_explicit(&g_head, memory_order_relaxed);
   unsigned int t = atomic_load_explicit(&g_tail, memory_order_acquire);
+
+  if ((h - t) > MON_MAX_FILL) {
+    atomic_store_explicit(&g_trim_req, (h - t) - MON_PREFILL,
+                          memory_order_release);
+  }
 
   double mon_hz = (state->monitor_hz >= 150.0 && state->monitor_hz <= 85000.0)
                       ? state->monitor_hz
@@ -299,13 +321,11 @@ void mon_out_push(const DecoderState *state, const float *samples,
   g_bfo_phase = atan2(bi, br);
   atomic_store_explicit(&g_head, h, memory_order_release);
 }
-
 void mon_out_start(DecoderState *state) {
   pthread_mutex_lock(&g_mon_lock);
   mon_out_start_locked(state);
   pthread_mutex_unlock(&g_mon_lock);
 }
-
 void mon_out_stop(void) {
   pthread_mutex_lock(&g_mon_lock);
   atomic_store(&g_init_failed, 0);
