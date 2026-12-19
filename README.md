@@ -7,21 +7,22 @@ neural network decoding pipeline.
 
 ## Features
 - **Wideband Multi-Channel Tracking:** Simultaneously acquires, tracks, and
-  decodes dozens of CW signals across audio WAVs, Airspy SpyServer streams
-  (`spyserver_in.c`, `ui_spyserver.c` with automatic DDC panning), RTL-SDR /
-  `rtl_tcp` I/Q streams, or KiwiSDR receivers using shared Hann/Blackman-sinc
-  resampling and polyphase I/Q decimation (`window.c`).
+  decodes dozens of CW signals across audio WAVs, Airspy / Airspy HF+ receivers
+  via SpyServer (`spyserver_in.c`, `ui_spyserver.c` with automatic DDC panning),
+  RTL-SDR / `rtl_tcp` I/Q streams, or KiwiSDR receivers using shared
+  Hann/Blackman-sinc resampling and polyphase I/Q decimation (`window.c`).
 - **Live Stream WAV Recorder (`wav_rec.c`):** Captures pre-DSP 192 kHz 16-bit
-  PCM `.wav` recordings (2-channel stereo I/Q for SpyServer, RTL-SDR, `rtl_tcp`,
-  and KiwiSDR; 1-channel audio for sound cards) via the GTK4 toolbar `Rec`
-  button or `--record [path]`. Auto-named SpyServer recordings update their
-  filename to the actual hardware LO center frequency upon sync and auto-detect
-  `--iq`, `-f`, and `--iq-offset` on playback (`main.c`, `audio_wav.c`).
-- **KiwiSDR & SpyServer Browsers (`ui_kiwisdr.c`, `ui_spyserver.c`):**
-  Discovers public KiwiSDR nodes with local disk caching
+  PCM `.wav` recordings (2-channel stereo I/Q for Airspy SpyServer, RTL-SDR,
+  `rtl_tcp`, and KiwiSDR; 1-channel audio for sound cards) via the GTK4 toolbar
+  `Rec` button or `--record [path]`. Auto-named SpyServer recordings update
+  their filename to the actual Airspy LO center frequency upon sync and
+  auto-detect `--iq`, `-f`, and `--iq-offset` on playback (`main.c`,
+  `audio_wav.c`).
+- **Airspy SpyServer & KiwiSDR Browsers (`ui_spyserver.c`, `ui_kiwisdr.c`):**
+  Connects to local or remote Airspy / Airspy HF+ SpyServers (`--spyserver`,
+  `--spyserver-gain`) and discovers public KiwiSDR nodes with local disk caching
   (`~/.cache/cwskimmer_kiwisdr.js`), parallel `/status` probing to filter out
-  `ext_api=0` nodes, and one-click `Auto-Connect Open API` selection, alongside
-  SpyServer host connection and gain/format controls.
+  `ext_api=0` nodes, and one-click `Auto-Connect Open API` selection.
 - **Hybrid Neural Network & Viterbi Decoding:** Combines a 16-channel
   spectro-temporal + envelope neural network (`v10` CNN) and an 18-channel
   `CTC v4` BiGRU (40 classes, including inter-hop phase velocity `cur_dphi`) in
@@ -68,11 +69,12 @@ neural network decoding pipeline.
 - **Libraries:** `gtk4` (`libgtk-4-dev`), Lua (`lua5.4`, `lua5.3`, `lua`, or
   `luajit` development package via `pkg-config`), `libm`, `libpthread`, `libdl`
 - **Optional Network Support:** `libcurl` (`libcurl4-openssl-dev`) for
-  public KiwiSDR server directory refreshes and background HamDB lookups on
+  public KiwiSDR/SpyServer directory refreshes and background HamDB lookups on
   non-`MASTER.SCP` spots (disable HamDB lookups at launch with
   `CWSKIMMER_NO_ONLINE_VERIFY=1` or toggle live in `Settings`)
-- **Optional Hardware Support:** `librtlsdr` (`librtlsdr-dev`) for direct
-  RTL-SDR USB dongle capture
+- **Optional Hardware Support:** Airspy / Airspy HF+ via `spyserver` (built-in
+  TCP/IP client, no extra library needed); `librtlsdr` (`librtlsdr-dev`) for
+  direct RTL-SDR USB dongle capture
 - **Optional Formatting:** `clang-format` (`sudo apt install clang-format`)
 
 ## Building
@@ -110,13 +112,14 @@ make train
 # Headless mode using the classical Viterbi decoder (no neural network)
 ./skimmer -q --no-nn --lua scripts/general.lua test_track1.wav
 
-# Capture or record live I/Q from Airspy SpyServer, KiwiSDR, rtl_tcp, or RTL-SDR
+# Capture or record live I/Q from Airspy / Airspy HF+ (SpyServer), KiwiSDR, rtl_tcp, or RTL-SDR
 ./skimmer -q --spyserver 127.0.0.1:5555 -f 7000 --nn --no-nb --record
+./skimmer -q --spyserver 127.0.0.1:5555 --spyserver-gain 4 -f 14020 --nn
 ./skimmer -q --kiwisdr kiwi.example.org:8073 -f 7020 --record
 ./skimmer -q --rtltcp 127.0.0.1:1234 -f 14025 --record capture_20m.wav
 ./skimmer -q --record audio_capture.wav
 
-# Replay an auto-named SpyServer I/Q capture (auto-detects --iq, -f, and --iq-offset)
+# Replay an auto-named Airspy SpyServer I/Q capture (auto-detects --iq, -f, and --iq-offset)
 ./skimmer -q --nn --no-nb cwcap_spyserver_iq_7020kHz_20261219_061323Z.wav
 
 # Replay a generic 2-channel SDR I/Q capture or 1-channel audio capture
