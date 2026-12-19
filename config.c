@@ -145,9 +145,7 @@ int config_load(DecoderState *state) {
       state->kiwisdr_mode = 0;
       state->spyserver_mode = 0;
       state->is_wav_mode = 0;
-      if (strcmp(val, "wav") == 0) {
-        state->is_wav_mode = 1;
-      } else if (strcmp(val, "rtlsdr") == 0) {
+      if (strcmp(val, "rtlsdr") == 0) {
         state->rtlsdr_mode = 1;
         state->iq_mode = 1;
       } else if (strcmp(val, "rtltcp") == 0) {
@@ -219,8 +217,14 @@ int config_save(const DecoderState *state) {
     src_type = "rtltcp";
   else if (state->rtlsdr_mode)
     src_type = "rtlsdr";
-  else if (state->is_wav_mode)
-    src_type = "wav";
+  else if (state->is_wav_mode) {
+    if (state->spyserver_host[0])
+      src_type = "spyserver";
+    else if (state->kiwisdr_host[0])
+      src_type = "kiwisdr";
+    else if (state->rtltcp_host[0])
+      src_type = "rtltcp";
+  }
 
   double user_vfo = state->dial_khz;
   if (state->iq_mode && user_vfo > 1.5)
@@ -243,15 +247,17 @@ int config_save(const DecoderState *state) {
   fprintf(fp, "use_nn_decoder=%d\n", state->use_nn_decoder ? 1 : 0);
   fprintf(fp, "use_nn_wpm=%d\n", state->use_nn_wpm ? 1 : 0);
   fprintf(fp, "dial_khz=%.3f\n", user_vfo);
-  fprintf(fp, "iq_offset_khz=%.3f\n", state->iq_offset_khz);
+  fprintf(fp, "iq_offset_khz=%.3f\n",
+          state->is_wav_mode ? 0.0 : state->iq_offset_khz);
   fprintf(fp, "active_bins=%d\n", state->active_bins);
   fprintf(fp, "monitor_audio=%d\n", state->monitor_audio ? 1 : 0);
   fprintf(fp, "monitor_hz=%.1f\n", state->monitor_hz);
   fprintf(fp, "monitor_bw_hz=%.1f\n", state->monitor_bw_hz);
 
   fprintf(fp, "source_type=%s\n", src_type);
-  fprintf(fp, "wav_path=%s\n", state->wav_path);
-  fprintf(fp, "iq_mode=%d\n", state->iq_mode ? 1 : 0);
+  fprintf(fp, "wav_path=\n");
+  fprintf(fp, "iq_mode=%d\n",
+          (strcmp(src_type, "soundcard") != 0) ? 1 : 0);
   fprintf(fp, "audio_dev_index=%d\n", state->audio_dev_index);
   fprintf(fp, "rtlsdr_dev_index=%d\n", state->rtlsdr_dev_index);
   fprintf(fp, "rtlsdr_gain_tenths=%d\n", state->rtlsdr_gain_tenths);
