@@ -208,6 +208,7 @@ typedef struct {
   uint8_t fail_count[NUM_BINS];
   int spyserver_mode;
   int spyserver_gain;
+  int spyserver_int16;
   char spyserver_host[256];
 } DecoderState;
 

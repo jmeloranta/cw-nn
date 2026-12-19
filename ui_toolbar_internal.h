@@ -15,6 +15,7 @@ struct UiToolbar {
       *rtl_direct_dd, *rtl_ppm_spin, *rtltcp_entry, *kiwi_host_entry,
       *kiwi_pwd_entry;
   GtkWidget *spy_host_entry;
+  GtkWidget *spy_int16_check;
   /* Settings popover widgets */
   GtkWidget *mon_check, *mon_hz_spin, *mon_bw_dd, *strict_check, *nb_level_spin,
       *vfo_spin, *width_spin, *iq_off_spin, *telnet_port_spin, *telnet_toggle,

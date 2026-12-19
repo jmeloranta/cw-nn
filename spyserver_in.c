@@ -536,6 +536,7 @@ static int connect_host_port(const char *spec, const char *default_port) {
   freeaddrinfo(res);
   return fd;
 }
+
 SpyServerSession *spyserver_in_start(DecoderState *state) {
   if (!state || !state->spyserver_host[0])
     return NULL;
@@ -632,8 +633,10 @@ SpyServerSession *spyserver_in_start(DecoderState *state) {
   spy->sock_fd = fd;
   spy->dev = dinfo;
   spy->fs_hz = out_rate;
-  spy->iq_format = (dinfo.ForcedIQFormat != 0) ? dinfo.ForcedIQFormat
-                                               : SPYSERVER_STREAM_FORMAT_UINT8;
+  uint32_t pref_fmt = state->spyserver_int16 ? SPYSERVER_STREAM_FORMAT_INT16
+                                             : SPYSERVER_STREAM_FORMAT_UINT8;
+  spy->iq_format =
+      (dinfo.ForcedIQFormat != 0) ? dinfo.ForcedIQFormat : pref_fmt;
   sdr_decim_init(&spy->decim, spy->fs_hz, SAMPLE_RATE);
   fprintf(stderr, "[SPYSERVER] %s: max=%u Hz, stage=%u/%u -> %.1f kSPS (%s)\n",
           state->spyserver_host, dinfo.MaximumSampleRate, decim_stage,
@@ -679,6 +682,7 @@ SpyServerSession *spyserver_in_start(DecoderState *state) {
   spyserver_in_set_freq_khz(spy, user_khz);
   return spy;
 }
+
 void spyserver_in_stop(SpyServerSession *spy) {
   if (!spy)
     return;

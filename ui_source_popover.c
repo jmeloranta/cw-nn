@@ -251,6 +251,11 @@ static void on_src_spyserver_clicked(GtkButton *btn, gpointer user_data) {
   st->is_wav_mode = 0;
   st->iq_mode = 1;
   st->monitor_audio = 1;
+  st->spyserver_int16 =
+      (tb->spy_int16_check &&
+       gtk_check_button_get_active(GTK_CHECK_BUTTON(tb->spy_int16_check)))
+          ? 1
+          : 0;
   snprintf(st->spyserver_host, sizeof(st->spyserver_host), "%s", host);
   double tune_khz =
       tb->freq_spin ? gtk_spin_button_get_value(GTK_SPIN_BUTTON(tb->freq_spin))
@@ -273,6 +278,20 @@ static void on_spyserver_picked(const char *host, int port, void *user_data) {
   (void)host;
   (void)port;
   on_src_spyserver_clicked(NULL, user_data);
+}
+
+static void on_spyserver_int16_toggled(GtkCheckButton *btn,
+                                       gpointer user_data) {
+  UiToolbar *tb = (UiToolbar *)user_data;
+  if (!tb || !tb->state)
+    return;
+  tb->state->spyserver_int16 = gtk_check_button_get_active(btn) ? 1 : 0;
+  save_source_config(tb->state);
+  if (tb->state->spyserver_mode && tb->session &&
+      tb->state->spyserver_host[0]) {
+    audio_session_stop(tb->session);
+    audio_session_switch_source(tb->session, NULL, 0);
+  }
 }
 
 GtkWidget *ui_toolbar_build_source_button(UiToolbar *tb) {
@@ -405,9 +424,17 @@ GtkWidget *ui_toolbar_build_source_button(UiToolbar *tb) {
       GTK_EDITABLE(tb->spy_host_entry), NULL, on_spyserver_picked, tb);
   gtk_box_append(GTK_BOX(spy_row), spy_browse);
   gtk_box_append(GTK_BOX(p_spy), spy_row);
+
+  tb->spy_int16_check = gtk_check_button_new_with_label(
+      "16-bit IQ (INT16) — unchecked uses 8-bit (UINT8)");
+  gtk_check_button_set_active(GTK_CHECK_BUTTON(tb->spy_int16_check),
+                              tb->state->spyserver_int16 != 0);
+  g_signal_connect(tb->spy_int16_check, "toggled",
+                   G_CALLBACK(on_spyserver_int16_toggled), tb);
+  gtk_box_append(GTK_BOX(p_spy), tb->spy_int16_check);
+
   GtkWidget *spy_btn = gtk_button_new_with_label("Connect SpyServer");
-  g_signal_connect(spy_btn, "clicked", G_CALLBACK(on_src_spyserver_clicked),
-                   tb);
+  g_signal_connect(spy_btn, "clicked", G_CALLBACK(on_src_spyserver_clicked), tb);
   gtk_box_append(GTK_BOX(p_spy), spy_btn);
   gtk_stack_add_titled(GTK_STACK(stack), p_spy, "spy", "SpyServer");
   if (tb->state->spyserver_mode)

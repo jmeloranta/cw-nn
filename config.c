@@ -192,6 +192,8 @@ int config_load(DecoderState *state) {
       snprintf(state->spyserver_host, sizeof(state->spyserver_host), "%s", val);
     } else if (strcmp(key, "spyserver_gain") == 0 && parse_int(val, &iv)) {
       state->spyserver_gain = iv;
+    } else if (strcmp(key, "spyserver_int16") == 0 && parse_int(val, &iv)) {
+      state->spyserver_int16 = iv ? 1 : 0;
     }
   }
   fclose(fp);
@@ -262,6 +264,7 @@ int config_save(const DecoderState *state) {
   fprintf(fp, "kiwisdr_pwd=%s\n", state->kiwisdr_pwd);
   fprintf(fp, "spyserver_host=%s\n", state->spyserver_host);
   fprintf(fp, "spyserver_gain=%d\n", state->spyserver_gain);
+  fprintf(fp, "spyserver_int16=%d\n", state->spyserver_int16 ? 1 : 0);
   if (fclose(fp) != 0) {
     remove(tmp);
     return -1;
