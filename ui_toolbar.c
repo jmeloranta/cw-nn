@@ -169,13 +169,15 @@ void ui_toolbar_refresh_source_bar(UiToolbar *tb, int default_dev) {
   g_object_unref(dev_list);
   gtk_drop_down_set_selected(GTK_DROP_DOWN(tb->device_dropdown),
                              (guint)sel_dev);
-  gtk_widget_set_sensitive(tb->device_dropdown, !state->is_wav_mode &&
-                                                    !state->kiwisdr_mode &&
-                                                    !state->spyserver_mode);
+  int show_dev =
+      !state->is_wav_mode && !state->kiwisdr_mode && !state->spyserver_mode;
+  gtk_widget_set_visible(tb->device_dropdown, show_dev);
+  gtk_widget_set_sensitive(tb->device_dropdown, show_dev);
   g_signal_handlers_unblock_by_func(tb->device_dropdown,
                                     G_CALLBACK(on_device_changed), tb);
 
-  int sdr = state->rtlsdr_mode != 0;
+  int sdr = (state->rtlsdr_mode != 0 || state->rtltcp_mode != 0 ||
+             state->kiwisdr_mode != 0 || state->spyserver_mode != 0);
   gtk_widget_set_visible(tb->band_dropdown, sdr);
   gtk_widget_set_visible(tb->freq_spin, sdr);
   gtk_widget_set_visible(tb->gain_dropdown, sdr);
@@ -346,16 +348,25 @@ static void on_clear_clicked(GtkButton *btn, gpointer user_data) {
     }
   ma_mutex_unlock(&tb->state->state_mutex);
 }
+
 UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
                              AudioSession *session, int *out_default_dev) {
   UiToolbar *tb = g_new0(UiToolbar, 1);
   tb->state = state;
   tb->session = session;
-  GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
-  gtk_widget_add_css_class(bar, "toolbar");
-  g_object_set_data_full(G_OBJECT(bar), "tb-data", tb, g_free);
-  gtk_box_append(GTK_BOX(parent), bar);
-  gtk_box_append(GTK_BOX(bar), ui_toolbar_build_source_button(tb));
+
+  GtkWidget *bar_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+  gtk_widget_add_css_class(bar_box, "toolbar");
+  g_object_set_data_full(G_OBJECT(bar_box), "tb-data", tb, g_free);
+  gtk_box_append(GTK_BOX(parent), bar_box);
+
+  GtkWidget *bar_top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
+  GtkWidget *bar_bot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
+  gtk_box_append(GTK_BOX(bar_box), bar_top);
+  gtk_box_append(GTK_BOX(bar_box), bar_bot);
+
+  /* --- Row 1: Source, Tuning, Gain, Span, Level Meter --- */
+  gtk_box_append(GTK_BOX(bar_top), ui_toolbar_build_source_button(tb));
   int default_dev = 0;
   if (!state->is_wav_mode) {
     int count = audio_session_get_device_count(session);
@@ -376,10 +387,11 @@ UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
   if (out_default_dev)
     *out_default_dev = default_dev;
   tb->device_dropdown = gtk_drop_down_new(NULL, NULL);
-  gtk_widget_set_size_request(tb->device_dropdown, 165, -1);
+  gtk_widget_set_size_request(tb->device_dropdown, 150, -1);
   g_signal_connect(tb->device_dropdown, "notify::selected",
                    G_CALLBACK(on_device_changed), tb);
-  gtk_box_append(GTK_BOX(bar), tb->device_dropdown);
+  gtk_box_append(GTK_BOX(bar_top), tb->device_dropdown);
+
   double init_khz = (state->dial_khz > 1.5)
                         ? (state->dial_khz - state->iq_offset_khz + 1.5)
                         : 7020.0;
@@ -393,56 +405,65 @@ UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
   tb->updating = 0;
   g_signal_connect(tb->band_dropdown, "notify::selected",
                    G_CALLBACK(on_band_changed), tb);
-  gtk_box_append(GTK_BOX(bar), tb->band_dropdown);
+  gtk_box_append(GTK_BOX(bar_top), tb->band_dropdown);
+
   tb->freq_spin = gtk_spin_button_new_with_range(100.0, 1700000.0, 1.0);
   gtk_spin_button_set_digits(GTK_SPIN_BUTTON(tb->freq_spin), 1);
   gtk_spin_button_set_value(GTK_SPIN_BUTTON(tb->freq_spin), init_khz);
   g_signal_connect(tb->freq_spin, "value-changed", G_CALLBACK(on_freq_changed),
                    tb);
-  gtk_box_append(GTK_BOX(bar), tb->freq_spin);
+  gtk_box_append(GTK_BOX(bar_top), tb->freq_spin);
+
   tb->gain_dropdown = gtk_drop_down_new(NULL, NULL);
   g_signal_connect(tb->gain_dropdown, "notify::selected",
                    G_CALLBACK(on_gain_changed), tb);
-  gtk_box_append(GTK_BOX(bar), tb->gain_dropdown);
+  gtk_box_append(GTK_BOX(bar_top), tb->gain_dropdown);
+
   tb->width_dropdown = gtk_drop_down_new(NULL, NULL);
   g_signal_connect(tb->width_dropdown, "notify::selected",
                    G_CALLBACK(on_width_changed), tb);
-  gtk_box_append(GTK_BOX(bar), tb->width_dropdown);
+  gtk_box_append(GTK_BOX(bar_top), tb->width_dropdown);
+
   ui_toolbar_refresh_source_bar(tb, default_dev);
+
   tb->level_bar = gtk_level_bar_new_for_interval(0.0, 1.0);
-  gtk_widget_set_size_request(tb->level_bar, 80, 14);
+  gtk_widget_set_size_request(tb->level_bar, 75, 14);
   gtk_widget_set_valign(tb->level_bar, GTK_ALIGN_CENTER);
-  gtk_box_append(GTK_BOX(bar), tb->level_bar);
+  gtk_box_append(GTK_BOX(bar_top), tb->level_bar);
+
   tb->level_label = gtk_label_new("-60 dBFS");
-  gtk_label_set_width_chars(GTK_LABEL(tb->level_label), 13);
-  gtk_label_set_max_width_chars(GTK_LABEL(tb->level_label), 13);
+  gtk_label_set_width_chars(GTK_LABEL(tb->level_label), 12);
+  gtk_label_set_max_width_chars(GTK_LABEL(tb->level_label), 12);
   gtk_label_set_ellipsize(GTK_LABEL(tb->level_label), PANGO_ELLIPSIZE_END);
   gtk_label_set_xalign(GTK_LABEL(tb->level_label), 0.5f);
-  gtk_widget_set_size_request(tb->level_label, 115, -1);
-  gtk_box_append(GTK_BOX(bar), tb->level_label);
+  gtk_box_append(GTK_BOX(bar_top), tb->level_label);
+
+  /* --- Row 2: Squelch, Decoder Toggles, Actions, Settings --- */
   tb->sql_scale =
       gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 2.0, 15.0, 0.2);
-  gtk_widget_set_size_request(tb->sql_scale, 95, -1);
+  gtk_widget_set_size_request(tb->sql_scale, 90, -1);
   tb->updating = 1;
   gtk_range_set_value(GTK_RANGE(tb->sql_scale), state->squelch_snr);
   tb->updating = 0;
   g_signal_connect(tb->sql_scale, "value-changed",
                    G_CALLBACK(on_squelch_changed), tb);
-  gtk_box_append(GTK_BOX(bar), tb->sql_scale);
+  gtk_box_append(GTK_BOX(bar_bot), tb->sql_scale);
+
   tb->sql_value_label = gtk_label_new("3.8 (AUTO)");
-  gtk_label_set_width_chars(GTK_LABEL(tb->sql_value_label), 12);
-  gtk_label_set_max_width_chars(GTK_LABEL(tb->sql_value_label), 12);
+  gtk_label_set_width_chars(GTK_LABEL(tb->sql_value_label), 11);
+  gtk_label_set_max_width_chars(GTK_LABEL(tb->sql_value_label), 11);
   gtk_label_set_ellipsize(GTK_LABEL(tb->sql_value_label), PANGO_ELLIPSIZE_END);
   gtk_label_set_xalign(GTK_LABEL(tb->sql_value_label), 0.5f);
-  gtk_widget_set_size_request(tb->sql_value_label, 105, -1);
-  gtk_box_append(GTK_BOX(bar), tb->sql_value_label);
+  gtk_box_append(GTK_BOX(bar_bot), tb->sql_value_label);
+
   tb->auto_toggle = gtk_toggle_button_new_with_label("Auto SQL");
   tb->updating = 1;
   gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(tb->auto_toggle),
                                state->auto_squelch != 0);
   tb->updating = 0;
   g_signal_connect(tb->auto_toggle, "toggled", G_CALLBACK(on_auto_toggled), tb);
-  gtk_box_append(GTK_BOX(bar), tb->auto_toggle);
+  gtk_box_append(GTK_BOX(bar_bot), tb->auto_toggle);
+
   tb->nb_toggle = gtk_toggle_button_new_with_label("NB");
   gtk_widget_set_tooltip_text(tb->nb_toggle,
                               "Broadband QRN impulse noise blanker");
@@ -451,7 +472,8 @@ UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
                                state->noise_blanker != 0);
   tb->updating = 0;
   g_signal_connect(tb->nb_toggle, "toggled", G_CALLBACK(on_nb_toggled), tb);
-  gtk_box_append(GTK_BOX(bar), tb->nb_toggle);
+  gtk_box_append(GTK_BOX(bar_bot), tb->nb_toggle);
+
   int has_nn = nn_morse_weights_loaded(),
       nn_on = (has_nn && state->use_nn_decoder != 0);
   tb->nn_toggle = gtk_toggle_button_new_with_label(nn_on ? "vit+nn" : "vit");
@@ -460,7 +482,8 @@ UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
   tb->updating = 0;
   gtk_widget_set_sensitive(tb->nn_toggle, has_nn != 0);
   g_signal_connect(tb->nn_toggle, "toggled", G_CALLBACK(on_nn_toggled), tb);
-  gtk_box_append(GTK_BOX(bar), tb->nn_toggle);
+  gtk_box_append(GTK_BOX(bar_bot), tb->nn_toggle);
+
   int has_wpm = nn_wpm_weights_loaded(),
       wpm_on = (has_wpm && state->use_nn_wpm != 0);
   tb->wpm_toggle = gtk_toggle_button_new_with_label(wpm_on ? "wpm+nn" : "wpm");
@@ -469,20 +492,24 @@ UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
   tb->updating = 0;
   gtk_widget_set_sensitive(tb->wpm_toggle, has_wpm != 0);
   g_signal_connect(tb->wpm_toggle, "toggled", G_CALLBACK(on_wpm_toggled), tb);
-  gtk_box_append(GTK_BOX(bar), tb->wpm_toggle);
+  gtk_box_append(GTK_BOX(bar_bot), tb->wpm_toggle);
+
   GtkWidget *clear_btn = gtk_button_new_with_label("Clear");
   g_signal_connect(clear_btn, "clicked", G_CALLBACK(on_clear_clicked), tb);
-  gtk_box_append(GTK_BOX(bar), clear_btn);
+  gtk_box_append(GTK_BOX(bar_bot), clear_btn);
+
   tb->rec_toggle = gtk_toggle_button_new_with_label("Rec");
   gtk_widget_set_tooltip_text(
       tb->rec_toggle, "Record live stream to WAV for offline decoder testing");
   gtk_widget_set_sensitive(tb->rec_toggle, !state->is_wav_mode);
   g_signal_connect(tb->rec_toggle, "toggled", G_CALLBACK(on_rec_toggled), tb);
-  gtk_box_append(GTK_BOX(bar), tb->rec_toggle);
-  GtkWidget *export_btn = gtk_button_new_with_label("Export Info");
+  gtk_box_append(GTK_BOX(bar_bot), tb->rec_toggle);
+
+  GtkWidget *export_btn = gtk_button_new_with_label("Export");
   g_signal_connect(export_btn, "clicked", G_CALLBACK(on_export_clicked), tb);
-  gtk_box_append(GTK_BOX(bar), export_btn);
-  gtk_box_append(GTK_BOX(bar), ui_toolbar_build_settings_button(tb));
+  gtk_box_append(GTK_BOX(bar_bot), export_btn);
+
+  gtk_box_append(GTK_BOX(bar_bot), ui_toolbar_build_settings_button(tb));
   return tb;
 }
 
