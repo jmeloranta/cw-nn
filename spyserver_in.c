@@ -15,6 +15,11 @@
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/time.h>
+
 
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
@@ -405,17 +410,33 @@ static int connect_host_port(const char *spec, const char *default_port) {
   int fd = -1;
   for (struct addrinfo *rp = res; rp; rp = rp->ai_next) {
     fd = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
-    if (fd >= 0 && connect(fd, rp->ai_addr, rp->ai_addrlen) == 0) {
+    if (fd < 0)
+      continue;
+    int flags = fcntl(fd, F_GETFL, 0);
+    fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    int rc = connect(fd, rp->ai_addr, rp->ai_addrlen);
+    if (rc < 0 && errno == EINPROGRESS) {
+      struct pollfd pfd = {.fd = fd, .events = POLLOUT};
+      if (poll(&pfd, 1, 3000) > 0) {
+        int err = 0;
+        socklen_t elen = sizeof(err);
+        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &elen) == 0 && err == 0)
+          rc = 0;
+      }
+    }
+    fcntl(fd, F_SETFL, flags);
+    if (rc == 0) {
       int one = 1;
       setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
       int rcvbuf = 262144;
       setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
+      struct timeval tv = {.tv_sec = 3, .tv_usec = 0};
+      setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+      setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
       break;
     }
-    if (fd >= 0) {
-      close(fd);
-      fd = -1;
-    }
+    close(fd);
+    fd = -1;
   }
   freeaddrinfo(res);
   return fd;
