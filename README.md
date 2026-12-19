@@ -94,7 +94,6 @@ make train
 ```
 *(To retrain only the CTC model without regenerating the other headers, run
 `make train-ctc && make`.)*
-
 ## Usage
 
 ```bash
@@ -192,3 +191,18 @@ clang-format -i *.c *.h
 clang-format --dry-run --Werror *.c *.h
 ```
 
+*(Note: Avoid running `clang-format` on large auto-generated `nn_*_weights.h`
+arrays unless needed, as `make format` automatically excludes them.)*
+
+## Cleaning Build Artifacts
+- `make clean`: Removes object files, binaries, and generated test WAVs
+  (preserves trained `nn_*_weights.h` headers).
+- `make clean-weights`: Removes generated training `.bin` datasets and
+  `nn_*_weights.h` headers.
+- `make distclean`: Runs both `clean` and `clean-weights`.
+
+## Acknowledgments
+- `Winrad_20090913_202519Z_7020kHz.wav` (48 kHz I/Q recording centered on
+  7020 kHz, recorded 2009-09-13 at 20:25:19Z during a 2009 IARU Region 1 CW
+  contest using a crystal-controlled SDR and an 80/40/30 m trap inverted-V
+  dipole at 9 m) courtesy of Klaus, DK3QN (DK3QN SDR .wav files).
