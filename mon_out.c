@@ -12,7 +12,7 @@
 #define MON_MASK (MON_RING - 1)
 #define MON_DECIM (SAMPLE_RATE / MON_RATE)
 #define MON_PITCH_HZ 650.0
-#define MON_PREFILL 4096
+#define MON_PREFILL 16384
 
 static pthread_mutex_t g_mon_lock = PTHREAD_MUTEX_INITIALIZER;
 static ma_device g_dev;
@@ -65,7 +65,7 @@ static void mon_cb(ma_device *dev, void *pOut, const void *pIn,
   unsigned int avail = h - t;
 
   if (!atomic_load_explicit(&g_started, memory_order_relaxed)) {
-    if (avail < 2048) {
+    if (avail < MON_PREFILL) {
       memset(out, 0, frameCount * sizeof(float));
       return;
     }
@@ -82,6 +82,8 @@ static void mon_cb(ma_device *dev, void *pOut, const void *pIn,
       out[i] = g_last_sample;
     }
     atomic_store_explicit(&g_tail, t + avail, memory_order_release);
+    if (avail == 0)
+      atomic_store_explicit(&g_started, 0, memory_order_relaxed);
     return;
   }
 

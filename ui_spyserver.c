@@ -32,6 +32,7 @@
 
 typedef struct {
   char *name;
+  char *country;
   char *device;
   char *host;
   int port;
@@ -55,6 +56,7 @@ G_DECLARE_FINAL_TYPE(SpyRow, spy_row, SPY, ROW, GObject)
 struct _SpyRow {
   GObject parent_instance;
   char *name;
+  char *country;
   char *device;
   char *host;
   int port;
@@ -75,6 +77,7 @@ G_DEFINE_TYPE(SpyRow, spy_row, G_TYPE_OBJECT)
 static void spy_row_finalize(GObject *obj) {
   SpyRow *r = SPY_ROW(obj);
   g_free(r->name);
+  g_free(r->country);
   g_free(r->device);
   g_free(r->host);
   G_OBJECT_CLASS(spy_row_parent_class)->finalize(obj);
@@ -133,6 +136,7 @@ typedef struct {
   uint32_t min_freq_hz;
   uint32_t current_iq_hz;
 } ProbeUpdate;
+
 typedef struct {
   SpyDialog *dlg;
   SpyList list;
@@ -178,6 +182,143 @@ typedef struct {
 } ProbeClientSync;
 #pragma pack(pop)
 
+static int str_contains_ci(const char *hay, const char *needle) {
+  if (!needle || !*needle)
+    return 1;
+  if (!hay)
+    return 0;
+  size_t nlen = strlen(needle);
+  for (const char *p = hay; *p; p++) {
+    size_t i = 0;
+    while (i < nlen && p[i] &&
+           tolower((unsigned char)p[i]) == tolower((unsigned char)needle[i]))
+      i++;
+    if (i == nlen)
+      return 1;
+  }
+  return 0;
+}
+
+static int is_true_hf_row(const SpyRow *r) {
+  if (r->min_freq_hz > 14000000LL)
+    return 0;
+  if (str_contains_ci(r->device, "HF+") ||
+      str_contains_ci(r->device, "SpyVerter") ||
+      str_contains_ci(r->device, "RX888") ||
+      str_contains_ci(r->name, "SpyVerter") ||
+      str_contains_ci(r->name, "Upconverter") ||
+      str_contains_ci(r->name, "HF+")) {
+    return 1;
+  }
+  if (str_contains_ci(r->device, "Airspy R2") ||
+      str_contains_ci(r->device, "Airspy Mini") ||
+      str_contains_ci(r->device, "RTL-SDR")) {
+    return 0;
+  }
+  if (r->max_freq_hz > 0 && r->max_freq_hz <= 300000000LL)
+    return 1;
+  return 0;
+}
+
+static int is_regional_apac(const SpyRow *r) {
+  const char *c = r->country ? r->country : "";
+  const char *n = r->name ? r->name : "";
+  const char *h = r->host ? r->host : "";
+  return str_contains_ci(c, "Australia") || str_contains_ci(c, "New Zealand") ||
+         str_contains_ci(c, "Japan") || str_contains_ci(c, "Indonesia") ||
+         str_contains_ci(c, "Singapore") || str_contains_ci(c, "Malaysia") ||
+         str_contains_ci(c, "Thailand") || str_contains_ci(c, "Taiwan") ||
+         str_contains_ci(c, "Korea") || str_contains_ci(c, "Philippines") ||
+         str_contains_ci(n, "VK") || str_contains_ci(n, "ZL") ||
+         str_contains_ci(n, "Australia") || str_contains_ci(h, ".au") ||
+         str_contains_ci(h, ".nz") || str_contains_ci(h, ".jp");
+}
+
+static const char *country_from_lat_lon(double lat, double lon) {
+  if (lat == 0.0 && lon == 0.0)
+    return "";
+  if (lat >= -44.0 && lat <= -10.0 && lon >= 112.0 && lon <= 155.0)
+    return "Australia";
+  if (lat >= -48.0 && lat <= -34.0 && lon >= 165.0 && lon <= 179.0)
+    return "New Zealand";
+  if (lat >= 30.0 && lat <= 46.0 && lon >= 129.0 && lon <= 146.0)
+    return "Japan";
+  if (lat >= 33.0 && lat <= 39.0 && lon >= 124.0 && lon <= 132.0)
+    return "South Korea";
+  if (lat >= 21.5 && lat <= 25.5 && lon >= 119.5 && lon <= 122.5)
+    return "Taiwan";
+  if (lat >= -11.0 && lat <= 6.0 && lon >= 95.0 && lon <= 141.0)
+    return "Indonesia";
+  if (lat >= 1.0 && lat <= 7.5 && lon >= 99.5 && lon <= 119.5)
+    return "Malaysia/SG";
+  if (lat >= 5.5 && lat <= 21.0 && lon >= 97.0 && lon <= 106.0)
+    return "Thailand";
+  if (lat >= 18.0 && lat <= 54.0 && lon >= 73.0 && lon <= 135.0)
+    return "China";
+  if (lat >= 6.0 && lat <= 36.0 && lon >= 68.0 && lon <= 97.5)
+    return "India";
+  if (lat >= 49.5 && lat <= 61.0 && lon >= -8.5 && lon <= 2.0)
+    return "UK";
+  if (lat >= 51.3 && lat <= 55.5 && lon >= -10.6 && lon < -5.5)
+    return "Ireland";
+  if (lat >= 36.0 && lat <= 43.8 && lon >= -9.5 && lon <= 3.5)
+    return "Spain/PT";
+  if (lat >= 42.0 && lat <= 51.2 && lon >= -5.0 && lon <= 8.2)
+    return "France";
+  if (lat >= 50.7 && lat <= 53.7 && lon >= 3.3 && lon <= 7.3)
+    return "Netherlands";
+  if (lat >= 49.5 && lat <= 51.5 && lon >= 2.5 && lon <= 6.4)
+    return "Belgium";
+  if (lat >= 45.8 && lat <= 47.9 && lon >= 5.9 && lon <= 10.5)
+    return "Switzerland";
+  if (lat >= 46.4 && lat <= 49.1 && lon >= 9.5 && lon <= 17.2)
+    return "Austria";
+  if (lat >= 47.2 && lat <= 55.1 && lon >= 5.8 && lon <= 15.1)
+    return "Germany";
+  if (lat >= 36.5 && lat <= 47.1 && lon >= 6.6 && lon <= 18.6)
+    return "Italy";
+  if (lat >= 54.5 && lat <= 57.8 && lon >= 8.0 && lon <= 13.0)
+    return "Denmark";
+  if (lat >= 58.0 && lat <= 71.2 && lon >= 4.5 && lon < 12.0)
+    return "Norway";
+  if (lat >= 55.3 && lat <= 69.1 && lon >= 11.0 && lon <= 24.2)
+    return "Sweden";
+  if (lat >= 59.8 && lat <= 70.1 && lon >= 20.5 && lon <= 31.6)
+    return "Finland";
+  if (lat >= 49.0 && lat <= 54.9 && lon >= 14.1 && lon <= 24.2)
+    return "Poland";
+  if (lat >= 48.5 && lat <= 51.1 && lon >= 12.1 && lon <= 18.9)
+    return "Czechia";
+  if (lat >= 45.7 && lat <= 48.6 && lon >= 16.1 && lon <= 22.9)
+    return "Hungary";
+  if (lat >= 43.6 && lat <= 48.3 && lon >= 20.2 && lon <= 29.8)
+    return "Romania";
+  if (lat >= 34.8 && lat <= 41.8 && lon >= 19.3 && lon <= 28.3)
+    return "Greece";
+  if (lat >= 44.3 && lat <= 52.4 && lon >= 22.1 && lon <= 40.2)
+    return "Ukraine";
+  if (lat >= 41.0 && lat <= 75.0 && lon >= 27.0 && lon <= 180.0)
+    return "Russia";
+  if (lat >= 24.5 && lat <= 49.4 && lon >= -125.0 && lon <= -66.5)
+    return "USA";
+  if (lat >= 41.7 && lat <= 83.0 && lon >= -141.0 && lon <= -52.0)
+    return "Canada";
+  if (lat >= 14.5 && lat <= 32.8 && lon >= -118.0 && lon <= -86.5)
+    return "Mexico";
+  if (lat >= -34.0 && lat <= 5.3 && lon >= -74.0 && lon <= -34.5)
+    return "Brazil";
+  if (lat >= -55.0 && lat <= -21.8 && lon >= -73.6 && lon <= -53.6)
+    return "Argentina";
+  if (lat >= -35.0 && lat <= -22.0 && lon >= 16.4 && lon <= 33.0)
+    return "South Africa";
+  return "";
+}
+static uint64_t monotonic_ms(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint64_t)ts.tv_sec * 1000ull + (uint64_t)(ts.tv_nsec / 1000000ull);
+}
+
 static int probe_spyserver_tcp(const char *host, int port,
                                uint32_t *out_max_rate, uint32_t *out_min_freq,
                                int *out_can_control, uint32_t *out_iq_hz) {
@@ -215,7 +356,7 @@ static int probe_spyserver_tcp(const char *host, int port,
   if (fd < 0)
     return 0;
 
-  struct timeval tv = {.tv_sec = 1, .tv_usec = 500000};
+  struct timeval tv = {.tv_sec = 1, .tv_usec = 200000};
   setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
   setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 
@@ -244,7 +385,8 @@ static int probe_spyserver_tcp(const char *host, int port,
   if (out_iq_hz)
     *out_iq_hz = 0;
 
-  for (int i = 0; i < 4; i++) {
+  uint64_t deadline = monotonic_ms() + 2500ull;
+  for (int i = 0; i < 4 && monotonic_ms() < deadline; i++) {
     ProbeMsgHdr hdr;
     if (recv(fd, &hdr, sizeof(hdr), MSG_WAITALL) != (ssize_t)sizeof(hdr))
       break;
@@ -292,8 +434,10 @@ static int probe_spyserver_tcp(const char *host, int port,
   close(fd);
   return ok;
 }
+
 static void spy_entry_clear(SpyEntry *e) {
   free(e->name);
+  free(e->country);
   free(e->device);
   free(e->host);
   memset(e, 0, sizeof(*e));
@@ -401,7 +545,6 @@ static const char *skip_json_value(const char *p, const char *end) {
     p++;
   return p;
 }
-
 static void parse_spyserver_json(const char *text, size_t len, SpyList *out) {
   const char *end = text + len;
   const char *br = (const char *)memchr(text, '[', len);
@@ -423,6 +566,7 @@ static void parse_spyserver_json(const char *text, size_t len, SpyList *out) {
     e.port = 5555;
     e.online = 1;
     e.max_clients = 1;
+    double lat = 0.0, lon = 0.0;
     char *ip_fallback = NULL;
 
     while (p < end && *p != '}') {
@@ -465,6 +609,13 @@ static void parse_spyserver_json(const char *text, size_t len, SpyList *out) {
             e.name = sval;
             sval = NULL;
           }
+        } else if (strcmp(key, "antennaLocation") == 0) {
+          const char *lat_p = strstr(sval, "\"lat\"");
+          const char *lon_p = strstr(sval, "\"long\"");
+          if (lat_p && (lat_p = strchr(lat_p, ':')))
+            lat = strtod(lat_p + 1, NULL);
+          if (lon_p && (lon_p = strchr(lon_p, ':')))
+            lon = strtod(lon_p + 1, NULL);
         } else if (strcmp(key, "deviceType") == 0) {
           free(e.device);
           e.device = sval;
@@ -487,11 +638,17 @@ static void parse_spyserver_json(const char *text, size_t len, SpyList *out) {
             e.port = pv;
         } else if (strcmp(key, "streaming") == 0) {
           e.streaming = (strcmp(sval, "true") == 0 || strcmp(sval, "1") == 0);
+        } else if (strcmp(key, "fullControlAllowed") == 0) {
+          if (strcmp(sval, "false") == 0 || strcmp(sval, "0") == 0)
+            e.streaming = 1;
         } else if (strcmp(key, "online") == 0) {
           e.online = (strcmp(sval, "true") == 0 || strcmp(sval, "1") == 0);
-        } else if (strcmp(key, "currentClients") == 0) {
-          e.clients = (int)strtol(sval, NULL, 10);
-        } else if (strcmp(key, "maximumClients") == 0) {
+        } else if (strcmp(key, "currentClientCount") == 0 ||
+                   strcmp(key, "currentClients") == 0) {
+          if (isdigit((unsigned char)sval[0]))
+            e.clients = (int)strtol(sval, NULL, 10);
+        } else if (strcmp(key, "maximumClients") == 0 ||
+                   strcmp(key, "maxClients") == 0) {
           e.max_clients = (int)strtol(sval, NULL, 10);
         } else if (strcmp(key, "minimumFrequency") == 0) {
           e.min_freq_hz = strtoll(sval, NULL, 10);
@@ -515,10 +672,25 @@ static void parse_spyserver_json(const char *text, size_t len, SpyList *out) {
     }
     free(ip_fallback);
 
+    if (e.max_clients > 0 && e.clients >= e.max_clients)
+      e.streaming = 1;
+
     if (e.host && e.host[0]) {
       if (!e.name || !e.name[0]) {
         free(e.name);
         e.name = strdup(e.host);
+      }
+      if (!e.country || !e.country[0]) {
+        const char *geo = country_from_lat_lon(lat, lon);
+        if (geo[0]) {
+          free(e.country);
+          e.country = strdup(geo);
+        } else if (lat != 0.0 || lon != 0.0) {
+          char coords[48];
+          snprintf(coords, sizeof(coords), "%.1f, %.1f", lat, lon);
+          free(e.country);
+          e.country = strdup(coords);
+        }
       }
       if (!e.device)
         e.device = strdup("SpyServer");
@@ -545,6 +717,7 @@ static void parse_spyserver_json(const char *text, size_t len, SpyList *out) {
     p = skip_ws(p, end);
   }
 }
+
 static int cache_path(char *buf, size_t sz) {
   const char *home = getenv("HOME");
   if (!home || !*home)
@@ -662,15 +835,19 @@ static gboolean on_probe_item_done(gpointer data) {
       } else {
         r->online = 0;
       }
-      g_object_unref(r);
-      gtk_filter_changed(dlg->filter, GTK_FILTER_CHANGE_DIFFERENT);
+      g_list_model_items_changed(G_LIST_MODEL(dlg->store), u->store_idx, 1, 1);
+
       if (dlg->auto_pick_pending && u->ok && !r->streaming &&
-          r->can_control != 0 && r->min_freq_hz <= 14000000LL) {
+          r->can_control != 0 && is_true_hf_row(r)) {
         dlg->auto_pick_pending = 0;
         if (dlg->on_select)
           dlg->on_select(u->host, u->port, dlg->user_data);
+        g_object_unref(r);
         gtk_window_close(dlg->window);
+        free(u);
+        return G_SOURCE_REMOVE;
       }
+      g_object_unref(r);
     }
   }
   free(u);
@@ -681,11 +858,19 @@ static gboolean on_probe_batch_done(gpointer data) {
   ProbeBatch *b = (ProbeBatch *)data;
   SpyDialog *dlg = b->dlg;
   atomic_fetch_sub(&dlg->active_probes, 1);
-  if (!dlg->destroyed && dlg->auto_pick_pending) {
-    dlg->auto_pick_pending = 0;
-    gtk_widget_set_sensitive(dlg->auto_btn, TRUE);
-    gtk_label_set_text(GTK_LABEL(dlg->status_label),
-                       "No responsive tunable HF SpyServer found");
+  if (!dlg->destroyed) {
+    gtk_filter_changed(dlg->filter, GTK_FILTER_CHANGE_DIFFERENT);
+    if (dlg->auto_pick_pending) {
+      dlg->auto_pick_pending = 0;
+      gtk_widget_set_sensitive(dlg->auto_btn, TRUE);
+      gtk_label_set_text(GTK_LABEL(dlg->status_label),
+                         "No responsive tunable HF SpyServer found");
+    } else {
+      guint n = g_list_model_get_n_items(G_LIST_MODEL(dlg->store));
+      char msg[128];
+      snprintf(msg, sizeof(msg), "%u SpyServers ready", n);
+      gtk_label_set_text(GTK_LABEL(dlg->status_label), msg);
+    }
   }
   free(b->targets);
   free(b);
@@ -740,6 +925,7 @@ static void *probe_supervisor(void *arg) {
   g_idle_add(on_probe_batch_done, b);
   return NULL;
 }
+
 static void start_tcp_probe(SpyDialog *dlg, size_t max_candidates) {
   int gen = atomic_fetch_add(&dlg->probe_gen, 1) + 1;
   guint n = g_list_model_get_n_items(G_LIST_MODEL(dlg->store));
@@ -749,17 +935,20 @@ static void start_tcp_probe(SpyDialog *dlg, size_t max_candidates) {
   if (!all)
     return;
   size_t cnt = 0;
-  for (guint i = 0; i < n && cnt < max_candidates; i++) {
-    SpyRow *r = SPY_ROW(g_list_model_get_item(G_LIST_MODEL(dlg->store), i));
-    if (r) {
-      if (r->online && !r->streaming && r->verified == 0 &&
-          r->min_freq_hz <= 30000000LL) {
-        snprintf(all[cnt].host, sizeof(all[cnt].host), "%s", r->host);
-        all[cnt].port = r->port;
-        all[cnt].store_idx = i;
-        cnt++;
+  for (guint pass = 0; pass < 2; pass++) {
+    int want_apac = (pass == 0);
+    for (guint i = 0; i < n && cnt < max_candidates; i++) {
+      SpyRow *r = SPY_ROW(g_list_model_get_item(G_LIST_MODEL(dlg->store), i));
+      if (r) {
+        if (r->online && !r->streaming && r->verified == 0 &&
+            is_true_hf_row(r) && (is_regional_apac(r) == want_apac)) {
+          snprintf(all[cnt].host, sizeof(all[cnt].host), "%s", r->host);
+          all[cnt].port = r->port;
+          all[cnt].store_idx = i;
+          cnt++;
+        }
+        g_object_unref(r);
       }
-      g_object_unref(r);
     }
   }
   if (cnt == 0) {
@@ -778,7 +967,8 @@ static void start_tcp_probe(SpyDialog *dlg, size_t max_candidates) {
   atomic_init(&b->next_idx, 0);
   atomic_fetch_add(&dlg->active_probes, 1);
   pthread_t sup_th;
-  if (pthread_create(&sup_th, NULL, probe_supervisor, b) == 0) {
+  pthread_t *sup_ptr = &sup_th;
+  if (pthread_create(sup_ptr, NULL, probe_supervisor, b) == 0) {
     pthread_detach(sup_th);
   } else {
     atomic_fetch_sub(&dlg->active_probes, 1);
@@ -804,6 +994,7 @@ static gboolean on_fetch_done(gpointer data) {
     SpyEntry *e = &res->list.items[i];
     SpyRow *row = (SpyRow *)g_object_new(SPY_TYPE_ROW, NULL);
     row->name = g_strdup(e->name ? e->name : "");
+    row->country = g_strdup(e->country ? e->country : "");
     row->device = g_strdup(e->device ? e->device : "");
     row->host = g_strdup(e->host ? e->host : "");
     row->port = e->port;
@@ -818,9 +1009,9 @@ static gboolean on_fetch_done(gpointer data) {
   }
   char msg[320];
   if (res->list.count > 0) {
-    snprintf(msg, sizeof(msg), "%zu SpyServers loaded%s — probing TCP...",
+    snprintf(msg, sizeof(msg), "%zu SpyServers loaded%s — probing HF TCP...",
              res->list.count, res->from_cache ? " (cached)" : "");
-    start_tcp_probe(dlg, 48);
+    start_tcp_probe(dlg, 128);
   } else if (res->err[0] != '\0') {
     snprintf(msg, sizeof(msg), "%s", res->err);
   } else {
@@ -926,23 +1117,6 @@ static void start_refresh(SpyDialog *dlg, int force_net) {
   }
 }
 
-static int str_contains_ci(const char *hay, const char *needle) {
-  if (!needle || !*needle)
-    return 1;
-  if (!hay)
-    return 0;
-  size_t nlen = strlen(needle);
-  for (const char *p = hay; *p; p++) {
-    size_t i = 0;
-    while (i < nlen && p[i] &&
-           tolower((unsigned char)p[i]) == tolower((unsigned char)needle[i]))
-      i++;
-    if (i == nlen)
-      return 1;
-  }
-  return 0;
-}
-
 static gboolean row_match_fn(gpointer item, gpointer ud) {
   SpyRow *r = SPY_ROW(item);
   SpyDialog *dlg = (SpyDialog *)ud;
@@ -951,26 +1125,42 @@ static gboolean row_match_fn(gpointer item, gpointer ud) {
       return FALSE;
   }
   if (gtk_check_button_get_active(GTK_CHECK_BUTTON(dlg->hf_only_check))) {
-    if (r->min_freq_hz > 30000000LL)
+    if (!is_true_hf_row(r))
       return FALSE;
   }
   const char *q = gtk_editable_get_text(GTK_EDITABLE(dlg->search_entry));
   if (q && *q) {
-    return str_contains_ci(r->name, q) || str_contains_ci(r->device, q) ||
-           str_contains_ci(r->host, q);
+    return str_contains_ci(r->name, q) || str_contains_ci(r->country, q) ||
+           str_contains_ci(r->device, q) || str_contains_ci(r->host, q);
   }
   return TRUE;
 }
-
 static int cmp_str(gconstpointer a, gconstpointer b, gpointer ud) {
   int col = GPOINTER_TO_INT(ud);
   const SpyRow *ra = SPY_ROW((gpointer)a);
   const SpyRow *rb = SPY_ROW((gpointer)b);
-  const char *sa = (col == 0) ? ra->name : (col == 1 ? ra->device : ra->host);
-  const char *sb = (col == 0) ? rb->name : (col == 1 ? rb->device : rb->host);
+  const char *sa = NULL;
+  const char *sb = NULL;
+  switch (col) {
+  case 0:
+    sa = ra->name;
+    sb = rb->name;
+    break;
+  case 1:
+    sa = ra->country;
+    sb = rb->country;
+    break;
+  case 2:
+    sa = ra->device;
+    sb = rb->device;
+    break;
+  default:
+    sa = ra->host;
+    sb = rb->host;
+    break;
+  }
   return g_ascii_strcasecmp(sa ? sa : "", sb ? sb : "");
 }
-
 static int cmp_min_freq(gconstpointer a, gconstpointer b, gpointer ud) {
   (void)ud;
   const SpyRow *ra = SPY_ROW((gpointer)a);
@@ -978,43 +1168,52 @@ static int cmp_min_freq(gconstpointer a, gconstpointer b, gpointer ud) {
   return (ra->min_freq_hz > rb->min_freq_hz) -
          (ra->min_freq_hz < rb->min_freq_hz);
 }
-
 static void on_filter_changed(GtkWidget *w, gpointer ud) {
   (void)w;
   SpyDialog *dlg = (SpyDialog *)ud;
   gtk_filter_changed(dlg->filter, GTK_FILTER_CHANGE_DIFFERENT);
 }
-
 static void on_refresh_clicked(GtkButton *btn, gpointer ud) {
   (void)btn;
   start_refresh((SpyDialog *)ud, 1);
 }
-
 static void on_auto_pick_clicked(GtkButton *btn, gpointer ud) {
   (void)btn;
   SpyDialog *dlg = (SpyDialog *)ud;
   guint n = g_list_model_get_n_items(G_LIST_MODEL(dlg->store));
+  SpyRow *best = NULL;
   for (guint i = 0; i < n; i++) {
     SpyRow *r = SPY_ROW(g_list_model_get_item(G_LIST_MODEL(dlg->store), i));
     if (r) {
       if (r->verified == 1 && r->online && !r->streaming &&
-          r->can_control != 0 && r->min_freq_hz <= 14000000LL) {
-        if (dlg->on_select)
-          dlg->on_select(r->host, r->port, dlg->user_data);
-        g_object_unref(r);
-        gtk_window_close(dlg->window);
-        return;
+          r->can_control != 0 && is_true_hf_row(r)) {
+        if (is_regional_apac(r)) {
+          if (best)
+            g_object_unref(best);
+          best = r;
+          break;
+        }
+        if (!best) {
+          best = r;
+          continue;
+        }
       }
       g_object_unref(r);
     }
+  }
+  if (best) {
+    if (dlg->on_select)
+      dlg->on_select(best->host, best->port, dlg->user_data);
+    g_object_unref(best);
+    gtk_window_close(dlg->window);
+    return;
   }
   dlg->auto_pick_pending = 1;
   gtk_widget_set_sensitive(dlg->auto_btn, FALSE);
   gtk_label_set_text(GTK_LABEL(dlg->status_label),
                      "Probing SpyServers for tunable HF receiver...");
-  start_tcp_probe(dlg, 96);
+  start_tcp_probe(dlg, 256);
 }
-
 static void activate_selected(SpyDialog *dlg) {
   gpointer obj = gtk_single_selection_get_selected_item(dlg->selection);
   if (!obj)
@@ -1024,19 +1223,16 @@ static void activate_selected(SpyDialog *dlg) {
     dlg->on_select(r->host, r->port, dlg->user_data);
   gtk_window_close(dlg->window);
 }
-
 static void on_connect_clicked(GtkButton *btn, gpointer ud) {
   (void)btn;
   activate_selected((SpyDialog *)ud);
 }
-
 static void on_row_activated(GtkColumnView *view, guint pos, gpointer ud) {
   (void)view;
   SpyDialog *dlg = (SpyDialog *)ud;
   gtk_single_selection_set_selected(dlg->selection, pos);
   activate_selected(dlg);
 }
-
 static void setup_label_cell(GtkSignalListItemFactory *f, GtkListItem *item,
                              gpointer ud) {
   (void)f;
@@ -1046,7 +1242,6 @@ static void setup_label_cell(GtkSignalListItemFactory *f, GtkListItem *item,
   gtk_label_set_ellipsize(GTK_LABEL(lbl), PANGO_ELLIPSIZE_END);
   gtk_list_item_set_child(item, lbl);
 }
-
 static void bind_col(GtkSignalListItemFactory *f, GtkListItem *item,
                      gpointer ud) {
   (void)f;
@@ -1078,9 +1273,12 @@ static void bind_col(GtkSignalListItemFactory *f, GtkListItem *item,
     }
     break;
   case 1:
-    gtk_label_set_text(lbl, r->device ? r->device : "");
+    gtk_label_set_text(lbl, r->country ? r->country : "");
     break;
   case 2:
+    gtk_label_set_text(lbl, r->device ? r->device : "");
+    break;
+  case 3:
     if (r->max_freq_hz > 0) {
       snprintf(buf, sizeof(buf), "%.2f - %.1f MHz",
                (double)r->min_freq_hz / 1e6, (double)r->max_freq_hz / 1e6);
@@ -1089,7 +1287,7 @@ static void bind_col(GtkSignalListItemFactory *f, GtkListItem *item,
     }
     gtk_label_set_text(lbl, buf);
     break;
-  case 3:
+  case 4:
     if (r->verified == 1 && r->can_control == 1)
       snprintf(buf, sizeof(buf), "Tunable");
     else if (r->verified == 1 && r->can_control == 0)
@@ -1098,7 +1296,7 @@ static void bind_col(GtkSignalListItemFactory *f, GtkListItem *item,
       snprintf(buf, sizeof(buf), "%s", r->streaming ? "In Use" : "Free");
     gtk_label_set_text(lbl, buf);
     break;
-  case 4:
+  case 5:
     snprintf(buf, sizeof(buf), "%s:%d", r->host ? r->host : "", r->port);
     gtk_label_set_text(lbl, buf);
     break;
@@ -1138,7 +1336,7 @@ void ui_spyserver_show_dialog(GtkWindow *parent, SpyServerSelectCb on_select,
   GtkWidget *win = gtk_window_new();
   dlg->window = GTK_WINDOW(win);
   gtk_window_set_title(dlg->window, "Available Airspy SpyServers");
-  gtk_window_set_default_size(dlg->window, 920, 480);
+  gtk_window_set_default_size(dlg->window, 1020, 480);
   gtk_window_set_modal(dlg->window, TRUE);
   if (parent)
     gtk_window_set_transient_for(dlg->window, parent);
@@ -1184,23 +1382,27 @@ void ui_spyserver_show_dialog(GtkWindow *parent, SpyServerSelectCb on_select,
                             GTK_SELECTION_MODEL(dlg->selection));
   g_signal_connect(cv, "activate", G_CALLBACK(on_row_activated), dlg);
   GtkColumnViewColumn *freq_col =
-      make_col("Range", 2, 160,
+      make_col("Range", 3, 150,
                GTK_SORTER(gtk_custom_sorter_new(cmp_min_freq, NULL, NULL)));
   gtk_column_view_append_column(
-      GTK_COLUMN_VIEW(cv), make_col("Station", 0, 290,
+      GTK_COLUMN_VIEW(cv), make_col("Station", 0, 270,
                                     GTK_SORTER(gtk_custom_sorter_new(
                                         cmp_str, GINT_TO_POINTER(0), NULL))));
   gtk_column_view_append_column(
-      GTK_COLUMN_VIEW(cv), make_col("Hardware", 1, 150,
+      GTK_COLUMN_VIEW(cv), make_col("Country", 1, 130,
                                     GTK_SORTER(gtk_custom_sorter_new(
                                         cmp_str, GINT_TO_POINTER(1), NULL))));
-  gtk_column_view_append_column(GTK_COLUMN_VIEW(cv), freq_col);
-  gtk_column_view_append_column(GTK_COLUMN_VIEW(cv),
-                                make_col("Status", 3, 90, NULL));
   gtk_column_view_append_column(
-      GTK_COLUMN_VIEW(cv), make_col("Host", 4, 200,
+      GTK_COLUMN_VIEW(cv), make_col("Hardware", 2, 145,
                                     GTK_SORTER(gtk_custom_sorter_new(
                                         cmp_str, GINT_TO_POINTER(2), NULL))));
+  gtk_column_view_append_column(GTK_COLUMN_VIEW(cv), freq_col);
+  gtk_column_view_append_column(GTK_COLUMN_VIEW(cv),
+                                make_col("Status", 4, 85, NULL));
+  gtk_column_view_append_column(
+      GTK_COLUMN_VIEW(cv), make_col("Host", 5, 195,
+                                    GTK_SORTER(gtk_custom_sorter_new(
+                                        cmp_str, GINT_TO_POINTER(3), NULL))));
   gtk_column_view_sort_by_column(GTK_COLUMN_VIEW(cv), freq_col,
                                  GTK_SORT_ASCENDING);
   GtkWidget *scroll = gtk_scrolled_window_new();
