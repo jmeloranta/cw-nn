@@ -70,8 +70,11 @@ static int parse_int_arg(const char *s, int *out) {
   return 1;
 }
 
-static int prescan_config_arg(int argc, char **argv, DecoderState *state) {
+static int prescan_cli_flags(int argc, char **argv, DecoderState *state,
+                             int *has_cli_wav) {
   int explicit_cfg = 0;
+  if (has_cli_wav)
+    *has_cli_wav = 0;
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "--config") == 0 && i + 1 < argc) {
       config_set_path(state, argv[++i]);
@@ -79,11 +82,44 @@ static int prescan_config_arg(int argc, char **argv, DecoderState *state) {
     } else if (strncmp(argv[i], "--config=", 9) == 0 && argv[i][9] != '\0') {
       config_set_path(state, argv[i] + 9);
       explicit_cfg = 1;
+    } else if (argv[i][0] == '-') {
+      if ((strcmp(argv[i], "--call") == 0 || strcmp(argv[i], "-s") == 0 ||
+           strcmp(argv[i], "--squelch") == 0 ||
+           strcmp(argv[i], "--nb-level") == 0 ||
+           strcmp(argv[i], "--nb-thresh") == 0 || strcmp(argv[i], "-f") == 0 ||
+           strcmp(argv[i], "--freq") == 0 || strcmp(argv[i], "-w") == 0 ||
+           strcmp(argv[i], "--width") == 0 || strcmp(argv[i], "-d") == 0 ||
+           strcmp(argv[i], "--db") == 0 || strcmp(argv[i], "--lua") == 0 ||
+           strcmp(argv[i], "--iq-offset") == 0 ||
+           strcmp(argv[i], "--spyserver") == 0 ||
+           strcmp(argv[i], "--spyserver-gain") == 0 ||
+           strcmp(argv[i], "--rtltcp") == 0 ||
+           strcmp(argv[i], "--kiwisdr") == 0 ||
+           strcmp(argv[i], "--rtlsdr-gain") == 0 ||
+           strcmp(argv[i], "--rtlsdr-direct") == 0 ||
+           strcmp(argv[i], "--tuner-bw") == 0 ||
+           strcmp(argv[i], "--ppm") == 0 ||
+           strcmp(argv[i], "--upconverter") == 0 ||
+           strcmp(argv[i], "-l") == 0 || strcmp(argv[i], "--log") == 0 ||
+           strcmp(argv[i], "-c") == 0 || strcmp(argv[i], "--csv") == 0) &&
+          i + 1 < argc) {
+        i++;
+      } else if (strcmp(argv[i], "--telnet") == 0 && i + 1 < argc &&
+                 isdigit((unsigned char)argv[i + 1][0])) {
+        i++;
+      } else if (strcmp(argv[i], "--rtlsdr") == 0 && i + 1 < argc &&
+                 isdigit((unsigned char)argv[i + 1][0])) {
+        i++;
+      } else if (strcmp(argv[i], "--record") == 0 && i + 1 < argc &&
+                 argv[i + 1][0] != '-') {
+        i++;
+      }
+    } else if (has_cli_wav) {
+      *has_cli_wav = 1;
     }
   }
   return explicit_cfg;
 }
-
 static void print_usage(const char *prog) {
   printf("Usage: %s [options] [input.wav]\n", prog);
   printf("      --config <path>      Config file path (default: "
@@ -304,13 +340,14 @@ static int parse_args(int argc, char **argv, DecoderState *state,
 int main(int argc, char **argv) {
   struct sigaction sa;
   setenv("OMP_WAIT_POLICY", "PASSIVE", 0);
-  int max_omp = omp_get_num_procs() / 2;
-  if (max_omp < 2)
-    max_omp = 2;
-  if (max_omp > 4)
-    max_omp = 4;
-  if (omp_get_max_threads() > max_omp)
+  if (!getenv("OMP_NUM_THREADS")) {
+    int max_omp = omp_get_num_procs() / 2;
+    if (max_omp < 2)
+      max_omp = 2;
+    if (max_omp > 16)
+      max_omp = 16;
     omp_set_num_threads(max_omp);
+  }
   signal(SIGPIPE, SIG_IGN);
   memset(&sa, 0, sizeof(sa));
   sa.sa_handler = handle_sigint;
@@ -342,10 +379,12 @@ int main(int argc, char **argv) {
 
   online_verify_init();
   config_init_default_path(state);
-  int explicit_cfg = prescan_config_arg(argc, argv, state);
+  int has_cli_wav = 0;
+  int explicit_cfg = prescan_cli_flags(argc, argv, state, &has_cli_wav);
   const char *test_env = getenv("CWSKIMMER_NO_ONLINE_VERIFY");
-  int is_test_run = (test_env && test_env[0] == '1' && !explicit_cfg);
-  if (!is_test_run)
+  int skip_cfg =
+      ((test_env && test_env[0] == '1') || has_cli_wav) && !explicit_cfg;
+  if (!skip_cfg)
     config_load(state);
 
   const char *wav_path = NULL;
@@ -376,7 +415,7 @@ int main(int argc, char **argv) {
     state->dial_khz = 7020.0;
   if (state->iq_mode && state->dial_khz > 1.5)
     state->dial_khz += state->iq_offset_khz - 1.5;
-  if (!is_test_run && (explicit_cfg || argc > 1))
+  if (!skip_cfg && (explicit_cfg || argc > 1))
     config_save(state);
   if (state->use_nn_decoder && !nn_morse_weights_loaded())
     fprintf(stderr, "[NN] Warning: nn_weights.h not compiled in.\n");

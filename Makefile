@@ -141,7 +141,7 @@ clean-weights:
 	rm -f nn_train_data.bin nn_wpm_data.bin nn_ctc_data.bin $(NN_HEADERS) nn_ctc_weights.h
 # --- Testing & Maintenance ---
 
-tests nn-tests contest-test nn-contest-test: export CWSKIMMER_NO_ONLINE_VERIFY := 1
+tests nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test: export CWSKIMMER_NO_ONLINE_VERIFY := 1
 
 test: tests
 
