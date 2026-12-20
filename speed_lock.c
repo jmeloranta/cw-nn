@@ -610,8 +610,9 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
         snprintf(cands[1], sizeof(cands[1]), "%.71s", lua_word);
       }
       costs[0] = win_vit_cost;
-      double safe_conf =
-          (win_ctc_ok && win_ctc_conf > 0.05f) ? (double)win_ctc_conf : 0.35;
+      int ctc_matched = (win_ctc_ok && strcmp(lua_word, win_ctc_word) == 0 &&
+			 win_ctc_conf > 0.05f);
+      double safe_conf = ctc_matched ? (double)win_ctc_conf : 0.25;
       costs[1] = -log(safe_conf) * 0.85;
       int pick = nn_rerank_pick_best(cands, costs, 2);
       snprintf(decoded_word, sizeof(decoded_word), "%s", raw_cands[pick]);

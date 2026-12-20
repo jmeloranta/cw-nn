@@ -134,11 +134,12 @@ static void gen_call(uint32_t *rng, char out[24]) {
     snprintf(out, 24, "%s%c%s%s", p, area, suf, port);
   }
 }
+
 static void gen_utterance(uint32_t *rng, char out[72]) {
   char c1[24], c2[24];
   gen_call(rng, c1);
   gen_call(rng, c2);
-  int m = (int)(rng_next(rng) % 8u);
+  int m = (int)(rng_next(rng) % 10u);
   if (m == 0)
     snprintf(out, 72, "CQ %s %s TEST", c1, c1);
   else if (m == 1)
@@ -154,6 +155,10 @@ static void gen_utterance(uint32_t *rng, char out[72]) {
     snprintf(out, 72, "R %s TU 73", c1);
   else if (m == 6)
     snprintf(out, 72, "CQ DX DE %s %s K", c1, c1);
+  else if (m == 7)
+    snprintf(out, 72, "CQ POTA DE %s/P K", c1);
+  else if (m == 8)
+    snprintf(out, 72, "CQ SOTA DE %s/P K", c1);
   else
     snprintf(out, 72, "%s 599 %03u TU", c1, 1 + (rng_next(rng) % 999u));
 }

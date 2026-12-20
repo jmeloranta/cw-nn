@@ -590,6 +590,39 @@ static float contest_bigram_bonus(CwTokKind prev, CwTokKind cur) {
   return 0.0f;
 }
 
+static int is_valid_portable_suffix(const char *suf, int slen, int partial) {
+  if (slen <= 0)
+    return partial ? 1 : 0;
+  if (slen == 1) {
+    char c = suf[0];
+    if (c == 'P' || c == 'M' || (c >= '0' && c <= '9'))
+      return 1;
+    return partial && (c == 'Q' || c == 'A' || c == 'L');
+  }
+  if (partial) {
+    return (strncmp("QRP", suf, (size_t)slen) == 0 ||
+            strncmp("MM", suf, (size_t)slen) == 0 ||
+            strncmp("AM", suf, (size_t)slen) == 0 ||
+            strncmp("LH", suf, (size_t)slen) == 0 ||
+            strncmp("KT", suf, (size_t)slen) == 0);
+  }
+  return (strcmp(suf, "QRP") == 0 || strcmp(suf, "MM") == 0 ||
+          strcmp(suf, "AM") == 0 || strcmp(suf, "LH") == 0 ||
+          strcmp(suf, "KT") == 0);
+}
+
+static int is_exchange_number(const char *w, int wlen) {
+  if (wlen < 1 || wlen > 4)
+    return 0;
+  for (int i = 0; i < wlen; i++) {
+    char c = w[i];
+    if (!((c >= '0' && c <= '9') || c == 'N' || c == 'T' || c == 'O' ||
+          c == 'A' || c == 'E'))
+      return 0;
+  }
+  return 1;
+}
+
 static float ctc_prefix_lm_bonus(const char *s, int len) {
   if (len <= 0 || s[len - 1] == ' ')
     return 0.0f;
@@ -602,6 +635,22 @@ static float ctc_prefix_lm_bonus(const char *s, int len) {
     return 0.0f;
   if (is_cw_lex_prefix_or_exact(w, 0))
     return 0.35f;
+  const char *slash = memchr(w, '/', (size_t)wlen);
+  if (slash) {
+    int blen = (int)(slash - w);
+    int slen = wlen - blen - 1;
+    if (blen >= 3 && blen < 16 && is_valid_portable_suffix(slash + 1, slen, 1)) {
+      char base[16];
+      memcpy(base, w, (size_t)blen);
+      base[blen] = '\0';
+      if (calldb_count && calldb_exists && calldb_count() > 0 &&
+          calldb_exists(base))
+        return 0.45f;
+      if (is_itu_callsign_shape(base, blen))
+        return 0.25f;
+    }
+    return 0.0f;
+  }
   if (wlen >= 3 && calldb_count && calldb_has_prefix && calldb_count() > 0 &&
       calldb_has_prefix(w))
     return 0.35f;
@@ -615,10 +664,29 @@ static float ctc_word_bonus(const char *w, int wlen) {
     return 0.0f;
   if (is_cw_lex_prefix_or_exact(w, 1))
     return 1.65f;
+  const char *slash = memchr(w, '/', (size_t)wlen);
+  if (slash) {
+    int blen = (int)(slash - w);
+    int slen = wlen - blen - 1;
+    if (blen >= 3 && blen < 16 &&
+        is_valid_portable_suffix(slash + 1, slen, 0)) {
+      char base[16];
+      memcpy(base, w, (size_t)blen);
+      base[blen] = '\0';
+      if (calldb_count && calldb_exists && calldb_count() > 0 &&
+          calldb_exists(base))
+        return 1.75f;
+      if (is_itu_callsign_shape(base, blen))
+        return 1.00f;
+    }
+    return 0.0f;
+  }
   if (wlen >= 4 && calldb_exists_or_base(w, wlen))
     return 1.65f;
   if (wlen >= 4 && is_itu_callsign_shape(w, wlen))
     return 0.90f;
+  if (wlen <= 4 && is_exchange_number(w, wlen))
+    return 0.55f;
   return 0.0f;
 }
 
