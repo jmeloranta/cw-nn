@@ -43,8 +43,9 @@ static void prune_duplicate_stations(DecoderState *state, int *bin_cooldown) {
     for (int j = i + 1; j < MAX_STATIONS; j++) {
       if (!state->stations[j].active)
         continue;
-      if (fabs(state->stations[i].kf_freq_hz - state->stations[j].kf_freq_hz) <
-          150.0) {
+      double f_i = state->stations[i].kf_freq_hz;
+      double f_j = state->stations[j].kf_freq_hz;
+      if (fabs(f_i - f_j) < 150.0) {
         if (state->stations[i].verified && !state->stations[j].verified)
           cooldown_pruned_track(state, &state->stations[j], bin_cooldown);
         else if (!state->stations[i].verified && state->stations[j].verified)
@@ -55,6 +56,25 @@ static void prune_duplicate_stations(DecoderState *state, int *bin_cooldown) {
         } else {
           flush_station_log(state, &state->stations[i]);
           cooldown_pruned_track(state, &state->stations[i], bin_cooldown);
+        }
+        continue;
+      }
+      if (!state->iq_mode) {
+        int i_lo = (f_i < f_j);
+        StationTracker *fund = i_lo ? &state->stations[i] : &state->stations[j];
+        StationTracker *harm = i_lo ? &state->stations[j] : &state->stations[i];
+        double flo = i_lo ? f_i : f_j;
+        double fhi = i_lo ? f_j : f_i;
+        if (fund->verified && flo >= 300.0 &&
+            fund->env_high > harm->env_high * 4.5) {
+          for (int m = 2; m <= 4; m++) {
+            if (fabs(fhi - flo * (double)m) <= 6.0) {
+              if (harm->verified)
+                flush_station_log(state, harm);
+              cooldown_pruned_track(state, harm, bin_cooldown);
+              break;
+            }
+          }
         }
       }
     }
