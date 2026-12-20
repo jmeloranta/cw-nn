@@ -58,6 +58,32 @@ static int is_hamming_one(const char *a, const char *b) {
   return (la == 3) ? (diffs == 0) : (diffs <= 1);
 }
 
+static int recover_clipped_initial_call(const char *w, char *out, size_t cap) {
+  size_t len = strlen(w);
+  if (calldb_count() <= 0 || len < 4 || len > 6 || calldb_exists(w) ||
+      is_valid_cw_abbrev(w))
+    return 0;
+  if (!isalpha((unsigned char)w[0]) || !isdigit((unsigned char)w[1]))
+    return 0;
+  static const char dah_starts[] = {'O', 'T', 'M', 'N', 'K', 'D', 'G'};
+  char best[16] = {0};
+  int hits = 0;
+  for (size_t i = 0; i < sizeof(dah_starts); i++) {
+    char cand[16];
+    snprintf(cand, sizeof(cand), "%c%s", dah_starts[i], w);
+    if (has_callsign_shape(cand) && calldb_exists(cand)) {
+      snprintf(best, sizeof(best), "%s", cand);
+      if (++hits > 1)
+        return 0;
+    }
+  }
+  if (hits == 1) {
+    snprintf(out, cap, "%s", best);
+    return 1;
+  }
+  return 0;
+}
+
 void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
                                 char *out_word, size_t out_cap) {
   if ((in_word[0] == 'E' || in_word[0] == 'T') &&
@@ -138,6 +164,21 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
       if (has_callsign_shape(left_call)) {
         snprintf(out_word, out_cap, "%s %s %s", left_call,
                  (i >= 2) ? "5NN" : mid_rst[i], hit + 3);
+        return;
+      }
+    }
+  }
+  const char *short_rst[] = {"FN", "SN", "HN", "NN"};
+  for (size_t i = 0; i < 4; i++) {
+    const char *hit = strstr(in_word + 3, short_rst[i]);
+    if (hit && (size_t)(hit - in_word) >= 4 && (size_t)(hit - in_word) <= 6 &&
+        isdigit((unsigned char)hit[2]) && isdigit((unsigned char)hit[3]) &&
+        hit[4] == '\0') {
+      char left_call[16];
+      snprintf(left_call, sizeof(left_call), "%.*s", (int)(hit - in_word),
+               in_word);
+      if (has_callsign_shape(left_call)) {
+        snprintf(out_word, out_cap, "%s 5NN %s", left_call, hit + 2);
         return;
       }
     }
@@ -225,6 +266,21 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
       }
     }
   }
+  if (calldb_count() > 0 && len >= 6 && len <= 10 && !calldb_exists(in_word) &&
+      (isdigit((unsigned char)in_word[0]) || !has_callsign_shape(in_word))) {
+    for (size_t clen = 6; clen >= 4; clen--) {
+      if (len < clen + 2)
+        continue;
+      const char *tail = in_word + (len - clen);
+      if (has_callsign_shape(tail) && calldb_exists(tail)) {
+        snprintf(out_word, out_cap, "%.*s %s", (int)(len - clen), in_word,
+                 tail);
+        return;
+      }
+    }
+  }
+  if (recover_clipped_initial_call(in_word, out_word, out_cap))
+    return;
   snprintf(out_word, out_cap, "%s", in_word);
 }
 

@@ -182,6 +182,35 @@ static int rejoin_split_tokens(StationTracker *st, const char *corrected,
     if (st->text_len > 0 && st->rolling_text[st->text_len - 1] == ' ')
       st->rolling_text[--st->text_len] = '\0';
     return formed_call;
+  } else if (calldb_count() > 0 && p >= 2 && st->log_buf[p - 1] == ' ' &&
+             prev_len == 1 && wlen == 1) {
+    int p2 = p - 2;
+    while (p2 > 0 && st->log_buf[p2 - 1] != ' ')
+      p2--;
+    char prev2[16] = {0};
+    int len2 = (p - 1) - p2;
+    if (len2 > 0 && len2 < (int)sizeof(prev2)) {
+      memcpy(prev2, st->log_buf + p2, (size_t)len2);
+      prev2[len2] = '\0';
+    }
+    if (strlen(prev2) >= 2 && strlen(prev2) <= 3 && !calldb_exists(prev2)) {
+      char joined3[24];
+      snprintf(joined3, sizeof(joined3), "%.15s%.3s%.3s", prev2, prev,
+               corrected);
+      if (has_callsign_shape(joined3) && calldb_exists(joined3)) {
+        st->log_buf[p - 1] = prev[0];
+        st->log_buf[p] = '\0';
+        st->log_idx = p;
+        if (st->text_len >= 2 && st->rolling_text[st->text_len - 1] == ' ') {
+          st->rolling_text[st->text_len - 2] = prev[0];
+          st->rolling_text[st->text_len - 1] = '\0';
+          st->text_len--;
+        }
+        snprintf(st->last_callsign, sizeof(st->last_callsign), "%.*s",
+                 (int)sizeof(st->last_callsign) - 1, joined3);
+        return 1;
+      }
+    }
   }
   return 0;
 }

@@ -65,6 +65,62 @@ static int has_valid_itu_prefix(const char *w) {
   return 0;
 }
 
+static int try_morse_2char_db_rescue(const char *w, char *out, size_t cap) {
+  static const char alpha[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+  size_t len = strlen(w);
+  if (len < 4 || len > 7)
+    return 0;
+  char cand[16], best[16] = {0};
+  int best_dist = 4, hits = 0;
+  snprintf(cand, sizeof(cand), "%s", w);
+
+  for (size_t i = 0; i < len; i++) {
+    char orig_i = cand[i];
+    for (size_t a = 0; alpha[a]; a++) {
+      if (alpha[a] == orig_i)
+        continue;
+      int d1 = morse_char_dist(orig_i, alpha[a]);
+      if (d1 > 2)
+        continue;
+      cand[i] = alpha[a];
+      if (has_callsign_shape(cand) && calldb_exists(cand)) {
+        if (d1 < best_dist) {
+          best_dist = d1;
+          snprintf(best, sizeof(best), "%s", cand);
+          hits = 1;
+        } else if (d1 == best_dist && strcmp(best, cand) != 0)
+          hits++;
+      }
+      for (size_t j = i + 1; j < len; j++) {
+        char orig_j = cand[j];
+        for (size_t b = 0; alpha[b]; b++) {
+          if (alpha[b] == orig_j)
+            continue;
+          int d2 = d1 + morse_char_dist(orig_j, alpha[b]);
+          if (d2 > 3)
+            continue;
+          cand[j] = alpha[b];
+          if (has_callsign_shape(cand) && calldb_exists(cand)) {
+            if (d2 < best_dist) {
+              best_dist = d2;
+              snprintf(best, sizeof(best), "%s", cand);
+              hits = 1;
+            } else if (d2 == best_dist && strcmp(best, cand) != 0)
+              hits++;
+          }
+        }
+        cand[j] = orig_j;
+      }
+    }
+    cand[i] = orig_i;
+  }
+  if (hits == 1 && best[0] != '\0') {
+    snprintf(out, cap, "%s", best);
+    return 1;
+  }
+  return 0;
+}
+
 static int try_itu_prefix_rescue(const char *w, char *out, size_t cap) {
   if (!w || calldb_count() <= 0 || strlen(w) < 4 ||
       !isalpha((unsigned char)w[0]) || !isalpha((unsigned char)w[1]) ||
@@ -420,7 +476,9 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
     return;
   }
   if (in_ctx && (weak_or_qrm || !valid_shape) &&
-      calldb_suggest_morse(cand, best, sizeof(best))) {
+      (calldb_suggest_morse(cand, best, sizeof(best)) ||
+       (st && st->qrm_collision &&
+        try_morse_2char_db_rescue(cand, best, sizeof(best))))) {
     snprintf(out_word, out_cap, "%s", best);
     update_last_callsign(st, out_word);
   } else if (valid_shape) {
