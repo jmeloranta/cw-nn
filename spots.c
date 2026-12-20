@@ -216,8 +216,7 @@ static void record_spot(DecoderState *state, const StationTracker *st,
     int near_dup = is_near_duplicate_call(state->spots[i].callsign, call);
     if (df < 35.0 && state->spots[i].in_db &&
         strcmp(state->spots[i].callsign, call) != 0 &&
-        (now - spot_times[i]) <= 180 &&
-        (strcmp(mode_tag, "S&P") == 0 || strstr(mode_tag, "TEST") == NULL)) {
+        (now - spot_times[i]) <= 180) {
       if (!near_dup && !(same_pfx && old_l == new_l) &&
           !was_recently_spotted(call, freq_hz, now)) {
         remember_recent_spot(call, freq_hz, now);
