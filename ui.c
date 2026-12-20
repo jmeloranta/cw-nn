@@ -1,10 +1,12 @@
 #include "ui.h"
 #include "config.h"
+#include "dsp.h"
 #include "telnet_spot.h"
 #include "ui_channels.h"
 #include "ui_spectrum.h"
 #include "ui_toolbar.h"
 #include <gtk/gtk.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -14,18 +16,38 @@ typedef struct {
   UiToolbar *toolbar;
   UiChannels *channels;
   UiSpectrum *spectrum;
+  GtkWidget *window;
   GtkWidget *spot_label;
   GtkWidget *nb_label;
   guint tick_id;
   int shutting_down;
   int poll_div;
   int chan_div;
+  int last_title_bins;
   char last_spot[96];
   unsigned long last_nb;
   int last_nb_on;
 } SkimmerAppCtx;
 
 static SkimmerAppCtx g_ctx;
+
+static void update_window_title(int active_bins) {
+  if (!g_ctx.window)
+    return;
+  int def_bins = (NUM_BINS < 413) ? NUM_BINS : 413;
+  int nbins = (active_bins >= 160 && active_bins <= NUM_BINS)
+                  ? active_bins
+                  : def_bins;
+  if (nbins == g_ctx.last_title_bins)
+    return;
+  g_ctx.last_title_bins = nbins;
+  int lo_hz = (int)llround(bin_to_hz(0));
+  int hi_hz = (int)llround(bin_to_hz(nbins - 1));
+  char title[96];
+  snprintf(title, sizeof(title), "Multi-Channel CW Skimmer (%d Hz – %d Hz)",
+           lo_hz, hi_hz);
+  gtk_window_set_title(GTK_WINDOW(g_ctx.window), title);
+}
 
 static gboolean on_ui_tick(gpointer user_data) {
   (void)user_data;
@@ -42,6 +64,7 @@ static gboolean on_ui_tick(gpointer user_data) {
   char spot_copy[96] = {0};
   unsigned long cur_nb = 0;
   int cur_nb_on = 1;
+  int cur_bins = 0;
 
   ma_mutex_lock(&g_ctx.state->state_mutex);
   ui_toolbar_update(g_ctx.toolbar);
@@ -52,7 +75,10 @@ static gboolean on_ui_tick(gpointer user_data) {
   snprintf(spot_copy, sizeof(spot_copy), "%s", g_ctx.state->last_spot_banner);
   cur_nb = g_ctx.state->nb_blanked_frames;
   cur_nb_on = g_ctx.state->noise_blanker;
+  cur_bins = g_ctx.state->active_bins;
   ma_mutex_unlock(&g_ctx.state->state_mutex);
+
+  update_window_title(cur_bins);
 
   if (strcmp(g_ctx.last_spot, spot_copy) != 0) {
     gtk_label_set_text(GTK_LABEL(g_ctx.spot_label), spot_copy);
@@ -135,9 +161,10 @@ static void on_app_activate(GtkApplication *app, gpointer user_data) {
   apply_dark_css();
 
   GtkWidget *window = gtk_application_window_new(app);
+  g_ctx.window = window;
+  g_ctx.last_title_bins = -1;
   gtk_widget_add_css_class(window, "skimmer-main");
-  gtk_window_set_title(GTK_WINDOW(window),
-                       "Multi-Channel CW Skimmer (50 Hz – 5000 Hz)");
+  update_window_title(g_ctx.state ? g_ctx.state->active_bins : 0);
   gtk_window_set_default_size(GTK_WINDOW(window), 1140, 760);
   g_signal_connect(window, "close-request", G_CALLBACK(on_window_close_request),
                    NULL);
