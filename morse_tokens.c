@@ -106,6 +106,12 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
     snprintf(out_word, out_cap, "CQ TEST");
     return;
   }
+  if (len >= 5 && len <= 6 && isdigit((unsigned char)in_word[0]) &&
+      isdigit((unsigned char)in_word[1]) &&
+      (strcmp(in_word + len - 3, "5NN") == 0 || strcmp(in_word + len - 3, "ENN") == 0)) {
+    snprintf(out_word, out_cap, "%.*s 5NN", (int)(len - 3), in_word);
+    return;
+  }
   if (len >= 6 && (len % 2) == 0 &&
       (calldb_count() <= 0 || !calldb_exists(in_word))) {
     size_t half = len / 2;
@@ -134,7 +140,7 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
       }
     }
   }
-  const char *prefixes[] = {"CQTEST", "TEST", "5NN", "599", "SNN", "TU",
+  const char *prefixes[] = {"CQTEST", "TEST", "5NN", "599", "SNN", "ENN", "TU",
                             "73",     "88",   "DE",  "CQ",  "ES"};
   for (size_t i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]); i++) {
     size_t plen = strlen(prefixes[i]);
@@ -143,7 +149,7 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
       if (i == 0)
         snprintf(out_word, out_cap, "CQ TEST %s", rest);
       else
-        snprintf(out_word, out_cap, "%s %s", (i == 4) ? "5NN" : prefixes[i],
+        snprintf(out_word, out_cap, "%s %s", (i == 4 || i == 5) ? "5NN" : prefixes[i],
                  rest);
       return;
     }
@@ -180,8 +186,8 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
     snprintf(out_word, out_cap, "5NN %s", in_word + 2);
     return;
   }
-  const char *mid_rst[] = {"5NN", "599", "VNN", "HNN"};
-  for (size_t i = 0; i < 4; i++) {
+  const char *mid_rst[] = {"5NN", "599", "VNN", "HNN", "ENN"};
+  for (size_t i = 0; i < 5; i++) {
     const char *hit = strstr(in_word + 1, mid_rst[i]);
     if (hit && len >= 6 && (size_t)(hit - in_word) >= 3 &&
         strlen(hit + 3) >= 1) {
@@ -220,13 +226,14 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
       }
     }
     static const char *call_tails[] = {"GN", "GE", "GM", "GA", "GL", "TU",
-                                       "73", "SK", "AR", "DE", "BK"};
+                                       "T4", "73", "SK", "AR", "DE", "BK"};
     for (size_t i = 0; i < sizeof(call_tails) / sizeof(call_tails[0]); i++) {
       if (len >= 6 && strcmp(in_word + len - 2, call_tails[i]) == 0) {
         char base_call[16];
         snprintf(base_call, sizeof(base_call), "%.*s", (int)(len - 2), in_word);
         if (has_callsign_shape(base_call) && calldb_exists(base_call)) {
-          snprintf(out_word, out_cap, "%s %s", base_call, call_tails[i]);
+          snprintf(out_word, out_cap, "%s %s", base_call,
+                   (strcmp(call_tails[i], "T4") == 0) ? "TU" : call_tails[i]);
           return;
         }
       }
@@ -249,8 +256,6 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
         return;
       }
     }
-    /* Glued <CALL_ENDING_IN_A> + TEST -> <PREFIX>WEST (A='.-' + T='-' ->
-     * W='.--') */
     if (len >= 7 && strcmp(in_word + len - 4, "WEST") == 0) {
       char base_call[16];
       snprintf(base_call, sizeof(base_call), "%.*sA", (int)(len - 4), in_word);
@@ -321,13 +326,26 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
   }
   if (strcmp(in_word, "CONTEST") != 0 &&
       !(calldb_count() > 0 && calldb_exists(in_word))) {
-    const char *suffixes[] = {"TEST", "5NN", "599", "VNN", "HNN"};
-    for (size_t i = 0; i < 5; i++) {
+    const char *suffixes[] = {"TEST", "5NN", "599", "VNN", "HNN", "ENN"};
+    for (size_t i = 0; i < 6; i++) {
       size_t slen = strlen(suffixes[i]);
       if (len >= slen + 3 && strcmp(in_word + len - slen, suffixes[i]) == 0) {
         snprintf(out_word, out_cap, "%.*s %s", (int)(len - slen), in_word,
                  (i >= 3) ? "5NN" : suffixes[i]);
         return;
+      }
+    }
+  }
+  if (calldb_count() > 0 && len >= 6 && len <= 10 && !calldb_exists(in_word) &&
+      (isdigit((unsigned char)in_word[0]) || !has_callsign_shape(in_word))) {
+    for (size_t clen = 6; clen >= 4; clen--) {
+      if (len < clen + 2)
+	continue;
+      const char *tail = in_word + (len - clen);
+      if (has_callsign_shape(tail) && calldb_exists(tail)) {
+	snprintf(out_word, out_cap, "%.*s %s", (int)(len - clen), in_word,
+		 tail);
+	return;
       }
     }
   }
