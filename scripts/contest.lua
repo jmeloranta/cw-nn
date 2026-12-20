@@ -140,7 +140,19 @@ function pick_token(ctx)
 end
 
 function extract_spots(ctx)
-  return common.extract_spots(ctx)
+  local hits = common.extract_spots(ctx)
+  local runner = ctx.runner_call or ""
+  if runner == "" then
+    return hits
+  end
+  local filtered = {}
+  for i = 1, #hits do
+    local h = hits[i]
+    if h.call == runner or h.tag == "TEST" then
+      filtered[#filtered + 1] = h
+    end
+  end
+  return filtered
 end
 
 function should_online_verify(base)

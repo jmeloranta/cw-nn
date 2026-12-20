@@ -211,6 +211,33 @@ static void record_spot(DecoderState *state, const StationTracker *st,
     if (port_to_base) {
       return;
     }
+    if (df < 35.0 && in_db && state->spots[i].in_db &&
+        strcmp(state->spots[i].callsign, call) != 0 &&
+        (now - spot_times[i]) <= 180 && strstr(mode_tag, "TEST") == NULL) {
+      if (!was_recently_spotted(call, freq_hz, now)) {
+        remember_recent_spot(call, freq_hz, now);
+        char line[160];
+        if (state->dial_khz > 0.0) {
+          snprintf(line, sizeof(line),
+                   "[%s] [S&P*]  %-10s @ %8.2f kHz | %2d WPM | %2d dB SNR | %s",
+                   ts, call, state->dial_khz + (freq_hz / 1000.0), wpm, snr_db,
+                   mode_tag);
+        } else {
+          snprintf(line, sizeof(line),
+                   "[%s] [S&P*]  %-10s @ %6.1f Hz | %2d WPM | %2d dB SNR | %s",
+                   ts, call, freq_hz, wpm, snr_db, mode_tag);
+        }
+        if (state->quiet_mode) {
+          printf("%s\n", line);
+          fflush(stdout);
+        }
+        if (state->log_file) {
+          fprintf(state->log_file, "%s\n", line);
+          fflush(state->log_file);
+        }
+      }
+      return;
+    }
     int same_pfx = (df < 25.0 && old_l >= 4 && new_l >= 4 &&
                     strncmp(state->spots[i].callsign, call, 3) == 0);
     int both_distinct_db = (in_db && state->spots[i].in_db &&
