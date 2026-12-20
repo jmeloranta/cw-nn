@@ -60,7 +60,7 @@ static double compute_end_bonus(const ViterbiGrid *g, int i, int s, int sp_mode,
   size_t tlen = strlen(trail_word);
   if (strchr(trail_word, '/') != NULL && tlen >= 5)
     return -3.25;
-  if (is_known_token(trail_word))
+  if (is_known_token(trail_word) && (tlen >= 5 || next_cs == 0))
     return (tlen >= 5) ? -0.90 : -0.65;
   if (next_cs == 3 && tlen >= 4)
     return -0.35;

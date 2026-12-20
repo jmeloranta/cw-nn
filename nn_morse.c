@@ -1,8 +1,8 @@
 #include "nn_morse.h"
 #include <math.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
-#include <stdatomic.h>
 
 const char *encode_symbol(char c);
 
@@ -473,13 +473,13 @@ static int is_cw_lex_prefix_or_exact(const char *s, int exact) {
       "AR",   "KN",   "RR",   "CFM",     "RPT", "SRI",  "QSL", "QTH", "POTA",
       "SOTA", "IOTA", "BOTA", "WWFF",    "WW",  "DX"};
   static const char *GENERAL_LEX[] = {
-      "NAME", "OP",   "RIG",  "ANT",  "PWR",  "WX",   "TEMP", "CONDX", "BAND",
-      "SIG",  "MY",   "IS",   "HR",   "FB",   "FINE", "COPY", "CPY",   "GLAD",
-      "NICE", "MEET", "HNY",  "MNI",  "TKS",  "FER",  "ABT",  "WID",   "VY",
-      "GUD",  "GM",   "GA",   "GE",   "GN",   "OM",   "YL",   "XYL",   "HAM",
-      "QRA",  "QRB",  "QRG",  "QRH",  "QRI",  "QRK",  "QRL",  "QRL?",  "QRM",
-      "QRN",  "QRO",  "QRP",  "QRQ",  "QRS",  "QRT",  "QRU",  "QRV",   "QRW",
-      "QRX",  "QSB",  "QSD",  "QSO",  "QSP",  "QSY",  "QTC",  "QTR",   "ES",
+      "NAME", "OP",   "RIG", "ANT", "PWR", "WX",   "TEMP", "CONDX", "BAND",
+      "SIG",  "MY",   "IS",  "HR",  "FB",  "FINE", "COPY", "CPY",   "GLAD",
+      "NICE", "MEET", "HNY", "MNI", "TKS", "FER",  "ABT",  "WID",   "VY",
+      "GUD",  "GM",   "GA",  "GE",  "GN",  "OM",   "YL",   "XYL",   "HAM",
+      "QRA",  "QRB",  "QRG", "QRH", "QRI", "QRK",  "QRL",  "QRL?",  "QRM",
+      "QRN",  "QRO",  "QRP", "QRQ", "QRS", "QRT",  "QRU",  "QRV",   "QRW",
+      "QRX",  "QSB",  "QSD", "QSO", "QSP", "QSY",  "QTC",  "QTR",   "ES",
       "HW",   "DR",   "NW"};
   size_t len = strlen(s);
   if (len == 0)
@@ -671,7 +671,8 @@ static float ctc_prefix_lm_bonus(const char *s, int len) {
   if (slash) {
     int blen = (int)(slash - w);
     int slen = wlen - blen - 1;
-    if (blen >= 3 && blen < 16 && is_valid_portable_suffix(slash + 1, slen, 1)) {
+    if (blen >= 3 && blen < 16 &&
+        is_valid_portable_suffix(slash + 1, slen, 1)) {
       char base[16];
       memcpy(base, w, (size_t)blen);
       base[blen] = '\0';

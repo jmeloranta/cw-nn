@@ -232,8 +232,13 @@ static int resolve_repeat_callsign(const StationTracker *st, const char *w,
                                    int after_tu, char *out, size_t cap) {
   if (!st)
     return 0;
+  int after_de =
+      (st->log_idx >= 3 &&
+       strncmp(st->log_buf + st->log_idx - 3, "DE ", 3) == 0) ||
+      (st->text_len >= 3 &&
+       strncmp(st->rolling_text + st->text_len - 3, "DE ", 3) == 0);
   int w_elems = morse_elem_count(w), w_in_db = calldb_exists(w);
-  if ((!w_in_db || after_tu) && st->runner_callsign[0] != '\0' &&
+  if (!after_de && (!w_in_db || after_tu) && st->runner_callsign[0] != '\0' &&
       strcmp(st->runner_callsign, w) != 0) {
     int r_in_db = calldb_exists(st->runner_callsign);
     int r_ldiff = (int)strlen(st->runner_callsign) - (int)strlen(w);
@@ -259,6 +264,10 @@ static int resolve_repeat_callsign(const StationTracker *st, const char *w,
     }
     char *saveptr = NULL, *tok = strtok_r(buf, " ", &saveptr);
     while (tok) {
+      if (after_de && strcmp(tok, st->runner_callsign) == 0) {
+        tok = strtok_r(NULL, " ", &saveptr);
+        continue;
+      }
       if (w_in_db && strcmp(tok, w) != 0 &&
           (!after_tu || st->qrm_collision || flat_morse_dist(tok, w) >= 2)) {
         tok = strtok_r(NULL, " ", &saveptr);
@@ -280,7 +289,7 @@ static int resolve_repeat_callsign(const StationTracker *st, const char *w,
       tok = strtok_r(NULL, " ", &saveptr);
     }
   }
-  if (!w_in_db && st->last_callsign[0] != '\0' &&
+  if (!after_de && !w_in_db && st->last_callsign[0] != '\0' &&
       strcmp(st->last_callsign, w) != 0 &&
       strlen(st->last_callsign) == strlen(w) &&
       (calldb_exists(st->last_callsign) ||
@@ -464,8 +473,15 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
     update_last_callsign(st, out_word);
     return;
   }
+  int after_de =
+      st && ((st->log_idx >= 3 &&
+              strncmp(st->log_buf + st->log_idx - 3, "DE ", 3) == 0) ||
+             (st->text_len >= 3 &&
+              strncmp(st->rolling_text + st->text_len - 3, "DE ", 3) == 0));
+  int defer_short_de = (after_de && !weak_or_qrm && valid_shape &&
+                        strlen(cand) == 4 && has_valid_itu_prefix(cand));
   int in_ctx = rolling_ends_with_call_context(st);
-  if ((weak_or_qrm || !valid_shape || in_ctx) &&
+  if (!defer_short_de && (weak_or_qrm || !valid_shape || in_ctx) &&
       calldb_suggest_1char(cand, best, sizeof(best)) &&
       has_callsign_shape(best) &&
       (weak_or_qrm || !valid_shape || flat_morse_dist(cand, best) <= 1 ||

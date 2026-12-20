@@ -60,10 +60,30 @@ static int is_hamming_one(const char *a, const char *b) {
 
 static int recover_clipped_initial_call(const char *w, char *out, size_t cap) {
   size_t len = strlen(w);
-  if (calldb_count() <= 0 || len < 4 || len > 6 || calldb_exists(w) ||
+  if (calldb_count() <= 0 || len < 3 || len > 6 || calldb_exists(w) ||
       is_valid_cw_abbrev(w))
     return 0;
-  if (!isalpha((unsigned char)w[0]) || !isdigit((unsigned char)w[1]))
+  if (len == 3 && (w[0] == 'O' || w[0] == 'T' || w[0] == 'M') &&
+      isalpha((unsigned char)w[1]) && isalpha((unsigned char)w[2])) {
+    static const char *const pfx1[] = {"W1", "K1", "N1"};
+    char best3[16] = {0};
+    int hits3 = 0;
+    for (size_t i = 0; i < 3; i++) {
+      char cand[16];
+      snprintf(cand, sizeof(cand), "%s%s", pfx1[i], w + 1);
+      if (has_callsign_shape(cand) && calldb_exists(cand)) {
+        snprintf(best3, sizeof(best3), "%s", cand);
+        if (++hits3 > 1)
+          return 0;
+      }
+    }
+    if (hits3 == 1) {
+      snprintf(out, cap, "%s", best3);
+      return 1;
+    }
+    return 0;
+  }
+  if (len < 4 || !isalpha((unsigned char)w[0]) || !isdigit((unsigned char)w[1]))
     return 0;
   static const char dah_starts[] = {'O', 'T', 'M', 'N', 'K', 'D', 'G'};
   char best[16] = {0};

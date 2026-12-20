@@ -171,7 +171,13 @@ static void handle_element_end(DecoderState *state, StationTracker *st,
     double word_gap_thresh = get_word_gap_threshold(st);
     int is_farnsworth = (st->est_char_gap_ms > st->est_dot_ms * 3.55);
     int hold_lim = is_farnsworth ? 16 : 9;
-    int hold_2word = (st->verified && st->viterbi_len <= hold_lim &&
+    int is_de_4elem =
+        (st->viterbi_len == 4 && st->viterbi_durs[0] > st->est_dot_ms * 1.9 &&
+         st->viterbi_durs[1] < st->est_dot_ms * 1.9 &&
+         st->viterbi_durs[2] < st->est_dot_ms * 1.9 &&
+         st->viterbi_durs[3] < st->est_dot_ms * 1.9);
+    int hold_2word = (st->verified && !is_de_4elem &&
+                      st->viterbi_len <= hold_lim &&
                       gap < word_gap_thresh * 1.45);
     if (st->viterbi_len > 0 && gap >= word_gap_thresh && !hold_2word) {
       flush_viterbi_window(state, st, 1);

@@ -611,7 +611,7 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
       }
       costs[0] = win_vit_cost;
       int ctc_matched = (win_ctc_ok && strcmp(lua_word, win_ctc_word) == 0 &&
-			 win_ctc_conf > 0.05f);
+                         win_ctc_conf > 0.05f);
       double safe_conf = ctc_matched ? (double)win_ctc_conf : 0.25;
       costs[1] = -log(safe_conf) * 0.85;
       int pick = nn_rerank_pick_best(cands, costs, 2);

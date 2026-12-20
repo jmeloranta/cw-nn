@@ -64,6 +64,9 @@ function pick_token(ctx)
   local v_base, v_suf = split_portable(vit_norm)
   local v_call = not vit_has_space and cw.has_call_shape(v_base)
 
+  local after_de = (ctx.log_buf or ""):match("DE%s*$") ~= nil
+  local defer_short_de = after_de and v_call and #v_base == 4
+
   local cands = {{
     tok = v_base,
     suf = v_suf,
@@ -86,8 +89,9 @@ function pick_token(ctx)
           or (cw.has_call_shape(c_base) and conf >= 0.65))
           and fd <= 2
     else
+      local scp_min = defer_short_de and 0.85 or 0.55
       allowed = (
-        (c_scp and conf >= 0.55)
+        (c_scp and conf >= scp_min)
         or (cw.is_abbrev(c_base) and not v_call and conf >= 0.65)
         or (cw.has_call_shape(c_base) and conf >= 0.72)
       ) and (not v_call or fd <= 2 or conf >= 0.85)
@@ -115,9 +119,10 @@ function pick_token(ctx)
       local ctc_agrees = (ctc == nbr and conf >= 0.40)
       local hq_1elem = (fd == 1 and nbr:sub(-2) == "HQ"
           and (snr <= 0.0 or snr >= 4.0))
+      local max_nbr_fd = (v_call and #v_base >= 5) and 1 or 2
       local allow_nbr = ctc_agrees
           or hq_1elem
-          or ((weak_or_qrm or not v_call or ref > 1.25) and fd <= 2)
+          or (not defer_short_de and (weak_or_qrm or not v_call or ref > 1.25) and fd <= max_nbr_fd)
       if fd >= 1 and allow_nbr then
         cands[#cands + 1] = {
           tok = nbr, suf = v_suf, vit_cost = ref + 0.35,

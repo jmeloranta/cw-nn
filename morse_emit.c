@@ -139,6 +139,14 @@ static int trailing_token_repeats(const StationTracker *st, const char *tok) {
   return count;
 }
 
+static int is_single_noise_letter(const char *s, size_t len) {
+  if (len != 1)
+    return 0;
+  char c = s[0];
+  return (c == 'E' || c == 'I' || c == 'T' || c == 'A' || c == 'N' ||
+          c == 'S' || c == 'H' || c == 'M' || c == 'O');
+}
+
 static int rejoin_split_tokens(StationTracker *st, const char *corrected,
                                int wlen) {
   if (st->log_idx < 2 || st->log_buf[st->log_idx - 1] != ' ')
@@ -167,10 +175,16 @@ static int rejoin_split_tokens(StationTracker *st, const char *corrected,
     char joined[24];
     snprintf(joined, sizeof(joined), "%.15s%.7s", prev, corrected);
     int scp_hit = (calldb_count() > 0 && calldb_exists(joined));
-    int stray_1char_suffix =
-        (wlen == 1 && isalpha((unsigned char)corrected[0]) && prev_len == 4 &&
-         has_callsign_shape(prev));
-    if (has_callsign_shape(joined) && (scp_hit || stray_1char_suffix)) {
+    int alpha_tail = 1;
+    for (int k = 0; k < wlen; k++)
+      if (!isalpha((unsigned char)corrected[k]))
+        alpha_tail = 0;
+    int after_de = (p >= 3 && strncmp(st->log_buf + p - 3, "DE ", 3) == 0);
+    int stray_alpha_suffix =
+        (alpha_tail && prev_len == 4 && has_callsign_shape(prev) &&
+         !is_single_noise_letter(corrected, (size_t)wlen) &&
+         (wlen == 1 || (wlen == 2 && after_de)));
+    if (has_callsign_shape(joined) && (scp_hit || stray_alpha_suffix)) {
       should_join = 1;
       formed_call = 1;
       snprintf(st->last_callsign, sizeof(st->last_callsign), "%.*s",
@@ -266,6 +280,7 @@ static void emit_single_token(DecoderState *state, StationTracker *st,
 
   if (st->verified && is_call && trailing_token_repeats(st, corrected) >= 3)
     return;
+
   int realistic_speed = (st->est_dot_ms >= 26.0 && st->est_dot_ms <= 115.0);
   if (rejoined_call && realistic_speed && !is_noise && !has_qmark)
     st->verified = 1;
@@ -282,9 +297,11 @@ static void emit_single_token(DecoderState *state, StationTracker *st,
     if (!is_noise && !has_qmark && !short_non_abbrev)
       st->valid_elements++;
     if (!st->verified && realistic_speed && !is_noise && !has_qmark) {
+      int db_call_ok = in_calldb_or_base(corrected) &&
+                       (wlen >= 5 || st->valid_elements >= 6);
       int call_ok =
           is_call && digit_cnt <= 2 && !glued_prev &&
-          (in_calldb_or_base(corrected) || (len_ok && st->valid_elements >= 8));
+          (db_call_ok || (len_ok && st->valid_elements >= 8));
       int kw_ok = is_strong_verify_abbrev(corrected) &&
                   (st->valid_elements >= 4 ||
                    (st->early_redecoded && strcmp(corrected, "CQ") == 0));
@@ -329,6 +346,26 @@ void emit_word_and_space(DecoderState *state, StationTracker *st,
   char *saveptr = NULL, *tok = strtok_r(tmp, " ", &saveptr);
   while (tok && st->active) {
     char *next = strtok_r(NULL, " ", &saveptr);
+    if (next && !is_valid_cw_abbrev(tok) && !is_valid_cw_abbrev(next)) {
+      size_t l1 = strlen(tok), l2 = strlen(next);
+      int alpha2 = (l2 >= 1 && l2 <= 3);
+      for (size_t k = 0; k < l2 && alpha2; k++)
+        if (!isalpha((unsigned char)next[k]))
+          alpha2 = 0;
+      if (alpha2 && l1 >= 3 && l1 <= 5 && l1 + l2 <= 8) {
+        char merged[16];
+        snprintf(merged, sizeof(merged), "%s%s", tok, next);
+        int scp_hit = (calldb_count() > 0 && calldb_exists(merged));
+        int split_4plus = (l1 == 4 && l2 <= 2 && has_callsign_shape(tok) &&
+                           !is_single_noise_letter(next, l2));
+        if (has_callsign_shape(merged) && (scp_hit || split_4plus)) {
+          char *after = strtok_r(NULL, " ", &saveptr);
+          emit_single_token(state, st, merged, (after != NULL) ? 1 : add_space);
+          tok = after;
+          continue;
+        }
+      }
+    }
     emit_single_token(state, st, tok, (next != NULL) ? 1 : add_space);
     tok = next;
   }

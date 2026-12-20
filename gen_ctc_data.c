@@ -425,19 +425,21 @@ static void pick_call(uint32_t *rng, char out[16]) {
 
 static void pick_word(uint32_t *rng, char out[16]) {
   static const char *const KW[] = {
-      "CQ",  "TEST", "5NN", "599", "579",  "QRZ?", "POTA", "SOTA", "IOTA",
-      "DE",  "TU",   "73",  "AGN", "PSE",  "BK",   "SK",   "AR",   "WW",
-      "WPX", "NY",   "IL",  "DX",  "SRAL", "PZK",  "CRC",  "HQ",   "K"};
+      "CQ",   "TEST", "5NN", "599", "579", "559",  "QRZ?", "QRL?", "POTA",
+      "SOTA", "IOTA", "DE",  "TU",  "73",  "88",   "AGN",  "PSE",  "BK",
+      "SK",   "AR",   "WW",  "WPX", "NY",  "IL",   "DX",   "SRAL", "PZK",
+      "CRC",  "HQ",   "K",   "QTH", "QSL", "NAME", "RIG",  "ANT",  "PWR",
+      "WX",   "RST",  "UR",  "FB",  "OM",  "YL",   "ES",   "TNX",  "FER"};
   static const char *const ZONES[] = {"04", "05", "14", "15", "16", "20",
                                       "25", "28", "29", "33", "NY", "IL",
                                       "CA", "TX", "ON", "DL", "JA", "EU"};
   uint32_t r = rng_next(rng);
   uint32_t bucket = r % 20u;
-  if (bucket < 4u) {
+  if (bucket < 5u) {
     snprintf(out, 16, "%s", KW[(r >> 4) % (sizeof(KW) / sizeof(KW[0]))]);
     return;
   }
-  if (bucket < 7u) {
+  if (bucket < 8u) {
     uint32_t v = r >> 5;
     if ((v % 3u) == 0u)
       snprintf(out, 16, "%03u", (unsigned)((v >> 2) % 999u) + 1u);
@@ -452,11 +454,26 @@ static void pick_word(uint32_t *rng, char out[16]) {
 }
 
 static void pick_phrase(uint32_t *rng, char out[CTC_MAX_LABEL + 1]) {
-  char c1[16], c2[16], tmp[64];
-  pick_word(rng, c1);
-  pick_word(rng, c2);
+  static const char *const NAMES[] = {"BOB",  "TOM",  "JIM",  "MIKE", "JOHN",
+                                      "PAUL", "DAVE", "TIM",  "SAM",  "HANS",
+                                      "MAX",  "ALEX", "MARK", "JAN",  "KEN"};
+  static const char *const RIGS[] = {"IC7300", "FT991A", "KX3",   "K3",
+                                     "TS590",  "FT891",  "IC705", "G90"};
+  static const char *const WXS[] = {"SUN",  "CLDY", "RAIN", "WARM",
+                                    "COOL", "COLD", "WIND", "FB"};
+  static const char *const RAG_RSTS[] = {"579", "559", "589", "55N"};
+  char c1[16], c2[16], base1[16], tmp[64];
+  pick_call(rng, c1);
+  pick_call(rng, c2);
+  snprintf(base1, sizeof(base1), "%s", c1);
+  char *slash = strchr(base1, '/');
+  if (slash)
+    *slash = '\0';
+
   uint32_t r = rng_next(rng);
-  switch (r % 8u) {
+  const char *c_rst = ((r >> 12) % 5u == 0u) ? "ENN" : "5NN";
+  const char *r_rst = RAG_RSTS[(r >> 14) % 4u];
+  switch (r % 14u) {
   case 0:
     snprintf(tmp, sizeof(tmp), "CQ TEST %s", c1);
     break;
@@ -470,18 +487,39 @@ static void pick_phrase(uint32_t *rng, char out[CTC_MAX_LABEL + 1]) {
     snprintf(tmp, sizeof(tmp), "TU %s TEST", c1);
     break;
   case 4:
-    snprintf(tmp, sizeof(tmp), "%s 5NN %02u", c1,
+    snprintf(tmp, sizeof(tmp), "%s %s %02u", c1, c_rst,
              (unsigned)(((r >> 4) % 40u) + 1u));
     break;
   case 5:
-    snprintf(tmp, sizeof(tmp), "5NN %02u TU",
+    snprintf(tmp, sizeof(tmp), "%s %02u TU", c_rst,
              (unsigned)(((r >> 4) % 40u) + 1u));
     break;
   case 6:
     snprintf(tmp, sizeof(tmp), "DE %s %s", c1, c1);
     break;
-  default:
+  case 7:
     snprintf(tmp, sizeof(tmp), "%s %s K", c1, c2);
+    break;
+  case 8:
+    snprintf(tmp, sizeof(tmp), "CQ POTA DE %s/P K", base1);
+    break;
+  case 9:
+    snprintf(tmp, sizeof(tmp), "CQ SOTA DE %s/P K", base1);
+    break;
+  case 10:
+    snprintf(tmp, sizeof(tmp), "UR RST %s %s QTH", r_rst, r_rst);
+    break;
+  case 11:
+    snprintf(tmp, sizeof(tmp), "NAME IS %s RIG %s",
+             NAMES[(r >> 6) % (sizeof(NAMES) / sizeof(NAMES[0]))],
+             RIGS[(r >> 10) % (sizeof(RIGS) / sizeof(RIGS[0]))]);
+    break;
+  case 12:
+    snprintf(tmp, sizeof(tmp), "WX %s PWR 100W",
+             WXS[(r >> 6) % (sizeof(WXS) / sizeof(WXS[0]))]);
+    break;
+  default:
+    snprintf(tmp, sizeof(tmp), "R TU 73 DE %s SK", c1);
     break;
   }
   size_t tlen = strlen(tmp);
@@ -498,10 +536,18 @@ static void pick_phrase(uint32_t *rng, char out[CTC_MAX_LABEL + 1]) {
 
 static int is_rubber_stamp_word(const char *phrase, int start, int end) {
   int wlen = end - start;
-  if (wlen == 2 && memcmp(phrase + start, "TU", 2) == 0)
+  if (wlen == 2 && (memcmp(phrase + start, "TU", 2) == 0 ||
+                    memcmp(phrase + start, "CQ", 2) == 0 ||
+                    memcmp(phrase + start, "DE", 2) == 0 ||
+                    memcmp(phrase + start, "73", 2) == 0))
     return 1;
   if (wlen == 3 && (memcmp(phrase + start, "5NN", 3) == 0 ||
-                    memcmp(phrase + start, "599", 3) == 0))
+                    memcmp(phrase + start, "ENN", 3) == 0 ||
+                    memcmp(phrase + start, "599", 3) == 0 ||
+                    memcmp(phrase + start, "589", 3) == 0 ||
+                    memcmp(phrase + start, "579", 3) == 0 ||
+                    memcmp(phrase + start, "559", 3) == 0 ||
+                    memcmp(phrase + start, "55N", 3) == 0))
     return 1;
   if (wlen == 4 && memcmp(phrase + start, "TEST", 4) == 0)
     return 1;
