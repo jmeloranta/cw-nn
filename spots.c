@@ -175,6 +175,7 @@ static void record_spot(DecoderState *state, const StationTracker *st,
   char ts[16];
   strftime(ts, sizeof(ts), "%H:%M:%S", localtime_r(&now, &tm_buf));
 
+  int is_general_profile = (strstr(state->lua_path, "general") != NULL);
   int limit = (state->spot_count < MAX_SPOTS) ? state->spot_count : MAX_SPOTS;
   int upgrade_slot = -1;
   for (int i = 0; i < limit; i++) {
@@ -214,7 +215,7 @@ static void record_spot(DecoderState *state, const StationTracker *st,
     int same_pfx = (df < 25.0 && old_l >= 4 && new_l >= 4 &&
                     strncmp(state->spots[i].callsign, call, 3) == 0);
     int near_dup = is_near_duplicate_call(state->spots[i].callsign, call);
-    if (df < 35.0 && state->spots[i].in_db &&
+    if (!is_general_profile && df < 35.0 && state->spots[i].in_db &&
         strcmp(state->spots[i].callsign, call) != 0 &&
         (now - spot_times[i]) <= 180) {
       if (!near_dup && !(same_pfx && old_l == new_l) &&
