@@ -83,7 +83,7 @@ function pick_token(ctx)
     local allowed
     if vit_has_space then
       allowed = ((c_scp and conf >= 0.70)
-          or (cw.has_call_shape(c_base) and conf >= 0.82))
+          or (cw.has_call_shape(c_base) and conf >= 0.65))
           and fd <= 2
     else
       allowed = (

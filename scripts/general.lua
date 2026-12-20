@@ -1,9 +1,12 @@
 -- General band / ragchew profile for CWSkimmer (--lua scripts/general.lua).
--- Recognizes Q-codes, ragchew vocabulary, and short CW prosigns/abbreviations.
+-- Recognizes Q-codes, ragchew vocabulary, and short CW prosigns/abbreviations,
+-- and delegates callsign arbitration to scripts/contest.lua.
 -- Duplicate and worked-station suppression remain in C (spots.c).
 
 local common = require("common")
-local split_portable = common.split_portable
+require("contest")
+local base_pick = pick_token
+
 local is_dit_noise = common.is_dit_noise
 
 local Q_CODES = {
@@ -58,8 +61,6 @@ function pick_token(ctx)
 
   local ctc = ctx.ctc_tok or ""
   local conf = ctx.ctc_conf or 0.0
-  local has_db = cw.has_db()
-  local v_base, v_suf = split_portable(vit)
 
   -- Allow clean multi-word CTC phrases when not in a QRM collision
   if ctc ~= "" and not is_dit_noise(ctc)
@@ -67,39 +68,16 @@ function pick_token(ctx)
     return ctc
   end
 
-  if has_db and cw.in_scp(v_base) then return nil end
-
   if ctc ~= "" and not is_dit_noise(ctc) then
     -- Recover a Q-code, ragchew word, or short notation when CTC is confident
-    if is_general_cw(ctc) and not cw.has_call_shape(v_base)
-        and cw.morse_dist(v_base, ctc:gsub("%?+$", "")) <= 2
+    if is_general_cw(ctc) and not cw.has_call_shape(vit)
+        and cw.morse_dist(vit, ctc:gsub("%?+$", "")) <= 2
         and conf >= 0.65 then
       return ctc
     end
-
-    local c_base = split_portable(ctc)
-    if c_base ~= v_base then
-      local fd = cw.morse_dist(v_base, c_base)
-      if has_db and cw.in_scp(c_base) and fd <= 2 and conf >= 0.72 then
-        return c_base .. v_suf
-      end
-      if cw.has_call_shape(c_base) and fd <= 1 and conf >= 0.85
-          and (ctx.vit_cost or 0.0) > 1.25 then
-        return c_base .. v_suf
-      end
-    end
   end
 
-  -- Only snap non-SCP band calls to an SCP neighbor when CTC agrees
-  if has_db and ctc ~= "" then
-    local nbr = cw.scp_suggest(v_base)
-    if nbr and nbr == ctc and cw.has_call_shape(nbr)
-        and cw.morse_dist(v_base, nbr) <= 2 and conf >= 0.55 then
-      return nbr .. v_suf
-    end
-  end
-
-  return nil
+  return base_pick(ctx)
 end
 
 function extract_spots(ctx)

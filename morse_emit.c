@@ -118,13 +118,6 @@ void flush_station_log(DecoderState *state, StationTracker *st) {
   st->log_idx = 0;
   st->log_buf[0] = '\0';
 }
-static int is_all_alpha(const char *s) {
-  for (size_t i = 0; s[i] != '\0'; i++)
-    if (!isalpha((unsigned char)s[i]))
-      return 0;
-  return s[0] != '\0';
-}
-
 static int trailing_token_repeats(const StationTracker *st, const char *tok) {
   if (!st || !tok || tok[0] == '\0' || st->log_idx <= 0)
     return 0;
@@ -174,17 +167,10 @@ static int rejoin_split_tokens(StationTracker *st, const char *corrected,
     char joined[24];
     snprintf(joined, sizeof(joined), "%.15s%.7s", prev, corrected);
     int scp_hit = (calldb_count() > 0 && calldb_exists(joined));
-    int prev_complete = (calldb_count() > 0 && calldb_exists(prev));
-    int clipped_macro =
-        (strcmp(corrected, "EST") == 0 || strcmp(corrected, "NN") == 0);
     int stray_1char_suffix =
         (wlen == 1 && isalpha((unsigned char)corrected[0]) && prev_len == 4 &&
-         is_all_alpha(prev + 2));
-    int split_2x3 = (!clipped_macro && (!prev_complete || stray_1char_suffix) &&
-                     prev_len <= 4 && wlen <= 3 && is_all_alpha(corrected) &&
-                     has_callsign_shape(prev) && has_callsign_shape(joined) &&
-                     strlen(joined) <= 6);
-    if (has_callsign_shape(joined) && (scp_hit || split_2x3)) {
+         has_callsign_shape(prev));
+    if (has_callsign_shape(joined) && (scp_hit || stray_1char_suffix)) {
       should_join = 1;
       formed_call = 1;
       snprintf(st->last_callsign, sizeof(st->last_callsign), "%.*s",
@@ -196,35 +182,6 @@ static int rejoin_split_tokens(StationTracker *st, const char *corrected,
     if (st->text_len > 0 && st->rolling_text[st->text_len - 1] == ' ')
       st->rolling_text[--st->text_len] = '\0';
     return formed_call;
-  } else if (calldb_count() > 0 && p >= 2 && st->log_buf[p - 1] == ' ' &&
-             prev_len == 1 && wlen == 1) {
-    int p2 = p - 2;
-    while (p2 > 0 && st->log_buf[p2 - 1] != ' ')
-      p2--;
-    char prev2[16] = {0};
-    int len2 = (p - 1) - p2;
-    if (len2 > 0 && len2 < (int)sizeof(prev2)) {
-      memcpy(prev2, st->log_buf + p2, (size_t)len2);
-      prev2[len2] = '\0';
-    }
-    if (strlen(prev2) >= 2 && strlen(prev2) <= 3 && !calldb_exists(prev2)) {
-      char joined3[24];
-      snprintf(joined3, sizeof(joined3), "%.15s%.3s%.3s", prev2, prev,
-               corrected);
-      if (has_callsign_shape(joined3) && calldb_exists(joined3)) {
-        st->log_buf[p - 1] = prev[0];
-        st->log_buf[p] = '\0';
-        st->log_idx = p;
-        if (st->text_len >= 2 && st->rolling_text[st->text_len - 1] == ' ') {
-          st->rolling_text[st->text_len - 2] = prev[0];
-          st->rolling_text[st->text_len - 1] = '\0';
-          st->text_len--;
-        }
-        snprintf(st->last_callsign, sizeof(st->last_callsign), "%.*s",
-                 (int)sizeof(st->last_callsign) - 1, joined3);
-        return 1;
-      }
-    }
   }
   return 0;
 }
@@ -280,7 +237,6 @@ static void emit_single_token(DecoderState *state, StationTracker *st,
 
   if (st->verified && is_call && trailing_token_repeats(st, corrected) >= 3)
     return;
-
   int realistic_speed = (st->est_dot_ms >= 26.0 && st->est_dot_ms <= 115.0);
   if (rejoined_call && realistic_speed && !is_noise && !has_qmark)
     st->verified = 1;
@@ -308,30 +264,6 @@ static void emit_single_token(DecoderState *state, StationTracker *st,
     }
     append_char_display(st, corrected[i]);
     append_char_log(st, corrected[i]);
-  }
-  if ((rejoined_call || glued_prev) && st->log_idx >= 4) {
-    int e = st->log_idx, s = e;
-    while (s > 0 && st->log_buf[s - 1] != ' ')
-      s--;
-    int jl = e - s;
-    if (jl >= 4 && jl < 16) {
-      char jtok[16], jfix[16];
-      memcpy(jtok, st->log_buf + s, (size_t)jl);
-      jtok[jl] = '\0';
-      if (has_callsign_shape(jtok)) {
-        st->log_idx = s;
-        st->log_buf[s] = '\0';
-        if (st->text_len >= jl) {
-          st->text_len -= jl;
-          st->rolling_text[st->text_len] = '\0';
-        }
-        correct_callsign_with_db(st, jtok, jfix, sizeof(jfix));
-        for (size_t i = 0; jfix[i] != '\0'; i++) {
-          append_char_display(st, jfix[i]);
-          append_char_log(st, jfix[i]);
-        }
-      }
-    }
   }
   if (st->verified && st->log_idx > 0)
     spotter_process_station_text(state, st);
