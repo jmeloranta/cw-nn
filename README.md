@@ -10,7 +10,8 @@ neural network decoding pipeline.
   decodes dozens of CW signals across audio WAVs, Airspy / Airspy HF+ receivers
   via SpyServer (`spyserver_in.c`, `ui_spyserver.c` with automatic DDC panning),
   RTL-SDR / `rtl_tcp` I/Q streams, or KiwiSDR receivers using shared
-  Hann/Blackman-sinc resampling and polyphase I/Q decimation (`window.c`).
+  Hann/Blackman-sinc resampling, polyphase I/Q decimation (`window.c`), a 1.0 s
+  jitter buffer, and `TCP_QUICKACK` stall mitigation (`kiwisdr_in.c`).
 - **Live Stream WAV Recorder (`wav_rec.c`):** Captures pre-DSP 192 kHz 16-bit
   PCM `.wav` recordings (2-channel stereo I/Q for Airspy SpyServer, RTL-SDR,
   `rtl_tcp`, and KiwiSDR; 1-channel audio for sound cards) via the GTK4 toolbar
@@ -26,10 +27,15 @@ neural network decoding pipeline.
 - **Hybrid Neural Network & Viterbi Decoding:** Combines a 16-channel
   spectro-temporal + envelope neural network (`v10` CNN) and an 18-channel
   `CTC v4` BiGRU (40 classes, including inter-hop phase velocity `cur_dphi`) in
-  `nn_morse.c` with 12-beam `MASTER.SCP` and ITU callsign-structure CTC
+  `nn_morse.c` with 16-beam `MASTER.SCP` and ITU callsign-structure CTC
   search, pre-trigger neural replay (`dsp_acq.c`), multi-hypothesis speed
   locking (`speed_lock.c`), neural WPM estimation (`nn_wpm.c`), and cross-word
   candidate reranking (`nn_rerank.c`).
+- **Glued/Split Token Recovery & Callsign Correction (`morse_tokens.c`, `morse_callcorr.c`, `morse_emit.c`):**
+  Splits glued contest exchanges (`285NN`, `28ENN`, `HA3NUT4`, and trailing
+  `MASTER.SCP` callsigns), rejoins QSB-split callsigns (`KE 0UI`, `ES 9C`),
+  recovers clipped opening characters, and filters non-`MASTER.SCP` QRM
+  mashups before track verification.
 - **Lua Post-Processing & Spot Extraction (`lua_post.c`):** Pre-warms
   per-tracker isolated Lua VMs (plus a private verification worker VM) with
   minimal standard libraries (`base`, `package`, `table`, `string`, `math`) and
@@ -39,11 +45,12 @@ neural network decoding pipeline.
   exposing `cw.morse_dist`, `cw.in_scp`, `cw.has_call_shape`, `cw.is_abbrev`,
   `cw.has_db`, `cw.scp_suggest`, `cw.is_spot_call`, and `cw.is_cq_mod`.
 - **Background HamDB Verification (`online_verify.c`):** Sends
-  `MASTER.SCP`-verified spots straight to Telnet while checking non-SCP spots
-  serially on a background `pthread` via HamDB (`libcurl` when available) with a
-  persistent 7-day cache in `~/.cache/cwskimmer_callcache.txt` (1-hour TTL on
-  transient errors). Filtering rules live in Lua, and runtime controls (enable
-  toggle, cache counts, and `Clear Cache`) live in the GTK4 `Settings` popover.
+  `MASTER.SCP`-verified run spots straight to Telnet while checking non-SCP
+  spots and S&P candidates serially on a background `pthread` via HamDB
+  (`libcurl` when available) with a persistent 7-day cache in
+  `~/.cache/cwskimmer_callcache.txt` (1-hour TTL on transient errors). Filtering
+  rules live in Lua, and runtime controls (enable toggle, cache counts, and
+  `Clear Cache`) live in the GTK4 `Settings` popover.
 - **Co-Channel & Pileup Separation:** Uses sub-bin 3-probe phasor cancellation
   with 2x2 Hermitian Gram projection for close-spaced (`8`–`45 Hz`) simultaneous
   keying (`correlator_probe.c`), dual low/high-threshold co-channel shadow
@@ -52,13 +59,16 @@ neural network decoding pipeline.
   impulse blanking across both the FFT decoder (`dsp.c`) and speaker monitor
   (`mon_out.c`, `--nb` / `--no-nb`, `--nb-level`, and toolbar `NB` +
   `Settings` controls).
-- **Steady-State Plateau SNR & Clean Spotting:** Measures signal strength from
-  steady-state key-down plateaus, keeps duplicate re-spot prevention (256-entry
-  spot history ring) and worked-station / `--strict-db` filtering in C
-  (`spots.c`).
+- **Steady-State Plateau SNR & Clean Contest Spotting (`spots.c`):** Measures
+  signal strength from steady-state key-down plateaus, keeps duplicate re-spot
+  prevention (256-entry spot and S&P history rings) and worked-station /
+  `--strict-db` filtering in C, and separates co-channel contest S&P callers
+  (`[S&P*]`) from primary run stations (`[SPOT*]`) on the waterfall and DX
+  Cluster while preserving co-channel QSO spots in `scripts/general.lua`.
 - **Zero Python Dependencies:** Synthetic training data generation (including
-  Watterson HF fading/multipath simulation) and model training are implemented
-  in pure OpenMP-accelerated C.
+  Watterson HF fading/multipath simulation, mid-dah QSB troughs, opening-element
+  Hann-window clipping, and randomized multi-character contest prefixes) and
+  model training are implemented in pure OpenMP-accelerated C.
 - **DX Cluster & Logging:** Built-in Telnet DX spot server (gating broadcasts on
   client callsign login), CSV spot logging, and `MASTER.SCP` callsign database
   validation.
@@ -76,7 +86,6 @@ neural network decoding pipeline.
   TCP/IP client, no extra library needed); `librtlsdr` (`librtlsdr-dev`) for
   direct RTL-SDR USB dongle capture
 - **Optional Formatting:** `clang-format` (`sudo apt install clang-format`)
-
 ## Building
 
 ### Option A: Standard Build (Using Pre-Trained Weights)
@@ -96,6 +105,7 @@ make train
 ```
 *(To retrain only the CTC model without regenerating the other headers, run
 `make train-ctc && make`.)*
+
 ## Usage
 
 ```bash
@@ -136,12 +146,11 @@ CWSKIMMER_NO_ONLINE_VERIFY=1 ./skimmer -q --nn test_contest.wav
 # Launch the GTK4 graphical waterfall & channel monitor (switch Lua, NB Level & HamDB in Settings)
 ./skimmer
 ```
-
 ## Lua Profiles
 - `scripts/contest.lua` (default): Contest arbitration across Viterbi, CTC, and
   `MASTER.SCP` neighbor candidates, `SNN`/`VNN`/`HNN` -> `5NN` normalization,
-  run-station-only `extract_spots(ctx)` trigger extraction, and HamDB
-  verification hooks.
+  run-station-only `extract_spots(ctx)` trigger extraction (with S&P separation
+  for pileup callers), and HamDB verification hooks.
 - `scripts/iaru.lua`: Wraps `scripts/contest.lua` with 5..6 character `*HQ`
   callsign handling (even when unlisted in `MASTER.SCP` or HamDB), ITU zone
   (`1`–`90`) cut-digit parsing (with post-RST prosign guards), and IARU
@@ -161,8 +170,9 @@ The `Makefile` includes synthetic multi-station test generators covering QSB
 fading, VFO drift, QRN static bursts, speed shifts, dense contest pileups, and
 a real IARU contest capture (`Winrad_20090913_202519Z_7020kHz.wav`). The four
 synthetic targets export `CWSKIMMER_NO_ONLINE_VERIFY=1`, while the two IARU
-capture targets run with `scripts/iaru.lua` and report unique, `MASTER.SCP`,
-and HamDB (`[HAMDB*]`) verified spot counts:
+capture targets run with `scripts/iaru.lua` and report unique run spots,
+`MASTER.SCP` hits, verified `[S&P*]` callers, and HamDB (`[HAMDB*]`) verified
+spot counts:
 
 ```bash
 # Run all 6 automated test suites (Viterbi, NN, contest, and IARU captures)
