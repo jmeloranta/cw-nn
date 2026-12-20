@@ -194,7 +194,8 @@ The `Makefile` provides an instrumented **ThreadSanitizer (`-fsanitize=thread`)*
 build (`./skimmer-tsan` in `build-tsan/`) compiled without `-fopenmp` (falling
 back to sequential station loops to avoid false positives on OpenMP barriers) so
 you can verify data-race freedom across audio/SDR threads, Telnet, HamDB
-verification, and the GTK4 UI:
+verification, and the GTK4 UI. A `tsan.supp` suppression file is included to
+filter out uninstrumented GLib, GTK4, Mesa/Gallium, and PulseAudio internals:
 
 ```bash
 # Build and run the automated ThreadSanitizer test (exits non-zero if any race is logged)
@@ -202,7 +203,7 @@ make tsan-test
 
 # Build ./skimmer-tsan only, then run interactively with the GTK4 UI or a live SDR
 make tsan
-TSAN_OPTIONS="halt_on_error=0 log_path=tsan.log" ./skimmer-tsan --nn --telnet 7300
+TSAN_OPTIONS="suppressions=tsan.supp halt_on_error=0 log_path=tsan.log" ./skimmer-tsan --nn --telnet 7300
 ```
 
 *(Note: Inspect any generated `tsan.log.*` files after interactive runs. Running
