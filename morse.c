@@ -110,15 +110,10 @@ static void handle_tone_onset(DecoderState *state, StationTracker *st,
       flush_viterbi_window(state, st, 1);
       clear_nn_valid(&st->nn);
     }
-    if (st->pending_gap_ms >= 8000.0) {
+    if (st->pending_gap_ms >= 18000.0) {
       st->last_callsign[0] = '\0';
       st->runner_callsign[0] = '\0';
       st->peak_mag = 0.0;
-      st->early_redecoded = 0;
-      st->early_buf_len = 0;
-      st->locked_dot_ms = 0.0;
-      st->dot_hist_count = st->dot_hist_idx = 0;
-      st->gap_hist_count = st->gap_hist_idx = 0;
     }
   }
   if (st->pending_gap_ms >= st->est_dot_ms * 2.0) {
@@ -305,7 +300,7 @@ void process_station_morse(DecoderState *state, StationTracker *st,
       flush_station_log(state, st);
   }
   double verified_to =
-      (TRACKER_TIMEOUT_MS < 12000.0) ? TRACKER_TIMEOUT_MS : 12000.0;
+      (TRACKER_TIMEOUT_MS > 22000.0) ? TRACKER_TIMEOUT_MS : 22000.0;
   double timeout_ms =
       st->verified
           ? verified_to
