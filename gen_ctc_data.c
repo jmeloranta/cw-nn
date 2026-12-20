@@ -164,7 +164,6 @@ static void append_real_noise_wav(const char *path) {
     g_real_len = start;
   }
 }
-
 static double probe_mag_at(const DecoderState *dec, int ws, double freq_hz,
                            double phase, double *oi, double *oq) {
   double dphi = (2.0 * M_PI * freq_hz) / SAMPLE_RATE, sp = dphi * SIM_STRIDE;
@@ -263,7 +262,7 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
 
 typedef struct {
   double freq_hz, drift_hz_s, qrm_hz, qrm_ratio, sig_amp, phase, qrm_phase,
-      real_gain, elapsed_s, qrm_dot_s, qrn_imp_amp;
+      real_gain, elapsed_s, qrm_dot_s, qrn_imp_amp, qsb_hz, qsb_depth;
   int use_watterson, delay_taps, d_head;
   double watt_alpha, watt_beta, path2_gain;
   double g1_i, g1_q, g2_i, g2_q;
@@ -275,7 +274,6 @@ typedef struct {
 } SimChan;
 
 static void advance_morse_qrm(uint32_t *rng, SimChan *sc) {
-  /* Alternate mark (dit=1, dah=3 units) and space (1, 3, or 7 units) */
   sc->qrm_on = !sc->qrm_on;
   if (sc->qrm_on) {
     int is_dah = (sc->qrm_bits & 1u) != 0u;
@@ -290,7 +288,6 @@ static void advance_morse_qrm(uint32_t *rng, SimChan *sc) {
   if (sc->qrm_rem < SIM_STRIDE * 2)
     sc->qrm_rem = SIM_STRIDE * 2;
 }
-
 static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
                      const float *ntbl, SimChan *sc, int down, int nsamp,
                      CtcRec *rec, int record) {
@@ -316,8 +313,10 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
                           (1.0 - cos(M_PI * (nsamp - 1 - i) / (double)ramp)))
                        : 1.0);
     }
-    double bb_i = sc->sig_amp * env * cos(sc->phase);
-    double bb_q = sc->sig_amp * env * sin(sc->phase);
+    double qsb = 1.0 - sc->qsb_depth * 0.5 *
+                           (1.0 - cos(2.0 * M_PI * sc->qsb_hz * sc->elapsed_s));
+    double bb_i = sc->sig_amp * qsb * env * cos(sc->phase);
+    double bb_q = sc->sig_amp * qsb * env * sin(sc->phase);
     if (sc->use_watterson) {
       sc->g1_i = sc->watt_alpha * sc->g1_i + sc->watt_beta * rand_gauss(rng);
       sc->g1_q = sc->watt_alpha * sc->g1_q + sc->watt_beta * rand_gauss(rng);
@@ -420,7 +419,6 @@ static void pick_word(uint32_t *rng, char out[16]) {
   }
   pick_call(rng, out);
 }
-
 static void pick_phrase(uint32_t *rng, char out[CTC_MAX_LABEL + 1]) {
   char c1[16], c2[16], tmp[64];
   pick_word(rng, c1);
@@ -532,7 +530,8 @@ int main(int argc, char **argv) {
             hard ? rand_range(&rng, 2.75, 4.15) : rand_range(&rng, 2.85, 3.20);
         double jit = rand_range(&rng, 0.0, hard ? 0.13 : 0.07);
         double qsk_frac =
-            (hard && rand_u(&rng) < 0.35) ? rand_range(&rng, 0.15, 0.42) : 0.0;
+            (hard && rand_u(&rng) < 0.45) ? rand_range(&rng, 0.15, 0.52) : 0.0;
+        int has_qsb = (rand_u(&rng) < 0.45);
         double fhz = rand_range(&rng, 240.0, 4600.0);
         double snr = rand_range(&rng, 5.0, 48.0);
         int use_real = (g_real_buf != NULL && rand_u(&rng) < 0.65);
@@ -565,6 +564,8 @@ int main(int argc, char **argv) {
             .phase = rand_range(&rng, 0.0, 6.28),
             .qrm_phase = rand_range(&rng, 0.0, 6.28),
             .real_gain = rand_range(&rng, 0.5, 1.2),
+            .qsb_hz = has_qsb ? rand_range(&rng, 0.4, 3.8) : 0.2,
+            .qsb_depth = has_qsb ? rand_range(&rng, 0.25, 0.68) : 0.0,
             .qrm_dot_s = 1.2 / qrm_wpm,
             .use_watterson = use_watt,
             .delay_taps = dtaps,

@@ -219,8 +219,8 @@ static int connect_host(const char *spec, atomic_int *stop_flag) {
   for (struct addrinfo *rp = res; rp && !atomic_load(stop_flag);
        rp = rp->ai_next) {
     fd = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
-    if (fd >= 0 && connect_with_timeout(fd, rp->ai_addr, rp->ai_addrlen,
-                                        stop_flag) == 0) {
+    if (fd >= 0 &&
+        connect_with_timeout(fd, rp->ai_addr, rp->ai_addrlen, stop_flag) == 0) {
       setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
       int rcvbuf = 2097152;
       setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
@@ -359,7 +359,8 @@ static void *rtltcp_worker(void *p) {
         continue;
       if (n <= 0) {
         if (!atomic_load(&tcp->stop_flag)) {
-          fprintf(stderr, "[RTL-TCP] Stream disconnected (%s), reconnecting...\n",
+          fprintf(stderr,
+                  "[RTL-TCP] Stream disconnected (%s), reconnecting...\n",
                   tcp->host_spec);
           rtltcp_set_status(tcp, "Disconnected: rtl_tcp %s (reconnecting...)",
                             tcp->host_spec);

@@ -163,11 +163,18 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
                    ? ((ci * st->prev_iq_i + cq * st->prev_iq_q) /
                       (mag * hypot(st->prev_iq_i, st->prev_iq_q) + 1e-9))
                    : 0.0;
+  double dphi_norm = 0.0;
+  if (st->has_prev_iq && mag > 1e-6) {
+    double cross = st->prev_iq_i * cq - st->prev_iq_q * ci;
+    double dotp = st->prev_iq_i * ci + st->prev_iq_q * cq;
+    dphi_norm = atan2(cross, dotp) / M_PI;
+  }
   st->prev_iq_i = ci;
   st->prev_iq_q = cq;
   st->has_prev_iq = (mag / st->env_low > 2.4);
   nn_morse_set_phase_coh(&st->nn, coh);
   nn_morse_set_probes(&st->nn, mag_l, mag_c, mag_r);
+  nn_morse_set_beat_feats(&st->nn, dphi_norm, 0.0);
   nn_morse_push_frame(&st->nn, mag, st->env_low, st->env_high, bins5, step_ms,
                       st->est_dot_ms);
 }
@@ -406,18 +413,56 @@ int main(int argc, char **argv) {
       if (eg < dot * 0.65)
         eg = dot * 0.65;
       int cnt = 0;
-      const char *prev_pat = encode_symbol(ALPHA[rng_next(&rng) % 38u]);
-      for (int k = 0; prev_pat[k] && cnt < 6; k++) {
-        double d = (prev_pat[k] == '-' ? dot * dah_ratio : dot) * kwt *
-                   rand_range(&rng, 1.0 - jit, 1.0 + jit);
-        feed_seg(dec, &st, &rng, ntbl, &sc, 1,
-                 ((int)((d / 1000.0) * SAMPLE_RATE)) & ~3);
-        durs[cnt] = d;
-        gaps[cnt++] = ng;
-        ng = prev_pat[k + 1] ? eg : (space_dot * rand_range(&rng, 2.8, 3.4));
-        if (prev_pat[k + 1]) {
-          feed_seg(dec, &st, &rng, ntbl, &sc, 0,
-                   ((int)((ng / 1000.0) * SAMPLE_RATE)) & ~3);
+      static const char *const PRE_WORDS[] = {"CQ", "TEST", "DE",  "5NN", "TU",
+                                              "73", "QRZ",  "AGN", "PSE"};
+      char pre_seq[12] = {0};
+      uint32_t pr = rng_next(&rng);
+      if ((pr % 10u) < 4u) {
+        snprintf(
+            pre_seq, sizeof(pre_seq), "%s",
+            PRE_WORDS[(pr >> 4) % (sizeof(PRE_WORDS) / sizeof(PRE_WORDS[0]))]);
+      } else if ((pr % 10u) < 7u) {
+        int pfx = 1 + (int)((pr >> 4) & 1u);
+        int sfx = 1 + (int)((pr >> 5) % 3u);
+        int pos = 0;
+        for (int i = 0; i < pfx; i++)
+          pre_seq[pos++] = (char)('A' + (rng_next(&rng) % 26u));
+        pre_seq[pos++] = (char)('0' + (rng_next(&rng) % 10u));
+        for (int i = 0; i < sfx; i++)
+          pre_seq[pos++] = (char)('A' + (rng_next(&rng) % 26u));
+        pre_seq[pos] = '\0';
+      } else {
+        pre_seq[0] = ALPHA[rng_next(&rng) % 38u];
+        pre_seq[1] = '\0';
+      }
+      for (int pw = 0; pre_seq[pw] != '\0'; pw++) {
+        const char *prev_pat = encode_symbol(pre_seq[pw]);
+        if (!prev_pat)
+          continue;
+        for (int k = 0; prev_pat[k]; k++) {
+          double d = (prev_pat[k] == '-' ? dot * dah_ratio : dot) * kwt *
+                     rand_range(&rng, 1.0 - jit, 1.0 + jit);
+          feed_seg(dec, &st, &rng, ntbl, &sc, 1,
+                   ((int)((d / 1000.0) * SAMPLE_RATE)) & ~3);
+          if (cnt < 6) {
+            durs[cnt] = d;
+            gaps[cnt++] = ng;
+          } else {
+            memmove(durs, durs + 1, 5 * sizeof(double));
+            memmove(gaps, gaps + 1, 5 * sizeof(double));
+            durs[5] = d;
+            gaps[5] = ng;
+          }
+          int more_in_char = (prev_pat[k + 1] != '\0');
+          int more_in_word = (pre_seq[pw + 1] != '\0');
+          ng = more_in_char
+                   ? eg
+                   : (more_in_word ? (space_dot * rand_range(&rng, 2.6, 3.4))
+                                   : ng);
+          if (more_in_char || more_in_word) {
+            feed_seg(dec, &st, &rng, ntbl, &sc, 0,
+                     ((int)((ng / 1000.0) * SAMPLE_RATE)) & ~3);
+          }
         }
       }
       double wgap_lo = hard_contest ? 4.2 : 4.8;
@@ -459,18 +504,25 @@ int main(int argc, char **argv) {
       for (int k = 0; k < cplen - 1 && cnt < 11; k++) {
         double d = (cpat[k] == '-' ? dot * dah_ratio : dot) * kwt *
                    rand_range(&rng, 1.0 - jit, 1.0 + jit);
-        if (k == 0 && tgt_g == 2 && hard_contest && rand_u(&rng) < 0.35) {
-          double clip = rand_range(&rng, 6.0, 15.0);
-          if (d - clip >= 16.0)
+        if (k == 0 && tgt_g == 2 && rand_u(&rng) < 0.55) {
+          double clip = rand_range(&rng, 10.0, 28.0);
+          if (d - clip >= 15.0)
             d -= clip;
         }
-        if (k == 0) {
-          int rem0 = (((int)((d / 1000.0) * SAMPLE_RATE)) & ~3) - HOP_SIZE;
-          if (rem0 > 0)
-            feed_seg(dec, &st, &rng, ntbl, &sc, 1, rem0);
-        } else {
-          feed_seg(dec, &st, &rng, ntbl, &sc, 1,
-                   ((int)((d / 1000.0) * SAMPLE_RATE)) & ~3);
+        int seg_s = ((int)((d / 1000.0) * SAMPLE_RATE)) & ~3;
+        if (k == 0)
+          seg_s -= HOP_SIZE;
+        if (seg_s > 0) {
+          if (cpat[k] == '-' && rand_u(&rng) < 0.25 && seg_s > HOP_SIZE * 4) {
+            int h1 = seg_s / 3;
+            feed_seg(dec, &st, &rng, ntbl, &sc, 1, h1);
+            sc.fade_gain = rand_range(&rng, 0.22, 0.52);
+            feed_seg(dec, &st, &rng, ntbl, &sc, 1, HOP_SIZE * 2);
+            sc.fade_gain = 1.0;
+            feed_seg(dec, &st, &rng, ntbl, &sc, 1, seg_s - h1 - HOP_SIZE * 2);
+          } else {
+            feed_seg(dec, &st, &rng, ntbl, &sc, 1, seg_s);
+          }
         }
         durs[cnt] = d;
         gaps[cnt++] = cur_g;
@@ -482,10 +534,9 @@ int main(int argc, char **argv) {
       double fd = (tgt_m == 2) ? rand_range(&rng, 14.0, 30.0)
                                : ((tgt_m == 1 ? dot * dah_ratio : dot) * kwt *
                                   rand_range(&rng, 1.0 - jit, 1.0 + jit));
-      if (tgt_m != 2 && cplen == 1 && tgt_g == 2 && hard_contest &&
-          rand_u(&rng) < 0.30) {
-        double clip = rand_range(&rng, 6.0, 15.0);
-        if (fd - clip >= 16.0)
+      if (tgt_m != 2 && cplen == 1 && tgt_g == 2 && rand_u(&rng) < 0.50) {
+        double clip = rand_range(&rng, 10.0, 28.0);
+        if (fd - clip >= 15.0)
           fd -= clip;
       }
       int glitch_mode = (tgt_m == 2) ? (n % 3) : -1;
@@ -502,15 +553,25 @@ int main(int argc, char **argv) {
       }
       int fd_s = ((int)((fd / 1000.0) * SAMPLE_RATE)) & ~3;
       if (cplen > 1) {
-        if (fd_s > 0)
-          feed_seg(dec, &st, &rng, ntbl, &sc, 1, fd_s);
+        if (fd_s > 0) {
+          if (tgt_m == 1 && rand_u(&rng) < 0.25 && fd_s > HOP_SIZE * 4) {
+            int h1 = fd_s / 3;
+            feed_seg(dec, &st, &rng, ntbl, &sc, 1, h1);
+            sc.fade_gain = rand_range(&rng, 0.22, 0.52);
+            feed_seg(dec, &st, &rng, ntbl, &sc, 1, HOP_SIZE * 2);
+            sc.fade_gain = 1.0;
+            feed_seg(dec, &st, &rng, ntbl, &sc, 1, fd_s - h1 - HOP_SIZE * 2);
+          } else {
+            feed_seg(dec, &st, &rng, ntbl, &sc, 1, fd_s);
+          }
+        }
       } else {
         int rem_s = fd_s - HOP_SIZE;
         if (rem_s > 0) {
           if (tgt_m == 1 && rand_u(&rng) < 0.35 && rem_s > HOP_SIZE * 4) {
             int h1 = rem_s / 3;
             feed_seg(dec, &st, &rng, ntbl, &sc, 1, h1);
-            sc.fade_gain = rand_range(&rng, 0.32, 0.58);
+            sc.fade_gain = rand_range(&rng, 0.22, 0.52);
             feed_seg(dec, &st, &rng, ntbl, &sc, 1, HOP_SIZE * 2);
             sc.fade_gain = 1.0;
             feed_seg(dec, &st, &rng, ntbl, &sc, 1, rem_s - h1 - HOP_SIZE * 2);

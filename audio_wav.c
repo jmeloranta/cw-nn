@@ -8,7 +8,6 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
-#include <math.h>
 
 static void detect_iq_wav_width(DecoderState *state, const char *wav_path) {
   if (!state || !state->iq_mode || state->active_bins > 0 || !wav_path)
@@ -144,9 +143,9 @@ void wav_worker_run(AudioSession *sess) {
         sess->state->iq_offset_khz = -3.5;
         sess->state->dial_khz = center_khz - 1.5;
       } else {
-        static const double cw_edges[] = {1800.0,  3500.0,  7000.0,  10100.0,
-                                          14000.0, 18068.0, 21000.0, 24890.0,
-                                          28000.0};
+        static const double cw_edges[] = {1800.0,  3500.0,  7000.0,
+                                          10100.0, 14000.0, 18068.0,
+                                          21000.0, 24890.0, 28000.0};
         for (size_t i = 0; i < sizeof(cw_edges) / sizeof(cw_edges[0]); i++) {
           double delta = center_khz - cw_edges[i];
           if (delta >= 5.0 && delta <= 105.0) {

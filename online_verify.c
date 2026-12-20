@@ -211,10 +211,11 @@ static void *verify_worker(void *arg) {
     g_q_count--;
     pthread_mutex_unlock(&g_q_lock);
 
+    int is_sp = (strcmp(job.spot.mode_tag, "S&P") == 0);
     char base[16];
     base_call_upper(job.spot.callsign, base);
     if (!is_hamdb_supported_call(base) || !cw_lua_should_online_verify(base)) {
-      if (job.state)
+      if (job.state && !is_sp)
         telnet_spot_broadcast(job.state, &job.spot);
       continue;
     }
@@ -230,13 +231,31 @@ static void *verify_worker(void *arg) {
       pthread_mutex_unlock(&g_q_lock);
     }
     if (st == CALL_VALID) {
-      printf("[HAMDB*] %s\n", base);
+      printf("[HAMDB*] %s%s\n", base, is_sp ? " (S&P)" : "");
       fflush(stdout);
+      if (job.state) {
+        ma_mutex_lock(&job.state->state_mutex);
+        if (!is_sp) {
+          int lim = (job.state->spot_count < MAX_SPOTS) ? job.state->spot_count
+                                                        : MAX_SPOTS;
+          for (int k = 0; k < lim; k++) {
+            if (strcmp(job.state->spots[k].callsign, job.spot.callsign) == 0)
+              job.state->spots[k].in_db = 1;
+          }
+        }
+        if (job.state->log_file) {
+          fprintf(job.state->log_file, "[HAMDB*] %s%s\n", base,
+                  is_sp ? " (S&P)" : "");
+          fflush(job.state->log_file);
+        }
+        ma_mutex_unlock(&job.state->state_mutex);
+      }
     }
-    if (job.state && cw_lua_filter_online_spot(
-                         job.spot.callsign, base, status_name(st),
-                         job.spot.snr_db, job.spot.wpm, job.spot.freq_hz,
-                         job.spot.mode_tag, job.decode_hits)) {
+    if (job.state && !is_sp &&
+        cw_lua_filter_online_spot(
+            job.spot.callsign, base, status_name(st), job.spot.snr_db,
+            job.spot.wpm, job.spot.freq_hz, job.spot.mode_tag,
+            job.decode_hits)) {
       telnet_spot_broadcast(job.state, &job.spot);
     }
   }

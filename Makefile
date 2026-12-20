@@ -224,13 +224,14 @@ iaru-contest-test: $(TARGET) Winrad_20090913_202519Z_7020kHz.wav
 	out=$$(./$(TARGET) -q --no-nb --no-nn --iq --lua scripts/iaru.lua Winrad_20090913_202519Z_7020kHz.wav); \
 	spots=$$(echo "$$out" | grep -E '\[SPOT.?\] ' | awk '{print $$3}' | sort -u | wc -l); \
 	scp_spots=$$(echo "$$out" | grep -E '\[SPOT\*\] ' | awk '{print $$3}' | sort -u | wc -l); \
-	sp_calls=$$(echo "$$out" | grep -E '\[S&P\*\] ' | awk '{print $$3}' | sort -u | wc -l); \
-	total_calls=$$(echo "$$out" | grep -E '\[(SPOT.|S&P\*)\] ' | awk '{print $$3}' | sort -u | wc -l); \
+	sp_ver=$$(echo "$$out" | grep -E '\[S&P\*\] ' | awk '{print $$3}' | sort -u | wc -l); \
+	sp_all=$$(echo "$$out" | grep -E '\[S&P.?\] ' | awk '{print $$3}' | sort -u | wc -l); \
+	total_ver=$$(echo "$$out" | grep -E '\[(SPOT|S&P)\*\] ' | awk '{print $$3}' | sort -u | wc -l); \
 	hamdb_spots=$$(echo "$$out" | grep -E '^\[HAMDB\*\] ' | awk '{print $$2}' | sort -u | wc -l); \
-	echo "Unique spots: $$spots ($$scp_spots MASTER.SCP, $$sp_calls S&P, $$total_calls total decoded, $$hamdb_spots HamDB)"; \
+	echo "Unique spots: $$spots ($$scp_spots MASTER.SCP, $$sp_ver/$$sp_all S&P verified, $$total_ver total verified, $$hamdb_spots HamDB)"; \
 	test "$$spots" -ge 45 -a "$$spots" -le 120 || { echo "FAIL: expected 45..120 unique spots, got $$spots"; exit 1; }; \
 	test "$$scp_spots" -ge 45 || { echo "FAIL: expected >= 45 MASTER.SCP spots, got $$scp_spots"; exit 1; }; \
-	echo "VITERBI IARU CONTEST CAPTURE TEST PASSED ($$spots spots, $$sp_calls S&P, $$total_calls total)"
+	echo "VITERBI IARU CONTEST CAPTURE TEST PASSED ($$spots spots, $$sp_ver/$$sp_all S&P, $$total_ver verified)"
 
 nn-iaru-contest-test: $(TARGET) Winrad_20090913_202519Z_7020kHz.wav
 	@set -e; \
@@ -238,13 +239,14 @@ nn-iaru-contest-test: $(TARGET) Winrad_20090913_202519Z_7020kHz.wav
 	out=$$(./$(TARGET) -q --no-nb --nn --iq --lua scripts/iaru.lua Winrad_20090913_202519Z_7020kHz.wav); \
 	spots=$$(echo "$$out" | grep -E '\[SPOT.?\] ' | awk '{print $$3}' | sort -u | wc -l); \
 	scp_spots=$$(echo "$$out" | grep -E '\[SPOT\*\] ' | awk '{print $$3}' | sort -u | wc -l); \
-	sp_calls=$$(echo "$$out" | grep -E '\[S&P\*\] ' | awk '{print $$3}' | sort -u | wc -l); \
-	total_calls=$$(echo "$$out" | grep -E '\[(SPOT.|S&P\*)\] ' | awk '{print $$3}' | sort -u | wc -l); \
+	sp_ver=$$(echo "$$out" | grep -E '\[S&P\*\] ' | awk '{print $$3}' | sort -u | wc -l); \
+	sp_all=$$(echo "$$out" | grep -E '\[S&P.?\] ' | awk '{print $$3}' | sort -u | wc -l); \
+	total_ver=$$(echo "$$out" | grep -E '\[(SPOT|S&P)\*\] ' | awk '{print $$3}' | sort -u | wc -l); \
 	hamdb_spots=$$(echo "$$out" | grep -E '^\[HAMDB\*\] ' | awk '{print $$2}' | sort -u | wc -l); \
-	echo "Unique spots: $$spots ($$scp_spots MASTER.SCP, $$sp_calls S&P, $$total_calls total decoded, $$hamdb_spots HamDB)"; \
+	echo "Unique spots: $$spots ($$scp_spots MASTER.SCP, $$sp_ver/$$sp_all S&P verified, $$total_ver total verified, $$hamdb_spots HamDB)"; \
 	test "$$spots" -ge 45 -a "$$spots" -le 110 || { echo "FAIL: expected 45..110 unique spots, got $$spots"; exit 1; }; \
 	test "$$scp_spots" -ge 55 || { echo "FAIL: expected >= 55 MASTER.SCP spots, got $$scp_spots"; exit 1; }; \
-	echo "NN IARU CONTEST CAPTURE TEST PASSED ($$spots spots, $$sp_calls S&P, $$total_calls total)"
+	echo "NN IARU CONTEST CAPTURE TEST PASSED ($$spots spots, $$sp_ver/$$sp_all S&P, $$total_ver verified)"
 
 check-all: tests nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test
 

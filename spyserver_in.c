@@ -474,8 +474,8 @@ static int connect_host_port(const char *spec, const char *default_port,
   for (struct addrinfo *rp = res; rp && !atomic_load(stop_flag);
        rp = rp->ai_next) {
     fd = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
-    if (fd >= 0 && connect_with_timeout(fd, rp->ai_addr, rp->ai_addrlen,
-                                        stop_flag) == 0) {
+    if (fd >= 0 &&
+        connect_with_timeout(fd, rp->ai_addr, rp->ai_addrlen, stop_flag) == 0) {
       setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
       int rcvbuf = 2097152;
       setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
@@ -617,16 +617,16 @@ static int spyserver_connect_and_init(SpyServerSession *spy) {
   pthread_mutex_unlock(&spy->tx_lock);
 
   snprintf(spy->state->source_name, sizeof(spy->state->source_name),
-           "SpyServer %.96s (%.0f kSPS)", spy->host_spec,
-           spy->fs_hz / 1000.0);
+           "SpyServer %.96s (%.0f kSPS)", spy->host_spec, spy->fs_hz / 1000.0);
   spy_set_setting(spy, SPYSERVER_SETTING_STREAMING_MODE,
                   SPYSERVER_STREAM_MODE_IQ_ONLY);
   spy_set_setting(spy, SPYSERVER_SETTING_IQ_FORMAT, spy->iq_format);
   spy_set_setting(spy, SPYSERVER_SETTING_IQ_DECIMATION, decim_stage);
   ma_mutex_lock(&spy->state->state_mutex);
-  double user_khz = (spy->state->dial_khz > 0.0)
-                        ? (spy->state->dial_khz - spy->state->iq_offset_khz + 1.5)
-                        : 7020.0;
+  double user_khz =
+      (spy->state->dial_khz > 0.0)
+          ? (spy->state->dial_khz - spy->state->iq_offset_khz + 1.5)
+          : 7020.0;
   int init_gain = spy->state->spyserver_gain;
   ma_mutex_unlock(&spy->state->state_mutex);
   spy_set_setting(spy, SPYSERVER_SETTING_STREAMING_ENABLED, 1);
@@ -707,18 +707,17 @@ static void *spyserver_net_worker(void *p) {
         double applied_shift = can_pan ? pan_delta : default_shift;
         if (!retry_tune && sync->IQCenterFrequency > 0) {
           spy->dynamic_shift_khz = applied_shift;
-          wav_rec_set_center_khz(spy->state,
-                                 has_server_upconv ? expected_iq_khz
-                                                   : actual_iq_khz);
+          wav_rec_set_center_khz(spy->state, has_server_upconv ? expected_iq_khz
+                                                               : actual_iq_khz);
         }
         pthread_mutex_unlock(&spy->tx_lock);
 
-        fprintf(
-            stderr,
-            "[SPYSERVER] SYNC: control=%u, dev=%u Hz, iq=%u Hz (range %u..%u)\n",
-            sync->CanControl, sync->DeviceCenterFrequency,
-            sync->IQCenterFrequency, sync->MinimumIQCenterFrequency,
-            sync->MaximumIQCenterFrequency);
+        fprintf(stderr,
+                "[SPYSERVER] SYNC: control=%u, dev=%u Hz, iq=%u Hz (range "
+                "%u..%u)\n",
+                sync->CanControl, sync->DeviceCenterFrequency,
+                sync->IQCenterFrequency, sync->MinimumIQCenterFrequency,
+                sync->MaximumIQCenterFrequency);
 
         if (retry_tune) {
           usleep(120000);
@@ -730,19 +729,19 @@ static void *spyserver_net_worker(void *p) {
         }
 
         if (!retry_tune && sync->IQCenterFrequency > 0) {
-          double actual_edge_khz = has_server_upconv
-                                       ? wanted_edge
-                                       : (actual_iq_khz - applied_shift);
+          double actual_edge_khz =
+              has_server_upconv ? wanted_edge : (actual_iq_khz - applied_shift);
           ma_mutex_lock(&spy->state->state_mutex);
           spy->state->dial_khz = actual_edge_khz - spy->state->upconverter_khz +
                                  spy->state->iq_offset_khz - 1.5;
           if (!has_server_upconv && !can_pan &&
               ((!sync->CanControl && !in_range) ||
                (diff_hz > 1000 && retries >= 5))) {
-            snprintf(spy->state->last_spot_banner,
-                     sizeof(spy->state->last_spot_banner),
-                     "SpyServer pinned at %.1f kHz (out of pan range for %.1f kHz)",
-                     actual_iq_khz, wanted_edge);
+            snprintf(
+                spy->state->last_spot_banner,
+                sizeof(spy->state->last_spot_banner),
+                "SpyServer pinned at %.1f kHz (out of pan range for %.1f kHz)",
+                actual_iq_khz, wanted_edge);
           }
           ma_mutex_unlock(&spy->state->state_mutex);
         }
@@ -757,10 +756,10 @@ static void *spyserver_net_worker(void *p) {
                   hdr.SequenceNumber - expected_seq);
         expected_seq = hdr.SequenceNumber + 1;
         have_seq = 1;
-        uint32_t align = (hdr.MessageType == SPYSERVER_MSG_FLOAT_IQ)
-                             ? 8u
-                             : ((hdr.MessageType == SPYSERVER_MSG_INT16_IQ) ? 4u
-                                                                            : 2u);
+        uint32_t align =
+            (hdr.MessageType == SPYSERVER_MSG_FLOAT_IQ)
+                ? 8u
+                : ((hdr.MessageType == SPYSERVER_MSG_INT16_IQ) ? 4u : 2u);
         uint32_t aligned = hdr.BodySize & ~(align - 1u);
         iq_ring_push(spy, body, aligned, hdr.MessageType);
       }

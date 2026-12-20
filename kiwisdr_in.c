@@ -664,7 +664,8 @@ static int kiwi_check_ext_api(KiwiSdrSession *k) {
     return -1;
   }
   if (strstr(body, "offline=yes")) {
-    kiwi_set_status(k, "Offline: KiwiSDR %s:%s (retrying...)", k->host, k->port);
+    kiwi_set_status(k, "Offline: KiwiSDR %s:%s (retrying...)", k->host,
+                    k->port);
     return 0;
   }
   return 1;

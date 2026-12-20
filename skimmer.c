@@ -353,8 +353,9 @@ static int parse_args(int argc, char **argv, DecoderState *state,
   return 0;
 }
 
-static void autodetect_iq_wav_filename(DecoderState *state, const char *wav_path,
-                                       int freq_explicit, int offset_explicit) {
+static void autodetect_iq_wav_filename(DecoderState *state,
+                                       const char *wav_path, int freq_explicit,
+                                       int offset_explicit) {
   if (!state || !wav_path || !wav_path[0])
     return;
   const char *base = strrchr(wav_path, '/');
@@ -386,9 +387,9 @@ static void autodetect_iq_wav_filename(DecoderState *state, const char *wav_path
     if (is_kiwi_cap) {
       state->iq_offset_khz = -3.5;
     } else {
-      static const double cw_edges[] = {1800.0,  3500.0,  7000.0,  10100.0,
-                                        14000.0, 18068.0, 21000.0, 24890.0,
-                                        28000.0};
+      static const double cw_edges[] = {1800.0,  3500.0,  7000.0,
+                                        10100.0, 14000.0, 18068.0,
+                                        21000.0, 24890.0, 28000.0};
       for (size_t i = 0; i < sizeof(cw_edges) / sizeof(cw_edges[0]); i++) {
         double delta = center_khz - cw_edges[i];
         if (delta >= 5.0 && delta <= 105.0) {

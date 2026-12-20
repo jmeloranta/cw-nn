@@ -211,21 +211,26 @@ static void record_spot(DecoderState *state, const StationTracker *st,
     if (port_to_base) {
       return;
     }
-    if (df < 35.0 && in_db && state->spots[i].in_db &&
+    int same_pfx = (df < 25.0 && old_l >= 4 && new_l >= 4 &&
+                    strncmp(state->spots[i].callsign, call, 3) == 0);
+    int near_dup = is_near_duplicate_call(state->spots[i].callsign, call);
+    if (df < 35.0 && state->spots[i].in_db &&
         strcmp(state->spots[i].callsign, call) != 0 &&
         (now - spot_times[i]) <= 180 && strstr(mode_tag, "TEST") == NULL) {
-      if (!was_recently_spotted(call, freq_hz, now)) {
+      if (!near_dup && !(same_pfx && old_l == new_l) &&
+          !was_recently_spotted(call, freq_hz, now)) {
         remember_recent_spot(call, freq_hz, now);
+        const char *sp_tag = in_db ? "[S&P*] " : "[S&P ] ";
         char line[160];
         if (state->dial_khz > 0.0) {
           snprintf(line, sizeof(line),
-                   "[%s] [S&P*]  %-10s @ %8.2f kHz | %2d WPM | %2d dB SNR | %s",
-                   ts, call, state->dial_khz + (freq_hz / 1000.0), wpm, snr_db,
-                   mode_tag);
+                   "[%s] %s %-10s @ %8.2f kHz | %2d WPM | %2d dB SNR | %s",
+                   ts, sp_tag, call, state->dial_khz + (freq_hz / 1000.0), wpm,
+                   snr_db, mode_tag);
         } else {
           snprintf(line, sizeof(line),
-                   "[%s] [S&P*]  %-10s @ %6.1f Hz | %2d WPM | %2d dB SNR | %s",
-                   ts, call, freq_hz, wpm, snr_db, mode_tag);
+                   "[%s] %s %-10s @ %6.1f Hz | %2d WPM | %2d dB SNR | %s",
+                   ts, sp_tag, call, freq_hz, wpm, snr_db, mode_tag);
         }
         if (state->quiet_mode) {
           printf("%s\n", line);
@@ -235,15 +240,22 @@ static void record_spot(DecoderState *state, const StationTracker *st,
           fprintf(state->log_file, "%s\n", line);
           fflush(state->log_file);
         }
+        if (!in_db) {
+          DxSpot sp_job = {0};
+          snprintf(sp_job.callsign, sizeof(sp_job.callsign), "%s", call);
+          snprintf(sp_job.mode_tag, sizeof(sp_job.mode_tag), "S&P");
+          snprintf(sp_job.time_str, sizeof(sp_job.time_str), "%s", ts);
+          sp_job.freq_hz = freq_hz;
+          sp_job.wpm = wpm;
+          sp_job.snr_db = snr_db;
+          online_verify_enqueue(state, &sp_job, 2);
+        }
       }
       return;
     }
-    int same_pfx = (df < 25.0 && old_l >= 4 && new_l >= 4 &&
-                    strncmp(state->spots[i].callsign, call, 3) == 0);
     int both_distinct_db = (in_db && state->spots[i].in_db &&
                             strcmp(state->spots[i].callsign, call) != 0);
-    if ((!both_distinct_db && df < 45.0 &&
-         is_near_duplicate_call(state->spots[i].callsign, call)) ||
+    if ((!both_distinct_db && df < 45.0 && near_dup) ||
         (!both_distinct_db && same_pfx) || (!both_distinct_db && df < 18.0)) {
       if (in_db && new_l > old_l &&
           (!state->spots[i].in_db || (same_pfx && old_l == 4 && new_l >= 5))) {

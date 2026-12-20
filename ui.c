@@ -35,9 +35,8 @@ static void update_window_title(int active_bins) {
   if (!g_ctx.window)
     return;
   int def_bins = (NUM_BINS < 413) ? NUM_BINS : 413;
-  int nbins = (active_bins >= 160 && active_bins <= NUM_BINS)
-                  ? active_bins
-                  : def_bins;
+  int nbins =
+      (active_bins >= 160 && active_bins <= NUM_BINS) ? active_bins : def_bins;
   if (nbins == g_ctx.last_title_bins)
     return;
   g_ctx.last_title_bins = nbins;

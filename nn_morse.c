@@ -456,12 +456,11 @@ static inline float log_add_f(float a, float b) {
 
 static int is_cw_lex_prefix_or_exact(const char *s, int exact) {
   static const char *CW_LEX[] = {
-      "CQ",   "DE",  "TEST", "CONTEST", "QRZ",  "QRZ?", "AGN", "PSE",
-      "TU",   "TNX", "5NN",  "599",     "589",  "579",  "569", "559",
-      "449",  "57N", "55N",  "ENN",     "RST",  "UR",   "NR",  "73",
-      "88",   "BK",  "SK",   "AR",      "KN",   "RR",   "CFM", "RPT",
-      "SRI",  "QSL", "QTH",  "POTA",    "SOTA", "IOTA", "BOTA", "WWFF",
-      "WW",   "DX"};
+      "CQ",   "DE",   "TEST", "CONTEST", "QRZ", "QRZ?", "AGN", "PSE", "TU",
+      "TNX",  "5NN",  "599",  "589",     "579", "569",  "559", "449", "57N",
+      "55N",  "ENN",  "RST",  "UR",      "NR",  "73",   "88",  "BK",  "SK",
+      "AR",   "KN",   "RR",   "CFM",     "RPT", "SRI",  "QSL", "QTH", "POTA",
+      "SOTA", "IOTA", "BOTA", "WWFF",    "WW",  "DX"};
   size_t len = strlen(s);
   if (len == 0)
     return 0;
