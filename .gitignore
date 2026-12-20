@@ -22,3 +22,4 @@ skimmer-tsan
 /train_nn_ctc
 *.bin.tmp
 nn_ctc_data.bin
+/train_nn_rerank
