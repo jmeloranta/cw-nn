@@ -205,44 +205,6 @@ static void record_spot(DecoderState *state, const StationTracker *st,
 
   int is_general_profile = (strstr(state->lua_path, "general") != NULL);
   int limit = (state->spot_count < MAX_SPOTS) ? state->spot_count : MAX_SPOTS;
-
-  if (!is_general_profile && strcmp(mode_tag, "S&P") == 0) {
-    if (!in_db || was_recently_spotted(call, freq_hz, now) ||
-        was_recently_sp(call, freq_hz, now))
-      return;
-    for (int i = 0; i < limit; i++) {
-      if (spot_times[i] > 0 && (now - spot_times[i]) > SPOT_EXPIRY_SEC)
-        continue;
-      if (fabs(state->spots[i].freq_hz - freq_hz) < 45.0) {
-        if (strcmp(state->spots[i].callsign, call) == 0 ||
-            is_near_duplicate_call(state->spots[i].callsign, call) ||
-            call_char_dist(state->spots[i].callsign, call) <= 1)
-          return;
-      }
-    }
-    remember_recent_sp(call, freq_hz, now);
-    char line[160];
-    if (state->dial_khz > 0.0) {
-      snprintf(line, sizeof(line),
-               "[%s] [S&P*]  %-10s @ %8.2f kHz | %2d WPM | %2d dB SNR | %s",
-               ts, call, state->dial_khz + (freq_hz / 1000.0), wpm, snr_db,
-               mode_tag);
-    } else {
-      snprintf(line, sizeof(line),
-               "[%s] [S&P*]  %-10s @ %6.1f Hz | %2d WPM | %2d dB SNR | %s",
-               ts, call, freq_hz, wpm, snr_db, mode_tag);
-    }
-    if (state->quiet_mode) {
-      printf("%s\n", line);
-      fflush(stdout);
-    }
-    if (state->log_file) {
-      fprintf(state->log_file, "%s\n", line);
-      fflush(state->log_file);
-    }
-    return;
-  }
-
   int upgrade_slot = -1;
   for (int i = 0; i < limit; i++) {
     if (spot_times[i] > 0 && (now - spot_times[i]) > SPOT_EXPIRY_SEC)
@@ -282,9 +244,13 @@ static void record_spot(DecoderState *state, const StationTracker *st,
                     strncmp(state->spots[i].callsign, call, 3) == 0);
     int near_dup = (is_near_duplicate_call(state->spots[i].callsign, call) ||
                     call_char_dist(state->spots[i].callsign, call) <= 1);
-    int is_sp_caller =
-        (!strong_ctx && (near_check || strstr(mode_tag, "TEST") == NULL));
-    if (!is_general_profile && df < 35.0 && state->spots[i].in_db &&
+    int is_sp_caller = (near_check || strcmp(mode_tag, "S&P") == 0 ||
+                        strncmp(mode_tag, "QSO", 3) == 0 ||
+                        strncmp(mode_tag, "5NN", 3) == 0 ||
+                        strncmp(mode_tag, "599", 3) == 0 ||
+                        strncmp(mode_tag, "ENN", 3) == 0);
+    double sp_radius = is_sp_caller ? 85.0 : 35.0;
+    if (!is_general_profile && df < sp_radius && state->spots[i].in_db &&
         strcmp(state->spots[i].callsign, call) != 0 &&
         (now - spot_times[i]) <= 180) {
       if (!is_sp_caller && in_db && !near_dup) {

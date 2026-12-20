@@ -284,12 +284,21 @@ static void emit_single_token(DecoderState *state, StationTracker *st,
   if (rejoined_call && realistic_speed && !is_noise && !has_qmark)
     st->verified = 1;
 
+  int digit_cnt = 0;
+  for (int k = 0; k < wlen; k++)
+    if (isdigit((unsigned char)corrected[k]))
+      digit_cnt++;
+  int has_slash = (strchr(corrected, '/') != NULL);
+  int len_ok = (!has_slash && wlen >= 5 && wlen <= 6) ||
+               (has_slash && wlen >= 5 && wlen <= 9);
+
   for (size_t i = 0; corrected[i] != '\0'; i++) {
     if (!is_noise && !has_qmark && !short_non_abbrev)
       st->valid_elements++;
     if (!st->verified && realistic_speed && !is_noise && !has_qmark) {
-      int call_ok = is_call && (in_calldb_or_base(corrected) ||
-                                (wlen >= 5 && st->valid_elements >= 7));
+      int call_ok = is_call && digit_cnt <= 2 && !glued_prev &&
+                    (in_calldb_or_base(corrected) ||
+                     (len_ok && st->valid_elements >= 8));
       int kw_ok = is_strong_verify_abbrev(corrected) &&
                   (st->valid_elements >= 4 ||
                    (st->early_redecoded && strcmp(corrected, "CQ") == 0));
