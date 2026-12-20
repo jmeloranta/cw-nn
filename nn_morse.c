@@ -17,7 +17,7 @@ const char *encode_symbol(char c);
 
 #if __has_include("nn_ctc_weights.h")
 #include "nn_ctc_weights.h"
-#if !defined(NN_CTC_WEIGHTS_VERSION) || NN_CTC_WEIGHTS_VERSION != 4
+#if !defined(NN_CTC_WEIGHTS_VERSION) || NN_CTC_WEIGHTS_VERSION != 5
 #warning                                                                       \
     "nn_ctc_weights.h is out of date — disabling CTC NN (run 'make train-ctc')"
 #define NN_DISABLE_STALE_CTC 1
@@ -53,9 +53,9 @@ static const float B_TO = 0.0f;
 #ifdef NN_DISABLE_STALE_CTC
 #define NN_CTC_MAX_FRAMES 256
 #define NN_CTC_T 256
-#define NN_CTC_C1 24
-#define NN_CTC_C2 36
-#define NN_CTC_GRU_H 48
+#define NN_CTC_C1 32
+#define NN_CTC_C2 48
+#define NN_CTC_GRU_H 64
 static const int NN_CTC_HAS_WEIGHTS = 0;
 static const float NN_CTC_BLOB[1] = {0.0f};
 #endif
@@ -158,7 +158,6 @@ void nn_morse_ctc_reset(NNMorseState *nn) {
     nn->ctc_len = keep;
   }
   nn->ctc_tick = 0;
-  nn->ctc_stride = 0;
 }
 
 void nn_morse_reset(NNMorseState *nn) {
@@ -210,7 +209,7 @@ static float eval_tone_slicer(const NNMorseState *nn) {
       for (int k = 0; k < 3; k++) {
         int ti = t - k * 2;
         if ((unsigned)ti < NN_TONE_WIN)
-          for (int c = 0; c < NN_TONE_CH; c++)
+          for (int c = 0; c < NN_FEAT_DIM; c++)
             a += W_TC2[o][k][c] * h1[ti][c];
       }
       h2[t][o] = lrelu(a);
@@ -409,6 +408,7 @@ void nn_morse_on_element_end(NNMorseState *nn, int viterbi_slot,
   softmax_logp(cl, NN_CHAR_CLASSES, nn->elem_logp[viterbi_slot]);
   nn->char_valid[viterbi_slot] = 1;
 }
+
 void nn_morse_on_tone_onset(NNMorseState *nn, int next_viterbi_slot,
                             const double *durs, const double *gaps,
                             double gap_ms, double est_dot_ms) {
@@ -959,16 +959,13 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
   }
   return wlen;
 }
-
 int nn_morse_ctc_decode(const NNMorseState *nn, char *out_word, size_t out_cap,
                         float *out_conf) {
   return nn_morse_ctc_decode_scaled(nn, 0.0, out_word, out_cap, out_conf);
 }
-
 void nn_morse_bind_viterbi(const NNMorseState *nn) {
   g_bound_nn = (nn && nn->enabled && NN_HAS_WEIGHTS) ? nn : NULL;
 }
-
 int nn_morse_viterbi_active(void) { return g_bound_nn != NULL; }
 double nn_morse_viterbi_mark_cost(int elem_idx, int is_dah) {
   if (!g_bound_nn || elem_idx < 0 || elem_idx >= 32 ||
@@ -978,7 +975,6 @@ double nn_morse_viterbi_mark_cost(int elem_idx, int is_dah) {
   float adv = lp[is_dah ? 1 : 0] - lp[is_dah ? 0 : 1];
   return (adv > 1.25f) ? (double)clampf(-0.16f * adv, -0.32f, 0.0f) : 0.0;
 }
-
 double nn_morse_viterbi_glitch_cost(int elem_idx) {
   if (!g_bound_nn || elem_idx < 0 || elem_idx >= 32 ||
       !g_bound_nn->elem_valid[elem_idx])
@@ -986,7 +982,6 @@ double nn_morse_viterbi_glitch_cost(int elem_idx) {
   double pg = exp((double)g_bound_nn->elem_mark_logp[elem_idx][2]);
   return (pg > 0.55) ? (-0.95 * ((pg - 0.55) / 0.45)) : 0.0;
 }
-
 double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
   if (!g_bound_nn || end_elem_idx < 0 || end_elem_idx >= 32)
     return 0.0;
@@ -1021,7 +1016,6 @@ double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
   }
   return (double)clampf(cost, -0.60f, 0.15f);
 }
-
 double nn_morse_viterbi_word_bonus(int elem_idx) {
   if (!g_bound_nn || elem_idx < 3 || elem_idx >= 32 ||
       !g_bound_nn->gap_valid[elem_idx])

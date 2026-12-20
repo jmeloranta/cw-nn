@@ -273,12 +273,11 @@ void process_station_morse(DecoderState *state, StationTracker *st,
   }
   double verified_to =
       (TRACKER_TIMEOUT_MS > 9000.0) ? TRACKER_TIMEOUT_MS : 9000.0;
-  double timeout_ms =
-      st->verified
-          ? verified_to
-          : ((st->early_redecoded && st->valid_elements >= 3)
-                 ? 2400.0
-                 : CANDIDATE_TIMEOUT_MS);
+  double timeout_ms = st->verified
+                          ? verified_to
+                          : ((st->early_redecoded && st->valid_elements >= 3)
+                                 ? 2400.0
+                                 : CANDIDATE_TIMEOUT_MS);
   if (st->time_since_last_tone >= timeout_ms) {
     flush_station_log(state, st);
     st->active = 0;

@@ -164,6 +164,7 @@ static void append_real_noise_wav(const char *path) {
     g_real_len = start;
   }
 }
+
 static double probe_mag_at(const DecoderState *dec, int ws, double freq_hz,
                            double phase, double *oi, double *oq) {
   double dphi = (2.0 * M_PI * freq_hz) / SAMPLE_RATE, sp = dphi * SIM_STRIDE;
@@ -186,6 +187,35 @@ static double probe_mag_at(const DecoderState *dec, int ws, double freq_hz,
   if (oq)
     *oq = cq * SIM_STRIDE;
   return hypot(ci * SIM_STRIDE, cq * SIM_STRIDE);
+}
+
+static double compute_subhop_par(const DecoderState *dec, int ws,
+                                 double freq_hz) {
+  const int sub_len = WIN_SIZE / 4;
+  double dphi = (2.0 * M_PI * freq_hz) / SAMPLE_RATE, sp = dphi * SIM_STRIDE;
+  double wsr = cos(sp), wsi = -sin(sp);
+  double max_m = 0.0, sum_m = 0.0;
+  for (int q = 0; q < 4; q++) {
+    int pos = (ws + q * sub_len) % PRETRIG_RING_SIZE;
+    double wr = 1.0, wi = 0.0, ci = 0.0, cq = 0.0;
+    for (int n = 0; n < sub_len; n += SIM_STRIDE) {
+      double x = (double)dec->corr_ring[pos];
+      ci += x * wr;
+      cq += x * wi;
+      double nr = wr * wsr - wi * wsi;
+      wi = wr * wsi + wi * wsr;
+      wr = nr;
+      pos += SIM_STRIDE;
+      if (pos >= PRETRIG_RING_SIZE)
+        pos -= PRETRIG_RING_SIZE;
+    }
+    double m = hypot(ci, cq);
+    if (m > max_m)
+      max_m = m;
+    sum_m += m;
+  }
+  double mean_m = sum_m * 0.25;
+  return (mean_m > 1e-6) ? ((max_m / mean_m) - 1.0) : 0.0;
 }
 
 static void step_sim_frame(DecoderState *dec, StationTracker *st,
@@ -214,6 +244,7 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
   double mag_c = probe_mag_at(dec, ws, st->kf_freq_hz, st->iq_phase, &ci, &cq);
   double mag_l = probe_mag_at(dec, ws, st->kf_freq_hz - 9.0, 0.0, NULL, NULL);
   double mag_r = probe_mag_at(dec, ws, st->kf_freq_hz + 9.0, 0.0, NULL, NULL);
+  double subhop_par = compute_subhop_par(dec, ws, st->kf_freq_hz);
   double mag = mag_c, nf = 2.5;
   if (st->env_low <= 1e-6)
     st->env_low = nf;
@@ -246,7 +277,7 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
   st->has_prev_iq = (mag / st->env_low > 2.4);
   nn_morse_set_phase_coh(&st->nn, coh);
   nn_morse_set_probes(&st->nn, mag_l, mag_c, mag_r);
-  nn_morse_set_beat_feats(&st->nn, dphi_norm, 0.0);
+  nn_morse_set_beat_feats(&st->nn, dphi_norm, subhop_par);
   nn_morse_push_frame(&st->nn, mag, st->env_low, st->env_high, bins5, step_ms,
                       st->est_dot_ms);
   if (record && rec && rec->n_frames < CTC_MAX_FRAMES) {
@@ -259,7 +290,6 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
     }
   }
 }
-
 typedef struct {
   double freq_hz, drift_hz_s, qrm_hz, qrm_ratio, sig_amp, phase, qrm_phase,
       real_gain, elapsed_s, qrm_dot_s, qrn_imp_amp, qsb_hz, qsb_depth;
@@ -288,6 +318,7 @@ static void advance_morse_qrm(uint32_t *rng, SimChan *sc) {
   if (sc->qrm_rem < SIM_STRIDE * 2)
     sc->qrm_rem = SIM_STRIDE * 2;
 }
+
 static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
                      const float *ntbl, SimChan *sc, int down, int nsamp,
                      CtcRec *rec, int record) {
@@ -419,6 +450,7 @@ static void pick_word(uint32_t *rng, char out[16]) {
   }
   pick_call(rng, out);
 }
+
 static void pick_phrase(uint32_t *rng, char out[CTC_MAX_LABEL + 1]) {
   char c1[16], c2[16], tmp[64];
   pick_word(rng, c1);
@@ -477,7 +509,7 @@ static int is_rubber_stamp_word(const char *phrase, int start, int end) {
 }
 
 int main(int argc, char **argv) {
-  int total = (argc > 1) ? atoi(argv[1]) : 24000;
+  int total = (argc > 1) ? atoi(argv[1]) : 80000;
   if (total < 100)
     total = 100;
   const char *out_path = (argc > 2) ? argv[2] : "nn_ctc_data.bin";
@@ -530,7 +562,9 @@ int main(int argc, char **argv) {
             hard ? rand_range(&rng, 2.75, 4.15) : rand_range(&rng, 2.85, 3.20);
         double jit = rand_range(&rng, 0.0, hard ? 0.13 : 0.07);
         double qsk_frac =
-            (hard && rand_u(&rng) < 0.45) ? rand_range(&rng, 0.15, 0.52) : 0.0;
+            (hard && rand_u(&rng) < 0.50) ? rand_range(&rng, 0.15, 0.62) : 0.0;
+        double front_att =
+            (hard && rand_u(&rng) < 0.35) ? rand_range(&rng, 0.35, 0.72) : 1.0;
         int has_qsb = (rand_u(&rng) < 0.45);
         double fhz = rand_range(&rng, 240.0, 4600.0);
         double snr = rand_range(&rng, 5.0, 48.0);
@@ -612,11 +646,17 @@ int main(int argc, char **argv) {
             feed_seg(dec, &st, &rng, ntbl, &sc, 0,
                      ((int)((dot * 3.0 / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
         }
+        double lead_sil = dot * rand_range(&rng, 1.5, 8.0);
         feed_seg(dec, &st, &rng, ntbl, &sc, 0,
-                 ((int)((dot * 3.0 / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
+                 ((int)((lead_sil / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
         double wpm_slope =
             (hard && rand_u(&rng) < 0.25) ? rand_range(&rng, -0.04, 0.04) : 0.0;
         double burst_scale = 1.0;
+        double base_sig_amp = sc.sig_amp;
+        int qsb_split_pos =
+            (!is_multi && plen >= 4 && rand_u(&rng) < 0.18)
+                ? (1 + (int)(rng_next(&rng) % (uint32_t)(plen - 2)))
+                : -1;
         int lcnt = 0, truncated = 0;
         for (int c = 0; c < plen && lcnt < CTC_MAX_LABEL; c++) {
           if (c == 0 || phrase[c - 1] == ' ') {
@@ -633,7 +673,9 @@ int main(int argc, char **argv) {
           cur_dot =
               (cur_dot < 20.0) ? 20.0 : ((cur_dot > 110.0) ? 110.0 : cur_dot);
           if (phrase[c] == ' ') {
-            double wg = dot * rand_range(&rng, 3.60, 7.20);
+            double wg = (rand_u(&rng) < 0.35)
+                            ? (dot * rand_range(&rng, 2.00, 3.55))
+                            : (dot * rand_range(&rng, 3.55, 7.20));
             feed_seg(dec, &st, &rng, ntbl, &sc, 0,
                      ((int)((wg / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
             if (recs[n].n_frames >= CTC_MAX_FRAMES) {
@@ -652,10 +694,15 @@ int main(int argc, char **argv) {
           for (int k = 0; pat[k]; k++) {
             double d = ((pat[k] == '-') ? (cur_dot * dah_ratio) : cur_dot) *
                        rand_range(&rng, 1.0 - jit, 1.0 + jit);
-            if (c == 0 && k == 0 && qsk_frac > 0.0)
-              d *= (1.0 - qsk_frac);
+            sc.sig_amp = base_sig_amp;
+            if (c == 0 && k == 0) {
+              if (qsk_frac > 0.0)
+                d *= (1.0 - qsk_frac);
+              sc.sig_amp = base_sig_amp * front_att;
+            }
             feed_seg(dec, &st, &rng, ntbl, &sc, 1,
                      ((int)((d / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
+            sc.sig_amp = base_sig_amp;
             if (pat[k + 1])
               feed_seg(dec, &st, &rng, ntbl, &sc, 0,
                        ((int)((cur_eg * rand_range(&rng, 0.85, 1.20) / 1000.0) *
@@ -668,18 +715,19 @@ int main(int argc, char **argv) {
             break;
           }
           recs[n].labels[lcnt++] = cid;
-          if (c + 1 < plen && phrase[c + 1] != ' ')
+          if (c + 1 < plen && phrase[c + 1] != ' ') {
+            double cgap = (c == qsb_split_pos)
+                              ? (cur_dot * rand_range(&rng, 3.80, 5.40))
+                              : (cur_dot * rand_range(&rng, 2.40, 3.60));
             feed_seg(dec, &st, &rng, ntbl, &sc, 0,
-                     ((int)((cur_dot * rand_range(&rng, 2.40, 3.60) / 1000.0) *
-                            SAMPLE_RATE)) &
-                         ~3,
-                     &recs[n], 1);
-          else if (c + 1 == plen)
+                     ((int)((cgap / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
+          } else if (c + 1 == plen) {
             feed_seg(dec, &st, &rng, ntbl, &sc, 0,
                      ((int)((dot * rand_range(&rng, 3.5, 4.5) / 1000.0) *
                             SAMPLE_RATE)) &
                          ~3,
                      &recs[n], 1);
+          }
         }
         if (!truncated && lcnt > 0 && recs[n].n_frames >= 2 * lcnt + 1) {
           final_lcnt = lcnt;

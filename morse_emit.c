@@ -209,7 +209,8 @@ static int rejoin_split_tokens(StationTracker *st, const char *corrected,
     }
     if (strlen(prev2) >= 2 && strlen(prev2) <= 3 && !calldb_exists(prev2)) {
       char joined3[24];
-      snprintf(joined3, sizeof(joined3), "%.15s%.3s%.3s", prev2, prev, corrected);
+      snprintf(joined3, sizeof(joined3), "%.15s%.3s%.3s", prev2, prev,
+               corrected);
       if (has_callsign_shape(joined3) && calldb_exists(joined3)) {
         st->log_buf[p - 1] = prev[0];
         st->log_buf[p] = '\0';

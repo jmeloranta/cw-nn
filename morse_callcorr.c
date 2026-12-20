@@ -334,9 +334,8 @@ static void retro_fix_prev_callsign(StationTracker *st, const char *good) {
     char t1[16];
     memcpy(t1, st->log_buf + s1, (size_t)l1);
     t1[l1] = '\0';
-    int same_len_1char =
-        (good_in_db && strlen(t1) == strlen(good) &&
-         flat_morse_dist(t1, good) <= 2);
+    int same_len_1char = (good_in_db && strlen(t1) == strlen(good) &&
+                          flat_morse_dist(t1, good) <= 2);
     if (strcmp(t1, good) != 0 && !is_valid_cw_abbrev(t1) &&
         (!has_valid_itu_prefix(t1) || same_len_1char) &&
         (!calldb_exists(t1) || same_len_1char ||

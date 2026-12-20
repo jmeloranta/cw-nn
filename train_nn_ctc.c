@@ -9,9 +9,9 @@
 #define CTC_MAX_FRAMES 256
 #define CTC_T CTC_MAX_FRAMES
 #define CTC_MAX_LABEL 24
-#define CTC_C1 24
-#define CTC_C2 36
-#define CTC_GRU_H 48
+#define CTC_C1 32
+#define CTC_C2 48
+#define CTC_GRU_H 64
 #define CTC_CLASSES NN_CTC_CLASSES
 #define CTC_BLANK NN_CTC_BLANK_ID
 
@@ -80,7 +80,7 @@ static void init_ctc_net(CtcNet *m, uint32_t *rng) {
   memset(m, 0, sizeof(*m));
   float *p = (float *)m;
   for (int i = 0; i < CTC_N_PARAMS; i++)
-    p[i] = rand_n(rng) * 0.06f;
+    p[i] = rand_n(rng) * 0.055f;
   memset(m->bc1, 0, sizeof(m->bc1));
   memset(m->bc2, 0, sizeof(m->bc2));
   memset(m->bfr, 0, sizeof(m->bfr));
@@ -252,7 +252,6 @@ static float ctc_loss_and_grad(const CtcCache *ca, int T, const int *lbl, int L,
   }
   return -log_prob;
 }
-
 static void ctc_bwd(const CtcNet *m, CtcNet *g,
                     const float frames[CTC_MAX_FRAMES][NN_CTC_FEAT_DIM],
                     int n_frames, int T, const CtcCache *ca,
@@ -378,7 +377,6 @@ static int greedy_decode(const CtcCache *ca, int T, int out[CTC_MAX_LABEL]) {
   }
   return len;
 }
-
 static void export_ctc_header(const CtcNet *m, const char *path, int n_tot,
                               int epochs, double phrase_acc) {
   FILE *fp = fopen(path, "w");
@@ -388,7 +386,7 @@ static void export_ctc_header(const CtcNet *m, const char *path, int n_tot,
       fp,
       "// CTC CRNN trained on %d phrases (%d epochs) | val phrase_acc=%.2f%%\n"
       "#ifndef NN_CTC_WEIGHTS_H\n#define NN_CTC_WEIGHTS_H\n"
-      "#define NN_CTC_WEIGHTS_VERSION 4\n"
+      "#define NN_CTC_WEIGHTS_VERSION 5\n"
       "#define NN_CTC_MAX_FRAMES %d\n#define NN_CTC_T %d\n"
       "#define NN_CTC_C1 %d\n#define NN_CTC_C2 %d\n"
       "#define NN_CTC_GRU_H %d\n#define NN_CTC_CLASSES %d\n"
@@ -408,7 +406,7 @@ static void export_ctc_header(const CtcNet *m, const char *path, int n_tot,
 
 int main(int argc, char **argv) {
   const char *data_path = (argc > 1) ? argv[1] : "nn_ctc_data.bin";
-  int epochs = (argc > 2) ? atoi(argv[2]) : 20, bs = 64;
+  int epochs = (argc > 2) ? atoi(argv[2]) : 22, bs = 64;
   FILE *fp = fopen(data_path, "rb");
   uint32_t hdr[3];
   if (!fp || fread(hdr, sizeof(uint32_t), 3, fp) != 3)
@@ -500,6 +498,18 @@ int main(int argc, char **argv) {
               }
             }
           }
+          /* Spectral / off-bin QRM augmentation for VFO-drift invariance */
+          if ((rng_next(&lrng) % 10u) < 5u) {
+            int side = (rng_next(&lrng) & 1u) ? 4 : 8;
+            float boost =
+                0.70f + 0.65f * ((float)(rng_next(&lrng) & 0xFFu) / 255.0f);
+            float p_shift = rand_n(&lrng) * 0.08f;
+            for (int t = 0; t < nf; t++) {
+              jframes[t][side] *= boost;
+              jframes[t][9] += p_shift;
+              jframes[t][10] -= p_shift;
+            }
+          }
           int T = ctc_fwd(net, jframes, nf, ca);
           float l = ctc_loss_and_grad(ca, T, r->labels, r->label_len, dlogits);
           if (l > 0.0f) {
@@ -519,7 +529,7 @@ int main(int argc, char **argv) {
       step++;
       float lr;
       if (step <= warmup_steps) {
-        lr = 2e-4f + (3.5e-3f - 2e-4f) * ((float)step / (float)warmup_steps);
+        lr = 2e-4f + (3.2e-3f - 2e-4f) * ((float)step / (float)warmup_steps);
       } else {
         int decay_steps =
             (steps - warmup_steps > 1) ? (steps - warmup_steps) : 1;
@@ -527,7 +537,7 @@ int main(int argc, char **argv) {
         if (prog > 1.0f)
           prog = 1.0f;
         lr = 2e-4f +
-             0.5f * (3.5e-3f - 2e-4f) * (1.0f + cosf((float)M_PI * prog));
+             0.5f * (3.2e-3f - 2e-4f) * (1.0f + cosf((float)M_PI * prog));
       }
       float bc1 = 1.0f - powf(0.9f, (float)step),
             bc2 = 1.0f - powf(0.999f, (float)step);
