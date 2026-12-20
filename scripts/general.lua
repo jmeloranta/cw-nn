@@ -7,6 +7,10 @@ local common = require("common")
 require("contest")
 local base_pick = pick_token
 
+if cw and cw.set_beam_mode then
+  cw.set_beam_mode("general")
+end
+
 local is_dit_noise = common.is_dit_noise
 
 local Q_CODES = {

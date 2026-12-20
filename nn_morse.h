@@ -54,6 +54,12 @@ typedef struct {
   int ctc_stride;
 } NNMorseState;
 
+#define NN_BEAM_MODE_CONTEST 0
+#define NN_BEAM_MODE_GENERAL 1
+
+void nn_morse_set_beam_mode(int mode);
+int nn_morse_get_beam_mode(void);
+
 void nn_morse_init(NNMorseState *nn);
 void nn_morse_reset(NNMorseState *nn);
 void nn_morse_ctc_reset(NNMorseState *nn);

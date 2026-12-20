@@ -2,6 +2,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdatomic.h>
 
 const char *encode_symbol(char c);
 
@@ -454,6 +455,16 @@ static inline float log_add_f(float a, float b) {
   return m + logf(expf(a - m) + expf(b - m));
 }
 
+static _Atomic int g_ctc_beam_mode = NN_BEAM_MODE_CONTEST;
+
+void nn_morse_set_beam_mode(int mode) {
+  atomic_store(&g_ctc_beam_mode, (mode == NN_BEAM_MODE_GENERAL)
+                                     ? NN_BEAM_MODE_GENERAL
+                                     : NN_BEAM_MODE_CONTEST);
+}
+
+int nn_morse_get_beam_mode(void) { return atomic_load(&g_ctc_beam_mode); }
+
 static int is_cw_lex_prefix_or_exact(const char *s, int exact) {
   static const char *CW_LEX[] = {
       "CQ",   "DE",   "TEST", "CONTEST", "QRZ", "QRZ?", "AGN", "PSE", "TU",
@@ -461,6 +472,15 @@ static int is_cw_lex_prefix_or_exact(const char *s, int exact) {
       "55N",  "ENN",  "RST",  "UR",      "NR",  "73",   "88",  "BK",  "SK",
       "AR",   "KN",   "RR",   "CFM",     "RPT", "SRI",  "QSL", "QTH", "POTA",
       "SOTA", "IOTA", "BOTA", "WWFF",    "WW",  "DX"};
+  static const char *GENERAL_LEX[] = {
+      "NAME", "OP",   "RIG",  "ANT",  "PWR",  "WX",   "TEMP", "CONDX", "BAND",
+      "SIG",  "MY",   "IS",   "HR",   "FB",   "FINE", "COPY", "CPY",   "GLAD",
+      "NICE", "MEET", "HNY",  "MNI",  "TKS",  "FER",  "ABT",  "WID",   "VY",
+      "GUD",  "GM",   "GA",   "GE",   "GN",   "OM",   "YL",   "XYL",   "HAM",
+      "QRA",  "QRB",  "QRG",  "QRH",  "QRI",  "QRK",  "QRL",  "QRL?",  "QRM",
+      "QRN",  "QRO",  "QRP",  "QRQ",  "QRS",  "QRT",  "QRU",  "QRV",   "QRW",
+      "QRX",  "QSB",  "QSD",  "QSO",  "QSP",  "QSY",  "QTC",  "QTR",   "ES",
+      "HW",   "DR",   "NW"};
   size_t len = strlen(s);
   if (len == 0)
     return 0;
@@ -471,6 +491,17 @@ static int is_cw_lex_prefix_or_exact(const char *s, int exact) {
     } else {
       if (strncmp(s, CW_LEX[i], len) == 0)
         return 1;
+    }
+  }
+  if (atomic_load(&g_ctc_beam_mode) == NN_BEAM_MODE_GENERAL) {
+    for (size_t i = 0; i < sizeof(GENERAL_LEX) / sizeof(GENERAL_LEX[0]); i++) {
+      if (exact) {
+        if (strcmp(s, GENERAL_LEX[i]) == 0)
+          return 1;
+      } else {
+        if (strncmp(s, GENERAL_LEX[i], len) == 0)
+          return 1;
+      }
     }
   }
   return 0;
@@ -579,12 +610,13 @@ static CwTokKind classify_cw_tok(const char *w, int len) {
 }
 
 static float contest_bigram_bonus(CwTokKind prev, CwTokKind cur) {
+  int gen = (atomic_load(&g_ctc_beam_mode) == NN_BEAM_MODE_GENERAL);
   if (prev == CW_TOK_CQ_TEST && cur == CW_TOK_CALL)
-    return 0.45f;
+    return gen ? 0.35f : 0.45f;
   if (prev == CW_TOK_CALL && (cur == CW_TOK_CALL || cur == CW_TOK_RST))
     return 0.40f;
   if (prev == CW_TOK_RST && (cur == CW_TOK_EXCH || cur == CW_TOK_OTHER))
-    return 0.50f;
+    return gen ? 0.40f : 0.50f;
   if (prev == CW_TOK_TU && (cur == CW_TOK_CALL || cur == CW_TOK_CQ_TEST))
     return 0.35f;
   return 0.0f;

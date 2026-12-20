@@ -26,6 +26,7 @@ static int is_helper_module_path(const char *path) {
 }
 
 int cw_lua_set_script(const char *path) {
+  nn_morse_set_beam_mode(NN_BEAM_MODE_CONTEST);
   if (!path || !path[0]) {
     g_lua_script_path[0] = '\0';
     atomic_fetch_add(&g_lua_gen, 1);
@@ -110,6 +111,15 @@ static void open_minimal_lua_libs(lua_State *L) {
   }
 }
 
+static int l_set_beam_mode(lua_State *L) {
+  const char *mode = luaL_checkstring(L, 1);
+  if (strcmp(mode, "general") == 0)
+    nn_morse_set_beam_mode(NN_BEAM_MODE_GENERAL);
+  else
+    nn_morse_set_beam_mode(NN_BEAM_MODE_CONTEST);
+  return 0;
+}
+
 static void register_cw_lib(lua_State *L) {
   lua_newtable(L);
   lua_pushcfunction(L, l_morse_dist);
@@ -128,8 +138,11 @@ static void register_cw_lib(lua_State *L) {
   lua_setfield(L, -2, "is_spot_call");
   lua_pushcfunction(L, l_is_cq_mod);
   lua_setfield(L, -2, "is_cq_mod");
+  lua_pushcfunction(L, l_set_beam_mode);
+  lua_setfield(L, -2, "set_beam_mode");
   lua_setglobal(L, "cw");
 }
+
 static void prepend_lua_package_path(lua_State *L, const char *script_path) {
   char dir[512] = "scripts";
   if (script_path) {
