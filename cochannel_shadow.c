@@ -82,17 +82,28 @@ static void shadow_flush_word(DecoderState *state, StationTracker *st,
            (int)sizeof(sh->last_spotted) - 1, word);
   double saved_dot = st->est_dot_ms;
   st->est_dot_ms = sh->dot_ms;
-  const char *prefix = "CQ DE ";
-  for (size_t i = 0; prefix[i]; i++) {
-    append_char_display(st, prefix[i]);
-    append_char_log(st, prefix[i]);
+  if (st->runner_callsign[0] != '\0') {
+    for (int rep = 0; rep < 2; rep++) {
+      for (size_t i = 0; word[i]; i++) {
+        append_char_display(st, word[i]);
+        append_char_log(st, word[i]);
+      }
+      append_char_display(st, ' ');
+      append_char_log(st, ' ');
+    }
+  } else {
+    const char *prefix = "CQ DE ";
+    for (size_t i = 0; prefix[i]; i++) {
+      append_char_display(st, prefix[i]);
+      append_char_log(st, prefix[i]);
+    }
+    for (size_t i = 0; word[i]; i++) {
+      append_char_display(st, word[i]);
+      append_char_log(st, word[i]);
+    }
+    append_char_display(st, ' ');
+    append_char_log(st, ' ');
   }
-  for (size_t i = 0; word[i]; i++) {
-    append_char_display(st, word[i]);
-    append_char_log(st, word[i]);
-  }
-  append_char_display(st, ' ');
-  append_char_log(st, ' ');
 
   spotter_process_station_text(state, st);
   st->est_dot_ms = saved_dot;

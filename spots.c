@@ -23,36 +23,54 @@ typedef struct {
 static time_t spot_times[MAX_SPOTS];
 static RecentSpotEntry recent_hist[RECENT_SPOT_HIST];
 static int recent_hist_head = 0;
+static RecentSpotEntry recent_sp_hist[RECENT_SPOT_HIST];
+static int recent_sp_head = 0;
 
 static int call_in_db_or_base(const char *call);
 
-static int was_recently_spotted(const char *call, double freq_hz, time_t now) {
+static int was_recently_in(const RecentSpotEntry *arr, const char *call,
+                           double freq_hz, time_t now) {
   for (int i = 0; i < RECENT_SPOT_HIST; i++) {
-    if (recent_hist[i].callsign[0] == '\0')
+    if (arr[i].callsign[0] == '\0')
       continue;
-    if ((now - recent_hist[i].ts) > SPOT_EXPIRY_SEC)
+    if ((now - arr[i].ts) > SPOT_EXPIRY_SEC)
       continue;
-    if (strcmp(recent_hist[i].callsign, call) == 0 &&
-        fabs(recent_hist[i].freq_hz - freq_hz) < 260.0)
+    if (strcmp(arr[i].callsign, call) == 0 &&
+        fabs(arr[i].freq_hz - freq_hz) < 260.0)
       return 1;
   }
   return 0;
 }
 
-static void remember_recent_spot(const char *call, double freq_hz, time_t now) {
+static void remember_recent_in(RecentSpotEntry *arr, int *head, const char *call,
+                               double freq_hz, time_t now) {
   for (int i = 0; i < RECENT_SPOT_HIST; i++) {
-    if (recent_hist[i].callsign[0] != '\0' &&
-        strcmp(recent_hist[i].callsign, call) == 0 &&
-        fabs(recent_hist[i].freq_hz - freq_hz) < 260.0) {
-      recent_hist[i].ts = now;
+    if (arr[i].callsign[0] != '\0' && strcmp(arr[i].callsign, call) == 0 &&
+        fabs(arr[i].freq_hz - freq_hz) < 260.0) {
+      arr[i].ts = now;
       return;
     }
   }
-  snprintf(recent_hist[recent_hist_head].callsign,
-           sizeof(recent_hist[recent_hist_head].callsign), "%s", call);
-  recent_hist[recent_hist_head].freq_hz = freq_hz;
-  recent_hist[recent_hist_head].ts = now;
-  recent_hist_head = (recent_hist_head + 1) % RECENT_SPOT_HIST;
+  snprintf(arr[*head].callsign, sizeof(arr[*head].callsign), "%s", call);
+  arr[*head].freq_hz = freq_hz;
+  arr[*head].ts = now;
+  *head = (*head + 1) % RECENT_SPOT_HIST;
+}
+
+static int was_recently_spotted(const char *call, double freq_hz, time_t now) {
+  return was_recently_in(recent_hist, call, freq_hz, now);
+}
+
+static void remember_recent_spot(const char *call, double freq_hz, time_t now) {
+  remember_recent_in(recent_hist, &recent_hist_head, call, freq_hz, now);
+}
+
+static int was_recently_sp(const char *call, double freq_hz, time_t now) {
+  return was_recently_in(recent_sp_hist, call, freq_hz, now);
+}
+
+static void remember_recent_sp(const char *call, double freq_hz, time_t now) {
+  remember_recent_in(recent_sp_hist, &recent_sp_head, call, freq_hz, now);
 }
 
 static int is_near_duplicate_call(const char *a, const char *b) {
@@ -113,7 +131,6 @@ static int call_in_db_or_base(const char *call) {
   }
   return 0;
 }
-
 static int has_nearby_spot(const DecoderState *state, double freq_hz,
                            double tol_hz, int cand_in_db, const char *call) {
   time_t now = time(NULL);
@@ -135,9 +152,20 @@ static int has_nearby_spot(const DecoderState *state, double freq_hz,
   return 0;
 }
 
+static int call_char_dist(const char *a, const char *b) {
+  size_t la = strlen(a), lb = strlen(b);
+  if (la != lb)
+    return 99;
+  int d = 0;
+  for (size_t i = 0; i < la; i++)
+    if (a[i] != b[i])
+      d++;
+  return d;
+}
+
 static void record_spot(DecoderState *state, const StationTracker *st,
                         const char *call, const char *mode_tag,
-                        int strong_ctx) {
+                        int strong_ctx, int near_check) {
   int in_db = call_in_db_or_base(call);
   if (state->strict_db && calldb_count() > 0 && !in_db)
     return;
@@ -177,6 +205,43 @@ static void record_spot(DecoderState *state, const StationTracker *st,
 
   int is_general_profile = (strstr(state->lua_path, "general") != NULL);
   int limit = (state->spot_count < MAX_SPOTS) ? state->spot_count : MAX_SPOTS;
+
+  if (!is_general_profile && strcmp(mode_tag, "S&P") == 0) {
+    if (!in_db || was_recently_spotted(call, freq_hz, now) ||
+        was_recently_sp(call, freq_hz, now))
+      return;
+    for (int i = 0; i < limit; i++) {
+      if (spot_times[i] > 0 && (now - spot_times[i]) > SPOT_EXPIRY_SEC)
+        continue;
+      if (fabs(state->spots[i].freq_hz - freq_hz) < 45.0) {
+        if (strcmp(state->spots[i].callsign, call) == 0 ||
+            is_near_duplicate_call(state->spots[i].callsign, call) ||
+            call_char_dist(state->spots[i].callsign, call) <= 1)
+          return;
+      }
+    }
+    remember_recent_sp(call, freq_hz, now);
+    char line[160];
+    if (state->dial_khz > 0.0) {
+      snprintf(line, sizeof(line),
+               "[%s] [S&P*]  %-10s @ %8.2f kHz | %2d WPM | %2d dB SNR | %s",
+               ts, call, state->dial_khz + (freq_hz / 1000.0), wpm, snr_db,
+               mode_tag);
+    } else {
+      snprintf(line, sizeof(line),
+               "[%s] [S&P*]  %-10s @ %6.1f Hz | %2d WPM | %2d dB SNR | %s",
+               ts, call, freq_hz, wpm, snr_db, mode_tag);
+    }
+    if (state->quiet_mode) {
+      printf("%s\n", line);
+      fflush(stdout);
+    }
+    if (state->log_file) {
+      fprintf(state->log_file, "%s\n", line);
+      fflush(state->log_file);
+    }
+    return;
+  }
   int upgrade_slot = -1;
   for (int i = 0; i < limit; i++) {
     if (spot_times[i] > 0 && (now - spot_times[i]) > SPOT_EXPIRY_SEC)
@@ -214,13 +279,20 @@ static void record_spot(DecoderState *state, const StationTracker *st,
     }
     int same_pfx = (df < 25.0 && old_l >= 4 && new_l >= 4 &&
                     strncmp(state->spots[i].callsign, call, 3) == 0);
-    int near_dup = is_near_duplicate_call(state->spots[i].callsign, call);
+    int near_dup = (is_near_duplicate_call(state->spots[i].callsign, call) ||
+                    call_char_dist(state->spots[i].callsign, call) <= 1);
+    int is_sp_caller = (near_check || strstr(mode_tag, "TEST") == NULL);
     if (!is_general_profile && df < 35.0 && state->spots[i].in_db &&
         strcmp(state->spots[i].callsign, call) != 0 &&
         (now - spot_times[i]) <= 180) {
+      if (!is_sp_caller && in_db && !near_dup) {
+        upgrade_slot = i;
+        break;
+      }
       if (!near_dup && !(same_pfx && old_l == new_l) &&
-          !was_recently_spotted(call, freq_hz, now)) {
-        remember_recent_spot(call, freq_hz, now);
+          !was_recently_spotted(call, freq_hz, now) &&
+          !was_recently_sp(call, freq_hz, now)) {
+        remember_recent_sp(call, freq_hz, now);
         const char *sp_tag = in_db ? "[S&P*] " : "[S&P ] ";
         char line[160];
         if (state->dial_khz > 0.0) {
@@ -354,6 +426,6 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st) {
                                               in_db, hits[i].callsign))
       continue;
     record_spot(state, st, hits[i].callsign, hits[i].mode_tag,
-                hits[i].strong_ctx);
+                hits[i].strong_ctx, hits[i].near_check);
   }
 }
