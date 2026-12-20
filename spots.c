@@ -253,7 +253,9 @@ static void record_spot(DecoderState *state, const StationTracker *st,
     if (!is_general_profile && df < sp_radius && state->spots[i].in_db &&
         strcmp(state->spots[i].callsign, call) != 0 &&
         (now - spot_times[i]) <= 180) {
-      if (!is_sp_caller && in_db && !near_dup) {
+      if (!is_sp_caller && in_db && !near_dup && df < 18.0 &&
+          (strcmp(st->runner_callsign, call) == 0 ||
+           (now - spot_times[i]) > 60)) {
         upgrade_slot = i;
         break;
       }
@@ -313,11 +315,14 @@ static void record_spot(DecoderState *state, const StationTracker *st,
     return;
   }
 
+  const char *final_tag =
+      (!is_general_profile && strcmp(mode_tag, "S&P") == 0) ? "CQ" : mode_tag;
+
   int slot =
       (upgrade_slot >= 0) ? upgrade_slot : (state->spot_count++ % MAX_SPOTS);
   DxSpot *sp = &state->spots[slot];
   snprintf(sp->callsign, sizeof(sp->callsign), "%s", call);
-  snprintf(sp->mode_tag, sizeof(sp->mode_tag), "%s", mode_tag);
+  snprintf(sp->mode_tag, sizeof(sp->mode_tag), "%s", final_tag);
   snprintf(sp->time_str, sizeof(sp->time_str), "%s", ts);
   sp->freq_hz = freq_hz;
   sp->wpm = wpm;
@@ -342,11 +347,11 @@ static void record_spot(DecoderState *state, const StationTracker *st,
     snprintf(state->last_spot_banner, sizeof(state->last_spot_banner),
              "[%s] [%-5s] %-10s @ %8.2f kHz | %2d WPM | %2d dB SNR | %s", ts,
              label, call, state->dial_khz + (freq_hz / 1000.0), wpm, snr_db,
-             mode_tag);
+             final_tag);
   } else {
     snprintf(state->last_spot_banner, sizeof(state->last_spot_banner),
              "[%s] [%-5s] %-10s @ %6.1f Hz | %2d WPM | %2d dB SNR | %s", ts,
-             label, call, freq_hz, wpm, snr_db, mode_tag);
+             label, call, freq_hz, wpm, snr_db, final_tag);
   }
   if (state->quiet_mode) {
     printf("%s\n", state->last_spot_banner);
@@ -363,7 +368,7 @@ static void record_spot(DecoderState *state, const StationTracker *st,
     double khz = (state->dial_khz > 0.0) ? (state->dial_khz + freq_hz / 1000.0)
                                          : (freq_hz / 1000.0);
     fprintf(state->spot_file, "%s,%s,%.2f,%d,%d,%s,%d\n", ts, call, khz, wpm,
-            snr_db, mode_tag, in_db);
+            snr_db, final_tag, in_db);
     fflush(state->spot_file);
   }
 }
