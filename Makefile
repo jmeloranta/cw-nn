@@ -128,7 +128,6 @@ nn_ctc_weights.h: train_nn_ctc nn_ctc_data.bin
 	rm -f $@ && ./train_nn_ctc nn_ctc_data.bin 20
 
 endif
-
 train-ctc:
 	$(MAKE) nn_ctc_weights.h
 	$(MAKE) $(TARGET)
@@ -187,7 +186,7 @@ nn-tests: $(TARGET) $(WAVS)
 	check_has "$$out4" "N2AA"; check_has "$$out4" "DL4MM"; check_has "$$out4" "VE7BC"; check_has "$$out4" "G3XYZ"; check_has "$$out4" "K0USA/P"; \
 	echo "=== test_track5.wav (NN, general.lua) ==="; \
 	out5=$$(./$(TARGET) -q --nn --lua scripts/general.lua test_track5.wav); echo "$$out5"; \
-	check_has "$$out5" "K3LR"; check_has "$$out5" "W9XY"; check_has "$$out5" "OH2BH"; check_has "$$out5" "ZL1AA"; \
+	check_has "$$out5" "K3LR"; check_has "$$out5" "W9XYZ"; check_has "$$out5" "OH2BH"; check_has "$$out5" "ZL1AA"; \
 	echo "=== test_track6.wav (NN, general.lua) ==="; \
 	out6=$$(./$(TARGET) -q --nn --lua scripts/general.lua test_track6.wav); echo "$$out6"; \
 	check_has "$$out6" "VP8LP"; \
@@ -217,7 +216,6 @@ nn-contest-test: $(TARGET) test_contest.wav
 	echo "$$out" | grep -Fq "VP8LP" || { echo "FAIL: missing VP8LP spot"; exit 1; }; \
 	if echo "$$out" | grep -Eq '\[SPOT.?\] W4AA '; then echo "FAIL: false worked-station spot W4AA"; exit 1; fi; \
 	echo "CONTEST REGRESSION TEST PASSED (contest.lua)"
-
 iaru-contest-test: $(TARGET) Winrad_20090913_202519Z_7020kHz.wav
 	@set -e; \
 	echo "=== Winrad_20090913_202519Z_7020kHz.wav (Viterbi, iaru.lua) ==="; \
@@ -268,9 +266,48 @@ update-scp:
 format:
 	@command -v clang-format >/dev/null && clang-format -i $(APP_C) $(APP_H) $(TOOL_C) || echo "clang-format not installed"
 
+TSAN_TARGET = $(TARGET)-tsan
+TSAN_DIR = build-tsan
+TSAN_OBJS = $(addprefix $(TSAN_DIR)/,$(OBJS))
+TSAN_CFLAGS = -O1 -g -fsanitize=thread -fno-omit-frame-pointer -Wall -Wextra -std=c11 \
+              $(shell pkg-config --cflags gtk4 $(LUA_PKG))
+TSAN_LDFLAGS = -fsanitize=thread -lm -lpthread -ldl $(shell pkg-config --libs gtk4 $(LUA_PKG))
+
+ifeq ($(shell pkg-config --exists libcurl && echo 1),1)
+    TSAN_CFLAGS += -DHAVE_LIBCURL $(shell pkg-config --cflags libcurl)
+    TSAN_LDFLAGS += $(shell pkg-config --libs libcurl)
+endif
+
+ifeq ($(shell pkg-config --exists librtlsdr && echo 1),1)
+    TSAN_CFLAGS += -DHAVE_LIBRTLSDR $(shell pkg-config --cflags librtlsdr)
+    TSAN_LDFLAGS += $(shell pkg-config --libs librtlsdr)
+endif
+
+$(TSAN_DIR)/%.o: %.c
+	@mkdir -p $(TSAN_DIR)
+	$(CC) $(TSAN_CFLAGS) -MMD -MP -c $< -o $@
+
+-include $(TSAN_OBJS:.o=.d)
+
+$(TSAN_TARGET): $(TSAN_OBJS)
+	$(CC) -o $@ $(TSAN_OBJS) $(TSAN_LDFLAGS)
+
+tsan: $(TSAN_TARGET)
+
+tsan-test: $(TSAN_TARGET) test_contest.wav
+	@rm -f tsan.log.*
+	TSAN_OPTIONS="halt_on_error=0 log_path=tsan.log" ./$(TSAN_TARGET) -q --nn --telnet 7399 --lua scripts/contest.lua test_contest.wav
+	@if ls tsan.log.* >/dev/null 2>&1; then \
+		echo "=== ThreadSanitizer Warnings ==="; \
+		cat tsan.log.*; \
+		exit 1; \
+	else \
+		echo "TSAN TEST PASSED (0 data races detected)"; \
+	fi
+
 clean:
-	rm -f *.o *.d $(TARGET) $(TESTS) $(NN_TOOLS) $(WAVS) nn_train_data.bin nn_wpm_data.bin nn_ctc_data.bin *.tmp *~
+	rm -rf *.o *.d $(TARGET) $(TSAN_TARGET) $(TSAN_DIR) tsan.log.* $(TESTS) $(NN_TOOLS) $(WAVS) nn_train_data.bin nn_wpm_data.bin nn_ctc_data.bin *.tmp *~
 
 distclean: clean clean-weights
 
-.PHONY: all clean distclean clean-weights test tests nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test check-all update-scp format train train-ctc
+.PHONY: all clean distclean clean-weights test tests nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test check-all update-scp format train train-ctc tsan tsan-test

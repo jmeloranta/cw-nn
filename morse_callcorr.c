@@ -357,8 +357,9 @@ static void retro_fix_prev_callsign(StationTracker *st, const char *good) {
       t2[l2] = '\0';
       memcpy(t1, st->log_buf + s1, (size_t)l1);
       t1[l1] = '\0';
-      int abbrev_ok = (good_in_db && l2 == 2 && isdigit((unsigned char)t1[0])) ||
-                      (!is_valid_cw_abbrev(t2) && !is_valid_cw_abbrev(t1));
+      int abbrev_ok =
+          (good_in_db && l2 == 2 && isdigit((unsigned char)t1[0])) ||
+          (!is_valid_cw_abbrev(t2) && !is_valid_cw_abbrev(t1));
       if (abbrev_ok) {
         memcpy(comb, t2, (size_t)l2);
         memcpy(comb + l2, t1, (size_t)l1);

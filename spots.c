@@ -164,8 +164,8 @@ static int call_char_dist(const char *a, const char *b) {
 }
 
 static void record_spot(DecoderState *state, const StationTracker *st,
-                        const char *call, const char *mode_tag,
-                        int strong_ctx, int near_check) {
+                        const char *call, const char *mode_tag, int strong_ctx,
+                        int near_check) {
   int in_db = call_in_db_or_base(call);
   if (state->strict_db && calldb_count() > 0 && !in_db)
     return;
@@ -244,11 +244,10 @@ static void record_spot(DecoderState *state, const StationTracker *st,
                     strncmp(state->spots[i].callsign, call, 3) == 0);
     int near_dup = (is_near_duplicate_call(state->spots[i].callsign, call) ||
                     call_char_dist(state->spots[i].callsign, call) <= 1);
-    int is_sp_caller = (near_check || strcmp(mode_tag, "S&P") == 0 ||
-                        strncmp(mode_tag, "QSO", 3) == 0 ||
-                        strncmp(mode_tag, "5NN", 3) == 0 ||
-                        strncmp(mode_tag, "599", 3) == 0 ||
-                        strncmp(mode_tag, "ENN", 3) == 0);
+    int is_sp_caller =
+        (near_check || strcmp(mode_tag, "S&P") == 0 ||
+         strncmp(mode_tag, "QSO", 3) == 0 || strncmp(mode_tag, "5NN", 3) == 0 ||
+         strncmp(mode_tag, "599", 3) == 0 || strncmp(mode_tag, "ENN", 3) == 0);
     double sp_radius = is_sp_caller ? 85.0 : 35.0;
     if (!is_general_profile && df < sp_radius && state->spots[i].in_db &&
         strcmp(state->spots[i].callsign, call) != 0 &&
@@ -267,13 +266,13 @@ static void record_spot(DecoderState *state, const StationTracker *st,
         char line[160];
         if (state->dial_khz > 0.0) {
           snprintf(line, sizeof(line),
-                   "[%s] %s %-10s @ %8.2f kHz | %2d WPM | %2d dB SNR | %s",
-                   ts, sp_tag, call, state->dial_khz + (freq_hz / 1000.0), wpm,
+                   "[%s] %s %-10s @ %8.2f kHz | %2d WPM | %2d dB SNR | %s", ts,
+                   sp_tag, call, state->dial_khz + (freq_hz / 1000.0), wpm,
                    snr_db, mode_tag);
         } else {
           snprintf(line, sizeof(line),
-                   "[%s] %s %-10s @ %6.1f Hz | %2d WPM | %2d dB SNR | %s",
-                   ts, sp_tag, call, freq_hz, wpm, snr_db, mode_tag);
+                   "[%s] %s %-10s @ %6.1f Hz | %2d WPM | %2d dB SNR | %s", ts,
+                   sp_tag, call, freq_hz, wpm, snr_db, mode_tag);
         }
         if (state->quiet_mode) {
           printf("%s\n", line);

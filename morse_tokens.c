@@ -108,7 +108,8 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
   }
   if (len >= 5 && len <= 6 && isdigit((unsigned char)in_word[0]) &&
       isdigit((unsigned char)in_word[1]) &&
-      (strcmp(in_word + len - 3, "5NN") == 0 || strcmp(in_word + len - 3, "ENN") == 0)) {
+      (strcmp(in_word + len - 3, "5NN") == 0 ||
+       strcmp(in_word + len - 3, "ENN") == 0)) {
     snprintf(out_word, out_cap, "%.*s 5NN", (int)(len - 3), in_word);
     return;
   }
@@ -140,8 +141,8 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
       }
     }
   }
-  const char *prefixes[] = {"CQTEST", "TEST", "5NN", "599", "SNN", "ENN", "TU",
-                            "73",     "88",   "DE",  "CQ",  "ES"};
+  const char *prefixes[] = {"CQTEST", "TEST", "5NN", "599", "SNN", "ENN",
+                            "TU",     "73",   "88",  "DE",  "CQ",  "ES"};
   for (size_t i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]); i++) {
     size_t plen = strlen(prefixes[i]);
     if (strncmp(in_word, prefixes[i], plen) == 0 && len >= plen + 1) {
@@ -149,8 +150,8 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
       if (i == 0)
         snprintf(out_word, out_cap, "CQ TEST %s", rest);
       else
-        snprintf(out_word, out_cap, "%s %s", (i == 4 || i == 5) ? "5NN" : prefixes[i],
-                 rest);
+        snprintf(out_word, out_cap, "%s %s",
+                 (i == 4 || i == 5) ? "5NN" : prefixes[i], rest);
       return;
     }
   }
@@ -340,12 +341,12 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
       (isdigit((unsigned char)in_word[0]) || !has_callsign_shape(in_word))) {
     for (size_t clen = 6; clen >= 4; clen--) {
       if (len < clen + 2)
-	continue;
+        continue;
       const char *tail = in_word + (len - clen);
       if (has_callsign_shape(tail) && calldb_exists(tail)) {
-	snprintf(out_word, out_cap, "%.*s %s", (int)(len - clen), in_word,
-		 tail);
-	return;
+        snprintf(out_word, out_cap, "%.*s %s", (int)(len - clen), in_word,
+                 tail);
+        return;
       }
     }
   }

@@ -296,9 +296,9 @@ static void emit_single_token(DecoderState *state, StationTracker *st,
     if (!is_noise && !has_qmark && !short_non_abbrev)
       st->valid_elements++;
     if (!st->verified && realistic_speed && !is_noise && !has_qmark) {
-      int call_ok = is_call && digit_cnt <= 2 && !glued_prev &&
-                    (in_calldb_or_base(corrected) ||
-                     (len_ok && st->valid_elements >= 8));
+      int call_ok =
+          is_call && digit_cnt <= 2 && !glued_prev &&
+          (in_calldb_or_base(corrected) || (len_ok && st->valid_elements >= 8));
       int kw_ok = is_strong_verify_abbrev(corrected) &&
                   (st->valid_elements >= 4 ||
                    (st->early_redecoded && strcmp(corrected, "CQ") == 0));

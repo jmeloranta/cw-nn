@@ -146,6 +146,7 @@ CWSKIMMER_NO_ONLINE_VERIFY=1 ./skimmer -q --nn test_contest.wav
 # Launch the GTK4 graphical waterfall & channel monitor (switch Lua, NB Level & HamDB in Settings)
 ./skimmer
 ```
+
 ## Lua Profiles
 - `scripts/contest.lua` (default): Contest arbitration across Viterbi, CTC, and
   `MASTER.SCP` neighbor candidates, `SNN`/`VNN`/`HNN` -> `5NN` normalization,
@@ -164,7 +165,6 @@ CWSKIMMER_NO_ONLINE_VERIFY=1 ./skimmer -q --nn test_contest.wav
   plus opt-in `allow_qso_spots` for `DE` and `<CALL> 5NN` QSO exchanges,
   `is_us_prefix`, `should_online_verify`, and `filter_online_spot`), resolved
   automatically via `package.path`.
-
 ## Regression Tests
 The `Makefile` includes synthetic multi-station test generators covering QSB
 fading, VFO drift, QRN static bursts, speed shifts, dense contest pileups, and
@@ -189,6 +189,25 @@ make contest-test nn-contest-test
 make iaru-contest-test nn-iaru-contest-test
 ```
 
+## Thread Safety Checking
+The `Makefile` provides an instrumented **ThreadSanitizer (`-fsanitize=thread`)**
+build (`./skimmer-tsan` in `build-tsan/`) compiled without `-fopenmp` (falling
+back to sequential station loops to avoid false positives on OpenMP barriers) so
+you can verify data-race freedom across audio/SDR threads, Telnet, HamDB
+verification, and the GTK4 UI:
+
+```bash
+# Build and run the automated ThreadSanitizer test (exits non-zero if any race is logged)
+make tsan-test
+
+# Build ./skimmer-tsan only, then run interactively with the GTK4 UI or a live SDR
+make tsan
+TSAN_OPTIONS="halt_on_error=0 log_path=tsan.log" ./skimmer-tsan --nn --telnet 7300
+```
+
+*(Note: Inspect any generated `tsan.log.*` files after interactive runs. Running
+`make clean` removes `./skimmer-tsan`, `build-tsan/`, and `tsan.log.*`.)*
+
 ## Code Formatting
 Format all project C source and header files (`APP_C`, `APP_H`, and `TOOL_C`)
 before committing:
@@ -208,8 +227,9 @@ clang-format --dry-run --Werror *.c *.h
 arrays unless needed, as `make format` automatically excludes them.)*
 
 ## Cleaning Build Artifacts
-- `make clean`: Removes object files, binaries, and generated test WAVs
-  (preserves trained `nn_*_weights.h` headers).
+- `make clean`: Removes object files, binaries (`skimmer`, `skimmer-tsan`),
+  `build-tsan/`, `tsan.log.*`, and generated test WAVs (preserves trained
+  `nn_*_weights.h` headers).
 - `make clean-weights`: Removes generated training `.bin` datasets and
   `nn_*_weights.h` headers.
 - `make distclean`: Runs both `clean` and `clean-weights`.
