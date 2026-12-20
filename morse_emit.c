@@ -172,7 +172,7 @@ static int rejoin_split_tokens(StationTracker *st, const char *corrected,
   else if (wlen >= 1 && wlen <= 3 && prev_len >= 3 && prev_len <= 5 &&
            !is_valid_cw_abbrev(prev) && !is_valid_cw_abbrev(corrected)) {
     char joined[24];
-    snprintf(joined, sizeof(joined), "%s%s", prev, corrected);
+    snprintf(joined, sizeof(joined), "%.15s%.7s", prev, corrected);
     int scp_hit = (calldb_count() > 0 && calldb_exists(joined));
     int prev_complete = (calldb_count() > 0 && calldb_exists(prev));
     int clipped_macro =
@@ -209,7 +209,7 @@ static int rejoin_split_tokens(StationTracker *st, const char *corrected,
     }
     if (strlen(prev2) >= 2 && strlen(prev2) <= 3 && !calldb_exists(prev2)) {
       char joined3[24];
-      snprintf(joined3, sizeof(joined3), "%s%s%s", prev2, prev, corrected);
+      snprintf(joined3, sizeof(joined3), "%.15s%.3s%.3s", prev2, prev, corrected);
       if (has_callsign_shape(joined3) && calldb_exists(joined3)) {
         st->log_buf[p - 1] = prev[0];
         st->log_buf[p] = '\0';

@@ -21,7 +21,9 @@ static void detect_iq_wav_width(DecoderState *state, const char *wav_path) {
     ma_decoder_uninit(&probe);
   }
   double max_w = (fabs(state->iq_offset_khz) > 0.1) ? 44000.0 : 85000.0;
-  double w_hz = fmin(max_w, fmax(2000.0, native_rate));
+  double nyquist_w =
+      native_rate * 0.5 + fabs(state->iq_offset_khz) * 1000.0 + 1500.0;
+  double w_hz = fmin(max_w, fmax(2000.0, nyquist_w));
   int bins = (int)llround(w_hz / BIN_HZ) - MIN_BIN + 1;
   int clamped = (bins < 160) ? 160 : ((bins > NUM_BINS) ? NUM_BINS : bins);
   ma_mutex_lock(&state->state_mutex);

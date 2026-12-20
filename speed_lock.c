@@ -341,7 +341,7 @@ static int try_split_two_word_viterbi(const StationTracker *st, double win_dot,
                                w2b, sizeof(w2b));
       if (w2a[0] != '\0' && w2b[0] != '\0' && !has_bad_qmark(w2a) &&
           !has_bad_qmark(w2b) && (is_known_token(w2a) || is_known_token(w2b))) {
-        snprintf(out_pair, out_cap, "%s %s %s", w1, w2a, w2b);
+        snprintf(out_pair, out_cap, "%.20s %.20s %.20s", w1, w2a, w2b);
         return 1;
       }
     }
@@ -602,15 +602,15 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
       char cands[4][72] = {{0}};
       double costs[4] = {0.0};
       if (prev_tok[0] != '\0' && st->viterbi_lead_gap_ms < 1400.0) {
-        snprintf(cands[0], sizeof(cands[0]), "%s %s", prev_tok, decoded_word);
-        snprintf(cands[1], sizeof(cands[1]), "%s %s", prev_tok, lua_word);
+	snprintf(cands[0], sizeof(cands[0]), "%.15s %.54s", prev_tok, decoded_word);
+	snprintf(cands[1], sizeof(cands[1]), "%.15s %.54s", prev_tok, lua_word);
       } else {
-        snprintf(cands[0], sizeof(cands[0]), "%s", decoded_word);
-        snprintf(cands[1], sizeof(cands[1]), "%s", lua_word);
+	snprintf(cands[0], sizeof(cands[0]), "%.71s", decoded_word);
+	snprintf(cands[1], sizeof(cands[1]), "%.71s", lua_word);
       }
       costs[0] = win_vit_cost;
       double safe_conf =
-          (win_ctc_ok && win_ctc_conf > 0.05f) ? (double)win_ctc_conf : 0.35;
+	(win_ctc_ok && win_ctc_conf > 0.05f) ? (double)win_ctc_conf : 0.35;
       costs[1] = -log(safe_conf) * 0.85;
       int pick = nn_rerank_pick_best(cands, costs, 2);
       snprintf(decoded_word, sizeof(decoded_word), "%s", raw_cands[pick]);
@@ -624,19 +624,19 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
     char pure_word[64];
     double pure_dot = st->est_dot_ms;
     double pure_dah = (st->est_dah_ms > st->est_dot_ms * 2.0)
-                          ? st->est_dah_ms
-                          : (st->est_dot_ms * 3.0);
+      ? st->est_dah_ms
+      : (st->est_dot_ms * 3.0);
     double pure_cg = (st->est_char_gap_ms > pure_dot * 3.4)
-                         ? st->est_char_gap_ms
-                         : (pure_dot * 3.0);
+      ? st->est_char_gap_ms
+      : (pure_dot * 3.0);
     nn_morse_bind_viterbi(NULL);
     decode_with_speed_hypotheses(st->viterbi_durs, st->viterbi_gaps,
-                                 st->viterbi_len, pure_dot, pure_dah, pure_cg,
-                                 st->viterbi_lead_gap_ms, pure_word,
-                                 sizeof(pure_word), &pure_dot, &pure_dah);
+				 st->viterbi_len, pure_dot, pure_dah, pure_cg,
+				 st->viterbi_lead_gap_ms, pure_word,
+				 sizeof(pure_word), &pure_dot, &pure_dah);
     if (pure_word[0] != '\0' && !has_bad_qmark(pure_word) &&
-        !is_sidelobe_dit_chatter(pure_word) &&
-        calldb_match_or_base(pure_word)) {
+	!is_sidelobe_dit_chatter(pure_word) &&
+	calldb_match_or_base(pure_word)) {
       snprintf(decoded_word, sizeof(decoded_word), "%s", pure_word);
       win_dot = pure_dot;
       win_dah = pure_dah;
@@ -644,17 +644,17 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
   }
   if (!used_caller_hyp && st->viterbi_len >= 4) {
     double ref_dot =
-        (st->locked_dot_ms > 1.0) ? st->locked_dot_ms : st->est_dot_ms;
+      (st->locked_dot_ms > 1.0) ? st->locked_dot_ms : st->est_dot_ms;
     double lo_g = st->qrm_collision ? 0.85 : 0.80,
-           hi_g = st->qrm_collision ? 1.14 : 1.20;
+      hi_g = st->qrm_collision ? 1.14 : 1.20;
     int transient_macro_jump =
-        (fabs(win_dot - ref_dot) > ref_dot * 0.22) &&
-        (st->viterbi_len <= 8 || is_valid_cw_abbrev(decoded_word));
+      (fabs(win_dot - ref_dot) > ref_dot * 0.22) &&
+      (st->viterbi_len <= 8 || is_valid_cw_abbrev(decoded_word));
     if (transient_macro_jump) {
       st->est_dot_ms = 0.94 * st->est_dot_ms + 0.06 * win_dot;
       st->est_dah_ms = 0.94 * st->est_dah_ms + 0.06 * win_dah;
     } else if ((is_turnover || soft_lock) && win_dot >= 24.0 &&
-               win_dot <= 120.0) {
+	       win_dot <= 120.0) {
       st->est_dot_ms = 0.45 * st->est_dot_ms + 0.55 * win_dot;
       st->est_dah_ms = 0.45 * st->est_dah_ms + 0.55 * win_dah;
       st->locked_dot_ms = st->est_dot_ms;
@@ -666,7 +666,7 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
   }
   if ((st->viterbi_len == 1 && !st->verified &&
        (decoded_word[0] == 'E' || decoded_word[0] == 'T' ||
-        decoded_word[0] == '?')) ||
+	decoded_word[0] == '?')) ||
       has_bad_qmark(decoded_word) || is_sidelobe_dit_chatter(decoded_word)) {
     st->viterbi_len = 0;
     return;

@@ -252,9 +252,12 @@ static void record_spot(DecoderState *state, const StationTracker *st,
     if (!is_general_profile && df < sp_radius && state->spots[i].in_db &&
         strcmp(state->spots[i].callsign, call) != 0 &&
         (now - spot_times[i]) <= 180) {
-      if (!is_sp_caller && in_db && !near_dup && df < 18.0 &&
-          (strcmp(st->runner_callsign, call) == 0 ||
-           (now - spot_times[i]) > 60)) {
+      if (in_db && df < 18.0 &&
+          ((!is_sp_caller && !near_dup &&
+            (strcmp(st->runner_callsign, call) == 0 ||
+             (now - spot_times[i]) > 60)) ||
+           (near_dup && call_char_dist(state->spots[i].callsign, call) == 1 &&
+            strcmp(st->runner_callsign, call) == 0))) {
         upgrade_slot = i;
         break;
       }
@@ -394,8 +397,11 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st) {
   for (int i = 0; i < n_hits; i++) {
     int in_db = call_in_db_or_base(hits[i].callsign);
     double near_tol = in_db ? 4.5 : 32.0;
-    if (hits[i].near_check && has_nearby_spot(state, st->kf_freq_hz, near_tol,
-                                              in_db, hits[i].callsign))
+    int is_runner_upgrade =
+        (in_db && strcmp(st->runner_callsign, hits[i].callsign) == 0);
+    if (hits[i].near_check && !is_runner_upgrade &&
+        has_nearby_spot(state, st->kf_freq_hz, near_tol, in_db,
+                        hits[i].callsign))
       continue;
     record_spot(state, st, hits[i].callsign, hits[i].mode_tag,
                 hits[i].strong_ctx, hits[i].near_check);

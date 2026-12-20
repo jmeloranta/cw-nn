@@ -143,12 +143,12 @@ typedef struct {
   double dyn_squelch_offset;
   int auto_squelch;
   int noise_blanker;
-  double nb_thresh;
+  _Atomic double nb_thresh;
   double dial_khz;
   int quiet_mode;
   int monitor_audio;
-  double monitor_hz;
-  double monitor_bw_hz;
+  _Atomic double monitor_hz;
+  _Atomic double monitor_bw_hz;
   int debug_elements;
   int strict_db;
   int telnet_port;

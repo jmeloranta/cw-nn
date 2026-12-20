@@ -1,0 +1,8 @@
+race:libglib-2.0.so
+race:libgobject-2.0.so
+race:libgio-2.0.so
+race:libgtk-4.so
+race:libpango
+race:libfontconfig.so
+race:libgallium
+race:libpulse

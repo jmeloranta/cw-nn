@@ -22,7 +22,7 @@
 #include <curl/curl.h>
 #endif
 
-#define KIWISDR_LIST_URL "http://rx.linkfanel.net/kiwisdr_com.js"
+#define KIWISDR_LIST_URL "http://linkfanel.net"
 #define KIWISDR_CACHE_REL "/.cache/cwskimmer_kiwisdr.js"
 #define KIWISDR_BLOCKED_REL "/.cache/cwskimmer_kiwi_blocked.txt"
 #define KIWISDR_CACHE_TTL_SEC 1800
@@ -107,7 +107,7 @@ typedef struct KiwiDialog {
   KiwiSdrSelectCb on_select;
   void *user_data;
   int busy;
-  int destroyed;
+  atomic_int destroyed;
   int auto_pick_pending;
   atomic_int probe_gen;
   atomic_int active_probes;
@@ -139,7 +139,6 @@ typedef struct {
   int force_net;
   char err[256];
 } FetchResult;
-
 static int blocked_path(char *buf, size_t sz) {
   const char *home = getenv("HOME");
   if (!home || !*home)
@@ -277,7 +276,6 @@ static int probe_kiwi_http_status(const char *host, int port, int *out_users,
     return -1;
   return ext_api;
 }
-
 static void kiwi_entry_clear(KiwiEntry *e) {
   free(e->name);
   free(e->loc);
@@ -411,7 +409,6 @@ static const char *parse_json_string(const char *p, const char *end,
     free(buf);
   return p + 1;
 }
-
 static const char *skip_json_value(const char *p, const char *end) {
   p = skip_ws(p, end);
   if (p >= end)
@@ -674,14 +671,15 @@ static size_t curl_write_cb(void *ptr, size_t size, size_t nmemb, void *ud) {
 }
 #endif
 static void maybe_free_dialog(KiwiDialog *dlg) {
-  if (dlg->destroyed && !dlg->busy && atomic_load(&dlg->active_probes) == 0) {
+  if (atomic_load(&dlg->destroyed) && !dlg->busy &&
+      atomic_load(&dlg->active_probes) == 0) {
     g_free(dlg);
   }
 }
 static gboolean on_probe_item_done(gpointer data) {
   ProbeUpdate *u = (ProbeUpdate *)data;
   KiwiDialog *dlg = u->dlg;
-  if (dlg->destroyed || atomic_load(&dlg->probe_gen) != u->gen) {
+  if (atomic_load(&dlg->destroyed) || atomic_load(&dlg->probe_gen) != u->gen) {
     free(u);
     return G_SOURCE_REMOVE;
   }
@@ -723,7 +721,7 @@ static gboolean on_probe_batch_done(gpointer data) {
   ProbeBatch *b = (ProbeBatch *)data;
   KiwiDialog *dlg = b->dlg;
   atomic_fetch_sub(&dlg->active_probes, 1);
-  if (!dlg->destroyed && dlg->auto_pick_pending) {
+  if (!atomic_load(&dlg->destroyed) && dlg->auto_pick_pending) {
     dlg->auto_pick_pending = 0;
     gtk_widget_set_sensitive(dlg->auto_btn, TRUE);
     gtk_label_set_text(GTK_LABEL(dlg->status_label),
@@ -738,7 +736,7 @@ static void *probe_worker(void *arg) {
   ProbeBatch *b = (ProbeBatch *)arg;
   KiwiDialog *dlg = b->dlg;
   for (;;) {
-    if (dlg->destroyed || atomic_load(&dlg->probe_gen) != b->gen)
+    if (atomic_load(&dlg->destroyed) || atomic_load(&dlg->probe_gen) != b->gen)
       break;
     size_t idx = atomic_fetch_add(&b->next_idx, 1);
     if (idx >= b->count)
@@ -746,7 +744,7 @@ static void *probe_worker(void *arg) {
     ProbeTarget *t = &b->targets[idx];
     int users = 0, users_max = 0;
     int ext_api = probe_kiwi_http_status(t->host, t->port, &users, &users_max);
-    if (dlg->destroyed || atomic_load(&dlg->probe_gen) != b->gen)
+    if (atomic_load(&dlg->destroyed) || atomic_load(&dlg->probe_gen) != b->gen)
       break;
     ProbeUpdate *u = (ProbeUpdate *)calloc(1, sizeof(*u));
     if (u) {
@@ -834,7 +832,7 @@ static gboolean on_fetch_done(gpointer data) {
   FetchResult *res = (FetchResult *)data;
   KiwiDialog *dlg = res->dlg;
   dlg->busy = 0;
-  if (dlg->destroyed) {
+  if (atomic_load(&dlg->destroyed)) {
     kiwi_list_free(&res->list);
     free(res);
     maybe_free_dialog(dlg);
@@ -1146,7 +1144,7 @@ static GtkColumnViewColumn *make_col(const char *title, int id, int width,
 static gboolean on_window_close(GtkWindow *win, gpointer ud) {
   (void)win;
   KiwiDialog *dlg = (KiwiDialog *)ud;
-  dlg->destroyed = 1;
+  atomic_store(&dlg->destroyed, 1);
   atomic_fetch_add(&dlg->probe_gen, 1);
   maybe_free_dialog(dlg);
   return FALSE;
@@ -1157,6 +1155,7 @@ void ui_kiwisdr_show_dialog(GtkWindow *parent, KiwiSdrSelectCb on_select,
   KiwiDialog *dlg = (KiwiDialog *)g_malloc0(sizeof(*dlg));
   dlg->on_select = on_select;
   dlg->user_data = user_data;
+  atomic_init(&dlg->destroyed, 0);
   atomic_init(&dlg->probe_gen, 1);
   atomic_init(&dlg->active_probes, 0);
   GtkWidget *win = gtk_window_new();

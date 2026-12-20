@@ -214,7 +214,9 @@ function M.extract_spots(ctx, opts)
           emit(cand, tag, (has_de and has_end) or (prog and at_end), sub_near)
         elseif cand_idx + 2 <= n
             and is_spot_call(tokens[cand_idx + 1])
-            and cq_end[tokens[cand_idx + 2]]
+            and (cq_end[tokens[cand_idx + 2]]
+                 or (tokens[cand_idx + 2] == tokens[cand_idx + 1]
+                     and in_scp_or_base(tokens[cand_idx + 1])))
             and (in_scp_or_base(tokens[cand_idx + 1])
                  or (has_de and #cand == #tokens[cand_idx + 1]
                      and cw.morse_dist(cand, tokens[cand_idx + 1]) <= 2)) then
@@ -225,6 +227,7 @@ function M.extract_spots(ctx, opts)
   end
   return out
 end
+
 local function in_range(p2, lo, hi)
   return p2 >= lo and p2 <= hi
 end

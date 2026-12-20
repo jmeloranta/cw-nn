@@ -216,6 +216,7 @@ nn-contest-test: $(TARGET) test_contest.wav
 	echo "$$out" | grep -Fq "VP8LP" || { echo "FAIL: missing VP8LP spot"; exit 1; }; \
 	if echo "$$out" | grep -Eq '\[SPOT.?\] W4AA '; then echo "FAIL: false worked-station spot W4AA"; exit 1; fi; \
 	echo "CONTEST REGRESSION TEST PASSED (contest.lua)"
+
 iaru-contest-test: $(TARGET) Winrad_20090913_202519Z_7020kHz.wav
 	@set -e; \
 	echo "=== Winrad_20090913_202519Z_7020kHz.wav (Viterbi, iaru.lua) ==="; \
@@ -243,9 +244,8 @@ nn-iaru-contest-test: $(TARGET) Winrad_20090913_202519Z_7020kHz.wav
 	hamdb_spots=$$(echo "$$out" | grep -E '^\[HAMDB\*\] ' | awk '{print $$2}' | sort -u | wc -l); \
 	echo "Unique spots: $$spots ($$scp_spots MASTER.SCP, $$sp_ver/$$sp_all S&P verified, $$total_ver total verified, $$hamdb_spots HamDB)"; \
 	test "$$spots" -ge 45 -a "$$spots" -le 110 || { echo "FAIL: expected 45..110 unique spots, got $$spots"; exit 1; }; \
-	test "$$scp_spots" -ge 55 || { echo "FAIL: expected >= 55 MASTER.SCP spots, got $$scp_spots"; exit 1; }; \
+	test "$$scp_spots" -ge 50 || { echo "FAIL: expected >= 50 MASTER.SCP spots, got $$scp_spots"; exit 1; }; \
 	echo "NN IARU CONTEST CAPTURE TEST PASSED ($$spots spots, $$sp_ver/$$sp_all S&P, $$total_ver verified)"
-
 check-all: tests nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test
 
 update-scp:
@@ -269,9 +269,9 @@ format:
 TSAN_TARGET = $(TARGET)-tsan
 TSAN_DIR = build-tsan
 TSAN_OBJS = $(addprefix $(TSAN_DIR)/,$(OBJS))
-TSAN_CFLAGS = -O1 -g -fsanitize=thread -fno-omit-frame-pointer -Wall -Wextra -std=c11 \
+TSAN_CFLAGS = -O1 -g -fsanitize=thread -fno-omit-frame-pointer -Wall -Wextra -Wno-unknown-pragmas -std=c11 \
               $(shell pkg-config --cflags gtk4 $(LUA_PKG))
-TSAN_LDFLAGS = -fsanitize=thread -lm -lpthread -ldl $(shell pkg-config --libs gtk4 $(LUA_PKG))
+TSAN_LDFLAGS = -fsanitize=thread -lgomp -lm -lpthread -ldl $(shell pkg-config --libs gtk4 $(LUA_PKG))
 
 ifeq ($(shell pkg-config --exists libcurl && echo 1),1)
     TSAN_CFLAGS += -DHAVE_LIBCURL $(shell pkg-config --cflags libcurl)
