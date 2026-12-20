@@ -42,8 +42,8 @@ static int was_recently_in(const RecentSpotEntry *arr, const char *call,
   return 0;
 }
 
-static void remember_recent_in(RecentSpotEntry *arr, int *head, const char *call,
-                               double freq_hz, time_t now) {
+static void remember_recent_in(RecentSpotEntry *arr, int *head,
+                               const char *call, double freq_hz, time_t now) {
   for (int i = 0; i < RECENT_SPOT_HIST; i++) {
     if (arr[i].callsign[0] != '\0' && strcmp(arr[i].callsign, call) == 0 &&
         fabs(arr[i].freq_hz - freq_hz) < 260.0) {
@@ -242,6 +242,7 @@ static void record_spot(DecoderState *state, const StationTracker *st,
     }
     return;
   }
+
   int upgrade_slot = -1;
   for (int i = 0; i < limit; i++) {
     if (spot_times[i] > 0 && (now - spot_times[i]) > SPOT_EXPIRY_SEC)
@@ -281,7 +282,8 @@ static void record_spot(DecoderState *state, const StationTracker *st,
                     strncmp(state->spots[i].callsign, call, 3) == 0);
     int near_dup = (is_near_duplicate_call(state->spots[i].callsign, call) ||
                     call_char_dist(state->spots[i].callsign, call) <= 1);
-    int is_sp_caller = (near_check || strstr(mode_tag, "TEST") == NULL);
+    int is_sp_caller =
+        (!strong_ctx && (near_check || strstr(mode_tag, "TEST") == NULL));
     if (!is_general_profile && df < 35.0 && state->spots[i].in_db &&
         strcmp(state->spots[i].callsign, call) != 0 &&
         (now - spot_times[i]) <= 180) {

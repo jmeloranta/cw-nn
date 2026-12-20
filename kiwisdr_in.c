@@ -268,7 +268,6 @@ void kiwisdr_in_set_freq_khz(KiwiSdrSession *kiwi, double user_khz) {
 
   if (changed)
     wav_rec_set_center_khz(kiwi->state, user_khz);
-
   pthread_mutex_lock(&kiwi->tx_lock);
   kiwi->last_user_khz = user_khz;
   kiwi->has_user_khz = 1;
@@ -358,6 +357,12 @@ static void ring_push(KiwiSdrSession *k, float *s, uint32_t n) {
 static void push_kiwi_iq(KiwiSdrSession *k, const uint8_t *pkt, size_t len) {
   if (!(pkt[3] & 0x08u) || len <= 20 || ((len - 20) & 3u) != 0)
     return;
+#ifdef TCP_QUICKACK
+  {
+    int one = 1;
+    setsockopt(k->sock_fd, IPPROTO_TCP, TCP_QUICKACK, &one, sizeof(one));
+  }
+#endif
   if (atomic_exchange(&k->reset_dsp, 0)) {
     memset(k->i_hist, 0, sizeof(k->i_hist));
     memset(k->q_hist, 0, sizeof(k->q_hist));
@@ -378,7 +383,7 @@ static void push_kiwi_iq(KiwiSdrSession *k, const uint8_t *pkt, size_t len) {
       fprintf(stderr, "[KIWISDR] Seq drop: %u -> %u\n", k->last_seq, seq);
     }
     double gap_ms = (double)(t_ns - k->last_pkt_ns) * 1e-6;
-    if (gap_ms > 250.0) {
+    if (gap_ms > 550.0) {
       k->pkt_stalls++;
       fprintf(stderr, "[KIWISDR] Stall: %.1f ms\n", gap_ms);
     }
@@ -441,7 +446,7 @@ static void *kiwisdr_playout(void *p) {
   float blk[HOP_SIZE] = {0};
   double step_ms = ((double)HOP_SIZE / SAMPLE_RATE) * 1000.0;
   int primed = 0;
-  const unsigned int target_fill = (unsigned int)(SAMPLE_RATE * 3 / 4);
+  const unsigned int target_fill = (unsigned int)SAMPLE_RATE;
   uint64_t next_ns = now_ns();
   double base_dt_ns = (double)HOP_SIZE * 1e9 / SAMPLE_RATE;
   while (!atomic_load(&k->stop_flag)) {
@@ -526,13 +531,17 @@ static int open_kiwi_ws(KiwiSdrSession *k, const char *prefix, long long ts,
                   *res = NULL;
   if (getaddrinfo(k->host, k->port, &hints, &res) != 0)
     return -1;
-  int fd = -1, one = 1;
+  int fd = -1, one = 1, rcvbuf = 262144;
   for (struct addrinfo *rp = res; rp && !atomic_load(&k->stop_flag);
        rp = rp->ai_next) {
     fd = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
     if (fd >= 0 && connect_with_timeout(fd, rp->ai_addr, rp->ai_addrlen,
                                         &k->stop_flag) == 0) {
       setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+#ifdef TCP_QUICKACK
+      setsockopt(fd, IPPROTO_TCP, TCP_QUICKACK, &one, sizeof(one));
+#endif
+      setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
 #ifdef SO_NOSIGPIPE
       setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
 #endif
@@ -670,6 +679,7 @@ static int kiwi_check_ext_api(KiwiSdrSession *k) {
   }
   return 1;
 }
+
 static int kiwi_connect(KiwiSdrSession *k) {
   int api_rc = kiwi_check_ext_api(k);
   if (api_rc < 0)
@@ -868,7 +878,6 @@ static void *kiwisdr_worker(void *p) {
     uint64_t now = now_ns();
     if (now - last_ka >= 5000000000ull) {
       ws_send_text(k, &k->sock_fd, "SET keepalive");
-      ws_send_text(k, &k->sock_fd, "SET GET_USERS");
       if (wfd >= 0)
         ws_send_text(k, &k->wf_fd, "SET keepalive");
       last_ka = now;
@@ -877,7 +886,6 @@ static void *kiwisdr_worker(void *p) {
   atomic_store(&k->stop_flag, 1);
   return NULL;
 }
-
 KiwiSdrSession *kiwisdr_in_start(DecoderState *state) {
   if (!state || !state->kiwisdr_host[0])
     return NULL;
@@ -930,7 +938,6 @@ KiwiSdrSession *kiwisdr_in_start(DecoderState *state) {
   k->rx_running = 1;
   return k;
 }
-
 void kiwisdr_in_stop(KiwiSdrSession *k) {
   if (!k)
     return;
@@ -960,7 +967,6 @@ void kiwisdr_in_stop(KiwiSdrSession *k) {
   }
   free(k);
 }
-
 int run_kiwisdr_quiet(DecoderState *state,
                       volatile sig_atomic_t *keep_running) {
   KiwiSdrSession *k = kiwisdr_in_start(state);

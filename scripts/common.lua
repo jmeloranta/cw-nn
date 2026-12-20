@@ -148,7 +148,7 @@ function M.extract_spots(ctx, opts)
     elseif next_done and tok == "TU" and is_spot_call(nxt)
         and in_scp_or_base(nxt)
         and (i + 2 > n or not rst_set[tokens[i + 2]:sub(1, 3)]) then
-      emit(nxt, "TEST", true, true)
+      emit(nxt, allow_qso and "TEST" or "S&P", true, true)
     elseif allow_qso and next_done and tok == "DE"
         and (i == s or is_spot_call(tokens[i - 1]))
         and is_spot_call(nxt) then
@@ -209,16 +209,16 @@ function M.extract_spots(ctx, opts)
             confirmed = true
           end
         end
+        local sub_near = (tok == "TEST" and i > s and tokens[i - 1] ~= "CQ")
         if confirmed then
-          emit(cand, tag, (has_de and has_end) or (prog and at_end),
-               tok == "TEST" and i > s)
+          emit(cand, tag, (has_de and has_end) or (prog and at_end), sub_near)
         elseif cand_idx + 2 <= n
             and is_spot_call(tokens[cand_idx + 1])
             and cq_end[tokens[cand_idx + 2]]
             and (in_scp_or_base(tokens[cand_idx + 1])
                  or (has_de and #cand == #tokens[cand_idx + 1]
                      and cw.morse_dist(cand, tokens[cand_idx + 1]) <= 2)) then
-          emit(tokens[cand_idx + 1], tag, true, tok == "TEST" and i > s)
+          emit(tokens[cand_idx + 1], tag, true, sub_near)
         end
       end
     end

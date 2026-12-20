@@ -252,10 +252,10 @@ static void *verify_worker(void *arg) {
       }
     }
     if (job.state && !is_sp &&
-        cw_lua_filter_online_spot(
-            job.spot.callsign, base, status_name(st), job.spot.snr_db,
-            job.spot.wpm, job.spot.freq_hz, job.spot.mode_tag,
-            job.decode_hits)) {
+        cw_lua_filter_online_spot(job.spot.callsign, base, status_name(st),
+                                  job.spot.snr_db, job.spot.wpm,
+                                  job.spot.freq_hz, job.spot.mode_tag,
+                                  job.decode_hits)) {
       telnet_spot_broadcast(job.state, &job.spot);
     }
   }
