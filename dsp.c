@@ -240,15 +240,15 @@ static void subtract_spectral_background(double *mags, int nbins) {
     double med_bg = estimate_band_noise(bg_smooth, nbins, NULL);
     if (med_bg < 1e-6)
       med_bg = 1e-6;
-    double min_floor = med_bg * 0.12;
+    double min_floor = med_bg * 0.03;
     if (min_floor < 1e-6)
       min_floor = 1e-6;
 
     for (int b = 0; b < nbins; b++) {
       double local_bg = (bg_smooth[b] > min_floor) ? bg_smooth[b] : min_floor;
       double target_eq = med_bg / local_bg;
-      if (target_eq > 6.0)
-        target_eq = 6.0;
+      if (target_eq > 25.0)
+        target_eq = 25.0;
       if (first_init)
         eq_gain[b] = target_eq;
       else
