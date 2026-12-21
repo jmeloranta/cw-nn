@@ -76,6 +76,15 @@ static void handle_tone_onset(DecoderState *state, StationTracker *st,
   st->active_ms = off_ms;
   st->silence_ms = 0.0;
   st->pending_gap_ms = gap;
+  if (!st->early_redecoded && st->early_buf_len > 0 &&
+      st->early_buf_len < NN_MAX_SLOTS) {
+    nn_morse_on_tone_onset(&st->nn, st->early_buf_len, st->early_elem_durs,
+                           st->early_elem_gaps, gap, st->est_dot_ms);
+  } else if (st->early_redecoded && st->viterbi_len > 0 &&
+             st->viterbi_len < NN_MAX_SLOTS) {
+    nn_morse_on_tone_onset(&st->nn, st->viterbi_len, st->viterbi_durs,
+                           st->viterbi_gaps, gap, st->est_dot_ms);
+  }
   if (st->verified && gap >= 2200.0) {
     if (st->viterbi_len > 0) {
       flush_viterbi_window(state, st, 1);
