@@ -118,8 +118,7 @@ static void step_station_group(DecoderState *state, const double *raw_mags,
     if (detect_adjacent_station_qrm(snap, i))
       st->qrm_collision = 1;
     double corr_snr = eval_station_correlator_snr(state, snap, i, st, dt_s);
-    if (nn_active && (st->nn.enabled ||
-                      (st->verified && st->env_high > st->env_low * 2.6))) {
+    if (nn_active && (st->nn.enabled || st->env_high > st->env_low * 2.6)) {
       if (!st->nn.enabled)
         nn_morse_init(&st->nn);
       int b0 = st->tracked_bin - 2;
