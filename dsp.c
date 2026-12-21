@@ -277,7 +277,9 @@ void process_fft_frame(DecoderState *state, double step_ms) {
       state->fail_count[b]--;
   }
 
-  int run_fft = (nbins <= 600 || (state->frame_count & 1u) == 0);
+  /* Only decimate FFT rate to 100 Hz on ultra-wide (> 24 kHz, nbins > 2000)
+   * spans so 5k-20k spans and IARU WAV captures run at full 200 Hz. */
+  int run_fft = (nbins <= 2000 || (state->frame_count & 1u) == 0);
 
   static double cached_mags[NUM_BINS];
   static double cached_band_max = 0.0;
@@ -323,7 +325,9 @@ void process_fft_frame(DecoderState *state, double step_ms) {
       mags[b] = 0.0;
   }
 
-  int noise_start = (state->iq_mode && nbins > 500) ? 115 : 0;
+  int is_live_sdr = (state->rtlsdr_mode || state->rtltcp_mode ||
+                     state->kiwisdr_mode || state->spyserver_mode);
+  int noise_start = (is_live_sdr && nbins > 500) ? 115 : 0;
   double effective_sql =
       state->squelch_snr +
       (state->auto_squelch ? state->dyn_squelch_offset : 0.0);
@@ -375,11 +379,12 @@ void process_fft_frame(DecoderState *state, double step_ms) {
     }
     state->consecutive_blanked = 0;
 
-    double global_alpha = (instant_noise < state->avg_noise_floor) ? 0.15 : 0.015;
+    double global_alpha =
+        (instant_noise < state->avg_noise_floor) ? 0.15 : 0.015;
     state->avg_noise_floor = ((1.0 - global_alpha) * state->avg_noise_floor) +
                              (global_alpha * instant_noise);
 
-    if (nbins <= 600) {
+    if (!is_live_sdr || nbins <= 600) {
       double max_local_nf = state->avg_noise_floor * 2.2;
       for (int b = 0; b < nbins; b++) {
         double alpha =
@@ -399,7 +404,7 @@ void process_fft_frame(DecoderState *state, double step_ms) {
                             : state->avg_noise_floor;
         if (sub_nf < state->avg_noise_floor * 0.5)
           sub_nf = state->avg_noise_floor * 0.5;
-        double max_sub_nf = sub_nf * 2.5;
+        double max_sub_nf = sub_nf * 2.2;
         for (int b = s0; b < s0 + slen; b++) {
           double alpha =
               (instant_local[b] < state->local_noise_floor[b]) ? 0.15 : 0.015;
@@ -452,13 +457,13 @@ void process_fft_frame(DecoderState *state, double step_ms) {
     state->qrn_hold_frames = 40;
 
   if (state->frame_count >= 20 && state->avg_noise_floor >= 1e-6) {
-    if (nbins <= 600) {
+    if (!is_live_sdr || nbins <= 600) {
       acquire_new_stations(state, residual_mags, state->bin_cooldown,
                            band_max_mag, effective_sql, step_ms);
     } else {
       const int win_w = 420;
       const int step_w = 380;
-      int acq_start = (state->iq_mode && nbins > 600) ? 90 : 0;
+      int acq_start = 90;
       int saved_active = state->active_bins;
       double sub_res[NUM_BINS];
       for (int s0 = acq_start; s0 < nbins; s0 += step_w) {

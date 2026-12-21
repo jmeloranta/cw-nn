@@ -232,11 +232,10 @@ static int resolve_repeat_callsign(const StationTracker *st, const char *w,
                                    int after_tu, char *out, size_t cap) {
   if (!st)
     return 0;
-  int after_de =
-      (st->log_idx >= 3 &&
-       strncmp(st->log_buf + st->log_idx - 3, "DE ", 3) == 0) ||
-      (st->text_len >= 3 &&
-       strncmp(st->rolling_text + st->text_len - 3, "DE ", 3) == 0);
+  int after_de = (st->log_idx >= 3 &&
+                  strncmp(st->log_buf + st->log_idx - 3, "DE ", 3) == 0) ||
+                 (st->text_len >= 3 &&
+                  strncmp(st->rolling_text + st->text_len - 3, "DE ", 3) == 0);
   int w_elems = morse_elem_count(w), w_in_db = calldb_exists(w);
   if (!after_de && (!w_in_db || after_tu) && st->runner_callsign[0] != '\0' &&
       strcmp(st->runner_callsign, w) != 0) {

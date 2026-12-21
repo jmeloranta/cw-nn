@@ -176,9 +176,9 @@ static void handle_element_end(DecoderState *state, StationTracker *st,
          st->viterbi_durs[1] < st->est_dot_ms * 1.9 &&
          st->viterbi_durs[2] < st->est_dot_ms * 1.9 &&
          st->viterbi_durs[3] < st->est_dot_ms * 1.9);
-    int hold_2word = (st->verified && !is_de_4elem &&
-                      st->viterbi_len <= hold_lim &&
-                      gap < word_gap_thresh * 1.45);
+    int hold_2word =
+        (st->verified && !is_de_4elem && st->viterbi_len <= hold_lim &&
+         gap < word_gap_thresh * 1.45);
     if (st->viterbi_len > 0 && gap >= word_gap_thresh && !hold_2word) {
       flush_viterbi_window(state, st, 1);
       clear_nn_valid(&st->nn);

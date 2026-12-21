@@ -15,9 +15,9 @@
 #define MON_IN_MASK (MON_IN_RING - 1)
 #define MON_DECIM (SAMPLE_RATE / MON_RATE)
 #define MON_PITCH_HZ 650.0
-#define MON_PREFILL 28800   /* 600 ms initial jitter buffer at 48 kHz */
-#define MON_REBUFFER 2400   /* 50 ms quick recovery cushion after underrun */
-#define MON_LOW_WATER 21600 /* 450 ms: gently expand to prevent drain */
+#define MON_PREFILL 28800    /* 600 ms initial jitter buffer at 48 kHz */
+#define MON_REBUFFER 2400    /* 50 ms quick recovery cushion after underrun */
+#define MON_LOW_WATER 21600  /* 450 ms: gently expand to prevent drain */
 #define MON_HIGH_WATER 43200 /* 900 ms: gently contract to prevent lag */
 
 static pthread_mutex_t g_mon_lock = PTHREAD_MUTEX_INITIALIZER;

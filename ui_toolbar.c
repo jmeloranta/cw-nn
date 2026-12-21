@@ -518,8 +518,7 @@ void ui_toolbar_update(UiToolbar *tb) {
     return;
   int sdr = (tb->state->rtlsdr_mode != 0 || tb->state->rtltcp_mode != 0 ||
              tb->state->kiwisdr_mode != 0 || tb->state->spyserver_mode != 0);
-  if (sdr && !tb->gains_synced &&
-      audio_session_get_gain_count(tb->session) > 1)
+  if (sdr && !tb->gains_synced && audio_session_get_gain_count(tb->session) > 1)
     sync_gain_options(tb);
 
   if ((tb->state->rtlsdr_mode || tb->state->spyserver_mode) && tb->freq_spin) {
