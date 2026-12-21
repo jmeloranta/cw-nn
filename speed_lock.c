@@ -605,7 +605,10 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
         snprintf(cands[0], sizeof(cands[0]), "%.71s", decoded_word);
         snprintf(cands[1], sizeof(cands[1]), "%.71s", lua_word);
       }
-      costs[0] = win_vit_cost;
+      int vit_chars = (int)strlen(decoded_word);
+      double norm_vit =
+          (vit_chars > 0) ? (win_vit_cost / (double)vit_chars) : win_vit_cost;
+      costs[0] = norm_vit * 2.2;
       int ctc_matched = (win_ctc_ok && strcmp(lua_word, win_ctc_word) == 0 &&
                          win_ctc_conf > 0.05f);
       double safe_conf = ctc_matched ? (double)win_ctc_conf : 0.25;
