@@ -335,7 +335,7 @@ void emit_word_and_space(DecoderState *state, StationTracker *st,
             st->track_id, st->kf_freq_hz, st->est_dot_ms, st->est_dah_ms,
             st->est_char_gap_ms, st->verified, st->early_redecoded,
             st->nn.enabled, word, n);
-    for (int i = 0; i < n && i < 32; i++)
+    for (int i = 0; i < n && i < NN_MAX_SLOTS; i++)
       fprintf(stderr, " %.0f/%.0f", d[i], g[i]);
     fprintf(stderr, "\n");
   }

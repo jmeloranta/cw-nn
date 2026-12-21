@@ -266,7 +266,7 @@ static int is_sidelobe_dit_chatter(const char *w) {
 static int try_split_two_word_viterbi(const StationTracker *st, double win_dot,
                                       double win_dah, double word_cgap,
                                       char *out_pair, size_t out_cap) {
-  if (!st->verified || st->viterbi_len < 10 || st->viterbi_len > 28)
+  if (!st->verified || st->viterbi_len < 10 || st->viterbi_len > 56)
     return 0;
 
   int best_k = -1;
@@ -280,7 +280,7 @@ static int try_split_two_word_viterbi(const StationTracker *st, double win_dot,
   if (best_k < 4)
     return 0;
 
-  char w1[32] = {0}, w2[32] = {0};
+  char w1[64] = {0}, w2[64] = {0};
   double d1 = win_dot, dah1 = win_dah;
   if (best_k >= 6) {
     double c_dah = win_dah;
