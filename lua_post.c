@@ -15,7 +15,7 @@ extern int flat_morse_dist(const char *a, const char *b);
 
 static char g_lua_script_path[512];
 static _Atomic unsigned int g_lua_gen = 1;
-static unsigned int g_slot_gen[MAX_STATIONS];
+static _Atomic unsigned int g_slot_gen[MAX_STATIONS];
 
 static int is_helper_module_path(const char *path) {
   if (!path)
@@ -215,7 +215,7 @@ static lua_State *ensure_tracker_vm(lua_State **slot, int slot_idx) {
     return NULL;
   unsigned int cur_gen = atomic_load(&g_lua_gen);
   if (*slot && slot_idx >= 0 && slot_idx < MAX_STATIONS &&
-      g_slot_gen[slot_idx] == cur_gen)
+      atomic_load(&g_slot_gen[slot_idx]) == cur_gen)
     return *slot;
   if (*slot) {
     lua_close(*slot);
@@ -234,7 +234,7 @@ static lua_State *ensure_tracker_vm(lua_State **slot, int slot_idx) {
   }
   *slot = L;
   if (slot_idx >= 0 && slot_idx < MAX_STATIONS)
-    g_slot_gen[slot_idx] = cur_gen;
+    atomic_store(&g_slot_gen[slot_idx], cur_gen);
   return L;
 }
 
@@ -255,7 +255,6 @@ void cw_lua_tracker_close(lua_State **slot) {
     *slot = NULL;
   }
 }
-
 int cw_lua_pick_token(lua_State **slot, const void *st_ptr, const char *vit_tok,
                       float vit_cost, const char *ctc_tok, float ctc_conf,
                       double freq_hz, float wpm, float snr_db, char *out,
