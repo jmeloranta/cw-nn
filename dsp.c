@@ -274,15 +274,39 @@ void process_fft_frame(DecoderState *state, double step_ms) {
   double global_alpha = (instant_noise < state->avg_noise_floor) ? 0.15 : 0.015;
   state->avg_noise_floor = ((1.0 - global_alpha) * state->avg_noise_floor) +
                            (global_alpha * instant_noise);
-  double max_local_nf = state->avg_noise_floor * 2.2;
-  for (int b = 0; b < nbins; b++) {
-    double alpha =
-        (instant_local[b] < state->local_noise_floor[b]) ? 0.15 : 0.015;
-    state->local_noise_floor[b] =
-        ((1.0 - alpha) * state->local_noise_floor[b]) +
-        (alpha * instant_local[b]);
-    if (state->local_noise_floor[b] > max_local_nf)
-      state->local_noise_floor[b] = max_local_nf;
+
+  if (nbins <= 600) {
+    double max_local_nf = state->avg_noise_floor * 2.2;
+    for (int b = 0; b < nbins; b++) {
+      double alpha =
+          (instant_local[b] < state->local_noise_floor[b]) ? 0.15 : 0.015;
+      state->local_noise_floor[b] =
+          ((1.0 - alpha) * state->local_noise_floor[b]) +
+          (alpha * instant_local[b]);
+      if (state->local_noise_floor[b] > max_local_nf)
+        state->local_noise_floor[b] = max_local_nf;
+    }
+  } else {
+    /* Sub-band local noise ceiling (~5 kHz chunks) handles tilted SDR spans */
+    const int sub_w = 420;
+    for (int s0 = 0; s0 < nbins; s0 += sub_w) {
+      int slen = (s0 + sub_w <= nbins) ? sub_w : (nbins - s0);
+      double sub_nf = (slen >= 32)
+                          ? estimate_band_noise(mags + s0, slen, NULL)
+                          : state->avg_noise_floor;
+      if (sub_nf < state->avg_noise_floor * 0.5)
+        sub_nf = state->avg_noise_floor * 0.5;
+      double max_sub_nf = sub_nf * 2.2;
+      for (int b = s0; b < s0 + slen; b++) {
+        double alpha =
+            (instant_local[b] < state->local_noise_floor[b]) ? 0.15 : 0.015;
+        state->local_noise_floor[b] =
+            ((1.0 - alpha) * state->local_noise_floor[b]) +
+            (alpha * instant_local[b]);
+        if (state->local_noise_floor[b] > max_sub_nf)
+          state->local_noise_floor[b] = max_sub_nf;
+      }
+    }
   }
 
   prune_duplicate_stations(state, state->bin_cooldown);
@@ -321,7 +345,36 @@ void process_fft_frame(DecoderState *state, double step_ms) {
   }
 
   if (state->frame_count >= 20 && state->avg_noise_floor >= 1e-6) {
-    acquire_new_stations(state, residual_mags, state->bin_cooldown,
-                         band_max_mag, effective_sql, step_ms);
+    if (nbins <= 600) {
+      acquire_new_stations(state, residual_mags, state->bin_cooldown,
+                           band_max_mag, effective_sql, step_ms);
+    } else {
+      /* Run acquisition in overlapping ~5 kHz sub-bands so strong peaks on
+       * one end of a wide passband don't raise rel_floor across the whole band */
+      const int win_w = 420;
+      const int step_w = 380;
+      int saved_active = state->active_bins;
+      double sub_res[NUM_BINS];
+      for (int s0 = 0; s0 < nbins; s0 += step_w) {
+        int send = s0 + win_w;
+        if (send > nbins)
+          send = nbins;
+        if (send - s0 < 160)
+          break;
+        memset(sub_res, 0, sizeof(double) * (size_t)send);
+        memcpy(sub_res + s0, residual_mags + s0,
+               sizeof(double) * (size_t)(send - s0));
+        double sub_max = 0.0;
+        for (int b = s0; b < send; b++)
+          if (mags[b] > sub_max)
+            sub_max = mags[b];
+        state->active_bins = send;
+        acquire_new_stations(state, sub_res, state->bin_cooldown, sub_max,
+                             effective_sql, step_ms);
+        memcpy(residual_mags + s0, sub_res + s0,
+               sizeof(double) * (size_t)(send - s0));
+      }
+      state->active_bins = saved_active;
+    }
   }
 }
