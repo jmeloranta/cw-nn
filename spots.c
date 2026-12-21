@@ -163,6 +163,7 @@ static int call_char_dist(const char *a, const char *b) {
   return d;
 }
 
+
 static void record_spot(DecoderState *state, const StationTracker *st,
                         const char *call, const char *mode_tag, int strong_ctx,
                         int near_check) {
@@ -302,8 +303,9 @@ static void record_spot(DecoderState *state, const StationTracker *st,
                             strcmp(state->spots[i].callsign, call) != 0);
     if ((!both_distinct_db && df < 45.0 && near_dup) ||
         (!both_distinct_db && same_pfx) || (!both_distinct_db && df < 18.0)) {
-      if (in_db && new_l > old_l &&
-          (!state->spots[i].in_db || (same_pfx && old_l == 4 && new_l >= 5))) {
+      if (in_db &&
+          ((!state->spots[i].in_db && new_l >= old_l) ||
+           (new_l > old_l && same_pfx && old_l == 4 && new_l >= 5))) {
         upgrade_slot = i;
         break;
       }
