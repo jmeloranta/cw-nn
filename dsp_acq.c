@@ -194,11 +194,12 @@ static int find_best_peak_bin(const DecoderState *state,
   const double far_r2 = 11.0;
   const double side5_r = 1.25;
   const double sens = 0.98;
-  int edge_bins = (int)llround(115.0 / BIN_HZ);
+  int edge_bins =
+      ((double)nbins * BIN_HZ <= 7000.0) ? (int)llround(125.0 / BIN_HZ) : 5;
   if (edge_bins < 5)
     edge_bins = 5;
   int b_end = nbins - edge_bins;
-
+  
   for (int b = 5; b < b_end; b++) {
     if (bin_cooldown[b] > 0)
       continue;
