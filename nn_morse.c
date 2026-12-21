@@ -159,6 +159,7 @@ void nn_morse_ctc_reset(NNMorseState *nn) {
     nn->ctc_len = keep;
   }
   nn->ctc_tick = 0;
+  nn->ctc_stride = 0;
 }
 
 void nn_morse_reset(NNMorseState *nn) {
@@ -283,8 +284,14 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
   if (NN_CTC_HAS_WEIGHTS) {
     if (nn->ctc_stride <= 0)
       nn->ctc_stride = (est_dot_ms >= 68.0) ? 2 : 1;
-    if ((nn->ctc_tick++ % nn->ctc_stride) == 0 &&
-        nn->ctc_len < NN_CTC_BUF_FRAMES) {
+    if ((nn->ctc_tick++ % nn->ctc_stride) == 0) {
+      if (nn->ctc_len >= NN_CTC_BUF_FRAMES) {
+        int drop = 32;
+        memmove(nn->ctc_frames[0], nn->ctc_frames[drop],
+                (size_t)(NN_CTC_BUF_FRAMES - drop) * sizeof(float) *
+                    NN_CTC_FEAT_DIM);
+        nn->ctc_len = NN_CTC_BUF_FRAMES - drop;
+      }
       float *dst = nn->ctc_frames[nn->ctc_len++];
       memcpy(dst, feat, sizeof(float) * NN_FEAT_DIM);
       dst[16] = nn->cur_dphi;
@@ -377,7 +384,7 @@ void nn_morse_on_element_end(NNMorseState *nn, int viterbi_slot,
                              const double *durs, const double *gaps,
                              double est_dot_ms) {
   if (!nn || !nn->enabled || !NN_HAS_WEIGHTS || viterbi_slot < 0 ||
-      viterbi_slot >= 32 || !durs || !gaps)
+      viterbi_slot >= NN_MAX_SLOTS || !durs || !gaps)
     return;
   double dot = (est_dot_ms > 20.0) ? est_dot_ms : 50.0;
   float inv_d = 1.0f / (float)dot, tf[NN_TIMING_DIM] = {0}, hid[NN_HID_DIM];
@@ -414,7 +421,7 @@ void nn_morse_on_tone_onset(NNMorseState *nn, int next_viterbi_slot,
                             const double *durs, const double *gaps,
                             double gap_ms, double est_dot_ms) {
   if (!nn || !nn->enabled || !NN_HAS_WEIGHTS || next_viterbi_slot < 0 ||
-      next_viterbi_slot >= 32)
+      next_viterbi_slot >= NN_MAX_SLOTS)
     return;
   double dot = (est_dot_ms > 20.0) ? est_dot_ms : 50.0;
   float inv_d = 1.0f / (float)dot, tf[NN_TIMING_DIM] = {0}, hid[NN_HID_DIM];
@@ -440,6 +447,61 @@ void nn_morse_on_tone_onset(NNMorseState *nn, int next_viterbi_slot,
   nn->elem_wgap_prob[next_viterbi_slot] =
       expf(nn->elem_gap_logp[next_viterbi_slot][2]);
   nn->gap_valid[next_viterbi_slot] = 1;
+}
+
+static int is_itu_callsign_shape(const char *s, int len) {
+  if (len < 3 || len > 12)
+    return 0;
+  char base[16];
+  const char *slash = strchr(s, '/');
+  int blen = slash ? (int)(slash - s) : len;
+  if (blen < 3 || blen > 8)
+    return 0;
+  memcpy(base, s, (size_t)blen);
+  base[blen] = '\0';
+  if (slash) {
+    int slen = len - blen - 1;
+    if (slen < 1 || slen > 4)
+      return 0;
+    for (int i = blen + 1; i < len; i++) {
+      char c = s[i];
+      if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')))
+        return 0;
+    }
+  }
+  int d_start = -1;
+  for (int i = 0; i < blen; i++) {
+    char c = base[i];
+    if (c >= '0' && c <= '9') {
+      if (i == 0 && blen >= 2 && (base[1] >= '0' && base[1] <= '9'))
+        return 0;
+      if (i >= 1) {
+        d_start = i;
+        break;
+      }
+    } else if (c < 'A' || c > 'Z') {
+      return 0;
+    }
+  }
+  if (d_start < 1 || d_start > 3 || d_start >= blen - 1)
+    return 0;
+  int has_pfx_alpha = 0;
+  for (int i = 0; i < d_start; i++)
+    if (base[i] >= 'A' && base[i] <= 'Z')
+      has_pfx_alpha = 1;
+  if (!has_pfx_alpha)
+    return 0;
+  int d_end = d_start;
+  while (d_end < blen && base[d_end] >= '0' && base[d_end] <= '9')
+    d_end++;
+  int num_len = d_end - d_start;
+  int sfx_len = blen - d_end;
+  if (num_len < 1 || num_len > 3 || sfx_len < 1 || sfx_len > 4)
+    return 0;
+  for (int i = d_end; i < blen; i++)
+    if (base[i] < 'A' || base[i] > 'Z')
+      return 0;
+  return 1;
 }
 
 __attribute__((weak)) int calldb_has_prefix(const char *prefix);
@@ -505,57 +567,6 @@ static int is_cw_lex_prefix_or_exact(const char *s, int exact) {
     }
   }
   return 0;
-}
-
-static int is_itu_callsign_shape(const char *s, int len) {
-  if (len < 3 || len > 12)
-    return 0;
-  char base[16];
-  const char *slash = strchr(s, '/');
-  int blen = slash ? (int)(slash - s) : len;
-  if (blen < 3 || blen > 7)
-    return 0;
-  memcpy(base, s, (size_t)blen);
-  base[blen] = '\0';
-  if (slash) {
-    int slen = len - blen - 1;
-    if (slen < 1 || slen > 4)
-      return 0;
-    for (int i = blen + 1; i < len; i++) {
-      char c = s[i];
-      if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')))
-        return 0;
-    }
-  }
-  int d_idx = -1;
-  for (int i = 0; i < blen; i++) {
-    char c = base[i];
-    if (c >= '0' && c <= '9') {
-      if (i == 0 && blen >= 2 && (base[1] >= '0' && base[1] <= '9'))
-        return 0;
-      if (i >= 1) {
-        d_idx = i;
-        break;
-      }
-    } else if (c < 'A' || c > 'Z') {
-      return 0;
-    }
-  }
-  if (d_idx < 1 || d_idx > 2 || d_idx >= blen - 1)
-    return 0;
-  int has_pfx_alpha = 0;
-  for (int i = 0; i < d_idx; i++)
-    if (base[i] >= 'A' && base[i] <= 'Z')
-      has_pfx_alpha = 1;
-  if (!has_pfx_alpha)
-    return 0;
-  int sfx_len = blen - d_idx - 1;
-  if (sfx_len < 1 || sfx_len > 4)
-    return 0;
-  for (int i = d_idx + 1; i < blen; i++)
-    if (base[i] < 'A' || base[i] > 'Z')
-      return 0;
-  return 1;
 }
 
 static int calldb_exists_or_base(const char *s, int len) {
@@ -958,7 +969,9 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
               wbuf[wlen] = '\0';
               if (is_cw_lex_prefix_or_exact(wbuf, 1) ||
                   (wlen >= 4 && calldb_exists_or_base(wbuf, wlen)))
-                word_done_bonus = 0.30f;
+                word_done_bonus = 0.35f;
+              else if (wlen >= 3 && is_itu_callsign_shape(wbuf, wlen))
+                word_done_bonus = 0.25f;
             }
           }
           char nseq[24];
@@ -991,7 +1004,9 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
             wbuf[wlen] = '\0';
             if (is_cw_lex_prefix_or_exact(wbuf, 1) ||
                 (wlen >= 4 && calldb_exists_or_base(wbuf, wlen)))
-              word_done_bonus = 0.30f;
+              word_done_bonus = 0.35f;
+            else if (wlen >= 3 && is_itu_callsign_shape(wbuf, wlen))
+              word_done_bonus = 0.25f;
           }
           char nseq[24];
           size_t bl = (size_t)b->len;
@@ -1060,31 +1075,38 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
   }
   return wlen;
 }
+
 int nn_morse_ctc_decode(const NNMorseState *nn, char *out_word, size_t out_cap,
                         float *out_conf) {
   return nn_morse_ctc_decode_scaled(nn, 0.0, out_word, out_cap, out_conf);
 }
+
 void nn_morse_bind_viterbi(const NNMorseState *nn) {
   g_bound_nn = (nn && nn->enabled && NN_HAS_WEIGHTS) ? nn : NULL;
 }
+
 int nn_morse_viterbi_active(void) { return g_bound_nn != NULL; }
+
+
 double nn_morse_viterbi_mark_cost(int elem_idx, int is_dah) {
-  if (!g_bound_nn || elem_idx < 0 || elem_idx >= 32 ||
+  if (!g_bound_nn || elem_idx < 0 || elem_idx >= NN_MAX_SLOTS ||
       !g_bound_nn->elem_valid[elem_idx])
     return 0.0;
   const float *lp = g_bound_nn->elem_mark_logp[elem_idx];
   float adv = lp[is_dah ? 1 : 0] - lp[is_dah ? 0 : 1];
   return (adv > 1.25f) ? (double)clampf(-0.16f * adv, -0.32f, 0.0f) : 0.0;
 }
+
 double nn_morse_viterbi_glitch_cost(int elem_idx) {
-  if (!g_bound_nn || elem_idx < 0 || elem_idx >= 32 ||
+  if (!g_bound_nn || elem_idx < 0 || elem_idx >= NN_MAX_SLOTS ||
       !g_bound_nn->elem_valid[elem_idx])
     return 0.0;
   double pg = exp((double)g_bound_nn->elem_mark_logp[elem_idx][2]);
   return (pg > 0.55) ? (-0.95 * ((pg - 0.55) / 0.45)) : 0.0;
 }
+
 double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
-  if (!g_bound_nn || end_elem_idx < 0 || end_elem_idx >= 32)
+  if (!g_bound_nn || end_elem_idx < 0 || end_elem_idx >= NN_MAX_SLOTS)
     return 0.0;
   const char *pat = encode_symbol(ch);
   if (!pat || !pat[0])
@@ -1117,8 +1139,9 @@ double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
   }
   return (double)clampf(cost, -0.60f, 0.15f);
 }
+
 double nn_morse_viterbi_word_bonus(int elem_idx) {
-  if (!g_bound_nn || elem_idx < 3 || elem_idx >= 32 ||
+  if (!g_bound_nn || elem_idx < 3 || elem_idx >= NN_MAX_SLOTS ||
       !g_bound_nn->gap_valid[elem_idx])
     return 0.0;
   const float *glp = g_bound_nn->elem_gap_logp[elem_idx];

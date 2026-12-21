@@ -22,6 +22,7 @@
 #define NN_TONE_WIN 16
 #define NN_TONE_CH 16
 #define NN_CTC_BUF_FRAMES 256
+#define NN_MAX_SLOTS 64
 
 typedef struct {
   int enabled;
@@ -37,13 +38,13 @@ typedef struct {
   float fast_env;
   float ring[NN_WIN_TICKS][NN_FEAT_DIM];
   int ring_head;
-  float elem_mark_logp[32][NN_MARK_CLASSES];
-  float elem_gap_logp[32][NN_GAP_CLASSES];
-  float elem_wgap_prob[32];
-  float elem_logp[32][NN_CHAR_CLASSES];
-  int elem_valid[32];
-  int gap_valid[32];
-  int char_valid[32];
+  float elem_mark_logp[NN_MAX_SLOTS][NN_MARK_CLASSES];
+  float elem_gap_logp[NN_MAX_SLOTS][NN_GAP_CLASSES];
+  float elem_wgap_prob[NN_MAX_SLOTS];
+  float elem_logp[NN_MAX_SLOTS][NN_CHAR_CLASSES];
+  int elem_valid[NN_MAX_SLOTS];
+  int gap_valid[NN_MAX_SLOTS];
+  int char_valid[NN_MAX_SLOTS];
   float p_key_down;
   float p_char_gap;
   float p_word_gap;
