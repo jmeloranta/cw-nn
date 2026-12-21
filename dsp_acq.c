@@ -190,6 +190,11 @@ static int find_best_peak_bin(const DecoderState *state,
                               double *out_score) {
   int peak_bin = -1;
   double best_score = 0.0;
+  int is_live_sdr = (state->rtlsdr_mode || state->rtltcp_mode ||
+                     state->kiwisdr_mode || state->spyserver_mode);
+  double far_r1 = is_live_sdr ? 10.5 : 14.0;
+  double far_r2 = is_live_sdr ? 8.5 : 11.0;
+
   for (int b = 5; b < nbins - 5; b++) {
     if (bin_cooldown[b] > 0)
       continue;
@@ -213,13 +218,13 @@ static int find_best_peak_bin(const DecoderState *state,
       continue;
 
     int far_ok = 1;
-    if (b >= 12 && residual_mags[b] < residual_mags[b - 12] * 14.0)
+    if (b >= 12 && residual_mags[b] < residual_mags[b - 12] * far_r1)
       far_ok = 0;
-    if (b + 12 < nbins && residual_mags[b] < residual_mags[b + 12] * 14.0)
+    if (b + 12 < nbins && residual_mags[b] < residual_mags[b + 12] * far_r1)
       far_ok = 0;
-    if (b >= 14 && residual_mags[b] < residual_mags[b - 14] * 11.0)
+    if (b >= 14 && residual_mags[b] < residual_mags[b - 14] * far_r2)
       far_ok = 0;
-    if (b + 14 < nbins && residual_mags[b] < residual_mags[b + 14] * 11.0)
+    if (b + 14 < nbins && residual_mags[b] < residual_mags[b + 14] * far_r2)
       far_ok = 0;
     if (far_ok && residual_mags[b] > rel_floor && inst_snr > best_score &&
         residual_mags[b] > residual_mags[b - 5] * 1.25 &&
@@ -306,6 +311,7 @@ void dsp_lock_station_hz(DecoderState *state, double freq_hz) {
   st->active = 1;
   st->verified = 1;
 }
+
 void acquire_new_stations(DecoderState *state, double *residual_mags,
                           int *bin_cooldown, double band_max_mag,
                           double effective_sql, double step_ms) {
@@ -321,11 +327,15 @@ void acquire_new_stations(DecoderState *state, double *residual_mags,
   if (rel_floor < band_max_mag * 0.0018)
     rel_floor = band_max_mag * 0.0018;
   double sql_scale = effective_sql / 3.8;
+  int is_live_sdr = (state->rtlsdr_mode || state->rtltcp_mode ||
+                     state->kiwisdr_mode || state->spyserver_mode);
+  double min_mag = is_live_sdr ? 0.008 : (MIN_ABS_MAG * 0.20);
+
   for (int attempt = 0; attempt < MAX_STATIONS; attempt++) {
     double best_score = 0.0;
     int peak_bin = find_best_peak_bin(state, residual_mags, bin_cooldown, nbins,
                                       rel_floor, sql_scale, &best_score);
-    if (peak_bin < 0 || residual_mags[peak_bin] <= (MIN_ABS_MAG * 0.20))
+    if (peak_bin < 0 || residual_mags[peak_bin] <= min_mag)
       break;
     int slot = alloc_station_slot(state, bin_cooldown, bin_to_hz(peak_bin),
                                   best_score, 0);

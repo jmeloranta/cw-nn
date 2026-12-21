@@ -277,9 +277,6 @@ void process_fft_frame(DecoderState *state, double step_ms) {
       state->fail_count[b]--;
   }
 
-  /* On wide SDR spans (nbins > 600), run the heavy 16384-pt FFT & background
-   * estimation at 100 Hz (every 2nd hop) while still stepping all active
-   * time-domain Morse trackers at full 200 Hz (every 5 ms hop). */
   int run_fft = (nbins <= 600 || (state->frame_count & 1u) == 0);
 
   static double cached_mags[NUM_BINS];
@@ -294,25 +291,29 @@ void process_fft_frame(DecoderState *state, double step_ms) {
       real[i] = state->sample_ring[i] * state->hann_window[i];
     fft_radix2(real, imag, FFT_SIZE);
 
+    double disp_mags[NUM_BINS];
     band_max_mag = 0.0;
     for (int b = 0; b < nbins; b++) {
       int fft_idx = MIN_BIN + b;
       mags[b] =
           sqrt(real[fft_idx] * real[fft_idx] + imag[fft_idx] * imag[fft_idx]);
-    }
-    for (int b = nbins; b < NUM_BINS; b++)
-      mags[b] = 0.0;
-
-    if (nbins > 600)
-      subtract_spectral_background(mags, nbins);
-
-    for (int b = 0; b < nbins; b++) {
+      disp_mags[b] = mags[b];
       if (mags[b] > band_max_mag)
         band_max_mag = mags[b];
+    }
+    for (int b = nbins; b < NUM_BINS; b++) {
+      mags[b] = 0.0;
+      disp_mags[b] = 0.0;
+    }
+
+    if (nbins > 600)
+      subtract_spectral_background(disp_mags, nbins);
+
+    for (int b = 0; b < nbins; b++) {
       state->display_spectrum[b] =
-          (mags[b] > state->display_spectrum[b])
-              ? mags[b]
-              : ((0.72 * state->display_spectrum[b]) + (0.28 * mags[b]));
+          (disp_mags[b] > state->display_spectrum[b])
+              ? disp_mags[b]
+              : ((0.72 * state->display_spectrum[b]) + (0.28 * disp_mags[b]));
     }
     memcpy(cached_mags, mags, sizeof(double) * (size_t)nbins);
     cached_band_max = band_max_mag;
@@ -333,10 +334,7 @@ void process_fft_frame(DecoderState *state, double step_ms) {
     double instant_local[NUM_BINS];
     double instant_noise =
         estimate_band_noise(mags + noise_start, nbins - noise_start, NULL);
-    for (int b = 0; b < noise_start; b++)
-      instant_local[b] = instant_noise;
-    estimate_local_band_noise(mags + noise_start, instant_local + noise_start,
-                              nbins - noise_start, instant_noise);
+    estimate_local_band_noise(mags, instant_local, nbins, instant_noise);
 
     if (state->avg_noise_floor == 0.0) {
       state->avg_noise_floor = instant_noise;
@@ -401,7 +399,7 @@ void process_fft_frame(DecoderState *state, double step_ms) {
                             : state->avg_noise_floor;
         if (sub_nf < state->avg_noise_floor * 0.5)
           sub_nf = state->avg_noise_floor * 0.5;
-        double max_sub_nf = sub_nf * 2.2;
+        double max_sub_nf = sub_nf * 2.5;
         for (int b = s0; b < s0 + slen; b++) {
           double alpha =
               (instant_local[b] < state->local_noise_floor[b]) ? 0.15 : 0.015;
@@ -426,6 +424,16 @@ void process_fft_frame(DecoderState *state, double step_ms) {
   step_station_group(state, mags, residual_mags, state->bin_cooldown,
                      state->fail_count, nbins, 0, effective_sql, step_ms, dt_s);
 
+  for (int b = 0; b < nbins; b++) {
+    double safe_nf = (state->local_noise_floor[b] > 1e-6)
+                         ? state->local_noise_floor[b]
+                         : 1e-6;
+    double inst_snr = residual_mags[b] / safe_nf;
+    if (inst_snr > 12.0)
+      inst_snr = 12.0;
+    state->acq_accum[b] = (0.55 * state->acq_accum[b]) + (0.45 * inst_snr);
+  }
+
   if (!run_fft)
     return;
 
@@ -443,16 +451,6 @@ void process_fft_frame(DecoderState *state, double step_ms) {
   if (state->dyn_squelch_offset > 0.75 && state->qrn_hold_frames < 40)
     state->qrn_hold_frames = 40;
 
-  for (int b = 0; b < nbins; b++) {
-    double safe_nf = (state->local_noise_floor[b] > 1e-6)
-                         ? state->local_noise_floor[b]
-                         : 1e-6;
-    double inst_snr = residual_mags[b] / safe_nf;
-    if (inst_snr > 12.0)
-      inst_snr = 12.0;
-    state->acq_accum[b] = (0.55 * state->acq_accum[b]) + (0.45 * inst_snr);
-  }
-
   if (state->frame_count >= 20 && state->avg_noise_floor >= 1e-6) {
     if (nbins <= 600) {
       acquire_new_stations(state, residual_mags, state->bin_cooldown,
@@ -460,9 +458,10 @@ void process_fft_frame(DecoderState *state, double step_ms) {
     } else {
       const int win_w = 420;
       const int step_w = 380;
+      int acq_start = (state->iq_mode && nbins > 600) ? 90 : 0;
       int saved_active = state->active_bins;
       double sub_res[NUM_BINS];
-      for (int s0 = 0; s0 < nbins; s0 += step_w) {
+      for (int s0 = acq_start; s0 < nbins; s0 += step_w) {
         int send = s0 + win_w;
         if (send > nbins)
           send = nbins;
