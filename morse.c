@@ -191,16 +191,16 @@ static void handle_element_end(DecoderState *state, StationTracker *st,
     if (st->viterbi_len > 0 && gap >= word_gap_thresh && !hold_2word) {
       flush_viterbi_window(state, st, 1);
       clear_nn_valid(&st->nn);
-    } else if (st->viterbi_len >= 24 && gap >= st->est_dot_ms * 2.25) {
+    } else if (st->viterbi_len >= 44 && gap >= st->est_dot_ms * 2.25) {
       flush_viterbi_window(state, st, 0);
       clear_nn_valid(&st->nn);
-    } else if (st->viterbi_len >= 31) {
+    } else if (st->viterbi_len >= NN_MAX_SLOTS - 1) {
       flush_viterbi_window(state, st, 0);
       clear_nn_valid(&st->nn);
     }
     if (st->viterbi_len == 0)
       st->viterbi_lead_gap_ms = gap;
-    if (st->viterbi_len < 32) {
+    if (st->viterbi_len < NN_MAX_SLOTS) {
       st->viterbi_durs[st->viterbi_len] = dur;
       st->viterbi_gaps[st->viterbi_len] = gap;
       nn_morse_on_element_end(&st->nn, st->viterbi_len, st->viterbi_durs,
