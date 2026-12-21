@@ -5,9 +5,9 @@
 double find_bimodal_timing(const double *durs, int count, double min_dot,
                            double max_dot, double fallback_dot,
                            double *out_dah) {
-  double sorted[32];
+  double sorted[64];
   int n = 0;
-  for (int i = 0; i < count && n < 32; i++) {
+  for (int i = 0; i < count && n < 64; i++) {
     if (durs[i] >= 20.0)
       sorted[n++] = durs[i];
   }
