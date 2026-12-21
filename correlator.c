@@ -22,21 +22,28 @@ static void update_envelope_slicer(StationTracker *st, double mag,
   if (hold_target < 48)
     hold_target = 48;
 
+  double eff_mag = mag;
+  if (st->env_high > st->env_low * 5.0 &&
+      (!st->is_tone_active || st->active_ms < 15.0) &&
+      eff_mag > st->env_high * 1.85) {
+    eff_mag = st->env_high * 1.85;
+  }
+
   double word_sil_gate = (st->est_char_gap_ms * 1.25 > st->est_dot_ms * 4.5)
                              ? (st->est_char_gap_ms * 1.25)
                              : (st->est_dot_ms * 4.5);
   if (!st->is_tone_active && st->verified && st->silence_ms >= word_sil_gate &&
-      mag > st->env_low * 2.55 && mag < st->env_high * 0.65) {
-    st->env_high = 0.40 * st->env_high + 0.60 * mag;
+      eff_mag > st->env_low * 2.55 && eff_mag < st->env_high * 0.65) {
+    st->env_high = 0.40 * st->env_high + 0.60 * eff_mag;
     st->env_hold_frames = hold_target;
   } else if (st->env_high <= 1e-6) {
-    st->env_high = mag;
+    st->env_high = eff_mag;
     st->env_hold_frames = hold_target;
-  } else if (mag > st->env_high) {
-    st->env_high = 0.45 * st->env_high + 0.55 * mag;
+  } else if (eff_mag > st->env_high) {
+    st->env_high = 0.45 * st->env_high + 0.55 * eff_mag;
     st->env_hold_frames = hold_target;
-  } else if (st->is_tone_active && mag > st->env_low * 2.1) {
-    st->env_high = 0.90 * st->env_high + 0.10 * mag;
+  } else if (st->is_tone_active && eff_mag > st->env_low * 2.1) {
+    st->env_high = 0.90 * st->env_high + 0.10 * eff_mag;
     st->env_hold_frames = hold_target;
   } else if (st->env_hold_frames > 0) {
     st->env_hold_frames--;
