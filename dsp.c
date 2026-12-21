@@ -206,7 +206,7 @@ static void sliding_minmax_1d(const double *in, double *out, int n, int r,
   }
 }
 
-/* O(N) morphological opening + multiplicative equalization for wide SDR spans */
+/* O(N) morphological opening + smoothed multiplicative equalization */
 static void subtract_spectral_background(double *mags, int nbins) {
   if (!mags || nbins < 64)
     return;
@@ -218,7 +218,8 @@ static void subtract_spectral_background(double *mags, int nbins) {
   static int eq_nbins = 0;
   static unsigned int eq_tick = 0;
 
-  if (eq_nbins != nbins || (eq_tick++ & 3u) == 0) {
+  int first_init = (eq_nbins != nbins);
+  if (first_init || (eq_tick++ & 3u) == 0) {
     eq_nbins = nbins;
     const int r_morph = 14;
     const int r_box = 24;
@@ -239,13 +240,19 @@ static void subtract_spectral_background(double *mags, int nbins) {
     double med_bg = estimate_band_noise(bg_smooth, nbins, NULL);
     if (med_bg < 1e-6)
       med_bg = 1e-6;
-    double min_floor = med_bg * 0.03;
+    double min_floor = med_bg * 0.12;
     if (min_floor < 1e-6)
       min_floor = 1e-6;
 
     for (int b = 0; b < nbins; b++) {
       double local_bg = (bg_smooth[b] > min_floor) ? bg_smooth[b] : min_floor;
-      eq_gain[b] = med_bg / local_bg;
+      double target_eq = med_bg / local_bg;
+      if (target_eq > 6.0)
+        target_eq = 6.0;
+      if (first_init)
+        eq_gain[b] = target_eq;
+      else
+        eq_gain[b] = 0.85 * eq_gain[b] + 0.15 * target_eq;
     }
   }
 

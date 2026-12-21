@@ -130,7 +130,7 @@ static void mon_process_block(const float *samples, unsigned int frame_count) {
     atomic_store_explicit(&g_flush_req, 1, memory_order_release);
     t = h;
     g_drift_div = 0;
-    g_agc = 0.003;
+    g_agc = 0.004;
     g_lpf1_i = g_lpf1_q = 0.0;
     g_lpf2_i = g_lpf2_q = 0.0;
     g_lpf3_i = g_lpf3_q = 0.0;
@@ -189,8 +189,9 @@ static void mon_process_block(const float *samples, unsigned int frame_count) {
     double x = (double)samples[i];
     double x2 = x * x;
 
-    int is_impulse = (g_nb_env > 1e-10 && x2 > g_nb_env * nb_sq_mult);
-    double tracked_x2 = is_impulse ? (g_nb_env * nb_sq_mult) : x2;
+    double eff_nb_env = (g_nb_env > 0.0025) ? g_nb_env : 0.0025;
+    int is_impulse = (x2 > eff_nb_env * nb_sq_mult);
+    double tracked_x2 = is_impulse ? (eff_nb_env * nb_sq_mult) : x2;
     double env_a = (tracked_x2 < g_nb_env) ? 0.002 : 0.0008;
     g_nb_env += env_a * (tracked_x2 - g_nb_env);
 
@@ -249,8 +250,8 @@ static void mon_process_block(const float *samples, unsigned int frame_count) {
           g_agc = 0.992 * g_agc + 0.008 * aa;
         else
           g_agc *= 0.9995;
-        if (g_agc < 0.0005)
-          g_agc = 0.0005;
+        if (g_agc < 0.004)
+          g_agc = 0.004;
       }
       blanked_in_decim = 0;
 
