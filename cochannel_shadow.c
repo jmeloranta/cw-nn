@@ -19,18 +19,19 @@ typedef struct {
   double pending_gap_ms;
   double dot_ms;
   double dah_ms;
-  double durs[24];
-  double gaps[24];
+  double durs[NN_MAX_SLOTS];
+  double gaps[NN_MAX_SLOTS];
   int len;
   double lead_gap_ms;
   char last_spotted[16];
 } ShadowChan;
 
-static ShadowChan g_shadow[MAX_STATIONS][2];
+static ShadowChan g_shadow[MAX_STATIONS][3];
 
 static void shadow_flush_word(DecoderState *state, StationTracker *st,
-                              ShadowChan *sh, ShadowChan *peer) {
-  if (sh->len < 4 || sh->len > 20) {
+                              ShadowChan *sh, ShadowChan *peer1,
+                              ShadowChan *peer2) {
+  if (sh->len < 4 || sh->len > 48) {
     sh->len = 0;
     return;
   }
@@ -60,7 +61,8 @@ static void shadow_flush_word(DecoderState *state, StationTracker *st,
   if (strcmp(word, st->last_callsign) == 0 ||
       strcmp(word, st->runner_callsign) == 0 ||
       strcmp(word, sh->last_spotted) == 0 ||
-      (peer && strcmp(word, peer->last_spotted) == 0))
+      (peer1 && strcmp(word, peer1->last_spotted) == 0) ||
+      (peer2 && strcmp(word, peer2->last_spotted) == 0))
     return;
   if (calldb_count() == 0 || !calldb_exists(word))
     return;
@@ -108,11 +110,9 @@ static void shadow_flush_word(DecoderState *state, StationTracker *st,
   spotter_process_station_text(state, st);
   st->est_dot_ms = saved_dot;
 }
-
-static void shadow_step_chan(DecoderState *state, StationTracker *st,
-                             ShadowChan *sh, ShadowChan *peer, double thresh,
-                             double step_ms) {
-  int raw_on = (st->last_corr_mag > thresh) ? 1 : 0;
+static void shadow_step_signal(DecoderState *state, StationTracker *st,
+                               ShadowChan *sh, ShadowChan *peer1,
+                               ShadowChan *peer2, int raw_on, double step_ms) {
   sh->hist[0] = sh->hist[1];
   sh->hist[1] = sh->hist[2];
   sh->hist[2] = raw_on;
@@ -148,10 +148,10 @@ static void shadow_step_chan(DecoderState *state, StationTracker *st,
       if (dur >= 18.0 && dur <= 420.0) {
         double wgap = (sh->dot_ms > 1.0) ? (sh->dot_ms * 4.4) : 185.0;
         if (sh->len > 0 && gap >= wgap)
-          shadow_flush_word(state, st, sh, peer);
+          shadow_flush_word(state, st, sh, peer1, peer2);
         if (sh->len == 0)
           sh->lead_gap_ms = gap;
-        if (sh->len < 24) {
+        if (sh->len < NN_MAX_SLOTS) {
           sh->durs[sh->len] = dur;
           sh->gaps[sh->len] = gap;
           sh->len++;
@@ -161,7 +161,7 @@ static void shadow_step_chan(DecoderState *state, StationTracker *st,
       sh->silence_ms += step_ms;
       double wgap = (sh->dot_ms > 1.0) ? (sh->dot_ms * 4.6) : 195.0;
       if (sh->len > 0 && sh->silence_ms >= wgap)
-        shadow_flush_word(state, st, sh, peer);
+        shadow_flush_word(state, st, sh, peer1, peer2);
     }
   }
 }
@@ -174,29 +174,41 @@ void cochannel_shadow_step(DecoderState *state, StationTracker *st,
   if (slot < 0 || slot >= MAX_STATIONS)
     return;
 
-  for (int c = 0; c < 2; c++) {
+  for (int c = 0; c < 3; c++) {
     ShadowChan *sh = &g_shadow[slot][c];
     if (sh->track_id != st->track_id) {
       memset(sh, 0, sizeof(*sh));
       sh->track_id = st->track_id;
-      sh->dot_ms = (c == 0) ? (st->est_dot_ms * 1.25) : (st->est_dot_ms * 0.82);
+      sh->dot_ms = (c == 0) ? (st->est_dot_ms * 1.25)
+                            : ((c == 1) ? (st->est_dot_ms * 0.82)
+                                        : st->est_dot_ms);
       sh->dah_ms = sh->dot_ms * 3.0;
     }
   }
 
   double contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
-  if (contrast < 5.5)
-    return;
+  if (contrast >= 5.5) {
+    double low_thresh = 0.19 * st->env_high + 0.81 * st->env_low;
+    if (low_thresh < st->env_low * 3.1)
+      low_thresh = st->env_low * 3.1;
+    shadow_step_signal(state, st, &g_shadow[slot][0], &g_shadow[slot][1],
+                       &g_shadow[slot][2],
+                       (st->last_corr_mag > low_thresh) ? 1 : 0, step_ms);
 
-  double low_thresh = 0.19 * st->env_high + 0.81 * st->env_low;
-  if (low_thresh < st->env_low * 3.1)
-    low_thresh = st->env_low * 3.1;
-  shadow_step_chan(state, st, &g_shadow[slot][0], &g_shadow[slot][1],
-                   low_thresh, step_ms);
+    if (contrast >= 8.0) {
+      double high_thresh = 0.58 * st->env_high + 0.42 * st->env_low;
+      shadow_step_signal(state, st, &g_shadow[slot][1], &g_shadow[slot][0],
+                         &g_shadow[slot][2],
+                         (st->last_corr_mag > high_thresh) ? 1 : 0, step_ms);
+    }
+  }
 
-  if (contrast >= 8.0) {
-    double high_thresh = 0.58 * st->env_high + 0.42 * st->env_low;
-    shadow_step_chan(state, st, &g_shadow[slot][1], &g_shadow[slot][0],
-                     high_thresh, step_ms);
+  if (st->qrm_collision && st->last_neighbor_mag > st->env_low * 3.2) {
+    int nb_on = (st->last_neighbor_mag > st->last_corr_mag * 0.88) ? 1 : 0;
+    shadow_step_signal(state, st, &g_shadow[slot][2], &g_shadow[slot][0],
+                       &g_shadow[slot][1], nb_on, step_ms);
+  } else if (g_shadow[slot][2].len > 0 || g_shadow[slot][2].tone_active) {
+    shadow_step_signal(state, st, &g_shadow[slot][2], &g_shadow[slot][0],
+                       &g_shadow[slot][1], 0, step_ms);
   }
 }
