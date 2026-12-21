@@ -619,7 +619,12 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
       snprintf(decoded_word, sizeof(decoded_word), "%s", lua_word);
     }
   }
-  nn_morse_ctc_reset(&st->nn);
+  int keep_ctc_sliding =
+      (!add_word_space ||
+       (strlen(decoded_word) <= 3 && !is_known_token(decoded_word) &&
+        !is_valid_cw_abbrev(decoded_word)));
+  if (!keep_ctc_sliding)
+    nn_morse_ctc_reset(&st->nn);
   if (state->use_nn_decoder && !is_valid_cw_abbrev(decoded_word) &&
       !calldb_match_or_base(decoded_word) && st->viterbi_len >= 4) {
     char pure_word[64];
