@@ -74,7 +74,7 @@ function pick_token(ctx)
   local ctc = ctx.ctc_tok or ""
   local conf = ctx.ctc_conf or 0.0
   local v_base, v_suf = common.split_portable(vit)
-  local c_base = common.split_portable(ctc)
+  local c_base, c_suf = common.split_portable(ctc)
 
   -- Preserve valid 5..6 char *HQ calls verbatim even if absent from MASTER.SCP
   if is_hq_call(v_base) then
@@ -85,7 +85,7 @@ function pick_token(ctx)
   if c_base ~= "" and not common.is_dit_noise(c_base)
       and is_hq_call(c_base) and conf >= 0.50
       and (v_base == "" or cw.morse_dist(v_base, c_base) <= 2) then
-    return c_base .. v_suf
+    return c_base .. (c_suf ~= "" and c_suf or v_suf)
   end
 
   -- Exchange slot right after RST: society abbreviation or ITU zone 1..90
