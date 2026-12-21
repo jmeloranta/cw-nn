@@ -93,7 +93,6 @@ train_nn_morse: train_nn_morse.c nn_morse.h
 
 nn_train_data.bin: gen_nn_data $(NOISE_WAV)
 	./gen_nn_data 192000 $@.tmp $(firstword $(NOISE_WAV)) && mv -f $@.tmp $@
-
 gen_wpm_data: gen_wpm_data.c nn_wpm.c morse_table.c
 	$(CC) $(TRAIN_CFLAGS) -o $@ $^ -lm
 
@@ -194,7 +193,6 @@ nn-tests: $(TARGET) $(WAVS)
 	out7=$$(./$(TARGET) -q --nn --lua scripts/general.lua test_track7.wav); echo "$$out7"; \
 	check_has "$$out7" "K1TTT"; check_has "$$out7" "JA1XYZ"; \
 	echo "ALL 7 NN REGRESSION TRACKS PASSED (general.lua)"
-
 contest-test: $(TARGET) test_contest.wav
 	@set -e; \
 	echo "=== test_contest.wav (Viterbi, contest.lua) ==="; \
@@ -310,4 +308,30 @@ clean:
 
 distclean: clean clean-weights
 
-.PHONY: all clean distclean clean-weights test tests nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test check-all update-scp format train train-ctc tsan tsan-test
+help:
+	@echo "CW Skimmer Build & Maintenance Targets:"
+	@echo ""
+	@echo "  Build:"
+	@echo "    all                    Build $(TARGET) (default)"
+	@echo "    tsan                   Build ThreadSanitizer binary ($(TSAN_TARGET))"
+	@echo "    clean                  Remove build artifacts, test binaries, and WAVs"
+	@echo "    distclean              Run clean and remove generated NN data/weights"
+	@echo "    format                 Format C source and header files with clang-format"
+	@echo ""
+	@echo "  Testing:"
+	@echo "    tests (or test)        Run 7 Viterbi regression tracks (general.lua)"
+	@echo "    nn-tests               Run 7 Neural Network regression tracks (general.lua)"
+	@echo "    contest-test           Run Viterbi contest test (contest.lua)"
+	@echo "    nn-contest-test        Run NN contest test (contest.lua)"
+	@echo "    iaru-contest-test      Run Viterbi IARU contest capture test (iaru.lua)"
+	@echo "    nn-iaru-contest-test   Run NN IARU contest capture test (iaru.lua)"
+	@echo "    check-all              Run all regression and contest tests"
+	@echo "    tsan-test              Run ThreadSanitizer race-detection test"
+	@echo ""
+	@echo "  Neural Networks & Data:"
+	@echo "    train                  Generate data and retrain all NN weights"
+	@echo "    train-ctc              Generate CTC data and retrain CTC NN weights"
+	@echo "    clean-weights          Remove generated NN training data and headers"
+	@echo "    update-scp             Download and deduplicate latest MASTER.SCP"
+
+.PHONY: all clean distclean clean-weights test tests nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test check-all update-scp format train train-ctc tsan tsan-test help
