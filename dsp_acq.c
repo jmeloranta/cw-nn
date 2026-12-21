@@ -213,8 +213,10 @@ static int find_best_peak_bin(const DecoderState *state,
   double best_score = 0.0;
   int is_live_sdr = (state->rtlsdr_mode || state->rtltcp_mode ||
                      state->kiwisdr_mode || state->spyserver_mode);
-  double far_r1 = is_live_sdr ? 9.5 : 14.0;
-  double far_r2 = is_live_sdr ? 8.0 : 11.0;
+  double far_r1 = is_live_sdr ? 9.0 : 14.0;
+  double far_r2 = is_live_sdr ? 7.5 : 11.0;
+  double sens = is_live_sdr ? 0.78 : 1.0;
+  double side5_r = is_live_sdr ? 1.18 : 1.25;
 
   for (int b = 5; b < nbins - 5; b++) {
     if (bin_cooldown[b] > 0)
@@ -222,20 +224,18 @@ static int find_best_peak_bin(const DecoderState *state,
     double raw_snr = residual_mags[b] / state->local_noise_floor[b];
     double inst_snr = raw_snr;
     if (is_live_sdr) {
-      /* 3-bin Hann main-lobe matched filter: preserves coherent CW tones
-       * (~0.72 side bins) while attenuating single-bin impulse glitches. */
       double lobe_mag = (0.50 * residual_mags[b - 1] + residual_mags[b] +
                          0.50 * residual_mags[b + 1]) /
-                        1.72;
+                        1.35;
       inst_snr = lobe_mag / state->local_noise_floor[b];
     }
 
-    int strong_onset = (inst_snr >= (5.10 * sql_scale) &&
-                        state->acq_accum[b] >= (3.80 * sql_scale));
-    int weak_sustained = (inst_snr >= (4.50 * sql_scale) &&
-                          state->acq_accum[b] >= (4.20 * sql_scale));
-    int deep_dx = (inst_snr >= (3.85 * sql_scale) &&
-                   state->acq_accum[b] >= (5.60 * sql_scale));
+    int strong_onset = (inst_snr >= (5.10 * sens * sql_scale) &&
+                        state->acq_accum[b] >= (3.80 * sens * sql_scale));
+    int weak_sustained = (inst_snr >= (4.50 * sens * sql_scale) &&
+                          state->acq_accum[b] >= (4.20 * sens * sql_scale));
+    int deep_dx = (inst_snr >= (3.85 * sens * sql_scale) &&
+                   state->acq_accum[b] >= (5.60 * sens * sql_scale));
     if (!strong_onset && !weak_sustained && !deep_dx)
       continue;
 
@@ -258,8 +258,8 @@ static int find_best_peak_bin(const DecoderState *state,
     if (b + 14 < nbins && residual_mags[b] < residual_mags[b + 14] * far_r2)
       far_ok = 0;
     if (far_ok && residual_mags[b] > rel_floor && inst_snr > best_score &&
-        residual_mags[b] > residual_mags[b - 5] * 1.25 &&
-        residual_mags[b] > residual_mags[b + 5] * 1.25) {
+        residual_mags[b] > residual_mags[b - 5] * side5_r &&
+        residual_mags[b] > residual_mags[b + 5] * side5_r) {
       best_score = inst_snr;
       peak_bin = b;
     }
