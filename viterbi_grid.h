@@ -1,13 +1,17 @@
 #ifndef VITERBI_GRID_H
 #define VITERBI_GRID_H
 
+#include "nn_morse.h"
 #include "viterbi_internal.h"
 #include <stddef.h>
 
-void extract_active_word(const int parent[33][4], const int parent_cs[33][4],
-                         const char chosen_ch[33][4],
-                         const int insert_space[33][4], int end_i, int end_s,
-                         char *out, size_t cap);
+#define VITERBI_GRID_ROWS (NN_MAX_SLOTS + 1)
+
+void extract_active_word(const int parent[VITERBI_GRID_ROWS][4],
+                         const int parent_cs[VITERBI_GRID_ROWS][4],
+                         const char chosen_ch[VITERBI_GRID_ROWS][4],
+                         const int insert_space[VITERBI_GRID_ROWS][4],
+                         int end_i, int end_s, char *out, size_t cap);
 int is_known_token(const char *w);
 double score_viterbi_char(const double *durs, const double *gaps, int start,
                           int len, double dot_ms, double dah_ms,
@@ -18,16 +22,16 @@ void advance_callsign_state(char ch, int cs, int slash, int plen, int slen,
                             int *next_suf, int *next_punct);
 
 typedef struct {
-  double dp[33][4];
-  int parent[33][4];
-  int parent_cs[33][4];
-  int insert_space[33][4];
-  char chosen_ch[33][4];
-  int slash_state[33][4];
-  int prefix_len[33][4];
-  int suffix_len[33][4];
-  int after_punct[33][4];
-  int post_rst[33][4];
+  double dp[VITERBI_GRID_ROWS][4];
+  int parent[VITERBI_GRID_ROWS][4];
+  int parent_cs[VITERBI_GRID_ROWS][4];
+  int insert_space[VITERBI_GRID_ROWS][4];
+  char chosen_ch[VITERBI_GRID_ROWS][4];
+  int slash_state[VITERBI_GRID_ROWS][4];
+  int prefix_len[VITERBI_GRID_ROWS][4];
+  int suffix_len[VITERBI_GRID_ROWS][4];
+  int after_punct[VITERBI_GRID_ROWS][4];
+  int post_rst[VITERBI_GRID_ROWS][4];
 } ViterbiGrid;
 
 static inline void viterbi_relax(ViterbiGrid *g, int next_i, int next_cs,

@@ -42,12 +42,12 @@ static void init_grid(ViterbiGrid *g, int n) {
 
 static double compute_end_bonus(const ViterbiGrid *g, int i, int s, int sp_mode,
                                 char ch, int next_cs) {
-  char trail_word[36];
+  char trail_word[68];
   if (sp_mode == 1) {
     trail_word[0] = ch;
     trail_word[1] = '\0';
   } else {
-    char base_w[36];
+    char base_w[68];
     extract_active_word(g->parent, g->parent_cs, g->chosen_ch, g->insert_space,
                         i, s, base_w, sizeof(base_w));
     size_t bl = strlen(base_w);
@@ -69,9 +69,9 @@ static double compute_end_bonus(const ViterbiGrid *g, int i, int s, int sp_mode,
 
 static void backtrack_state(const ViterbiGrid *g, int n, int end_s, char *out,
                             size_t cap) {
-  char rev[72];
+  char rev[136];
   int rlen = 0, cur = n, cur_s = end_s;
-  while (cur > 0 && g->parent[cur][cur_s] >= 0 && rlen < 70) {
+  while (cur > 0 && g->parent[cur][cur_s] >= 0 && rlen < 134) {
     rev[rlen++] = g->chosen_ch[cur][cur_s];
     if (g->insert_space[cur][cur_s])
       rev[rlen++] = ' ';
@@ -94,8 +94,8 @@ double viterbi_segment_elements(const double *durs, const double *gaps, int n,
       out_buf[0] = '\0';
     return 1e9;
   }
-  if (n > 32)
-    n = 32;
+  if (n > NN_MAX_SLOTS)
+    n = NN_MAX_SLOTS;
   if (dot_ms < 1.0)
     dot_ms = 60.0;
   if (dah_ms < dot_ms * 2.2)
@@ -120,7 +120,7 @@ double viterbi_segment_elements(const double *durs, const double *gaps, int n,
 
       int in_call_core = (s == 1 || s == 2);
       int full_call = (s == 3 && g.suffix_len[i][s] >= 2);
-      char prev_word[36] = {0};
+      char prev_word[68] = {0};
       int prev_known = 0, prev_is_rst = 0;
       if (i > 0 && boundary_gap_ms >= dot_ms * 2.65) {
         extract_active_word(g.parent, g.parent_cs, g.chosen_ch, g.insert_space,
@@ -153,7 +153,7 @@ double viterbi_segment_elements(const double *durs, const double *gaps, int n,
           prev_word_bonus = 1.25;
         }
       }
-      for (int sp_mode = 0; sp_mode <= max_mode; sp_mode++) {
+for (int sp_mode = 0; sp_mode <= max_mode; sp_mode++) {
         double gap_cost = 0.0;
         int eff_cs = sp_mode ? 0 : s;
         int eff_slash = sp_mode ? 0 : g.slash_state[i][s];
@@ -252,3 +252,4 @@ double viterbi_segment_elements(const double *durs, const double *gaps, int n,
   backtrack_state(&g, n, best_s, out_buf, out_cap);
   return g.dp[n][best_s];
 }
+

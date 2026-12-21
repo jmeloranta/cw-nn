@@ -1,5 +1,5 @@
 #include "calldb.h"
-#include "viterbi_internal.h"
+#include "viterbi_grid.h"
 #include <string.h>
 
 static const char *KNOWN_TOKENS[] = {
@@ -24,14 +24,16 @@ int is_known_token(const char *w) {
   return 0;
 }
 
-void extract_active_word(const int parent[][4], const int parent_cs[][4],
-                         const char chosen_ch[][4], const int insert_space[][4],
+void extract_active_word(const int parent[VITERBI_GRID_ROWS][4],
+                         const int parent_cs[VITERBI_GRID_ROWS][4],
+                         const char chosen_ch[VITERBI_GRID_ROWS][4],
+                         const int insert_space[VITERBI_GRID_ROWS][4],
                          int idx, int cs, char *out_word, size_t cap) {
-  char rev[36];
+  char rev[68];
   int rlen = 0;
   int cur = idx;
   int cur_cs = cs;
-  while (cur > 0 && parent[cur][cur_cs] >= 0 && rlen < 34) {
+  while (cur > 0 && parent[cur][cur_cs] >= 0 && rlen < 66) {
     rev[rlen++] = chosen_ch[cur][cur_cs];
     if (insert_space[cur][cur_cs])
       break;
