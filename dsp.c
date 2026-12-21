@@ -178,6 +178,81 @@ static void step_station_group(DecoderState *state, const double *raw_mags,
   }
 }
 
+/* O(N) van Herk sliding min/max helper */
+static void sliding_minmax_1d(const double *in, double *out, int n, int r,
+                              int is_max) {
+  static double pref[NUM_BINS];
+  static double suff[NUM_BINS];
+  int w = 2 * r + 1;
+  for (int i = 0; i < n; i++) {
+    if ((i % w) == 0)
+      pref[i] = in[i];
+    else
+      pref[i] = is_max ? ((in[i] > pref[i - 1]) ? in[i] : pref[i - 1])
+                       : ((in[i] < pref[i - 1]) ? in[i] : pref[i - 1]);
+  }
+  for (int i = n - 1; i >= 0; i--) {
+    if (i == n - 1 || ((i + 1) % w) == 0)
+      suff[i] = in[i];
+    else
+      suff[i] = is_max ? ((in[i] > suff[i + 1]) ? in[i] : suff[i + 1])
+                       : ((in[i] < suff[i + 1]) ? in[i] : suff[i + 1]);
+  }
+  for (int i = 0; i < n; i++) {
+    int lo = (i > r) ? (i - r) : 0;
+    int hi = (i + r < n) ? (i + r) : (n - 1);
+    double a = suff[lo], b = pref[hi];
+    out[i] = is_max ? ((a > b) ? a : b) : ((a < b) ? a : b);
+  }
+}
+
+/* O(N) morphological opening + multiplicative equalization for wide SDR spans */
+static void subtract_spectral_background(double *mags, int nbins) {
+  if (!mags || nbins < 64)
+    return;
+
+  static double temp_min[NUM_BINS];
+  static double temp_max[NUM_BINS];
+  static double bg_smooth[NUM_BINS];
+  static double eq_gain[NUM_BINS];
+  static int eq_nbins = 0;
+  static unsigned int eq_tick = 0;
+
+  if (eq_nbins != nbins || (eq_tick++ & 3u) == 0) {
+    eq_nbins = nbins;
+    const int r_morph = 14;
+    const int r_box = 24;
+
+    sliding_minmax_1d(mags, temp_min, nbins, r_morph, 0);
+    sliding_minmax_1d(temp_min, temp_max, nbins, r_morph, 1);
+
+    double prefix[NUM_BINS + 1];
+    prefix[0] = 0.0;
+    for (int b = 0; b < nbins; b++)
+      prefix[b + 1] = prefix[b] + temp_max[b];
+    for (int b = 0; b < nbins; b++) {
+      int lo = (b > r_box) ? (b - r_box) : 0;
+      int hi = (b + r_box < nbins) ? (b + r_box) : (nbins - 1);
+      bg_smooth[b] = (prefix[hi + 1] - prefix[lo]) / (double)(hi - lo + 1);
+    }
+
+    double med_bg = estimate_band_noise(bg_smooth, nbins, NULL);
+    if (med_bg < 1e-6)
+      med_bg = 1e-6;
+    double min_floor = med_bg * 0.03;
+    if (min_floor < 1e-6)
+      min_floor = 1e-6;
+
+    for (int b = 0; b < nbins; b++) {
+      double local_bg = (bg_smooth[b] > min_floor) ? bg_smooth[b] : min_floor;
+      eq_gain[b] = med_bg / local_bg;
+    }
+  }
+
+  for (int b = 0; b < nbins; b++)
+    mags[b] *= eq_gain[b];
+}
+
 void process_fft_frame(DecoderState *state, double step_ms) {
   int def_bins = (NUM_BINS < 413) ? NUM_BINS : 413;
   int nbins = (state->active_bins >= 160 && state->active_bins <= NUM_BINS)
@@ -195,116 +270,140 @@ void process_fft_frame(DecoderState *state, double step_ms) {
       state->fail_count[b]--;
   }
 
-  double real[FFT_SIZE], imag[FFT_SIZE];
-  memset(real, 0, sizeof(real));
-  memset(imag, 0, sizeof(imag));
-  for (int i = 0; i < WIN_SIZE; i++)
-    real[i] = state->sample_ring[i] * state->hann_window[i];
-  fft_radix2(real, imag, FFT_SIZE);
+  /* On wide SDR spans (nbins > 600), run the heavy 16384-pt FFT & background
+   * estimation at 100 Hz (every 2nd hop) while still stepping all active
+   * time-domain Morse trackers at full 200 Hz (every 5 ms hop). */
+  int run_fft = (nbins <= 600 || (state->frame_count & 1u) == 0);
 
-  double mags[NUM_BINS], band_max_mag = 0.0;
-  for (int b = 0; b < nbins; b++) {
-    int fft_idx = MIN_BIN + b;
-    mags[b] =
-        sqrt(real[fft_idx] * real[fft_idx] + imag[fft_idx] * imag[fft_idx]);
-    if (mags[b] > band_max_mag)
-      band_max_mag = mags[b];
-    state->display_spectrum[b] =
-        (mags[b] > state->display_spectrum[b])
-            ? mags[b]
-            : ((0.72 * state->display_spectrum[b]) + (0.28 * mags[b]));
+  static double cached_mags[NUM_BINS];
+  static double cached_band_max = 0.0;
+  double mags[NUM_BINS], band_max_mag = cached_band_max;
+
+  if (run_fft) {
+    double real[FFT_SIZE], imag[FFT_SIZE];
+    memset(real, 0, sizeof(real));
+    memset(imag, 0, sizeof(imag));
+    for (int i = 0; i < WIN_SIZE; i++)
+      real[i] = state->sample_ring[i] * state->hann_window[i];
+    fft_radix2(real, imag, FFT_SIZE);
+
+    band_max_mag = 0.0;
+    for (int b = 0; b < nbins; b++) {
+      int fft_idx = MIN_BIN + b;
+      mags[b] =
+          sqrt(real[fft_idx] * real[fft_idx] + imag[fft_idx] * imag[fft_idx]);
+    }
+    for (int b = nbins; b < NUM_BINS; b++)
+      mags[b] = 0.0;
+
+    if (nbins > 600)
+      subtract_spectral_background(mags, nbins);
+
+    for (int b = 0; b < nbins; b++) {
+      if (mags[b] > band_max_mag)
+        band_max_mag = mags[b];
+      state->display_spectrum[b] =
+          (mags[b] > state->display_spectrum[b])
+              ? mags[b]
+              : ((0.72 * state->display_spectrum[b]) + (0.28 * mags[b]));
+    }
+    memcpy(cached_mags, mags, sizeof(double) * (size_t)nbins);
+    cached_band_max = band_max_mag;
+  } else {
+    memcpy(mags, cached_mags, sizeof(double) * (size_t)nbins);
+    for (int b = nbins; b < NUM_BINS; b++)
+      mags[b] = 0.0;
   }
-  for (int b = nbins; b < NUM_BINS; b++)
-    mags[b] = 0.0;
 
   int noise_start = (state->iq_mode && nbins > 500) ? 115 : 0;
-  double instant_local[NUM_BINS];
-  double instant_noise =
-      estimate_band_noise(mags + noise_start, nbins - noise_start, NULL);
-  for (int b = 0; b < noise_start; b++)
-    instant_local[b] = instant_noise;
-  estimate_local_band_noise(mags + noise_start, instant_local + noise_start,
-                            nbins - noise_start, instant_noise);
-
-  if (state->avg_noise_floor == 0.0) {
-    state->avg_noise_floor = instant_noise;
-    memcpy(state->local_noise_floor, instant_local,
-           sizeof(state->local_noise_floor));
-  }
-
   double effective_sql =
       state->squelch_snr +
       (state->auto_squelch ? state->dyn_squelch_offset : 0.0);
   if (effective_sql > 15.0)
     effective_sql = 15.0;
 
-  int active_end = (nbins < 2400) ? nbins : 2400;
-  double nb_mult = (state->nb_thresh >= 2.0 && state->nb_thresh <= 8.0)
-                       ? state->nb_thresh
-                       : 3.5;
-  int hot_bins = 0;
-  for (int b = noise_start; b < active_end; b++)
-    if (mags[b] > state->local_noise_floor[b] * nb_mult)
-      hot_bins++;
-  int span_bins = active_end - noise_start;
-  int blank_thresh = (state->consecutive_blanked == 0)
-                         ? ((span_bins * 13) / 20)
-                         : ((span_bins * 3) / 4);
-  int is_broadband_qrn = (hot_bins > blank_thresh);
-  if (is_broadband_qrn && band_max_mag > state->avg_noise_floor * 50.0 &&
-      instant_noise < state->avg_noise_floor * 2.0) {
-    is_broadband_qrn = 0;
-  }
-  if (state->noise_blanker && is_broadband_qrn &&
-      state->avg_noise_floor > 0.1 && state->consecutive_blanked < 2) {
-    state->nb_blanked_frames++;
-    state->consecutive_blanked++;
-    state->qrn_hold_frames = 120;
-    for (int i = 0; i < MAX_STATIONS; i++) {
-      if (state->stations[i].active) {
-        state->stations[i].p_tone =
-            0.75 * state->stations[i].p_tone + 0.25 * 0.5;
-        process_station_morse(state, &state->stations[i], 0, step_ms);
+  if (run_fft) {
+    double instant_local[NUM_BINS];
+    double instant_noise =
+        estimate_band_noise(mags + noise_start, nbins - noise_start, NULL);
+    for (int b = 0; b < noise_start; b++)
+      instant_local[b] = instant_noise;
+    estimate_local_band_noise(mags + noise_start, instant_local + noise_start,
+                              nbins - noise_start, instant_noise);
+
+    if (state->avg_noise_floor == 0.0) {
+      state->avg_noise_floor = instant_noise;
+      memcpy(state->local_noise_floor, instant_local,
+             sizeof(state->local_noise_floor));
+    }
+
+    int active_end = (nbins < 2400) ? nbins : 2400;
+    double nb_mult = (state->nb_thresh >= 2.0 && state->nb_thresh <= 8.0)
+                         ? state->nb_thresh
+                         : 3.5;
+    int hot_bins = 0;
+    for (int b = noise_start; b < active_end; b++)
+      if (mags[b] > state->local_noise_floor[b] * nb_mult)
+        hot_bins++;
+    int span_bins = active_end - noise_start;
+    int blank_thresh = (state->consecutive_blanked == 0)
+                           ? ((span_bins * 13) / 20)
+                           : ((span_bins * 3) / 4);
+    int is_broadband_qrn = (hot_bins > blank_thresh);
+    if (is_broadband_qrn && band_max_mag > state->avg_noise_floor * 50.0 &&
+        instant_noise < state->avg_noise_floor * 2.0) {
+      is_broadband_qrn = 0;
+    }
+    if (state->noise_blanker && is_broadband_qrn &&
+        state->avg_noise_floor > 0.1 && state->consecutive_blanked < 2) {
+      state->nb_blanked_frames++;
+      state->consecutive_blanked++;
+      state->qrn_hold_frames = 120;
+      for (int i = 0; i < MAX_STATIONS; i++) {
+        if (state->stations[i].active) {
+          state->stations[i].p_tone =
+              0.75 * state->stations[i].p_tone + 0.25 * 0.5;
+          process_station_morse(state, &state->stations[i], 0, step_ms);
+        }
       }
+      return;
     }
-    return;
-  }
-  state->consecutive_blanked = 0;
+    state->consecutive_blanked = 0;
 
-  double global_alpha = (instant_noise < state->avg_noise_floor) ? 0.15 : 0.015;
-  state->avg_noise_floor = ((1.0 - global_alpha) * state->avg_noise_floor) +
-                           (global_alpha * instant_noise);
+    double global_alpha = (instant_noise < state->avg_noise_floor) ? 0.15 : 0.015;
+    state->avg_noise_floor = ((1.0 - global_alpha) * state->avg_noise_floor) +
+                             (global_alpha * instant_noise);
 
-  if (nbins <= 600) {
-    double max_local_nf = state->avg_noise_floor * 2.2;
-    for (int b = 0; b < nbins; b++) {
-      double alpha =
-          (instant_local[b] < state->local_noise_floor[b]) ? 0.15 : 0.015;
-      state->local_noise_floor[b] =
-          ((1.0 - alpha) * state->local_noise_floor[b]) +
-          (alpha * instant_local[b]);
-      if (state->local_noise_floor[b] > max_local_nf)
-        state->local_noise_floor[b] = max_local_nf;
-    }
-  } else {
-    /* Sub-band local noise ceiling (~5 kHz chunks) handles tilted SDR spans */
-    const int sub_w = 420;
-    for (int s0 = 0; s0 < nbins; s0 += sub_w) {
-      int slen = (s0 + sub_w <= nbins) ? sub_w : (nbins - s0);
-      double sub_nf = (slen >= 32)
-                          ? estimate_band_noise(mags + s0, slen, NULL)
-                          : state->avg_noise_floor;
-      if (sub_nf < state->avg_noise_floor * 0.5)
-        sub_nf = state->avg_noise_floor * 0.5;
-      double max_sub_nf = sub_nf * 2.2;
-      for (int b = s0; b < s0 + slen; b++) {
+    if (nbins <= 600) {
+      double max_local_nf = state->avg_noise_floor * 2.2;
+      for (int b = 0; b < nbins; b++) {
         double alpha =
             (instant_local[b] < state->local_noise_floor[b]) ? 0.15 : 0.015;
         state->local_noise_floor[b] =
             ((1.0 - alpha) * state->local_noise_floor[b]) +
             (alpha * instant_local[b]);
-        if (state->local_noise_floor[b] > max_sub_nf)
-          state->local_noise_floor[b] = max_sub_nf;
+        if (state->local_noise_floor[b] > max_local_nf)
+          state->local_noise_floor[b] = max_local_nf;
+      }
+    } else {
+      const int sub_w = 420;
+      for (int s0 = 0; s0 < nbins; s0 += sub_w) {
+        int slen = (s0 + sub_w <= nbins) ? sub_w : (nbins - s0);
+        double sub_nf = (slen >= 32)
+                            ? estimate_band_noise(mags + s0, slen, NULL)
+                            : state->avg_noise_floor;
+        if (sub_nf < state->avg_noise_floor * 0.5)
+          sub_nf = state->avg_noise_floor * 0.5;
+        double max_sub_nf = sub_nf * 2.2;
+        for (int b = s0; b < s0 + slen; b++) {
+          double alpha =
+              (instant_local[b] < state->local_noise_floor[b]) ? 0.15 : 0.015;
+          state->local_noise_floor[b] =
+              ((1.0 - alpha) * state->local_noise_floor[b]) +
+              (alpha * instant_local[b]);
+          if (state->local_noise_floor[b] > max_sub_nf)
+            state->local_noise_floor[b] = max_sub_nf;
+        }
       }
     }
   }
@@ -319,6 +418,9 @@ void process_fft_frame(DecoderState *state, double step_ms) {
                      state->fail_count, nbins, 1, effective_sql, step_ms, dt_s);
   step_station_group(state, mags, residual_mags, state->bin_cooldown,
                      state->fail_count, nbins, 0, effective_sql, step_ms, dt_s);
+
+  if (!run_fft)
+    return;
 
   double res_p75 = 0.0,
          res_noise = estimate_band_noise(residual_mags + noise_start,
@@ -349,8 +451,6 @@ void process_fft_frame(DecoderState *state, double step_ms) {
       acquire_new_stations(state, residual_mags, state->bin_cooldown,
                            band_max_mag, effective_sql, step_ms);
     } else {
-      /* Run acquisition in overlapping ~5 kHz sub-bands so strong peaks on
-       * one end of a wide passband don't raise rel_floor across the whole band */
       const int win_w = 420;
       const int step_w = 380;
       int saved_active = state->active_bins;
@@ -361,6 +461,15 @@ void process_fft_frame(DecoderState *state, double step_ms) {
           send = nbins;
         if (send - s0 < 160)
           break;
+        int has_cand = 0;
+        for (int b = s0; b < send; b++) {
+          if (state->bin_cooldown[b] == 0 && state->acq_accum[b] >= 3.2) {
+            has_cand = 1;
+            break;
+          }
+        }
+        if (!has_cand)
+          continue;
         memset(sub_res, 0, sizeof(double) * (size_t)send);
         memcpy(sub_res + s0, residual_mags + s0,
                sizeof(double) * (size_t)(send - s0));

@@ -364,7 +364,7 @@ static void *spyserver_dsp_worker(void *p) {
     uint32_t align = (fmt == SPYSERVER_MSG_FLOAT_IQ)
                          ? 8u
                          : ((fmt == SPYSERVER_MSG_INT16_IQ) ? 4u : 2u);
-    uint32_t min_bytes = 8192u * align;
+    uint32_t min_bytes = 2048u * align;
 
     uint32_t h = atomic_load_explicit(&spy->ring_head, memory_order_acquire);
     uint32_t t = atomic_load_explicit(&spy->ring_tail, memory_order_relaxed);

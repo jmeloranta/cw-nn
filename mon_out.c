@@ -15,11 +15,10 @@
 #define MON_IN_MASK (MON_IN_RING - 1)
 #define MON_DECIM (SAMPLE_RATE / MON_RATE)
 #define MON_PITCH_HZ 650.0
-#define MON_PREFILL 19200 /* 400 ms initial jitter buffer at 48 kHz */
-#define MON_REBUFFER 9600 /* 200 ms recovery cushion after underrun */
-#define MON_LOW_WATER                                                          \
-  12000 /* 250 ms: gently insert 1 sample to prevent drain */
-#define MON_HIGH_WATER 28800 /* 600 ms: gently skip 1 sample to prevent lag */
+#define MON_PREFILL 28800   /* 600 ms initial jitter buffer at 48 kHz */
+#define MON_REBUFFER 2400   /* 50 ms quick recovery cushion after underrun */
+#define MON_LOW_WATER 21600 /* 450 ms: gently expand to prevent drain */
+#define MON_HIGH_WATER 43200 /* 900 ms: gently contract to prevent lag */
 
 static pthread_mutex_t g_mon_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_in_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -89,9 +88,8 @@ static void mon_cb(ma_device *dev, void *pOut, const void *pIn,
   unsigned int avail = h - t;
   int st = atomic_load_explicit(&g_started, memory_order_relaxed);
 
-  if (st != 1) {
-    unsigned int target = (st == 2) ? MON_REBUFFER : MON_PREFILL;
-    if (avail < target) {
+  if (st == 0) {
+    if (avail < MON_PREFILL) {
       memset(out, 0, frameCount * sizeof(float));
       return;
     }
@@ -104,11 +102,10 @@ static void mon_cb(ma_device *dev, void *pOut, const void *pIn,
       out[i] = g_last_sample;
     }
     for (ma_uint32 i = avail; i < frameCount; i++) {
-      g_last_sample *= 0.96f;
+      g_last_sample *= 0.94f;
       out[i] = g_last_sample;
     }
     atomic_store_explicit(&g_tail, t + avail, memory_order_release);
-    atomic_store_explicit(&g_started, 2, memory_order_relaxed);
     return;
   }
 
@@ -185,6 +182,8 @@ static void mon_process_block(const float *samples, unsigned int frame_count) {
   int bfo_steps = 0;
   int blanked_in_decim = 0;
   int started = atomic_load_explicit(&g_started, memory_order_relaxed);
+  static float prev_out_s = 0.0f;
+  static double resamp_phase = 0.0;
 
   for (unsigned int i = 0; i < frame_count; i++) {
     double x = (double)samples[i];
@@ -260,25 +259,27 @@ static void mon_process_block(const float *samples, unsigned int frame_count) {
         s = tanhf(s);
 
       unsigned int used = h - t;
-      int slip = 0;
-      if (started == 1 && ++g_drift_div >= 480) {
-        g_drift_div = 0;
-        if (used < MON_LOW_WATER)
-          slip = 1;
-        else if (used > MON_HIGH_WATER)
-          slip = -1;
+      double rate_step = 1.0;
+      if (started == 1) {
+        double target = (double)MON_PREFILL;
+        double err = (target - (double)used) / target;
+        if (err > 1.0)
+          err = 1.0;
+        if (err < -1.0)
+          err = -1.0;
+        rate_step = 1.0 - (0.015 * err);
       }
 
-      if (slip != -1) {
+      while (resamp_phase < 1.0) {
+        float interp = prev_out_s + (float)resamp_phase * (s - prev_out_s);
         if ((h - t) < MON_RING) {
-          g_ring[h & MON_MASK] = s;
+          g_ring[h & MON_MASK] = interp;
           h++;
         }
-        if (slip == 1 && (h - t) < MON_RING) {
-          g_ring[h & MON_MASK] = s;
-          h++;
-        }
+        resamp_phase += rate_step;
       }
+      resamp_phase -= 1.0;
+      prev_out_s = s;
       g_acc_i = 0.0;
       g_acc_q = 0.0;
       g_cnt = 0;

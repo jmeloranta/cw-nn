@@ -19,12 +19,15 @@
 #include <errno.h>
 #include <limits.h>
 #include <math.h>
+#ifdef _OPENMP
 #include <omp.h>
+#endif
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 static void set_my_call(DecoderState *st, const char *src) {
   if (!st || !src)
@@ -406,15 +409,15 @@ static void autodetect_iq_wav_filename(DecoderState *state,
 
 int main(int argc, char **argv) {
   struct sigaction sa;
+#ifdef _OPENMP
   setenv("OMP_WAIT_POLICY", "PASSIVE", 0);
-  if (!getenv("OMP_NUM_THREADS")) {
-    int max_omp = omp_get_num_procs() / 2;
-    if (max_omp < 2)
-      max_omp = 2;
-    if (max_omp > 16)
-      max_omp = 16;
-    omp_set_num_threads(max_omp);
-  }
+  int nprocs = omp_get_num_procs();
+  int max_threads = (nprocs > 2) ? (nprocs - 1) : 1;
+  if (max_threads > 2)
+    max_threads = 2;
+  omp_set_dynamic(0);
+  omp_set_num_threads(max_threads);
+#endif
   signal(SIGPIPE, SIG_IGN);
   memset(&sa, 0, sizeof(sa));
   sa.sa_handler = handle_sigint;
