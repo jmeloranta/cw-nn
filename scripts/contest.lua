@@ -34,6 +34,8 @@ local function arb_score(c, ref_cost)
   if c.vit_cost and ref_cost then
     local dv = c.vit_cost - ref_cost
     if dv > 0 then s = s - 1.25 * dv end
+  elseif c.is_unlisted_call then
+    s = s - ((ref_cost and ref_cost > 1.35) and 0.30 or 0.50)
   else
     s = s - 1.85
   end
@@ -77,31 +79,35 @@ function pick_token(ctx)
     is_runner = not vit_has_space and ctx.runner_call ~= "" and v_base == ctx.runner_call,
     in_log = not vit_has_space and token_in_log(ctx.log_buf, v_base),
   }}
-
   if not cands[1].in_scp and ctc ~= "" and not ctc:find(" ", 1, true)
       and not is_dit_noise(ctc) then
     local c_base, c_suf = split_portable(ctc)
     local c_scp = has_db and cw.in_scp(c_base)
+    local c_call = cw.has_call_shape(c_base)
     local fd = cw.morse_dist(v_base, c_base)
     local allowed
     if vit_has_space then
       allowed = ((c_scp and conf >= 0.70)
-          or (cw.has_call_shape(c_base) and conf >= 0.65))
+          or (c_call and conf >= 0.65))
           and fd <= 2
     else
       local scp_min = defer_short_de and 0.85 or 0.55
       allowed = (
         (c_scp and conf >= scp_min)
         or (cw.is_abbrev(c_base) and not v_call and conf >= 0.65)
-        or (cw.has_call_shape(c_base) and conf >= 0.72)
+        or (c_call and conf >= 0.72)
       ) and (not v_call or fd <= 2 or conf >= 0.85)
     end
+    local unlisted_call = (not vit_has_space and not c_scp and c_call
+        and #c_base >= 5 and conf >= 0.88 and fd <= 1
+        and not defer_short_de)
     if allowed and (c_base ~= v_base or (c_suf ~= "" and c_suf ~= v_suf)) then
       cands[#cands + 1] = {
         tok = c_base,
         suf = (c_suf ~= "") and c_suf or v_suf,
         vit_cost = nil, ctc_prob = conf, fd = fd,
         in_scp = c_scp,
+        is_unlisted_call = unlisted_call,
         is_runner = ctx.runner_call ~= "" and c_base == ctx.runner_call,
         in_log = token_in_log(ctx.log_buf, c_base),
       }
