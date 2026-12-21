@@ -139,7 +139,7 @@ double viterbi_segment_elements(const double *durs, const double *gaps, int n,
       double nn_floor_ms = (char_gap_ms * 1.18 > dot_ms * 3.25)
                                ? (char_gap_ms * 1.18)
                                : (dot_ms * 3.25);
-      if (nn_wgap_bonus < -0.35 && req_gap_ms > nn_floor_ms)
+      if (nn_wgap_bonus <= -0.20 && req_gap_ms > nn_floor_ms)
         req_gap_ms = nn_floor_ms;
       int max_mode = (i > 0 && boundary_gap_ms >= req_gap_ms) ? 1 : 0;
       double prev_word_bonus = 0.0;
@@ -153,7 +153,6 @@ double viterbi_segment_elements(const double *durs, const double *gaps, int n,
           prev_word_bonus = 1.25;
         }
       }
-
       for (int sp_mode = 0; sp_mode <= max_mode; sp_mode++) {
         double gap_cost = 0.0;
         int eff_cs = sp_mode ? 0 : s;
