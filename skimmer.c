@@ -407,6 +407,27 @@ static void autodetect_iq_wav_filename(DecoderState *state,
     state->dial_khz = is_kiwi_cap ? (center_khz + 3.5) : center_khz;
 }
 
+#if defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define CWSKIMMER_HAVE_TSAN 1
+#endif
+#elif defined(__SANITIZE_THREAD__)
+#define CWSKIMMER_HAVE_TSAN 1
+#endif
+
+#ifdef CWSKIMMER_HAVE_TSAN
+const char *__tsan_default_suppressions(void) {
+  return "race:libglib-2.0.so\n"
+         "race:libgobject-2.0.so\n"
+         "race:libgio-2.0.so\n"
+         "race:libgtk-4.so\n"
+         "race:libpango\n"
+         "race:libfontconfig.so\n"
+         "race:libgallium\n"
+         "race:libpulse\n";
+}
+#endif
+
 int main(int argc, char **argv) {
   struct sigaction sa;
 #ifdef _OPENMP
