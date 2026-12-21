@@ -679,8 +679,12 @@ static void *spyserver_net_worker(void *p) {
           hdr.BodySize >= sizeof(SpyClientSync)) {
         const SpyClientSync *sync = (const SpyClientSync *)body;
         pthread_mutex_lock(&spy->tx_lock);
+        uint32_t prev_control = spy->can_control;
+        int first_sync = !spy->have_sync;
         spy->have_sync = 1;
         spy->can_control = sync->CanControl;
+        if ((first_sync || prev_control == 0) && sync->CanControl != 0)
+          spy->sync_retries = 0;
         spy->dev_center_hz = sync->DeviceCenterFrequency;
         spy->min_iq_hz = sync->MinimumIQCenterFrequency;
         spy->max_iq_hz = sync->MaximumIQCenterFrequency;
@@ -691,7 +695,7 @@ static void *spyserver_net_worker(void *p) {
         int64_t diff_hz = (int64_t)sync->IQCenterFrequency - (int64_t)target_hz;
         if (diff_hz < 0)
           diff_hz = -diff_hz;
-        int retry_tune = (in_range && diff_hz > 100 && spy->sync_retries < 2);
+        int retry_tune = (in_range && diff_hz > 100 && spy->sync_retries < 3);
         if (retry_tune)
           spy->sync_retries++;
         int retries = spy->sync_retries;
@@ -720,7 +724,6 @@ static void *spyserver_net_worker(void *p) {
                 sync->MaximumIQCenterFrequency);
 
         if (retry_tune) {
-          usleep(120000);
           pthread_mutex_lock(&spy->tx_lock);
           if (spy->sock_fd >= 0 && spy->target_hz == target_hz)
             spy_set_setting_locked(spy, SPYSERVER_SETTING_IQ_FREQUENCY,
@@ -736,7 +739,7 @@ static void *spyserver_net_worker(void *p) {
                                  spy->state->iq_offset_khz - 1.5;
           if (!has_server_upconv && !can_pan &&
               ((!sync->CanControl && !in_range) ||
-               (diff_hz > 1000 && retries >= 5))) {
+               (diff_hz > 1000 && retries >= 3))) {
             snprintf(
                 spy->state->last_spot_banner,
                 sizeof(spy->state->last_spot_banner),

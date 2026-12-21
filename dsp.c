@@ -217,9 +217,14 @@ void process_fft_frame(DecoderState *state, double step_ms) {
   for (int b = nbins; b < NUM_BINS; b++)
     mags[b] = 0.0;
 
+  int noise_start = (state->iq_mode && nbins > 500) ? 115 : 0;
   double instant_local[NUM_BINS];
-  double instant_noise = estimate_band_noise(mags, nbins, NULL);
-  estimate_local_band_noise(mags, instant_local, nbins, instant_noise);
+  double instant_noise =
+      estimate_band_noise(mags + noise_start, nbins - noise_start, NULL);
+  for (int b = 0; b < noise_start; b++)
+    instant_local[b] = instant_noise;
+  estimate_local_band_noise(mags + noise_start, instant_local + noise_start,
+                            nbins - noise_start, instant_noise);
 
   if (state->avg_noise_floor == 0.0) {
     state->avg_noise_floor = instant_noise;
@@ -238,12 +243,13 @@ void process_fft_frame(DecoderState *state, double step_ms) {
                        ? state->nb_thresh
                        : 3.5;
   int hot_bins = 0;
-  for (int b = 0; b < active_end; b++)
+  for (int b = noise_start; b < active_end; b++)
     if (mags[b] > state->local_noise_floor[b] * nb_mult)
       hot_bins++;
+  int span_bins = active_end - noise_start;
   int blank_thresh = (state->consecutive_blanked == 0)
-                         ? ((active_end * 13) / 20)
-                         : ((active_end * 3) / 4);
+                         ? ((span_bins * 13) / 20)
+                         : ((span_bins * 3) / 4);
   int is_broadband_qrn = (hot_bins > blank_thresh);
   if (is_broadband_qrn && band_max_mag > state->avg_noise_floor * 50.0 &&
       instant_noise < state->avg_noise_floor * 2.0) {
@@ -291,7 +297,8 @@ void process_fft_frame(DecoderState *state, double step_ms) {
                      state->fail_count, nbins, 0, effective_sql, step_ms, dt_s);
 
   double res_p75 = 0.0,
-         res_noise = estimate_band_noise(residual_mags, nbins, &res_p75);
+         res_noise = estimate_band_noise(residual_mags + noise_start,
+                                         nbins - noise_start, &res_p75);
   double safe_rn = (res_noise > 1e-6) ? res_noise : 1e-6;
   double target_offset = ((res_p75 / safe_rn) - 1.75) * 1.1;
   if (target_offset < 0.0)
@@ -313,7 +320,7 @@ void process_fft_frame(DecoderState *state, double step_ms) {
     state->acq_accum[b] = (0.55 * state->acq_accum[b]) + (0.45 * inst_snr);
   }
 
-  if (state->frame_count >= 20 && state->avg_noise_floor >= 0.002) {
+  if (state->frame_count >= 20 && state->avg_noise_floor >= 1e-6) {
     acquire_new_stations(state, residual_mags, state->bin_cooldown,
                          band_max_mag, effective_sql, step_ms);
   }

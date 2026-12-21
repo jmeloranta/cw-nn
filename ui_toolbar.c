@@ -516,11 +516,13 @@ UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
 void ui_toolbar_update(UiToolbar *tb) {
   if (!tb || !tb->state)
     return;
-  if (tb->state->rtlsdr_mode && !tb->gains_synced &&
+  int sdr = (tb->state->rtlsdr_mode != 0 || tb->state->rtltcp_mode != 0 ||
+             tb->state->kiwisdr_mode != 0 || tb->state->spyserver_mode != 0);
+  if (sdr && !tb->gains_synced &&
       audio_session_get_gain_count(tb->session) > 1)
     sync_gain_options(tb);
 
-  if (tb->state->rtlsdr_mode && tb->freq_spin) {
+  if ((tb->state->rtlsdr_mode || tb->state->spyserver_mode) && tb->freq_spin) {
     double cur_khz =
         (tb->state->dial_khz > 1.5)
             ? (tb->state->dial_khz - tb->state->iq_offset_khz + 1.5)
