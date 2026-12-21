@@ -249,7 +249,12 @@ void kiwisdr_in_set_freq_khz(KiwiSdrSession *kiwi, double user_khz) {
     user_khz = 10.0;
 
   double center_khz = user_khz + KIWI_CENTER_OFFSET_KHZ;
+  int max_kiwi_bins = (int)llround(10000.0 / BIN_HZ);
   ma_mutex_lock(&kiwi->state->state_mutex);
+  if (kiwi->state->active_bins > max_kiwi_bins ||
+      kiwi->state->active_bins <= 0) {
+    kiwi->state->active_bins = max_kiwi_bins;
+  }
   double new_dial = user_khz + kiwi->state->iq_offset_khz - KIWI_AUDIO_IF_KHZ;
   int changed = fabs(new_dial - kiwi->state->dial_khz) > 0.01;
   double rf_khz = center_khz + kiwi->state->upconverter_khz;
@@ -886,6 +891,7 @@ static void *kiwisdr_worker(void *p) {
   atomic_store(&k->stop_flag, 1);
   return NULL;
 }
+
 KiwiSdrSession *kiwisdr_in_start(DecoderState *state) {
   if (!state || !state->kiwisdr_host[0])
     return NULL;
@@ -923,8 +929,13 @@ KiwiSdrSession *kiwisdr_in_start(DecoderState *state) {
   k->wf_fd = -1;
   k->fs_hz = 12000.0;
   k->agc_peak = 0.05;
+  int max_kiwi_bins = (int)llround(10000.0 / BIN_HZ);
+  ma_mutex_lock(&state->state_mutex);
+  if (state->active_bins > max_kiwi_bins || state->active_bins <= 0)
+    state->active_bins = max_kiwi_bins;
   snprintf(state->source_name, sizeof(state->source_name),
            "KiwiSDR %.100s:%.15s", k->host, k->port);
+  ma_mutex_unlock(&state->state_mutex);
   kiwi_set_status(k, "Connecting to KiwiSDR %s:%s...", k->host, k->port);
   if (pthread_create(&k->tx_thread, NULL, kiwisdr_playout, k) != 0) {
     kiwisdr_in_stop(k);
@@ -938,6 +949,7 @@ KiwiSdrSession *kiwisdr_in_start(DecoderState *state) {
   k->rx_running = 1;
   return k;
 }
+
 void kiwisdr_in_stop(KiwiSdrSession *k) {
   if (!k)
     return;

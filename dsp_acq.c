@@ -129,15 +129,6 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
   if (b0 > NUM_BINS - 5)
     b0 = NUM_BINS - 5;
 
-  int is_live_sdr = (state->rtlsdr_mode || state->rtltcp_mode ||
-                     state->kiwisdr_mode || state->spyserver_mode);
-  uint32_t save_id = st->track_id;
-  int save_bin = st->tracked_bin;
-  double save_freq = st->kf_freq_hz;
-  double seed_mags[NUM_BINS] = {0};
-  if (save_bin >= 0 && save_bin < NUM_BINS)
-    seed_mags[save_bin] = peak_mag;
-
   for (int r = start_r; r < max_rewind; r++) {
     double mag = mags[r];
     if (mag > st->env_high) {
@@ -184,20 +175,8 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
     double dt =
         (r == start_r) ? (step_ms + (WIN_SIZE * 500.0) / SAMPLE_RATE) : step_ms;
     process_station_morse(state, st, tone_detected, dt);
-    if (!st->active) {
-      if (is_live_sdr && r < max_rewind - 10) {
-        init_tracker(st, save_id, save_bin, seed_mags);
-        st->kf_freq_hz = save_freq;
-        st->env_low = band_noise_floor;
-        st->env_high =
-            (peak_mag > band_noise_floor * 3.0) ? (peak_mag * 0.85) : 0.0;
-        st->env_hold_frames = (st->env_high > 0.0) ? 60 : 0;
-        if (nn_active)
-          nn_morse_init(&st->nn);
-      } else {
-        break;
-      }
-    }
+    if (!st->active)
+      break;
   }
   st->iq_phase = fmod(dphi * ((max_rewind - 1) * HOP_SIZE), 2.0 * M_PI);
   if (st->iq_phase < 0.0)
@@ -211,24 +190,19 @@ static int find_best_peak_bin(const DecoderState *state,
                               double *out_score) {
   int peak_bin = -1;
   double best_score = 0.0;
-  int is_live_sdr = (state->rtlsdr_mode || state->rtltcp_mode ||
-                     state->kiwisdr_mode || state->spyserver_mode);
-  double far_r1 = is_live_sdr ? 9.0 : 14.0;
-  double far_r2 = is_live_sdr ? 7.5 : 11.0;
-  double sens = is_live_sdr ? 0.78 : 1.0;
-  double side5_r = is_live_sdr ? 1.18 : 1.25;
+  const double far_r1 = 14.0;
+  const double far_r2 = 11.0;
+  const double side5_r = 1.25;
+  const double sens = 0.98;
+  int edge_bins = (int)llround(115.0 / BIN_HZ);
+  if (edge_bins < 5)
+    edge_bins = 5;
+  int b_end = nbins - edge_bins;
 
-  for (int b = 5; b < nbins - 5; b++) {
+  for (int b = 5; b < b_end; b++) {
     if (bin_cooldown[b] > 0)
       continue;
-    double raw_snr = residual_mags[b] / state->local_noise_floor[b];
-    double inst_snr = raw_snr;
-    if (is_live_sdr) {
-      double lobe_mag = (0.50 * residual_mags[b - 1] + residual_mags[b] +
-                         0.50 * residual_mags[b + 1]) /
-                        1.35;
-      inst_snr = lobe_mag / state->local_noise_floor[b];
-    }
+    double inst_snr = residual_mags[b] / state->local_noise_floor[b];
 
     int strong_onset = (inst_snr >= (5.10 * sens * sql_scale) &&
                         state->acq_accum[b] >= (3.80 * sens * sql_scale));
@@ -341,6 +315,7 @@ void dsp_lock_station_hz(DecoderState *state, double freq_hz) {
   st->active = 1;
   st->verified = 1;
 }
+
 void acquire_new_stations(DecoderState *state, double *residual_mags,
                           int *bin_cooldown, double band_max_mag,
                           double effective_sql, double step_ms) {
@@ -356,10 +331,9 @@ void acquire_new_stations(DecoderState *state, double *residual_mags,
   if (rel_floor < band_max_mag * 0.0018)
     rel_floor = band_max_mag * 0.0018;
   double sql_scale = effective_sql / 3.8;
-  int is_live_sdr = (state->rtlsdr_mode || state->rtltcp_mode ||
-                     state->kiwisdr_mode || state->spyserver_mode);
-  double min_mag = is_live_sdr ? 0.008 : (MIN_ABS_MAG * 0.20);
-  int fail_cd = is_live_sdr ? 160 : 350;
+  const double min_mag = 0.008;
+  const int fail_cd = 350;
+
   for (int attempt = 0; attempt < MAX_STATIONS; attempt++) {
     double best_score = 0.0;
     int peak_bin = find_best_peak_bin(state, residual_mags, bin_cooldown, nbins,

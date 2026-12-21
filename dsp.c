@@ -13,12 +13,12 @@ void mask_guard_band(double *mags, int center_bin) {
   }
 }
 
-/* Subtract Hann-window main lobe & first sidelobes around an active SDR
- * tracker so closely spaced CW stations (85-130 Hz away) remain visible. */
+/* Subtract Hann-window main lobe & sidelobes around an active tracker so
+ * loud-station sidelobes don't fill MAX_STATIONS while nearby CW stays visible. */
 static void subtract_hann_template(double *mags, int center_bin) {
-  /* Normalized 16384-pt FFT (WIN_SIZE=12288) Hann spectral rolloff by |d| */
-  static const double hann_kernel[9] = {1.00,  0.72,  0.28,  0.07, 0.03,
-                                        0.015, 0.008, 0.005, 0.003};
+  static const double hann_kernel[12] = {1.00, 0.72, 0.28, 0.08, 0.04, 0.022,
+                                         0.014, 0.009, 0.006, 0.004, 0.003,
+                                         0.002};
   if (center_bin < 0 || center_bin >= NUM_BINS)
     return;
   double peak = mags[center_bin];
@@ -26,15 +26,15 @@ static void subtract_hann_template(double *mags, int center_bin) {
     peak = mags[center_bin - 1];
   if (center_bin + 1 < NUM_BINS && mags[center_bin + 1] > peak)
     peak = mags[center_bin + 1];
-  for (int g = -8; g <= 8; g++) {
+  for (int g = -11; g <= 11; g++) {
     int idx = center_bin + g;
     if (idx < 0 || idx >= NUM_BINS)
       continue;
     int ad = (g < 0) ? -g : g;
-    if (ad <= 2) {
+    if (ad <= 3) {
       mags[idx] = 0.0;
     } else {
-      double sub = peak * hann_kernel[ad] * 1.25;
+      double sub = peak * hann_kernel[ad] * 1.40;
       mags[idx] = (mags[idx] > sub) ? (mags[idx] - sub) : 0.0;
     }
   }
@@ -129,8 +129,6 @@ static void step_station_group(DecoderState *state, const double *raw_mags,
   if (active_cnt == 0)
     return;
 
-  int is_live_sdr = (state->rtlsdr_mode || state->rtltcp_mode ||
-                     state->kiwisdr_mode || state->spyserver_mode);
   int nn_active = (state->use_nn_decoder && (nn_morse_weights_loaded() ||
                                              nn_morse_ctc_weights_loaded()));
   int tone_det[MAX_STATIONS] = {0};
@@ -202,10 +200,7 @@ static void step_station_group(DecoderState *state, const double *raw_mags,
             fail_count[cb] = 0;
         }
       }
-      if (is_live_sdr)
-        subtract_hann_template(residual_mags, st->tracked_bin);
-      else
-        mask_guard_band(residual_mags, st->tracked_bin);
+      mask_guard_band(residual_mags, st->tracked_bin);
     }
   }
 }
@@ -295,6 +290,7 @@ void process_fft_frame(DecoderState *state, double step_ms) {
   int nbins = (state->active_bins >= 160 && state->active_bins <= NUM_BINS)
                   ? state->active_bins
                   : def_bins;
+  double span_hz = (double)nbins * BIN_HZ;
   state->frame_count++;
   if (state->qrn_hold_frames > 0)
     state->qrn_hold_frames--;
@@ -307,9 +303,8 @@ void process_fft_frame(DecoderState *state, double step_ms) {
       state->fail_count[b]--;
   }
 
-  /* Only decimate FFT rate to 100 Hz on ultra-wide (> 24 kHz, nbins > 2000)
-   * spans so 5k-20k spans and IARU WAV captures run at full 200 Hz. */
-  int run_fft = (nbins <= 2000 || (state->frame_count & 1u) == 0);
+  /* Decimate FFT rate to 100 Hz on ultra-wide (> 24 kHz) spans */
+  int run_fft = (span_hz <= 24000.0 || (state->frame_count & 1u) == 0);
 
   static double cached_mags[NUM_BINS];
   static double cached_band_max = 0.0;
@@ -338,7 +333,7 @@ void process_fft_frame(DecoderState *state, double step_ms) {
       disp_mags[b] = 0.0;
     }
 
-    if (nbins > 600)
+    if (span_hz > 7000.0)
       subtract_spectral_background(disp_mags, nbins);
 
     for (int b = 0; b < nbins; b++) {
@@ -355,9 +350,10 @@ void process_fft_frame(DecoderState *state, double step_ms) {
       mags[b] = 0.0;
   }
 
-  int is_live_sdr = (state->rtlsdr_mode || state->rtltcp_mode ||
-                     state->kiwisdr_mode || state->spyserver_mode);
-  int noise_start = (is_live_sdr && nbins > 500) ? 115 : 0;
+  int noise_start =
+      (state->iq_mode && span_hz > 24000.0) ? (int)llround(1350.0 / BIN_HZ) : 0;
+  if (noise_start >= nbins)
+    noise_start = 0;
   double effective_sql =
       state->squelch_snr +
       (state->auto_squelch ? state->dyn_squelch_offset : 0.0);
@@ -376,7 +372,8 @@ void process_fft_frame(DecoderState *state, double step_ms) {
              sizeof(state->local_noise_floor));
     }
 
-    int active_end = (nbins < 2400) ? nbins : 2400;
+    int max_nb_bins = (int)llround(28000.0 / BIN_HZ);
+    int active_end = (nbins < max_nb_bins) ? nbins : max_nb_bins;
     double nb_mult = (state->nb_thresh >= 2.0 && state->nb_thresh <= 8.0)
                          ? state->nb_thresh
                          : 3.5;
@@ -413,7 +410,7 @@ void process_fft_frame(DecoderState *state, double step_ms) {
     state->avg_noise_floor = ((1.0 - global_alpha) * state->avg_noise_floor) +
                              (global_alpha * instant_noise);
 
-    if (!is_live_sdr || nbins <= 600) {
+    if (span_hz <= 24000.0) {
       double max_local_nf = state->avg_noise_floor * 2.2;
       for (int b = 0; b < nbins; b++) {
         double alpha =
@@ -425,7 +422,7 @@ void process_fft_frame(DecoderState *state, double step_ms) {
           state->local_noise_floor[b] = max_local_nf;
       }
     } else {
-      const int sub_w = 420;
+      const int sub_w = (int)llround(5000.0 / BIN_HZ);
       for (int s0 = 0; s0 < nbins; s0 += sub_w) {
         int slen = (s0 + sub_w <= nbins) ? sub_w : (nbins - s0);
         double sub_nf = (slen >= 32)
@@ -458,14 +455,6 @@ void process_fft_frame(DecoderState *state, double step_ms) {
   step_station_group(state, mags, residual_mags, state->bin_cooldown,
                      state->fail_count, nbins, 0, effective_sql, step_ms, dt_s);
 
-  static double acq_min[NUM_BINS];
-  static int acq_min_init = 0;
-  if (!acq_min_init) {
-    for (int b = 0; b < NUM_BINS; b++)
-      acq_min[b] = 1.0;
-    acq_min_init = 1;
-  }
-
   for (int b = 0; b < nbins; b++) {
     double safe_nf = (state->local_noise_floor[b] > 1e-6)
                          ? state->local_noise_floor[b]
@@ -473,20 +462,7 @@ void process_fft_frame(DecoderState *state, double step_ms) {
     double inst_snr = residual_mags[b] / safe_nf;
     if (inst_snr > 12.0)
       inst_snr = 12.0;
-
-    if (is_live_sdr) {
-      double min_a = (inst_snr < acq_min[b]) ? 0.30 : 0.010;
-      acq_min[b] += min_a * (inst_snr - acq_min[b]);
-      if (acq_min[b] < 0.8)
-        acq_min[b] = 0.8;
-      double mod_ratio = inst_snr / acq_min[b];
-      double eff_snr = (mod_ratio >= 1.75) ? inst_snr : (inst_snr * 0.35);
-      double acc_a = (eff_snr > state->acq_accum[b]) ? 0.68 : 0.40;
-      state->acq_accum[b] =
-          ((1.0 - acc_a) * state->acq_accum[b]) + (acc_a * eff_snr);
-    } else {
-      state->acq_accum[b] = (0.55 * state->acq_accum[b]) + (0.45 * inst_snr);
-    }
+    state->acq_accum[b] = (0.55 * state->acq_accum[b]) + (0.45 * inst_snr);
   }
 
   if (!run_fft)
@@ -507,13 +483,14 @@ void process_fft_frame(DecoderState *state, double step_ms) {
     state->qrn_hold_frames = 40;
 
   if (state->frame_count >= 20 && state->avg_noise_floor >= 1e-6) {
-    if (!is_live_sdr || nbins <= 600) {
+    if (span_hz <= 24000.0) {
       acquire_new_stations(state, residual_mags, state->bin_cooldown,
                            band_max_mag, effective_sql, step_ms);
     } else {
-      const int win_w = 420;
-      const int step_w = 380;
-      int acq_start = 90;
+      const int win_w = (int)llround(5000.0 / BIN_HZ);
+      const int step_w = (int)llround(4500.0 / BIN_HZ);
+      int acq_start =
+          (state->iq_mode && span_hz > 24000.0) ? (int)llround(1050.0 / BIN_HZ) : 0;
       int saved_active = state->active_bins;
       double sub_res[NUM_BINS];
       for (int s0 = acq_start; s0 < nbins; s0 += step_w) {
@@ -524,7 +501,7 @@ void process_fft_frame(DecoderState *state, double step_ms) {
           break;
         int has_cand = 0;
         for (int b = s0; b < send; b++) {
-          if (state->bin_cooldown[b] == 0 && state->acq_accum[b] >= 2.6) {
+          if (state->bin_cooldown[b] == 0 && state->acq_accum[b] >= 3.2) {
             has_cand = 1;
             break;
           }
