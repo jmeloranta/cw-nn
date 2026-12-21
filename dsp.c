@@ -13,33 +13,6 @@ void mask_guard_band(double *mags, int center_bin) {
   }
 }
 
-/* Subtract Hann-window main lobe & sidelobes around an active tracker so
- * loud-station sidelobes don't fill MAX_STATIONS while nearby CW stays visible. */
-static void subtract_hann_template(double *mags, int center_bin) {
-  static const double hann_kernel[12] = {1.00, 0.72, 0.28, 0.08, 0.04, 0.022,
-                                         0.014, 0.009, 0.006, 0.004, 0.003,
-                                         0.002};
-  if (center_bin < 0 || center_bin >= NUM_BINS)
-    return;
-  double peak = mags[center_bin];
-  if (center_bin > 0 && mags[center_bin - 1] > peak)
-    peak = mags[center_bin - 1];
-  if (center_bin + 1 < NUM_BINS && mags[center_bin + 1] > peak)
-    peak = mags[center_bin + 1];
-  for (int g = -11; g <= 11; g++) {
-    int idx = center_bin + g;
-    if (idx < 0 || idx >= NUM_BINS)
-      continue;
-    int ad = (g < 0) ? -g : g;
-    if (ad <= 3) {
-      mags[idx] = 0.0;
-    } else {
-      double sub = peak * hann_kernel[ad] * 1.40;
-      mags[idx] = (mags[idx] > sub) ? (mags[idx] - sub) : 0.0;
-    }
-  }
-}
-
 static int detect_adjacent_station_qrm(const StationSnap *snap, int idx) {
   double my_freq = snap[idx].freq_hz;
   for (int j = 0; j < MAX_STATIONS; j++) {
