@@ -8,7 +8,7 @@ double correlator_eval_3probe(const DecoderState *state,
                               StationTracker *st, int use_long_win,
                               int close_qrm, double *out_i, double *out_q,
                               double *out_mag_l, double *out_mag_c,
-                              double *out_mag_r);
+                              double *out_mag_r, double *out_subhop_par);
 void correlator_pull_afc(StationTracker *st, int close_qrm, double mag_l,
                          double mag_c, double mag_r, double sum_i, double sum_q,
                          double dt_s);
