@@ -277,8 +277,11 @@ void process_station_morse(DecoderState *state, StationTracker *st,
     if (st->verified && st->log_idx >= 4 && st->silence_ms >= 2200.0)
       flush_station_log(state, st);
   }
+  int is_live_sdr = (state->rtlsdr_mode || state->rtltcp_mode ||
+                     state->kiwisdr_mode || state->spyserver_mode);
+  double base_verified_to = is_live_sdr ? 18000.0 : 9000.0;
   double verified_to =
-      (TRACKER_TIMEOUT_MS > 9000.0) ? TRACKER_TIMEOUT_MS : 9000.0;
+      (TRACKER_TIMEOUT_MS > base_verified_to) ? TRACKER_TIMEOUT_MS : base_verified_to;
   double timeout_ms = st->verified
                           ? verified_to
                           : ((st->early_redecoded && st->valid_elements >= 3)

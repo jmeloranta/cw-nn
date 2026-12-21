@@ -219,7 +219,17 @@ static int find_best_peak_bin(const DecoderState *state,
   for (int b = 5; b < nbins - 5; b++) {
     if (bin_cooldown[b] > 0)
       continue;
-    double inst_snr = residual_mags[b] / state->local_noise_floor[b];
+    double raw_snr = residual_mags[b] / state->local_noise_floor[b];
+    double inst_snr = raw_snr;
+    if (is_live_sdr) {
+      /* 3-bin Hann main-lobe matched filter: preserves coherent CW tones
+       * (~0.72 side bins) while attenuating single-bin impulse glitches. */
+      double lobe_mag = (0.50 * residual_mags[b - 1] + residual_mags[b] +
+                         0.50 * residual_mags[b + 1]) /
+                        1.72;
+      inst_snr = lobe_mag / state->local_noise_floor[b];
+    }
+
     int strong_onset = (inst_snr >= (5.10 * sql_scale) &&
                         state->acq_accum[b] >= (3.80 * sql_scale));
     int weak_sustained = (inst_snr >= (4.50 * sql_scale) &&
