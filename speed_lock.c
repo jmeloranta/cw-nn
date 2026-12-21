@@ -137,6 +137,7 @@ static double score_early_dot_hypothesis(const StationTracker *st,
   }
   return (words > 0) ? (total_cost / (double)words) : 1e9;
 }
+
 void redecode_early_characters(DecoderState *state, StationTracker *st) {
   if (!st || st->early_redecoded || st->early_buf_len < 6)
     return;
@@ -182,16 +183,10 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
   double word_gap_thresh = (st->est_char_gap_ms * mult > st->est_dot_ms * 3.25)
                                ? (st->est_char_gap_ms * mult)
                                : (st->est_dot_ms * 3.25);
-  int use_nn = 0;
-  if (use_nn) {
-    st->nn.prev_f0 = 0.0f;
-    memset(st->nn.elem_valid, 0, sizeof(st->nn.elem_valid));
-    memset(st->nn.gap_valid, 0, sizeof(st->nn.gap_valid));
-    memset(st->nn.char_valid, 0, sizeof(st->nn.char_valid));
-    for (int i = 0; i < st->early_buf_len; i++)
-      nn_morse_on_element_end(&st->nn, i, st->early_elem_durs,
-                              st->early_elem_gaps, st->est_dot_ms);
-  }
+  int heavy_bug_early =
+      (st->est_dot_ms > 1.0 && st->est_dah_ms > st->est_dot_ms * 3.55);
+  int use_nn = (state->use_nn_decoder && nn_morse_weights_loaded() &&
+                !heavy_bug_early);
   nn_morse_bind_viterbi(use_nn ? &st->nn : NULL);
   for (int i = 0; i < st->early_buf_len; i++) {
     if (i > 0 && st->early_elem_gaps[i] >= word_gap_thresh && wlen > 0) {
@@ -217,6 +212,7 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
       wlen = 0;
       wstart = i;
       lead_gap = st->early_elem_gaps[i];
+      nn_morse_bind_viterbi(NULL);
     }
     if (wlen < 32) {
       word_durs[wlen] = st->early_elem_durs[i];
