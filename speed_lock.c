@@ -345,7 +345,7 @@ static int try_split_two_word_viterbi(const StationTracker *st, double win_dot,
   if (!k1 && !k2)
     return 0;
 
-  snprintf(out_pair, out_cap, "%s %s", w1, w2);
+  snprintf(out_pair, out_cap, "%.30s %.30s", w1, w2);
   return 1;
 }
 
