@@ -36,6 +36,25 @@ local IARU_SOCIETIES = {
   NARS = true,
 }
 
+local function match_iaru_society(tok)
+  if not tok or tok == "" then return nil end
+  if IARU_SOCIETIES[tok] then return tok end
+  if #tok >= 3 and #tok <= 6 and tok:match("^[A-Z0-9]+$") then
+    local best_soc, best_d = nil, 2
+    for soc, _ in pairs(IARU_SOCIETIES) do
+      if math.abs(#soc - #tok) <= 1 then
+        local d = cw.morse_dist(tok, soc)
+        if d < best_d then
+          best_d = d
+          best_soc = soc
+        end
+      end
+    end
+    if best_d == 1 then return best_soc end
+  end
+  return nil
+end
+
 local function is_hq_call(tok)
   if not tok or tok == "" then return false end
   local base = common.split_portable(tok)
@@ -47,7 +66,6 @@ local function is_hq_call(tok)
       and pfx:match("[A-Z]") ~= nil
       and cw.has_call_shape(base)
 end
-
 local function parse_itu_zone(tok)
   if not tok or #tok < 1 or #tok > 2 then return nil, nil end
   local out = {}
@@ -120,8 +138,9 @@ local function parse_iaru_exchange(tokens, idx)
   if not RST_TOK[pfx] then return "QSO" end
   local ex = (#t1 > 3) and t1:sub(4, 9) or tokens[idx + 2]
   if not ex or ex == "" or POST_RST_WORDS[ex] then return "QSO" end
-  if IARU_SOCIETIES[ex] then
-    return "5NN " .. ex
+  local soc = match_iaru_society(ex)
+  if soc then
+    return "5NN " .. soc
   end
   local z, zs = parse_itu_zone(ex)
   if z then
