@@ -55,8 +55,12 @@ void kalman_update_freq(StationTracker *st, double z_hz, double dt_s) {
   double f_pred = st->kf_freq_hz + st->kf_drift_hz_s * dt_s;
   double d_pred = st->kf_drift_hz_s;
 
-  const double q_freq = 0.8;
-  const double q_drift = 0.20;
+  double y = z_hz - f_pred;
+  if (st->verified && st->kf_p00 < 2.5 && fabs(y) > 14.0)
+    return;
+
+  const double q_freq = 0.6;
+  const double q_drift = 0.12;
 
   double p00 = st->kf_p00 + dt_s * (st->kf_p10 + st->kf_p01) +
                dt_s * dt_s * st->kf_p11 + q_freq * dt_s;
@@ -64,8 +68,7 @@ void kalman_update_freq(StationTracker *st, double z_hz, double dt_s) {
   double p10 = st->kf_p10 + dt_s * st->kf_p11;
   double p11 = st->kf_p11 + q_drift * dt_s;
 
-  const double r_meas = 3.5;
-  double y = z_hz - f_pred;
+  const double r_meas = st->verified ? 5.5 : 3.5;
   double s = p00 + r_meas;
 
   double k0 = p00 / s;
@@ -74,10 +77,10 @@ void kalman_update_freq(StationTracker *st, double z_hz, double dt_s) {
   st->kf_freq_hz = f_pred + k0 * y;
   st->kf_drift_hz_s = d_pred + k1 * y;
 
-  if (st->kf_drift_hz_s > 6.0)
-    st->kf_drift_hz_s = 6.0;
-  if (st->kf_drift_hz_s < -6.0)
-    st->kf_drift_hz_s = -6.0;
+  if (st->kf_drift_hz_s > 2.5)
+    st->kf_drift_hz_s = 2.5;
+  if (st->kf_drift_hz_s < -2.5)
+    st->kf_drift_hz_s = -2.5;
 
   st->kf_p00 = (1.0 - k0) * p00;
   st->kf_p01 = (1.0 - k0) * p01;
@@ -97,9 +100,10 @@ void update_station_frequency(StationTracker *st, const double *mags,
   int best_bin = pred_bin;
   double best_mag = mags[pred_bin];
   int search_radius = st->verified ? 1 : 2;
+  double hop_bias = st->verified ? 1.18 : 1.0;
   for (int d = -search_radius; d <= search_radius; d++) {
     int b = pred_bin + d;
-    if (b >= 0 && b < NUM_BINS && mags[b] > best_mag) {
+    if (d != 0 && b >= 0 && b < NUM_BINS && mags[b] > best_mag * hop_bias) {
       best_mag = mags[b];
       best_bin = b;
     }

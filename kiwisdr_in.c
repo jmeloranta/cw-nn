@@ -385,6 +385,9 @@ static void push_kiwi_iq(KiwiSdrSession *k, const uint8_t *pkt, size_t len) {
   if (k->has_seq) {
     if (seq != k->last_seq + 1u) {
       k->pkt_drops++;
+      memset(k->i_hist, 0, sizeof(k->i_hist));
+      memset(k->q_hist, 0, sizeof(k->q_hist));
+      atomic_store(&k->fade_rem, 240);
       fprintf(stderr, "[KIWISDR] Seq drop: %u -> %u\n", k->last_seq, seq);
     }
     double gap_ms = (double)(t_ns - k->last_pkt_ns) * 1e-6;

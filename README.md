@@ -11,7 +11,9 @@ neural network decoding pipeline.
   via SpyServer (`spyserver_in.c`, `ui_spyserver.c` with automatic DDC panning),
   RTL-SDR / `rtl_tcp` I/Q streams, or KiwiSDR receivers using shared
   Hann/Blackman-sinc resampling, polyphase I/Q decimation (`window.c`), a 1.0 s
-  jitter buffer, and `TCP_QUICKACK` stall mitigation (`kiwisdr_in.c`).
+  jitter buffer, and `TCP_QUICKACK` stall mitigation (`kiwisdr_in.c`), with full
+  200 Hz acquisition frame rates up to 48 kHz spans (`dsp.c`, `dsp_acq.c`) and
+  immediate amber candidate track highlighting (`ui_channels.c`, `ui_spectrum.c`).
 - **Live Stream WAV Recorder (`wav_rec.c`):** Captures pre-DSP 192 kHz 16-bit
   PCM `.wav` recordings (2-channel stereo I/Q for Airspy SpyServer, RTL-SDR,
   `rtl_tcp`, and KiwiSDR; 1-channel audio for sound cards) via the GTK4 toolbar
@@ -33,7 +35,7 @@ neural network decoding pipeline.
   `CTC v6` BiGRU (40 classes, incorporating inter-hop phase velocity `cur_dphi`,
   4-subhop peak-to-average beat ratio `cur_par`, and 8 phase-normalized 4-subhop
   complex baseband `(I, Q)` channels) in `nn_morse.c` with 16-beam `MASTER.SCP`
-  (automatically disabled in `general.lua` ragchew mode) and ITU
+  (automatically disabled in `general.lua` and `raw.lua` modes) and ITU
   callsign-structure CTC search, 64-element Viterbi/NN buffers, rolling CTC
   phrase retention across split bursts, pre-trigger complex I/Q and sub-hop
   edge replay (`dsp_acq.c`), multi-hypothesis turnover speed locking
@@ -46,7 +48,7 @@ neural network decoding pipeline.
   callsigns), rejoins QSB-split callsigns (`KE 0UI`, `ES 9C`, `K1TT T`),
   recovers clipped opening characters, and filters non-`MASTER.SCP` QRM
   mashups before track verification while bypassing `MASTER.SCP` callsign
-  substitution when `scripts/general.lua` (`NN_BEAM_MODE_GENERAL`) is active.
+  substitution when `NN_BEAM_MODE_GENERAL` (`general.lua` / `raw.lua`) is active.
 - **Lua Post-Processing & Spot Extraction (`lua_post.c`, `ui_settings_popover.c`):**
   Pre-warms per-tracker isolated Lua VMs (plus a private verification worker VM)
   with minimal standard libraries (`base`, `package`, `table`, `string`, `math`)
@@ -64,14 +66,15 @@ neural network decoding pipeline.
   `~/.cache/cwskimmer_callcache.txt` (1-hour TTL on transient errors). Filtering
   rules live in Lua, and runtime controls (enable toggle, cache counts, and
   `Clear Cache`) live in the GTK4 `Settings` popover.
-- **Co-Channel & Pileup Separation:** Uses sub-bin 3-probe phasor cancellation
-  with 2x2 Hermitian Gram projection for close-spaced (`8`–`45 Hz`) simultaneous
-  keying—including strong unverified pileup interferers (`correlator_probe.c`,
-  `dsp.c`), 3-channel co-channel and off-center (`+/-9 Hz`) pileup shadow
-  trackers (`cochannel_shadow.c`), QSB trough envelope tracking with transient
-  click clamping (`correlator.c`), and toggleable QRN impulse blanking across
-  both the FFT decoder (`dsp.c`) and speaker monitor (`mon_out.c`, `--nb` /
-  `--no-nb`, `--nb-level`, and toolbar `NB` + `Settings` controls).
+- **Co-Channel, QSB & Pileup Separation:** Uses sub-bin 3-probe phasor
+  cancellation with 2x2 Hermitian Gram projection for close-spaced (`8`–`45 Hz`)
+  simultaneous keying—including strong unverified pileup interferers
+  (`correlator_probe.c`, `dsp.c`), 3-channel co-channel and off-center (`+/-9 Hz`)
+  pileup shadow trackers (`cochannel_shadow.c`), QSB trough envelope tracking
+  with transient click clamping and phase-coherent deep-fade detection
+  (`correlator.c`), and toggleable QRN impulse blanking across both the FFT
+  decoder (`dsp.c`) and speaker monitor (`mon_out.c`, `--nb` / `--no-nb`,
+  `--nb-level`, and toolbar `NB` + `Settings` controls).
 - **Steady-State Plateau SNR & Clean Contest Spotting (`spots.c`):** Measures
   signal strength from steady-state key-down plateaus, keeps duplicate re-spot
   prevention (256-entry spot and S&P history rings) and worked-station /
@@ -130,8 +133,9 @@ regenerating the other headers, run `make train-ctc` or `make train-acq`.)*
 ./skimmer -q --nn --iq --lua scripts/iaru.lua Winrad_20090913_202519Z_7020kHz.wav
 ./skimmer -q --nn --lua scripts/cqww.lua test_contest.wav
 
-# Headless mode with the general band / ragchew profile
+# Headless mode with the general band / ragchew profile or raw pass-through mode
 ./skimmer -q --nn --lua scripts/general.lua test_track1.wav
+./skimmer -q --lua scripts/raw.lua test_track1.wav
 
 # Headless mode using the classical Viterbi decoder (no neural network)
 ./skimmer -q --no-nn --lua scripts/general.lua test_track1.wav
@@ -179,6 +183,9 @@ CWSKIMMER_NO_ONLINE_VERIFY=1 ./skimmer -q --nn test_contest.wav
   while setting `cw.set_beam_mode("general")` to bypass `MASTER.SCP` callsign
   substitution across CTC beam search, token splitting/rejoining, and Lua
   post-processing.
+- `scripts/raw.lua`: Pass-through profile that disables all Lua token rewriting,
+  DX spot extraction, and HamDB lookups while enabling `cw.set_beam_mode("general")`
+  to prevent `MASTER.SCP` callsign substitution.
 - `scripts/common.lua`: Shared helpers (`split_portable`, `is_dit_noise`,
   `extract_spots` supporting run-station triggers `CQ`, `TEST`, `QRZ?`, and `TU`,
   plus opt-in `allow_qso_spots` for `DE` and `<CALL> 5NN` QSO exchanges,
