@@ -138,6 +138,11 @@ double eval_station_correlator_snr(const DecoderState *state,
   nn_morse_set_qrm(&st->nn, st->qrm_collision);
   nn_morse_set_probes(&st->nn, mag_l, mag_c, mag_r);
   nn_morse_set_beat_feats(&st->nn, dphi_norm, subhop_par, sub_iq);
+  if (st->nn.enabled) {
+    float probe5_iq[10] = {0};
+    correlator_eval_5probe_iq(state, st, use_long_win, probe5_iq);
+    nn_morse_set_probe5_iq(&st->nn, probe5_iq);
+  }
 
   double min_mag_gate = band_noise_floor * 0.35;
   double local_snr = (det_mag > min_mag_gate) ? (det_mag / st->env_low) : 0.0;

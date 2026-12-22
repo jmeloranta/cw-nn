@@ -31,6 +31,7 @@ typedef struct {
   float cur_dphi;
   float cur_par;
   float cur_sub_iq[8];
+  float cur_probe5_iq[10];
   float probe_l;
   float probe_c;
   float probe_r;
@@ -73,6 +74,7 @@ void nn_morse_set_probes(NNMorseState *nn, double mag_l, double mag_c,
                          double mag_r);
 void nn_morse_set_beat_feats(NNMorseState *nn, double dphi_norm,
                              double subhop_par, const float sub_iq[8]);
+void nn_morse_set_probe5_iq(NNMorseState *nn, const float probe5_iq[10]);
 
 void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
                          double env_high, const double bins5[5], double step_ms,

@@ -123,8 +123,21 @@ static char id_to_char(int id) {
   return '\0';
 }
 
+void nn_morse_set_probe5_iq(NNMorseState *nn, const float probe5_iq[10]) {
+  if (!nn)
+    return;
+  if (probe5_iq) {
+    for (int i = 0; i < 10; i++)
+      nn->cur_probe5_iq[i] = clampf(probe5_iq[i], -1.5f, 1.5f);
+  } else {
+    memset(nn->cur_probe5_iq, 0, sizeof(nn->cur_probe5_iq));
+  }
+}
+
 int nn_morse_weights_loaded(void) { return NN_HAS_WEIGHTS; }
+
 int nn_morse_ctc_weights_loaded(void) { return NN_CTC_HAS_WEIGHTS; }
+
 void nn_morse_set_phase_coh(NNMorseState *nn, double coh) {
   if (nn)
     nn->cur_coh = clampf((float)coh, -1.0f, 1.0f);
