@@ -112,6 +112,11 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
        strncmp(in_word + 1, "TU", 2) == 0))
     in_word++;
   size_t len = strlen(in_word);
+  if (st && st->last_callsign[0] != '\0' &&
+      (strcmp(in_word, "NST") == 0 || strcmp(in_word, "TST") == 0)) {
+    snprintf(out_word, out_cap, "TEST");
+    return;
+  }
   if ((in_word[0] == 'E' || in_word[0] == 'T') && len >= 9 && (len % 2) == 1 &&
       (calldb_count() <= 0 || !calldb_exists(in_word))) {
     size_t half = (len - 1) / 2;
