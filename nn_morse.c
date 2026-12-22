@@ -799,6 +799,7 @@ static void ctc_beam_insert(CtcBeam *arr, int *cnt, int cap, const char *seq,
     b->lm = lm;
   }
 }
+
 int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
                                char *out_word, size_t out_cap,
                                float *out_conf) {
@@ -819,7 +820,7 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
   int use_scp = (atomic_load(&g_ctc_beam_mode) != NN_BEAM_MODE_GENERAL);
   int cap_stride = (nn->ctc_stride > 0) ? nn->ctc_stride : 1;
   int desired_stride =
-      (target_dot_ms > 10.0) ? (int)llround(target_dot_ms / 16.0) : cap_stride;
+      (target_dot_ms > 10.0) ? (int)llround(target_dot_ms / 13.0) : cap_stride;
   if (desired_stride < 1)
     desired_stride = 1;
   if (desired_stride > 8)
@@ -1066,6 +1067,7 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
   }
   return wlen;
 }
+
 int nn_morse_ctc_decode(const NNMorseState *nn, char *out_word, size_t out_cap,
                         float *out_conf) {
   return nn_morse_ctc_decode_scaled(nn, 0.0, out_word, out_cap, out_conf);
@@ -1089,6 +1091,7 @@ double nn_morse_viterbi_glitch_cost(int elem_idx) {
   double pg = exp((double)g_bound_nn->elem_mark_logp[elem_idx][2]);
   return (pg > 0.55) ? (-0.95 * ((pg - 0.55) / 0.45)) : 0.0;
 }
+
 double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
   if (!g_bound_nn || end_elem_idx < 0 || end_elem_idx >= NN_MAX_SLOTS)
     return 0.0;
@@ -1123,6 +1126,7 @@ double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
   }
   return (double)clampf(cost, -0.60f, 0.15f);
 }
+
 double nn_morse_viterbi_word_bonus(int elem_idx) {
   if (!g_bound_nn || elem_idx < 3 || elem_idx >= NN_MAX_SLOTS ||
       !g_bound_nn->gap_valid[elem_idx])
