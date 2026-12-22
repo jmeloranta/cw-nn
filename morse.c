@@ -22,7 +22,7 @@ static double interpolate_edge_fraction(const StationTracker *st, int rising) {
     frac = 0.15;
   if (frac > 0.85)
     frac = 0.85;
-  if (st->verified && st->sub_edge_frac > 0.0 && st->sub_edge_frac != 0.5) {
+  if (st->sub_edge_frac > 0.0 && st->sub_edge_frac != 0.5) {
     frac = 0.65 * st->sub_edge_frac + 0.35 * frac;
   }
   return frac;
