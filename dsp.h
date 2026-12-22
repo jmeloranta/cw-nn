@@ -10,6 +10,7 @@ typedef struct {
   double env_low;
   uint8_t active;
   uint8_t verified;
+  uint8_t confirmed_sig;
 } StationSnap;
 
 void fft_radix2(double *real, double *imag, int n);

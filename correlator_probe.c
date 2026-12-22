@@ -47,14 +47,19 @@ static int find_qrm_interferers(const StationSnap *snap, int st_idx,
   cands[0] = cands[1] = NULL;
 
   for (int j = 0; j < MAX_STATIONS; j++) {
-    if (j == st_idx || !snap[j].active || !snap[j].verified)
+    if (j == st_idx || !snap[j].active ||
+        (!snap[j].verified && !snap[j].confirmed_sig))
       continue;
     double adf = fabs(snap[j].freq_hz - st->kf_freq_hz);
-    if (adf < 8.0 || adf > 220.0)
+    double min_adf = snap[j].verified ? 8.0 : 18.0;
+    if (adf < min_adf || adf > 220.0)
       continue;
-    double min_env = (adf < 14.0) ? (st->env_high * 1.35)
-                                  : ((adf < 25.0) ? (st->env_high * 1.15)
-                                                  : (st->env_high * 0.55));
+    double min_env =
+        !snap[j].verified
+            ? (st->env_high * 1.15)
+            : ((adf < 14.0) ? (st->env_high * 1.35)
+                            : ((adf < 25.0) ? (st->env_high * 1.15)
+                                            : (st->env_high * 0.55)));
     if (snap[j].env_high < min_env)
       continue;
 

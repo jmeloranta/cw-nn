@@ -95,6 +95,10 @@ static void step_station_group(DecoderState *state, const double *raw_mags,
     snap[i].env_low = state->stations[i].env_low;
     snap[i].active = (uint8_t)(state->stations[i].active != 0);
     snap[i].verified = (uint8_t)(state->stations[i].verified != 0);
+    snap[i].confirmed_sig =
+        (uint8_t)(state->stations[i].early_buf_len >= 3 &&
+                  state->stations[i].env_high >
+                      state->stations[i].env_low * 4.2);
     if (state->stations[i].active &&
         (state->stations[i].verified != 0) == verified_pass)
       active_idx[active_cnt++] = i;
