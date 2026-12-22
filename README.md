@@ -24,18 +24,27 @@ neural network decoding pipeline.
   `--spyserver-gain`) and discovers public KiwiSDR nodes with local disk caching
   (`~/.cache/cwskimmer_kiwisdr.js`), parallel `/status` probing to filter out
   `ext_api=0` nodes, and one-click `Auto-Connect Open API` selection.
-- **Hybrid Neural Network & Viterbi Decoding:** Combines a 16-channel
-  spectro-temporal + envelope neural network (`v10` CNN) and an 18-channel
-  `CTC v4` BiGRU (40 classes, including inter-hop phase velocity `cur_dphi`) in
-  `nn_morse.c` with 16-beam `MASTER.SCP` and ITU callsign-structure CTC
-  search, pre-trigger neural replay (`dsp_acq.c`), multi-hypothesis speed
-  locking (`speed_lock.c`), neural WPM estimation (`nn_wpm.c`), and cross-word
-  candidate reranking (`nn_rerank.c`).
+- **2D Time-Frequency Acquisition CNN (`nn_acq.c`):** Evaluates `16 x 9`
+  noise-normalized log-SNR time-frequency patches (`v1` 2D CNN) to detect weak
+  DX stations while rejecting key clicks, unkeyed carriers, and far Hann
+  window sidelobes before allocating tracker slots.
+- **Hybrid Neural Network & 64-Element Viterbi Decoding:** Combines a 16-channel
+  spectro-temporal + envelope neural network (`v10` CNN) and a 26-channel
+  `CTC v6` BiGRU (40 classes, incorporating inter-hop phase velocity `cur_dphi`,
+  4-subhop peak-to-average beat ratio `cur_par`, and 8 phase-normalized 4-subhop
+  complex baseband `(I, Q)` channels) in `nn_morse.c` with 16-beam `MASTER.SCP`
+  and ITU callsign-structure CTC search, 64-element Viterbi/NN buffers,
+  rolling CTC phrase retention across split bursts, pre-trigger complex I/Q and
+  sub-hop edge replay (`dsp_acq.c`), multi-hypothesis turnover speed locking
+  (`speed_lock.c`), hand-key/Farnsworth timing tolerance (`viterbi_score.c`),
+  neural WPM estimation (`nn_wpm.c`), and normalized cross-word candidate
+  reranking (`nn_rerank.c`).
 - **Glued/Split Token Recovery & Callsign Correction (`morse_tokens.c`, `morse_callcorr.c`, `morse_emit.c`):**
-  Splits glued contest exchanges (`285NN`, `28ENN`, `HA3NUT4`, and trailing
-  `MASTER.SCP` callsigns), rejoins QSB-split callsigns (`KE 0UI`, `ES 9C`),
-  recovers clipped opening characters, and filters non-`MASTER.SCP` QRM
-  mashups before track verification.
+  Splits glued contest exchanges (`285NN`, `28ENN`, `HA3NUT4`, `NST`/`TST`
+  contest tokens, `E`/`T`-prefixed repeated callsigns, and trailing `MASTER.SCP`
+  callsigns), rejoins QSB-split callsigns (`KE 0UI`, `ES 9C`), recovers clipped
+  opening characters, and filters non-`MASTER.SCP` QRM mashups before track
+  verification.
 - **Lua Post-Processing & Spot Extraction (`lua_post.c`):** Pre-warms
   per-tracker isolated Lua VMs (plus a private verification worker VM) with
   minimal standard libraries (`base`, `package`, `table`, `string`, `math`) and
@@ -53,12 +62,12 @@ neural network decoding pipeline.
   `Clear Cache`) live in the GTK4 `Settings` popover.
 - **Co-Channel & Pileup Separation:** Uses sub-bin 3-probe phasor cancellation
   with 2x2 Hermitian Gram projection for close-spaced (`8`–`45 Hz`) simultaneous
-  keying (`correlator_probe.c`), dual low/high-threshold co-channel shadow
-  trackers including zero-beat high-contrast pileups (`cochannel_shadow.c`,
-  `dsp.c`), QSB trough envelope tracking (`correlator.c`), and toggleable QRN
-  impulse blanking across both the FFT decoder (`dsp.c`) and speaker monitor
-  (`mon_out.c`, `--nb` / `--no-nb`, `--nb-level`, and toolbar `NB` +
-  `Settings` controls).
+  keying—including strong unverified pileup interferers (`correlator_probe.c`,
+  `dsp.c`), 3-channel co-channel and off-center (`+/-9 Hz`) pileup shadow
+  trackers (`cochannel_shadow.c`), QSB trough envelope tracking with transient
+  click clamping (`correlator.c`), and toggleable QRN impulse blanking across
+  both the FFT decoder (`dsp.c`) and speaker monitor (`mon_out.c`, `--nb` /
+  `--no-nb`, `--nb-level`, and toolbar `NB` + `Settings` controls).
 - **Steady-State Plateau SNR & Clean Contest Spotting (`spots.c`):** Measures
   signal strength from steady-state key-down plateaus, keeps duplicate re-spot
   prevention (256-entry spot and S&P history rings) and worked-station /
@@ -89,8 +98,9 @@ neural network decoding pipeline.
 ## Building
 
 ### Option A: Standard Build (Using Pre-Trained Weights)
-If `nn_weights.h`, `nn_wpm_weights.h`, `nn_rerank_weights.h`, and
-`nn_ctc_weights.h` are already present in the repository:
+If `nn_weights.h`, `nn_wpm_weights.h`, `nn_rerank_weights.h`,
+`nn_ctc_weights.h`, and `nn_acq_weights.h` are already present in the
+repository:
 ```bash
 make
 ```
@@ -99,12 +109,12 @@ make
 Training is isolated from regular `make` builds and only runs when explicitly
 requested. If any `Winrad*.wav` I/Q recordings are present in the project
 directory, `gen_nn_data` samples background noise from the first matching file
-and `gen_ctc_data` samples across all matching files:
+while `gen_ctc_data` and `gen_acq_data` sample across all matching files:
 ```bash
 make train
 ```
-*(To retrain only the CTC model without regenerating the other headers, run
-`make train-ctc && make`.)*
+*(To retrain only the CTC CRNN or 2D Acquisition CNN individually without
+regenerating the other headers, run `make train-ctc` or `make train-acq`.)*
 
 ## Usage
 
@@ -148,14 +158,16 @@ CWSKIMMER_NO_ONLINE_VERIFY=1 ./skimmer -q --nn test_contest.wav
 ```
 
 ## Lua Profiles
-- `scripts/contest.lua` (default): Contest arbitration across Viterbi, CTC, and
-  `MASTER.SCP` neighbor candidates, `SNN`/`VNN`/`HNN` -> `5NN` normalization,
-  run-station-only `extract_spots(ctx)` trigger extraction (with S&P separation
-  for pileup callers), and HamDB verification hooks.
+- `scripts/contest.lua` (default): Contest arbitration across Viterbi, single-
+  and multi-word CTC phrases, and `MASTER.SCP` neighbor candidates,
+  `SNN`/`VNN`/`HNN` -> `5NN` normalization, run-station-only `extract_spots(ctx)`
+  trigger extraction (with S&P separation for pileup callers), and HamDB
+  verification hooks.
 - `scripts/iaru.lua`: Wraps `scripts/contest.lua` with 5..6 character `*HQ`
-  callsign handling (even when unlisted in `MASTER.SCP` or HamDB), ITU zone
-  (`1`–`90`) cut-digit parsing (with post-RST prosign guards), and IARU
-  member-society abbreviations, spotting active run stations only.
+  callsign handling (preserving portable suffixes and working even when unlisted
+  in `MASTER.SCP` or HamDB), ITU zone (`1`–`90`) cut-digit parsing (with
+  post-RST prosign guards), and exact + 1-element fuzzy IARU member-society
+  abbreviations, spotting active run stations only.
 - `scripts/cqww.lua`: Wraps `scripts/contest.lua` with soft CQ zone (`1`–`40`)
   prefix cross-checks across all 40 zones and run-station-only spot triggers.
 - `scripts/general.lua`: Preserves Q-codes, ragchew vocabulary, prosigns, and
@@ -165,6 +177,7 @@ CWSKIMMER_NO_ONLINE_VERIFY=1 ./skimmer -q --nn test_contest.wav
   plus opt-in `allow_qso_spots` for `DE` and `<CALL> 5NN` QSO exchanges,
   `is_us_prefix`, `should_online_verify`, and `filter_online_spot`), resolved
   automatically via `package.path`.
+
 ## Regression Tests
 The `Makefile` includes synthetic multi-station test generators covering QSB
 fading, VFO drift, QRN static bursts, speed shifts, dense contest pileups, and
