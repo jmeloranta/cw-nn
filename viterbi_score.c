@@ -54,6 +54,8 @@ double score_viterbi_char(const double *durs, const double *gaps, int start,
   double dah_u = dah_ms / dot_ms;
   double base_thresh_u = (1.0 + dah_u) * 0.48;
   double sigma_dah_u = dah_u * 0.24;
+  double char_gap_u = (char_gap_ms > dot_ms * 2.5) ? (char_gap_ms / dot_ms) : 3.0;
+  double free_gap_u = 1.65 + ((char_gap_u > 3.0) ? ((char_gap_u - 3.0) * 0.35) : 0.0);
 
   char pat[8];
   double elem_cost = 0.0;
@@ -74,10 +76,11 @@ double score_viterbi_char(const double *durs, const double *gaps, int start,
       elem_cost += 0.5 * diff * diff + nn_morse_viterbi_mark_cost(start + k, 0);
     } else {
       pat[k] = '-';
-      double diff = (u - dah_u) / sigma_dah_u;
-      if (start == 0 && k == 0 && u > dah_u && u <= dah_u * 1.85) {
-        diff = (u - dah_u) / (dah_u * 0.45);
-      }
+      double sig_u = (u > dah_u && u <= dah_u * 1.75)
+                         ? ((start == 0 && k == 0) ? (dah_u * 0.45)
+                                                   : (dah_u * 0.38))
+                         : sigma_dah_u;
+      double diff = (u - dah_u) / sig_u;
       elem_cost += 0.5 * diff * diff + nn_morse_viterbi_mark_cost(start + k, 1);
     }
 
@@ -86,8 +89,8 @@ double score_viterbi_char(const double *durs, const double *gaps, int start,
       if (g > max_intra_gap)
         return 1e9;
       double g_u = g / dot_ms;
-      if (g_u > 1.65) {
-        double g_pen = (g_u - 1.35) / 0.52;
+      if (g_u > free_gap_u) {
+        double g_pen = (g_u - (free_gap_u - 0.30)) / 0.55;
         elem_cost += 0.5 * g_pen * g_pen;
       }
     }
@@ -111,11 +114,11 @@ double score_viterbi_char(const double *durs, const double *gaps, int start,
   }
   if (len == 5 && ch == '/') {
     if (!has_slash &&
-        (callsign_state == 3 ||
+        ((callsign_state == 3 && suffix_len >= 2) ||
          (callsign_state == 1 && prefix_len >= 2 && prefix_len <= 3))) {
       cost += 0.85;
     } else {
-      cost += 2.40;
+      cost += 2.60;
     }
   }
 
