@@ -671,9 +671,9 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
       st->est_dah_ms = 0.78 * st->est_dah_ms + 0.22 * win_dah;
     }
   }
-  if ((st->viterbi_len == 1 && !st->verified &&
-       (decoded_word[0] == 'E' || decoded_word[0] == 'T' ||
-        decoded_word[0] == '?')) ||
+  if ((st->viterbi_len == 1 &&
+       (decoded_word[0] == 'E' || decoded_word[0] == '?' ||
+        (!st->verified && decoded_word[0] == 'T'))) ||
       has_bad_qmark(decoded_word) || is_sidelobe_dit_chatter(decoded_word)) {
     st->viterbi_len = 0;
     return;
@@ -681,3 +681,4 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
   emit_word_and_space(state, st, decoded_word, add_word_space);
   st->viterbi_len = 0;
 }
+

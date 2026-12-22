@@ -29,6 +29,23 @@ local function token_in_log(log_buf, tok)
   return false
 end
 
+local function valid_ctc_phrase(ctc, has_db)
+  if not has_db then return false end
+  local has_scp_call = false
+  local tok_cnt = 0
+  for w in ctc:gmatch("%S+") do
+    tok_cnt = tok_cnt + 1
+    if is_dit_noise(w) then return false end
+    local base = split_portable(w)
+    if cw.has_call_shape(base) and cw.in_scp(base) then
+      has_scp_call = true
+    elseif not cw.is_abbrev(w) and not w:match("^%d%d?%d?$") then
+      return false
+    end
+  end
+  return tok_cnt >= 2 and has_scp_call
+end
+
 local function arb_score(c, ref_cost)
   local s = 0.0
   if c.vit_cost and ref_cost then
@@ -79,6 +96,15 @@ function pick_token(ctx)
     is_runner = not vit_has_space and ctx.runner_call ~= "" and v_base == ctx.runner_call,
     in_log = not vit_has_space and token_in_log(ctx.log_buf, v_base),
   }}
+  if not cands[1].in_scp and ctc ~= "" and ctc:find(" ", 1, true)
+      and not ctx.qrm_collision and conf >= 0.78
+      and valid_ctc_phrase(ctc, has_db) then
+    local ctc_norm = ctc:gsub(" ", "")
+    if cw.morse_dist(vit_norm, ctc_norm) <= 2 then
+      return ctc
+    end
+  end
+
   if not cands[1].in_scp and ctc ~= "" and not ctc:find(" ", 1, true)
       and not is_dit_noise(ctc) then
     local c_base, c_suf = split_portable(ctc)
