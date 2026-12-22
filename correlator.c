@@ -133,6 +133,7 @@ double eval_station_correlator_snr(const DecoderState *state,
         det_mag *= (0.85 + 0.15 * coh);
     }
   }
+  st->last_coh = coh;
   nn_morse_set_phase_coh(&st->nn, coh);
   nn_morse_set_qrm(&st->nn, st->qrm_collision);
   nn_morse_set_probes(&st->nn, mag_l, mag_c, mag_r);
@@ -170,7 +171,13 @@ int bayesian_tone_detect(StationTracker *st, double snr, double squelch_snr) {
   int nn_active = (st->verified && st->early_redecoded && st->nn.enabled &&
                    st->nn.has_key_prob);
   double contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
-  if (!st->is_tone_active && snr < squelch_snr * 0.35 && st->p_tone < 0.01 &&
+  double raw_snr = (st->env_low > 1e-6) ? (st->last_corr_mag / st->env_low) : 0.0;
+  int coherent_trough = (st->verified && st->early_redecoded &&
+                         !st->qrm_collision && contrast >= 6.0 &&
+                         raw_snr >= 2.40 && st->last_coh >= 0.78);
+
+  if (!st->is_tone_active && !coherent_trough && snr < squelch_snr * 0.35 &&
+      st->p_tone < 0.01 &&
       (!nn_active || (!st->qrm_collision && contrast >= 3.8) ||
        st->nn.p_key_down < 0.55)) {
     st->p_tone *= 0.25;
@@ -187,6 +194,9 @@ int bayesian_tone_detect(StationTracker *st, double snr, double squelch_snr) {
   if (!st->qrm_collision && st->verified && st->early_redecoded &&
       st->est_dot_ms >= 68.0) {
     eff_squelch *= 0.88;
+  }
+  if (coherent_trough) {
+    eff_squelch *= 0.84;
   }
 
   double prior_on = (st->p_tone * 0.72) + ((1.0 - st->p_tone) * 0.28);

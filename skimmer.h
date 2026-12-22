@@ -70,6 +70,7 @@ typedef struct {
   double kf_p00, kf_p01, kf_p10, kf_p11;
 
   double iq_phase;
+  double last_coh;
   double prev_iq_i;
   double prev_iq_q;
   int has_prev_iq;
