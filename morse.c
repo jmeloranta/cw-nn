@@ -97,6 +97,7 @@ static void handle_tone_onset(DecoderState *state, StationTracker *st,
       st->early_redecoded = 0;
       st->early_buf_len = 0;
       st->locked_dot_ms = 0.0;
+      st->est_char_gap_ms = st->est_dot_ms * 3.0;
       st->dot_hist_count = st->dot_hist_idx = 0;
       st->gap_hist_count = st->gap_hist_idx = 0;
     }

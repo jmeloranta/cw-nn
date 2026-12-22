@@ -654,6 +654,7 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
     double lo_g = st->qrm_collision ? 0.85 : 0.80,
            hi_g = st->qrm_collision ? 1.14 : 1.20;
     int transient_macro_jump =
+        (!is_turnover || st->viterbi_len < 6) &&
         (fabs(win_dot - ref_dot) > ref_dot * 0.22) &&
         (st->viterbi_len <= 8 || is_valid_cw_abbrev(decoded_word));
     if (transient_macro_jump) {
