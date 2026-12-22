@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "calldb.h"
 #include "morse_emit_internal.h"
+#include "nn_morse.h"
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
@@ -404,11 +405,13 @@ static int rolling_ends_with_call_context(const StationTracker *st) {
 void update_last_callsign(StationTracker *st, const char *w) {
   if (!st || !w || !has_callsign_shape(w))
     return;
-  int w_in_db = (calldb_count() > 0 && calldb_exists(w));
-  if (w_in_db || strlen(w) >= 5)
+  int use_scp = (nn_morse_get_beam_mode() != NN_BEAM_MODE_GENERAL) &&
+                (calldb_count() > 0);
+  int w_in_db = (use_scp && calldb_exists(w));
+  if (w_in_db || (use_scp && strlen(w) >= 5))
     retro_fix_prev_callsign(st, w);
   if (st->runner_callsign[0] == '\0') {
-    if (calldb_count() <= 0 || w_in_db || has_valid_itu_prefix(w))
+    if (!use_scp || w_in_db || has_valid_itu_prefix(w))
       snprintf(st->runner_callsign, sizeof(st->runner_callsign), "%s", w);
   } else if (strcmp(st->runner_callsign, w) != 0 && w_in_db &&
              !ends_with_tu_token(st)) {
@@ -419,7 +422,7 @@ void update_last_callsign(StationTracker *st, const char *w) {
       snprintf(st->runner_callsign, sizeof(st->runner_callsign), "%s", w);
     }
   }
-  if (calldb_count() > 0 && !w_in_db && !has_valid_itu_prefix(w) &&
+  if (use_scp && !w_in_db && !has_valid_itu_prefix(w) &&
       st->last_callsign[0] != '\0' && calldb_exists(st->last_callsign))
     return;
   snprintf(st->last_callsign, sizeof(st->last_callsign), "%s", w);
@@ -435,8 +438,10 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
   double snr_ratio =
       (st && st->env_low > 1e-6) ? (st->env_high / st->env_low) : 0.0;
   int weak_or_qrm = (!st || st->qrm_collision || snr_ratio < 4.5);
+  int use_scp = (nn_morse_get_beam_mode() != NN_BEAM_MODE_GENERAL) &&
+                (calldb_count() > 0);
   int after_tu = ends_with_tu_token(st);
-  if (after_tu && calldb_count() > 0 &&
+  if (after_tu && use_scp &&
       resolve_repeat_callsign(st, cand, 1, consensus, sizeof(consensus))) {
     snprintf(out_word, out_cap, "%s", consensus);
     update_last_callsign(st, out_word);
@@ -447,8 +452,13 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
   if (strcmp(out_word, "DE") == 0)
     return;
   snprintf(cand, sizeof(cand), "%s", out_word);
-  if (is_valid_cw_abbrev(cand) || calldb_count() <= 0)
+  if (is_valid_cw_abbrev(cand))
     return;
+  if (!use_scp) {
+    if (has_callsign_shape(cand))
+      update_last_callsign(st, cand);
+    return;
+  }
   if (!is_call_candidate_loose(cand))
     return;
   int valid_shape = has_callsign_shape(cand);

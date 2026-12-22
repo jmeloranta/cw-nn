@@ -1,5 +1,6 @@
 #include "calldb.h"
 #include "morse_emit_internal.h"
+#include "nn_morse.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
@@ -59,6 +60,8 @@ static int is_hamming_one(const char *a, const char *b) {
 }
 
 static int recover_clipped_initial_call(const char *w, char *out, size_t cap) {
+  if (nn_morse_get_beam_mode() == NN_BEAM_MODE_GENERAL)
+    return 0;
   size_t len = strlen(w);
   if (calldb_count() <= 0 || len < 3 || len > 6 || calldb_exists(w) ||
       is_valid_cw_abbrev(w))
@@ -106,6 +109,8 @@ static int recover_clipped_initial_call(const char *w, char *out, size_t cap) {
 
 void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
                                 char *out_word, size_t out_cap) {
+  int use_scp = (nn_morse_get_beam_mode() != NN_BEAM_MODE_GENERAL) &&
+                (calldb_count() > 0);
   if ((in_word[0] == 'E' || in_word[0] == 'T') &&
       (strncmp(in_word + 1, "TEST", 4) == 0 ||
        strncmp(in_word + 1, "CQ", 2) == 0 ||
@@ -118,7 +123,7 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
     return;
   }
   if ((in_word[0] == 'E' || in_word[0] == 'T') && len >= 9 && (len % 2) == 1 &&
-      (calldb_count() <= 0 || !calldb_exists(in_word))) {
+      (!use_scp || !calldb_exists(in_word))) {
     size_t half = (len - 1) / 2;
     if (half >= 4 && half <= 7 &&
         strncmp(in_word + 1, in_word + 1 + half, half) == 0) {
@@ -138,8 +143,7 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
     snprintf(out_word, out_cap, "%.*s 5NN", (int)(len - 3), in_word);
     return;
   }
-  if (len >= 6 && (len % 2) == 0 &&
-      (calldb_count() <= 0 || !calldb_exists(in_word))) {
+  if (len >= 6 && (len % 2) == 0 && (!use_scp || !calldb_exists(in_word))) {
     size_t half = len / 2;
     char left[16] = {0}, right[16] = {0};
     if (half < sizeof(left)) {
@@ -176,7 +180,7 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
     return;
   }
   const char *mid_tu = (len >= 8) ? strstr(in_word + 2, "TU") : NULL;
-  if (mid_tu && (calldb_count() <= 0 || !calldb_exists(in_word)) &&
+  if (mid_tu && (!use_scp || !calldb_exists(in_word)) &&
       strlen(mid_tu + 2) >= 4 && has_callsign_shape(mid_tu + 2)) {
     snprintf(out_word, out_cap, "%.*s TU %s", (int)(mid_tu - in_word), in_word,
              mid_tu + 2);
@@ -220,7 +224,7 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
       }
     }
   }
-  if (calldb_count() > 0 && len >= 5 && len <= 9 && !calldb_exists(in_word)) {
+  if (use_scp && len >= 5 && len <= 9 && !calldb_exists(in_word)) {
     if (in_word[len - 1] == 'K') {
       char base_call[16];
       snprintf(base_call, sizeof(base_call), "%.*s", (int)(len - 1), in_word);
@@ -271,7 +275,7 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
              in_word + 3);
     return;
   }
-  if (calldb_count() > 0 && len >= 9 && !calldb_exists(in_word)) {
+  if (use_scp && len >= 9 && !calldb_exists(in_word)) {
     static const char *seps[] = {"TEST", "TU", "CQ", "DE"};
     for (size_t si = 0; si < 4; si++) {
       size_t slen = strlen(seps[si]);
@@ -302,8 +306,7 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
       }
     }
   }
-  if (strcmp(in_word, "CONTEST") != 0 &&
-      !(calldb_count() > 0 && calldb_exists(in_word))) {
+  if (strcmp(in_word, "CONTEST") != 0 && !(use_scp && calldb_exists(in_word))) {
     const char *suffixes[] = {"TEST", "5NN", "599", "VNN", "HNN", "ENN", "SNN"};
     for (size_t i = 0; i < 7; i++) {
       size_t slen = strlen(suffixes[i]);
@@ -314,7 +317,7 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
       }
     }
   }
-  if (calldb_count() > 0 && len >= 6 && len <= 10 && !calldb_exists(in_word) &&
+  if (use_scp && len >= 6 && len <= 10 && !calldb_exists(in_word) &&
       (isdigit((unsigned char)in_word[0]) || !has_callsign_shape(in_word))) {
     for (size_t clen = 6; clen >= 4; clen--) {
       if (len < clen + 2)
@@ -331,7 +334,6 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
     return;
   snprintf(out_word, out_cap, "%s", in_word);
 }
-
 static int encode_word_elems(const char *w, char *out, size_t cap) {
   size_t p = 0;
   for (size_t i = 0; w[i] != '\0'; i++) {
@@ -347,7 +349,6 @@ static int encode_word_elems(const char *w, char *out, size_t cap) {
   out[p] = '\0';
   return (int)p;
 }
-
 static int elem_dist_le1(const char *a, int l1, const char *b, int l2) {
   if (l1 == l2) {
     int d = 0;
@@ -372,8 +373,9 @@ static int elem_dist_le1(const char *a, int l1, const char *b, int l2) {
   }
   return 1;
 }
-
 int snap_contest_keyword(const StationTracker *st, char *word, size_t cap) {
+  if (nn_morse_get_beam_mode() == NN_BEAM_MODE_GENERAL)
+    return 0;
   if (!st || !st->verified || is_valid_cw_abbrev(word) ||
       has_callsign_shape(word))
     return 0;

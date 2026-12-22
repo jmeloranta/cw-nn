@@ -218,7 +218,7 @@ static float eval_tone_slicer(const NNMorseState *nn) {
       for (int k = 0; k < 3; k++) {
         int ti = t - k * 2;
         if ((unsigned)ti < NN_TONE_WIN)
-          for (int c = 0; c < NN_FEAT_DIM; c++)
+          for (int c = 0; c < NN_TONE_CH; c++)
             a += W_TC2[o][k][c] * h1[ti][c];
       }
       h2[t][o] = lrelu(a);
@@ -316,7 +316,6 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
     nn->has_key_prob = 0;
   }
 }
-
 static void softmax_logp(const float *logits, int n, float *out_lp) {
   float mx = logits[0], sum_e = 0.0f;
   for (int i = 1; i < n; i++)
@@ -328,7 +327,6 @@ static void softmax_logp(const float *logits, int n, float *out_lp) {
   for (int i = 0; i < n; i++)
     out_lp[i] = logits[i] - lz;
 }
-
 static void eval_backbone_hid(const NNMorseState *nn,
                               const float tf[NN_TIMING_DIM],
                               float hid[NN_HID_DIM]) {
@@ -387,7 +385,6 @@ static void eval_backbone_hid(const NNMorseState *nn,
     hid[h] = lrelu(a);
   }
 }
-
 void nn_morse_on_element_end(NNMorseState *nn, int viterbi_slot,
                              const double *durs, const double *gaps,
                              double est_dot_ms) {
@@ -424,7 +421,6 @@ void nn_morse_on_element_end(NNMorseState *nn, int viterbi_slot,
   softmax_logp(cl, NN_CHAR_CLASSES, nn->elem_logp[viterbi_slot]);
   nn->char_valid[viterbi_slot] = 1;
 }
-
 void nn_morse_on_tone_onset(NNMorseState *nn, int next_viterbi_slot,
                             const double *durs, const double *gaps,
                             double gap_ms, double est_dot_ms) {
@@ -456,7 +452,6 @@ void nn_morse_on_tone_onset(NNMorseState *nn, int next_viterbi_slot,
       expf(nn->elem_gap_logp[next_viterbi_slot][2]);
   nn->gap_valid[next_viterbi_slot] = 1;
 }
-
 static int is_itu_callsign_shape(const char *s, int len) {
   if (len < 3 || len > 12)
     return 0;
@@ -524,17 +519,13 @@ static inline float log_add_f(float a, float b) {
   float m = (a > b) ? a : b;
   return m + logf(expf(a - m) + expf(b - m));
 }
-
 static _Atomic int g_ctc_beam_mode = NN_BEAM_MODE_CONTEST;
-
 void nn_morse_set_beam_mode(int mode) {
   atomic_store(&g_ctc_beam_mode, (mode == NN_BEAM_MODE_GENERAL)
                                      ? NN_BEAM_MODE_GENERAL
                                      : NN_BEAM_MODE_CONTEST);
 }
-
 int nn_morse_get_beam_mode(void) { return atomic_load(&g_ctc_beam_mode); }
-
 static int is_cw_lex_prefix_or_exact(const char *s, int exact) {
   static const char *CW_LEX[] = {
       "CQ",   "DE",   "TEST", "CONTEST", "QRZ", "QRZ?", "AGN", "PSE", "TU",
@@ -576,7 +567,6 @@ static int is_cw_lex_prefix_or_exact(const char *s, int exact) {
   }
   return 0;
 }
-
 static int calldb_exists_or_base(const char *s, int len) {
   (void)len;
   if (!calldb_count || !calldb_exists || calldb_count() <= 0)
@@ -603,7 +593,6 @@ typedef enum {
   CW_TOK_EXCH,
   CW_TOK_TU
 } CwTokKind;
-
 static CwTokKind classify_cw_tok(const char *w, int len) {
   if (len <= 0)
     return CW_TOK_NONE;
@@ -627,7 +616,6 @@ static CwTokKind classify_cw_tok(const char *w, int len) {
   }
   return (all_digits && len <= 4) ? CW_TOK_EXCH : CW_TOK_OTHER;
 }
-
 static float contest_bigram_bonus(CwTokKind prev, CwTokKind cur) {
   int gen = (atomic_load(&g_ctc_beam_mode) == NN_BEAM_MODE_GENERAL);
   if (prev == CW_TOK_CQ_TEST && cur == CW_TOK_CALL)
@@ -640,7 +628,6 @@ static float contest_bigram_bonus(CwTokKind prev, CwTokKind cur) {
     return 0.35f;
   return 0.0f;
 }
-
 static int is_valid_portable_suffix(const char *suf, int slen, int partial) {
   if (slen <= 0)
     return partial ? 1 : 0;
@@ -661,7 +648,6 @@ static int is_valid_portable_suffix(const char *suf, int slen, int partial) {
           strcmp(suf, "AM") == 0 || strcmp(suf, "LH") == 0 ||
           strcmp(suf, "KT") == 0);
 }
-
 static int is_exchange_number(const char *w, int wlen) {
   if (wlen < 1 || wlen > 4)
     return 0;
@@ -673,7 +659,6 @@ static int is_exchange_number(const char *w, int wlen) {
   }
   return 1;
 }
-
 static float ctc_prefix_lm_bonus(const char *s, int len) {
   if (len <= 0 || s[len - 1] == ' ')
     return 0.0f;
@@ -686,6 +671,7 @@ static float ctc_prefix_lm_bonus(const char *s, int len) {
     return 0.0f;
   if (is_cw_lex_prefix_or_exact(w, 0))
     return 0.35f;
+  int use_scp = (atomic_load(&g_ctc_beam_mode) != NN_BEAM_MODE_GENERAL);
   const char *slash = memchr(w, '/', (size_t)wlen);
   if (slash) {
     int blen = (int)(slash - w);
@@ -695,7 +681,7 @@ static float ctc_prefix_lm_bonus(const char *s, int len) {
       char base[16];
       memcpy(base, w, (size_t)blen);
       base[blen] = '\0';
-      if (calldb_count && calldb_exists && calldb_count() > 0 &&
+      if (use_scp && calldb_count && calldb_exists && calldb_count() > 0 &&
           calldb_exists(base))
         return 0.45f;
       if (is_itu_callsign_shape(base, blen))
@@ -703,19 +689,19 @@ static float ctc_prefix_lm_bonus(const char *s, int len) {
     }
     return 0.0f;
   }
-  if (wlen >= 3 && calldb_count && calldb_has_prefix && calldb_count() > 0 &&
-      calldb_has_prefix(w))
+  if (use_scp && wlen >= 3 && calldb_count && calldb_has_prefix &&
+      calldb_count() > 0 && calldb_has_prefix(w))
     return 0.35f;
   if (wlen >= 3 && is_itu_callsign_shape(w, wlen))
     return 0.20f;
   return 0.0f;
 }
-
 static float ctc_word_bonus(const char *w, int wlen) {
   if (wlen < 2)
     return 0.0f;
   if (is_cw_lex_prefix_or_exact(w, 1))
     return 1.65f;
+  int use_scp = (atomic_load(&g_ctc_beam_mode) != NN_BEAM_MODE_GENERAL);
   const char *slash = memchr(w, '/', (size_t)wlen);
   if (slash) {
     int blen = (int)(slash - w);
@@ -725,7 +711,7 @@ static float ctc_word_bonus(const char *w, int wlen) {
       char base[16];
       memcpy(base, w, (size_t)blen);
       base[blen] = '\0';
-      if (calldb_count && calldb_exists && calldb_count() > 0 &&
+      if (use_scp && calldb_count && calldb_exists && calldb_count() > 0 &&
           calldb_exists(base))
         return 1.75f;
       if (is_itu_callsign_shape(base, blen))
@@ -733,7 +719,7 @@ static float ctc_word_bonus(const char *w, int wlen) {
     }
     return 0.0f;
   }
-  if (wlen >= 4 && calldb_exists_or_base(w, wlen))
+  if (use_scp && wlen >= 4 && calldb_exists_or_base(w, wlen))
     return 1.65f;
   if (wlen >= 4 && is_itu_callsign_shape(w, wlen))
     return 0.90f;
@@ -741,7 +727,6 @@ static float ctc_word_bonus(const char *w, int wlen) {
     return 0.55f;
   return 0.0f;
 }
-
 static float ctc_final_lm_bonus(const char *s, int len) {
   float total = 0.0f;
   CwTokKind prev_kind = CW_TOK_NONE;
@@ -766,7 +751,6 @@ static float ctc_final_lm_bonus(const char *s, int len) {
   }
   return total;
 }
-
 typedef struct {
   char seq[24];
   int len;
@@ -774,7 +758,6 @@ typedef struct {
   float pnb;
   float lm;
 } CtcBeam;
-
 static void ctc_beam_insert(CtcBeam *arr, int *cnt, int cap, const char *seq,
                             int len, float pb, float pnb, float lm) {
   for (int i = 0; i < *cnt; i++) {
@@ -816,7 +799,6 @@ static void ctc_beam_insert(CtcBeam *arr, int *cnt, int cap, const char *seq,
     b->lm = lm;
   }
 }
-
 int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
                                char *out_word, size_t out_cap,
                                float *out_conf) {
@@ -834,6 +816,7 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
     m_loaded = 1;
   }
   const NNCtcView *m = &m_cache;
+  int use_scp = (atomic_load(&g_ctc_beam_mode) != NN_BEAM_MODE_GENERAL);
   int cap_stride = (nn->ctc_stride > 0) ? nn->ctc_stride : 1;
   int desired_stride =
       (target_dot_ms > 10.0) ? (int)llround(target_dot_ms / 16.0) : cap_stride;
@@ -976,7 +959,7 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
               memcpy(wbuf, b->seq + ws, (size_t)wlen);
               wbuf[wlen] = '\0';
               if (is_cw_lex_prefix_or_exact(wbuf, 1) ||
-                  (wlen >= 4 && calldb_exists_or_base(wbuf, wlen)))
+                  (use_scp && wlen >= 4 && calldb_exists_or_base(wbuf, wlen)))
                 word_done_bonus = 0.35f;
               else if (wlen >= 3 && is_itu_callsign_shape(wbuf, wlen))
                 word_done_bonus = 0.25f;
@@ -1011,7 +994,7 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
             memcpy(wbuf, b->seq + ws, (size_t)wlen);
             wbuf[wlen] = '\0';
             if (is_cw_lex_prefix_or_exact(wbuf, 1) ||
-                (wlen >= 4 && calldb_exists_or_base(wbuf, wlen)))
+                (use_scp && wlen >= 4 && calldb_exists_or_base(wbuf, wlen)))
               word_done_bonus = 0.35f;
             else if (wlen >= 3 && is_itu_callsign_shape(wbuf, wlen))
               word_done_bonus = 0.25f;
@@ -1083,19 +1066,14 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
   }
   return wlen;
 }
-
 int nn_morse_ctc_decode(const NNMorseState *nn, char *out_word, size_t out_cap,
                         float *out_conf) {
   return nn_morse_ctc_decode_scaled(nn, 0.0, out_word, out_cap, out_conf);
 }
-
 void nn_morse_bind_viterbi(const NNMorseState *nn) {
   g_bound_nn = (nn && nn->enabled && NN_HAS_WEIGHTS) ? nn : NULL;
 }
-
 int nn_morse_viterbi_active(void) { return g_bound_nn != NULL; }
-
-
 double nn_morse_viterbi_mark_cost(int elem_idx, int is_dah) {
   if (!g_bound_nn || elem_idx < 0 || elem_idx >= NN_MAX_SLOTS ||
       !g_bound_nn->elem_valid[elem_idx])
@@ -1104,7 +1082,6 @@ double nn_morse_viterbi_mark_cost(int elem_idx, int is_dah) {
   float adv = lp[is_dah ? 1 : 0] - lp[is_dah ? 0 : 1];
   return (adv > 1.25f) ? (double)clampf(-0.16f * adv, -0.32f, 0.0f) : 0.0;
 }
-
 double nn_morse_viterbi_glitch_cost(int elem_idx) {
   if (!g_bound_nn || elem_idx < 0 || elem_idx >= NN_MAX_SLOTS ||
       !g_bound_nn->elem_valid[elem_idx])
@@ -1112,7 +1089,6 @@ double nn_morse_viterbi_glitch_cost(int elem_idx) {
   double pg = exp((double)g_bound_nn->elem_mark_logp[elem_idx][2]);
   return (pg > 0.55) ? (-0.95 * ((pg - 0.55) / 0.45)) : 0.0;
 }
-
 double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
   if (!g_bound_nn || end_elem_idx < 0 || end_elem_idx >= NN_MAX_SLOTS)
     return 0.0;
@@ -1147,7 +1123,6 @@ double nn_morse_viterbi_char_cost(int end_elem_idx, char ch) {
   }
   return (double)clampf(cost, -0.60f, 0.15f);
 }
-
 double nn_morse_viterbi_word_bonus(int elem_idx) {
   if (!g_bound_nn || elem_idx < 3 || elem_idx >= NN_MAX_SLOTS ||
       !g_bound_nn->gap_valid[elem_idx])

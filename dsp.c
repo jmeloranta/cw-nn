@@ -95,10 +95,9 @@ static void step_station_group(DecoderState *state, const double *raw_mags,
     snap[i].env_low = state->stations[i].env_low;
     snap[i].active = (uint8_t)(state->stations[i].active != 0);
     snap[i].verified = (uint8_t)(state->stations[i].verified != 0);
-    snap[i].confirmed_sig =
-        (uint8_t)(state->stations[i].early_buf_len >= 3 &&
-                  state->stations[i].env_high >
-                      state->stations[i].env_low * 4.2);
+    snap[i].confirmed_sig = (uint8_t)(state->stations[i].early_buf_len >= 3 &&
+                                      state->stations[i].env_high >
+                                          state->stations[i].env_low * 4.2);
     if (state->stations[i].active &&
         (state->stations[i].verified != 0) == verified_pass)
       active_idx[active_cnt++] = i;
@@ -381,7 +380,8 @@ void process_fft_frame(DecoderState *state, double step_ms) {
       return;
     }
     state->consecutive_blanked = 0;
-    double global_alpha = (instant_noise < state->avg_noise_floor) ? 0.15 : 0.015;
+    double global_alpha =
+        (instant_noise < state->avg_noise_floor) ? 0.15 : 0.015;
     state->avg_noise_floor = ((1.0 - global_alpha) * state->avg_noise_floor) +
                              (global_alpha * instant_noise);
 
@@ -478,8 +478,9 @@ void process_fft_frame(DecoderState *state, double step_ms) {
     } else {
       const int win_w = (int)llround(5000.0 / BIN_HZ);
       const int step_w = (int)llround(4500.0 / BIN_HZ);
-      int acq_start =
-          (state->iq_mode && span_hz > 24000.0) ? (int)llround(1050.0 / BIN_HZ) : 0;
+      int acq_start = (state->iq_mode && span_hz > 24000.0)
+                          ? (int)llround(1050.0 / BIN_HZ)
+                          : 0;
       int saved_active = state->active_bins;
       double sub_res[NUM_BINS];
       for (int s0 = acq_start; s0 < nbins; s0 += step_w) {

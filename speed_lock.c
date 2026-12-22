@@ -185,8 +185,8 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
                                : (st->est_dot_ms * 3.25);
   int heavy_bug_early =
       (st->est_dot_ms > 1.0 && st->est_dah_ms > st->est_dot_ms * 3.55);
-  int use_nn = (state->use_nn_decoder && nn_morse_weights_loaded() &&
-                !heavy_bug_early);
+  int use_nn =
+      (state->use_nn_decoder && nn_morse_weights_loaded() && !heavy_bug_early);
   nn_morse_bind_viterbi(use_nn ? &st->nn : NULL);
   for (int i = 0; i < st->early_buf_len; i++) {
     if (i > 0 && st->early_elem_gaps[i] >= word_gap_thresh && wlen > 0) {
@@ -681,4 +681,3 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
   emit_word_and_space(state, st, decoded_word, add_word_space);
   st->viterbi_len = 0;
 }
-

@@ -161,6 +161,8 @@ static int rejoin_split_tokens(StationTracker *st, const char *corrected,
   memcpy(prev, st->log_buf + p, (size_t)prev_len);
   prev[prev_len] = '\0';
 
+  int use_scp = (nn_morse_get_beam_mode() != NN_BEAM_MODE_GENERAL) &&
+                (calldb_count() > 0);
   int should_join = 0, formed_call = 0;
   if (wlen <= 4 && strchr(corrected, '/') != NULL && has_callsign_shape(prev))
     should_join = 1;
@@ -174,7 +176,9 @@ static int rejoin_split_tokens(StationTracker *st, const char *corrected,
            !is_valid_cw_abbrev(prev) && !is_valid_cw_abbrev(corrected)) {
     char joined[24];
     snprintf(joined, sizeof(joined), "%.15s%.7s", prev, corrected);
-    int scp_hit = (calldb_count() > 0 && calldb_exists(joined));
+    int scp_hit = (use_scp && calldb_exists(joined));
+    int repeat_hit = (st->last_callsign[0] != '\0' &&
+                      strcmp(joined, st->last_callsign) == 0);
     int alpha_tail = 1;
     for (int k = 0; k < wlen; k++)
       if (!isalpha((unsigned char)corrected[k]))
@@ -182,9 +186,11 @@ static int rejoin_split_tokens(StationTracker *st, const char *corrected,
     int after_de = (p >= 3 && strncmp(st->log_buf + p - 3, "DE ", 3) == 0);
     int stray_alpha_suffix =
         (alpha_tail && prev_len == 4 && has_callsign_shape(prev) &&
-         !is_single_noise_letter(corrected, (size_t)wlen) &&
-         (wlen == 1 || (wlen == 2 && after_de)));
-    if (has_callsign_shape(joined) && (scp_hit || stray_alpha_suffix)) {
+         ((wlen == 1 && (after_de || !is_single_noise_letter(corrected, 1))) ||
+          (wlen == 2 && after_de &&
+           !is_single_noise_letter(corrected, 2))));
+    if (has_callsign_shape(joined) &&
+        (scp_hit || repeat_hit || stray_alpha_suffix)) {
       should_join = 1;
       formed_call = 1;
       snprintf(st->last_callsign, sizeof(st->last_callsign), "%.*s",
@@ -196,8 +202,8 @@ static int rejoin_split_tokens(StationTracker *st, const char *corrected,
     if (st->text_len > 0 && st->rolling_text[st->text_len - 1] == ' ')
       st->rolling_text[--st->text_len] = '\0';
     return formed_call;
-  } else if (calldb_count() > 0 && p >= 2 && st->log_buf[p - 1] == ' ' &&
-             prev_len == 1 && wlen == 1) {
+  } else if (use_scp && p >= 2 && st->log_buf[p - 1] == ' ' && prev_len == 1 &&
+             wlen == 1) {
     int p2 = p - 2;
     while (p2 > 0 && st->log_buf[p2 - 1] != ' ')
       p2--;
@@ -339,6 +345,8 @@ void emit_word_and_space(DecoderState *state, StationTracker *st,
       fprintf(stderr, " %.0f/%.0f", d[i], g[i]);
     fprintf(stderr, "\n");
   }
+  int use_scp = (nn_morse_get_beam_mode() != NN_BEAM_MODE_GENERAL) &&
+                (calldb_count() > 0);
   char tmp[72];
   snprintf(tmp, sizeof(tmp), "%s", word);
   char *saveptr = NULL, *tok = strtok_r(tmp, " ", &saveptr);
@@ -353,10 +361,13 @@ void emit_word_and_space(DecoderState *state, StationTracker *st,
       if (alpha2 && l1 >= 3 && l1 <= 5 && l1 + l2 <= 8) {
         char merged[16];
         snprintf(merged, sizeof(merged), "%s%s", tok, next);
-        int scp_hit = (calldb_count() > 0 && calldb_exists(merged));
+        int scp_hit = (use_scp && calldb_exists(merged));
+        int repeat_hit = (st->last_callsign[0] != '\0' &&
+                          strcmp(merged, st->last_callsign) == 0);
         int split_4plus = (l1 == 4 && l2 <= 2 && has_callsign_shape(tok) &&
                            !is_single_noise_letter(next, l2));
-        if (has_callsign_shape(merged) && (scp_hit || split_4plus)) {
+        if (has_callsign_shape(merged) &&
+            (scp_hit || repeat_hit || split_4plus)) {
           char *after = strtok_r(NULL, " ", &saveptr);
           emit_single_token(state, st, merged, (after != NULL) ? 1 : add_space);
           tok = after;

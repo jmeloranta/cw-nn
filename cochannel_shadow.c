@@ -179,9 +179,9 @@ void cochannel_shadow_step(DecoderState *state, StationTracker *st,
     if (sh->track_id != st->track_id) {
       memset(sh, 0, sizeof(*sh));
       sh->track_id = st->track_id;
-      sh->dot_ms = (c == 0) ? (st->est_dot_ms * 1.25)
-                            : ((c == 1) ? (st->est_dot_ms * 0.82)
-                                        : st->est_dot_ms);
+      sh->dot_ms = (c == 0)
+                       ? (st->est_dot_ms * 1.25)
+                       : ((c == 1) ? (st->est_dot_ms * 0.82) : st->est_dot_ms);
       sh->dah_ms = sh->dot_ms * 3.0;
     }
   }

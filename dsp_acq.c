@@ -239,9 +239,8 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
       double mag_l = eval_ring_hop_iq(state, s_idx, dphi_l, 0.0, NULL, NULL);
       double mag_r = eval_ring_hop_iq(state, s_idx, dphi_r, 0.0, NULL, NULL);
       float sub_iq[8] = {0};
-      double subhop_par =
-          eval_ring_subhop_iq(state, s_idx, dphi, hop_phase, st->env_low,
-                              st->env_high, sub_iq);
+      double subhop_par = eval_ring_subhop_iq(
+          state, s_idx, dphi, hop_phase, st->env_low, st->env_high, sub_iq);
       double coh = 0.0, dphi_norm = 0.0;
       if (st->has_prev_iq && mag > 1e-6) {
         double prev_mag = hypot(st->prev_iq_i, st->prev_iq_q);

@@ -153,7 +153,7 @@ double viterbi_segment_elements(const double *durs, const double *gaps, int n,
           prev_word_bonus = 1.25;
         }
       }
-for (int sp_mode = 0; sp_mode <= max_mode; sp_mode++) {
+      for (int sp_mode = 0; sp_mode <= max_mode; sp_mode++) {
         double gap_cost = 0.0;
         int eff_cs = sp_mode ? 0 : s;
         int eff_slash = sp_mode ? 0 : g.slash_state[i][s];
@@ -252,4 +252,3 @@ for (int sp_mode = 0; sp_mode <= max_mode; sp_mode++) {
   backtrack_state(&g, n, best_s, out_buf, out_cap);
   return g.dp[n][best_s];
 }
-

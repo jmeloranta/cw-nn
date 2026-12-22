@@ -186,21 +186,46 @@ static void show_lua_error_popup(GtkWidget *anchor, const char *title,
   g_object_unref(dlg);
 }
 
+static const char *lua_basename(const char *path) {
+  if (!path)
+    return "";
+  const char *slash = strrchr(path, '/');
+  const char *bslash = strrchr(path, '\\');
+  if (bslash && (!slash || bslash > slash))
+    slash = bslash;
+  return slash ? (slash + 1) : path;
+}
+
+static void set_lua_entry_display(UiToolbar *tb, const char *full_path) {
+  if (!tb || !tb->lua_entry)
+    return;
+  const char *name = lua_basename(full_path);
+  gtk_editable_set_text(GTK_EDITABLE(tb->lua_entry), name);
+  gtk_widget_set_tooltip_text(tb->lua_entry,
+                              (full_path && full_path[0]) ? full_path : NULL);
+}
+
 static void apply_lua_script_path(UiToolbar *tb, const char *path) {
   if (!tb || !tb->state || !tb->lua_status || !path || path[0] == '\0')
     return;
-  const char *base = strrchr(path, '/');
-  base = base ? (base + 1) : path;
+  char resolved[sizeof(tb->state->lua_path)];
+  if (!strchr(path, '/') && !strchr(path, '\\')) {
+    if (strcmp(path, lua_basename(tb->state->lua_path)) == 0 &&
+        tb->state->lua_path[0] != '\0')
+      snprintf(resolved, sizeof(resolved), "%s", tb->state->lua_path);
+    else
+      snprintf(resolved, sizeof(resolved), "scripts/%s", path);
+    path = resolved;
+  }
+  const char *base = lua_basename(path);
   if (strcmp(base, "common.lua") == 0) {
     gtk_label_set_text(GTK_LABEL(tb->lua_status),
                        "Helper module (not a rule set)");
-    if (tb->lua_entry)
-      gtk_editable_set_text(GTK_EDITABLE(tb->lua_entry), tb->state->lua_path);
+    set_lua_entry_display(tb, tb->state->lua_path);
     show_lua_error_popup(
         tb->lua_entry, "Cannot Select common.lua",
         "scripts/common.lua is a shared helper module and not a standalone "
-        "rule "
-        "set. Please select a profile such as contest.lua, general.lua, "
+        "rule set. Please select a profile such as contest.lua, general.lua, "
         "iaru.lua, cqww.lua, or cq_only.lua.");
     return;
   }
@@ -209,6 +234,7 @@ static void apply_lua_script_path(UiToolbar *tb, const char *path) {
     snprintf(tb->state->lua_path, sizeof(tb->state->lua_path), "%s", path);
     config_save(tb->state);
     ma_mutex_unlock(&tb->state->state_mutex);
+    set_lua_entry_display(tb, path);
     gtk_label_set_text(GTK_LABEL(tb->lua_status), "Loaded");
   } else {
     gtk_label_set_text(GTK_LABEL(tb->lua_status), "Invalid Lua script");
@@ -234,7 +260,6 @@ static void on_lua_file_selected(GObject *src, GAsyncResult *res,
   if (file) {
     char *path = g_file_get_path(file);
     if (path && tb && tb->lua_entry) {
-      gtk_editable_set_text(GTK_EDITABLE(tb->lua_entry), path);
       apply_lua_script_path(tb, path);
     }
     g_free(path);
@@ -360,13 +385,14 @@ static void sync_settings_popover(UiToolbar *tb) {
                        (tport > 0) ? "Running" : "Start");
   gtk_widget_set_sensitive(tb->telnet_port_spin, tport <= 0);
   if (tb->lua_entry && lua_copy[0] != '\0')
-    gtk_editable_set_text(GTK_EDITABLE(tb->lua_entry), lua_copy);
+    set_lua_entry_display(tb, lua_copy);
   if (tb->hamdb_check)
     gtk_check_button_set_active(GTK_CHECK_BUTTON(tb->hamdb_check),
                                 online_verify_is_enabled());
   update_hamdb_status(tb);
   tb->updating = 0;
 }
+
 static void on_settings_popover_shown(GtkWidget *popover, gpointer user_data) {
   (void)popover;
   sync_settings_popover((UiToolbar *)user_data);
@@ -492,7 +518,7 @@ GtkWidget *ui_toolbar_build_settings_button(UiToolbar *tb) {
   gtk_label_set_xalign(GTK_LABEL(lua_lbl), 0.0f);
   gtk_grid_attach(GTK_GRID(grid), lua_lbl, 0, row, 1, 1);
   tb->lua_entry = gtk_entry_new();
-  gtk_editable_set_text(GTK_EDITABLE(tb->lua_entry), tb->state->lua_path);
+  set_lua_entry_display(tb, tb->state->lua_path);
   gtk_widget_set_size_request(tb->lua_entry, 120, -1);
   gtk_grid_attach(GTK_GRID(grid), tb->lua_entry, 1, row, 1, 1);
   GtkWidget *lua_btns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
@@ -507,7 +533,6 @@ GtkWidget *ui_toolbar_build_settings_button(UiToolbar *tb) {
   tb->lua_status = gtk_label_new(tb->state->lua_path[0] ? "Active" : "None");
   gtk_label_set_xalign(GTK_LABEL(tb->lua_status), 0.0f);
   gtk_grid_attach(GTK_GRID(grid), tb->lua_status, 1, row++, 2, 1);
-
   tb->hamdb_check =
       gtk_check_button_new_with_label("Verify non-SCP spots via HamDB");
   g_signal_connect(tb->hamdb_check, "toggled", G_CALLBACK(on_hamdb_toggled),
@@ -520,7 +545,6 @@ GtkWidget *ui_toolbar_build_settings_button(UiToolbar *tb) {
   tb->hamdb_status = gtk_label_new("");
   gtk_label_set_xalign(GTK_LABEL(tb->hamdb_status), 0.0f);
   gtk_grid_attach(GTK_GRID(grid), tb->hamdb_status, 1, row++, 2, 1);
-
   sync_settings_popover(tb);
   return menu_btn;
 }

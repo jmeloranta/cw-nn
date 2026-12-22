@@ -5,7 +5,8 @@
 #if __has_include("nn_acq_weights.h")
 #include "nn_acq_weights.h"
 #if !defined(NN_ACQ_WEIGHTS_VERSION) || NN_ACQ_WEIGHTS_VERSION != 1
-#warning "nn_acq_weights.h out of date — disabling Acq NN (run 'make train-acq')"
+#warning                                                                       \
+    "nn_acq_weights.h out of date — disabling Acq NN (run 'make train-acq')"
 #define NN_ACQ_DISABLE_STALE 1
 #endif
 #else

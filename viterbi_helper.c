@@ -27,8 +27,8 @@ int is_known_token(const char *w) {
 void extract_active_word(const int parent[VITERBI_GRID_ROWS][4],
                          const int parent_cs[VITERBI_GRID_ROWS][4],
                          const char chosen_ch[VITERBI_GRID_ROWS][4],
-                         const int insert_space[VITERBI_GRID_ROWS][4],
-                         int idx, int cs, char *out_word, size_t cap) {
+                         const int insert_space[VITERBI_GRID_ROWS][4], int idx,
+                         int cs, char *out_word, size_t cap) {
   char rev[68];
   int rlen = 0;
   int cur = idx;

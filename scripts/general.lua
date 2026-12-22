@@ -1,11 +1,9 @@
 -- General band / ragchew profile for CWSkimmer (--lua scripts/general.lua).
--- Recognizes Q-codes, ragchew vocabulary, and short CW prosigns/abbreviations,
--- and delegates callsign arbitration to scripts/contest.lua.
+-- Recognizes Q-codes, ragchew vocabulary, and short CW prosigns/abbreviations
+-- without using MASTER.SCP callsign substitution.
 -- Duplicate and worked-station suppression remain in C (spots.c).
 
 local common = require("common")
-require("contest")
-local base_pick = pick_token
 
 if cw and cw.set_beam_mode then
   cw.set_beam_mode("general")
@@ -65,23 +63,31 @@ function pick_token(ctx)
 
   local ctc = ctx.ctc_tok or ""
   local conf = ctx.ctc_conf or 0.0
-
-  -- Allow clean multi-word CTC phrases when not in a QRM collision
-  if ctc ~= "" and not is_dit_noise(ctc)
-      and ctc:find(" ", 1, true) and not ctx.qrm_collision and conf >= 0.80 then
-    return ctc
-  end
+  local vcost = ctx.vit_cost or 0.0
 
   if ctc ~= "" and not is_dit_noise(ctc) then
+    -- Allow clean multi-word CTC phrases when not in a QRM collision
+    if ctc:find(" ", 1, true) and not ctx.qrm_collision and conf >= 0.80 then
+      return ctc
+    end
+
     -- Recover a Q-code, ragchew word, or short notation when CTC is confident
     if is_general_cw(ctc) and not cw.has_call_shape(vit)
         and cw.morse_dist(vit, ctc:gsub("%?+$", "")) <= 2
         and conf >= 0.65 then
       return ctc
     end
+
+    -- Prefer CTC over Viterbi on genuinely sent callsigns when acoustic match is close
+    if not ctc:find(" ", 1, true) and cw.has_call_shape(ctc)
+        and cw.morse_dist(vit, ctc) <= 2
+        and (conf >= 0.82 or (conf >= 0.72 and vcost >= 0.35)) then
+      return ctc
+    end
   end
 
-  return base_pick(ctx)
+  -- Keep Viterbi output as-is; never substitute MASTER.SCP neighbors
+  return nil
 end
 
 function extract_spots(ctx)

@@ -288,9 +288,8 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
   if (st->env_high < st->env_low * 2.45)
     st->env_high = st->env_low * 2.45;
   float sub_iq[8] = {0};
-  double subhop_par =
-      compute_subhop_iq_feats(dec, ws, st->kf_freq_hz, st->iq_phase,
-                              st->env_low, st->env_high, sub_iq);
+  double subhop_par = compute_subhop_iq_feats(
+      dec, ws, st->kf_freq_hz, st->iq_phase, st->env_low, st->env_high, sub_iq);
   double coh = (st->has_prev_iq && mag > 1e-6)
                    ? ((ci * st->prev_iq_i + cq * st->prev_iq_q) /
                       (mag * hypot(st->prev_iq_i, st->prev_iq_q) + 1e-9))

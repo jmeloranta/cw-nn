@@ -118,11 +118,12 @@ static void render_cw_track(float *buf, int total_samples, double freq_hz,
       int idx = pos + i;
       double env = 0.0;
       if (down) {
-        env = (i < ramp) ? (0.5 * (1.0 - cos(M_PI * i / (double)ramp)))
-                         : ((i >= seg - ramp)
-                                ? (0.5 * (1.0 - cos(M_PI * (seg - 1 - i) /
-                                                    (double)ramp)))
-                                : 1.0);
+        env = (i < ramp)
+                  ? (0.5 * (1.0 - cos(M_PI * i / (double)ramp)))
+                  : ((i >= seg - ramp)
+                         ? (0.5 *
+                            (1.0 - cos(M_PI * (seg - 1 - i) / (double)ramp)))
+                         : 1.0);
       }
       double t_s = (double)idx / SAMPLE_RATE;
       double qsb =
@@ -175,8 +176,9 @@ int main(int argc, char **argv) {
               : 0;
 
       for (int i = 0; i < total_samples; i += SIM_STRIDE) {
-        double bg = use_real ? (real_gain * (double)g_real_buf[rpos + (size_t)i])
-                             : (0.04 * rand_gauss(&rng));
+        double bg = use_real
+                        ? (real_gain * (double)g_real_buf[rpos + (size_t)i])
+                        : (0.04 * rand_gauss(&rng));
         buf[i] = (float)bg;
       }
 
@@ -185,7 +187,8 @@ int main(int argc, char **argv) {
         double amp = 0.04 * pow(10.0, snr_db / 20.0) * 0.30;
         double f_off = rand_range(&rng, -5.5, 5.5);
         double wpm = rand_range(&rng, 14.0, 44.0);
-        double qsb_d = (rand_u(&rng) < 0.50) ? rand_range(&rng, 0.25, 0.70) : 0.0;
+        double qsb_d =
+            (rand_u(&rng) < 0.50) ? rand_range(&rng, 0.25, 0.70) : 0.0;
         render_cw_track(buf, total_samples, center_hz + f_off, amp, wpm, qsb_d,
                         rand_range(&rng, 0.5, 3.8), &rng);
         /* 55% of positives have 1..2 adjacent contest pileup signals */
@@ -204,9 +207,8 @@ int main(int argc, char **argv) {
         if (neg_mode < 9u) {
           /* Hann window sidelobe from strong station 3..16 bins away */
           int side = (rng_next(&rng) & 1u) ? 1 : -1;
-          int q_bins = (rng_next(&rng) & 1u)
-                           ? (11 + (int)(rng_next(&rng) % 6u))
-                           : (3 + (int)(rng_next(&rng) % 8u));
+          int q_bins = (rng_next(&rng) & 1u) ? (11 + (int)(rng_next(&rng) % 6u))
+                                             : (3 + (int)(rng_next(&rng) % 8u));
           double q_snr = rand_range(&rng, 22.0, 48.0);
           double q_amp = 0.04 * pow(10.0, q_snr / 20.0) * 0.30;
           render_cw_track(buf, total_samples,
@@ -234,7 +236,8 @@ int main(int argc, char **argv) {
         }
       }
 
-      /* Compute 16 x 9 Hann-windowed FFT bin magnitudes and normalize by noise floor */
+      /* Compute 16 x 9 Hann-windowed FFT bin magnitudes and normalize by noise
+       * floor */
       double nf_samples[NN_ACQ_FRAMES * 2];
       int nf_cnt = 0;
       double raw_patch[NN_ACQ_FRAMES][NN_ACQ_BINS];
@@ -271,7 +274,8 @@ int main(int argc, char **argv) {
           recs[n].patch[t][f] = (float)log1p(snr);
         }
       }
-      /* Simulate adjacent guard-band masking on outer columns in 35% of patches */
+      /* Simulate adjacent guard-band masking on outer columns in 35% of patches
+       */
       if (rand_u(&rng) < 0.35) {
         int mask_cols = 1 + (int)(rng_next(&rng) % 3u);
         int left_side = (rng_next(&rng) & 1u) != 0;

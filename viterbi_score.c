@@ -54,8 +54,10 @@ double score_viterbi_char(const double *durs, const double *gaps, int start,
   double dah_u = dah_ms / dot_ms;
   double base_thresh_u = (1.0 + dah_u) * 0.48;
   double sigma_dah_u = dah_u * 0.24;
-  double char_gap_u = (char_gap_ms > dot_ms * 2.5) ? (char_gap_ms / dot_ms) : 3.0;
-  double free_gap_u = 1.65 + ((char_gap_u > 3.0) ? ((char_gap_u - 3.0) * 0.35) : 0.0);
+  double char_gap_u =
+      (char_gap_ms > dot_ms * 2.5) ? (char_gap_ms / dot_ms) : 3.0;
+  double free_gap_u =
+      1.65 + ((char_gap_u > 3.0) ? ((char_gap_u - 3.0) * 0.35) : 0.0);
 
   char pat[8];
   double elem_cost = 0.0;
@@ -76,10 +78,10 @@ double score_viterbi_char(const double *durs, const double *gaps, int start,
       elem_cost += 0.5 * diff * diff + nn_morse_viterbi_mark_cost(start + k, 0);
     } else {
       pat[k] = '-';
-      double sig_u = (u > dah_u && u <= dah_u * 1.75)
-                         ? ((start == 0 && k == 0) ? (dah_u * 0.45)
-                                                   : (dah_u * 0.38))
-                         : sigma_dah_u;
+      double sig_u =
+          (u > dah_u && u <= dah_u * 1.75)
+              ? ((start == 0 && k == 0) ? (dah_u * 0.45) : (dah_u * 0.38))
+              : sigma_dah_u;
       double diff = (u - dah_u) / sig_u;
       elem_cost += 0.5 * diff * diff + nn_morse_viterbi_mark_cost(start + k, 1);
     }

@@ -136,8 +136,8 @@ static void acq_fwd(const AcqNet *m,
     ca->hid[h] = lrelu(a);
     z += m->wo[h] * ca->hid[h];
   }
-  ca->prob = (z < -16.0f) ? 0.0f
-                          : ((z > 16.0f) ? 1.0f : (1.0f / (1.0f + expf(-z))));
+  ca->prob =
+      (z < -16.0f) ? 0.0f : ((z > 16.0f) ? 1.0f : (1.0f / (1.0f + expf(-z))));
 }
 static void acq_bwd(const AcqNet *m, AcqNet *g,
                     const float patch[NN_ACQ_FRAMES][NN_ACQ_BINS],
