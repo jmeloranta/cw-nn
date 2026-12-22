@@ -117,6 +117,7 @@ static double probe_mag_at(const DecoderState *dec, int ws, double freq_hz,
     *oq = cq * SIM_STRIDE;
   return hypot(ci * SIM_STRIDE, cq * SIM_STRIDE);
 }
+
 static void step_sim_frame(DecoderState *dec, StationTracker *st,
                            double step_ms) {
   int ws = (dec->corr_head + PRETRIG_RING_SIZE - WIN_SIZE) % PRETRIG_RING_SIZE,
@@ -174,7 +175,7 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
   st->has_prev_iq = (mag / st->env_low > 2.4);
   nn_morse_set_phase_coh(&st->nn, coh);
   nn_morse_set_probes(&st->nn, mag_l, mag_c, mag_r);
-  nn_morse_set_beat_feats(&st->nn, dphi_norm, 0.0);
+  nn_morse_set_beat_feats(&st->nn, dphi_norm, 0.0, NULL);
   nn_morse_push_frame(&st->nn, mag, st->env_low, st->env_high, bins5, step_ms,
                       st->est_dot_ms);
 }

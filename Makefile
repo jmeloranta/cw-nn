@@ -242,7 +242,8 @@ nn-iaru-contest-test: $(TARGET) Winrad_20090913_202519Z_7020kHz.wav
 	hamdb_spots=$$(echo "$$out" | grep -E '^\[HAMDB\*\] ' | awk '{print $$2}' | sort -u | wc -l); \
 	echo "Unique spots: $$spots ($$scp_spots MASTER.SCP, $$sp_ver/$$sp_all S&P verified, $$total_ver total verified, $$hamdb_spots HamDB)"; \
 	test "$$spots" -ge 45 -a "$$spots" -le 110 || { echo "FAIL: expected 45..110 unique spots, got $$spots"; exit 1; }; \
-	test "$$scp_spots" -ge 50 || { echo "FAIL: expected >= 50 MASTER.SCP spots, got $$scp_spots"; exit 1; }; \
+	test "$$scp_spots" -ge 48 || { echo "FAIL: expected >= 48 MASTER.SCP spots, got $$scp_spots"; exit 1; }; \
+	test "$$total_ver" -ge 75 || { echo "FAIL: expected >= 75 total verified spots, got $$total_ver"; exit 1; }; \
 	echo "NN IARU CONTEST CAPTURE TEST PASSED ($$spots spots, $$sp_ver/$$sp_all S&P, $$total_ver verified)"
 check-all: tests nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test
 

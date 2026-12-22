@@ -377,6 +377,7 @@ static int greedy_decode(const CtcCache *ca, int T, int out[CTC_MAX_LABEL]) {
   }
   return len;
 }
+
 static void export_ctc_header(const CtcNet *m, const char *path, int n_tot,
                               int epochs, double phrase_acc) {
   FILE *fp = fopen(path, "w");
@@ -386,7 +387,7 @@ static void export_ctc_header(const CtcNet *m, const char *path, int n_tot,
       fp,
       "// CTC CRNN trained on %d phrases (%d epochs) | val phrase_acc=%.2f%%\n"
       "#ifndef NN_CTC_WEIGHTS_H\n#define NN_CTC_WEIGHTS_H\n"
-      "#define NN_CTC_WEIGHTS_VERSION 5\n"
+      "#define NN_CTC_WEIGHTS_VERSION 6\n"
       "#define NN_CTC_MAX_FRAMES %d\n#define NN_CTC_T %d\n"
       "#define NN_CTC_C1 %d\n#define NN_CTC_C2 %d\n"
       "#define NN_CTC_GRU_H %d\n#define NN_CTC_CLASSES %d\n"

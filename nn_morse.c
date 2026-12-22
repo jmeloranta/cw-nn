@@ -18,7 +18,7 @@ const char *encode_symbol(char c);
 
 #if __has_include("nn_ctc_weights.h")
 #include "nn_ctc_weights.h"
-#if !defined(NN_CTC_WEIGHTS_VERSION) || NN_CTC_WEIGHTS_VERSION != 5
+#if !defined(NN_CTC_WEIGHTS_VERSION) || NN_CTC_WEIGHTS_VERSION != 6
 #warning                                                                       \
     "nn_ctc_weights.h is out of date — disabling CTC NN (run 'make train-ctc')"
 #define NN_DISABLE_STALE_CTC 1
@@ -141,12 +141,19 @@ void nn_morse_set_probes(NNMorseState *nn, double mag_l, double mag_c,
   nn->probe_c = (float)mag_c;
   nn->probe_r = (float)mag_r;
 }
+
 void nn_morse_set_beat_feats(NNMorseState *nn, double dphi_norm,
-                             double subhop_par) {
+                             double subhop_par, const float sub_iq[8]) {
   if (!nn)
     return;
   nn->cur_dphi = clampf((float)dphi_norm, -1.0f, 1.0f);
   nn->cur_par = clampf((float)subhop_par, 0.0f, 2.0f);
+  if (sub_iq) {
+    for (int i = 0; i < 8; i++)
+      nn->cur_sub_iq[i] = clampf(sub_iq[i], -1.5f, 1.5f);
+  } else {
+    memset(nn->cur_sub_iq, 0, sizeof(nn->cur_sub_iq));
+  }
 }
 
 void nn_morse_ctc_reset(NNMorseState *nn) {
@@ -296,6 +303,7 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
       memcpy(dst, feat, sizeof(float) * NN_FEAT_DIM);
       dst[16] = nn->cur_dphi;
       dst[17] = nn->cur_par;
+      memcpy(dst + 18, nn->cur_sub_iq, sizeof(float) * 8);
     }
   }
   if (NN_HAS_WEIGHTS && (nn->qrm_collision || nh < nl * 4.5f)) {

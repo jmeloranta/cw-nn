@@ -226,7 +226,8 @@ double correlator_eval_3probe(const DecoderState *state,
                               StationTracker *st, int use_long_win,
                               int close_qrm, double *out_i, double *out_q,
                               double *out_mag_l, double *out_mag_c,
-                              double *out_mag_r, double *out_subhop_par) {
+                              double *out_mag_r, double *out_subhop_par,
+                              float out_sub_iq[8]) {
   float clean_buf[WIN_SIZE];
   const float *win_buf = state->sample_ring;
   if (close_qrm) {
@@ -244,14 +245,21 @@ double correlator_eval_3probe(const DecoderState *state,
     *out_q = cq;
 
   double subhop_par = 0.0;
+  if (out_sub_iq)
+    memset(out_sub_iq, 0, sizeof(float) * 8);
   if (st->verified && st->nn.enabled) {
     double dphi = (2.0 * M_PI * st->kf_freq_hz) / SAMPLE_RATE;
-    double max_m = 0.0, sum_m = 0.0;
+    double max_m = 0.0, sum_m = 0.0, si_arr[4], sq_arr[4], tot_i = 0.0,
+           tot_q = 0.0;
     for (int b = 0; b < SIC_SUB_BLOCKS; b++) {
       int off = b * SIC_SUB_LEN;
       double si = 0.0, sq = 0.0;
       correlate_samples(win_buf, NULL, SIC_SUB_LEN, off, WIN_SIZE,
                         st->iq_phase - dphi * off, dphi, &si, &sq);
+      si_arr[b] = si;
+      sq_arr[b] = sq;
+      tot_i += si;
+      tot_q += sq;
       double m = hypot(si, sq);
       if (m > max_m)
         max_m = m;
@@ -260,6 +268,22 @@ double correlator_eval_3probe(const DecoderState *state,
     double mean_m = sum_m * (1.0 / (double)SIC_SUB_BLOCKS);
     if (mean_m > 1e-6)
       subhop_par = (max_m / mean_m) - 1.0;
+    if (out_sub_iq) {
+      double tot_m = hypot(tot_i, tot_q);
+      double ur = (tot_m > 1e-6) ? (tot_i / tot_m) : 1.0;
+      double ui = (tot_m > 1e-6) ? (tot_q / tot_m) : 0.0;
+      double nl = (st->env_low > 1e-6) ? st->env_low : 1e-4;
+      double nh = (st->env_high > nl * 2.1) ? st->env_high : (nl * 2.1);
+      double sub_span = (nh - nl) * 0.25;
+      if (sub_span < 1e-4)
+        sub_span = 1e-4;
+      for (int b = 0; b < SIC_SUB_BLOCKS; b++) {
+        double rot_i = si_arr[b] * ur + sq_arr[b] * ui;
+        double rot_q = sq_arr[b] * ur - si_arr[b] * ui;
+        out_sub_iq[2 * b] = (float)(rot_i / sub_span);
+        out_sub_iq[2 * b + 1] = (float)(rot_q / sub_span);
+      }
+    }
   }
   if (out_subhop_par)
     *out_subhop_par = subhop_par;

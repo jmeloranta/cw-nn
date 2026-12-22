@@ -155,7 +155,7 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
       nn_morse_set_phase_coh(&st->nn, coh);
       nn_morse_set_qrm(&st->nn, st->qrm_collision);
       nn_morse_set_probes(&st->nn, mag_l, mag, mag_r);
-      nn_morse_set_beat_feats(&st->nn, dphi_norm, 0.0);
+      nn_morse_set_beat_feats(&st->nn, dphi_norm, 0.0, NULL);
       nn_morse_push_frame(&st->nn, mag, st->env_low, st->env_high, bins5,
                           step_ms, st->est_dot_ms);
       if ((mag / st->env_low) > 2.4) {

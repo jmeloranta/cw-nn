@@ -189,15 +189,19 @@ static double probe_mag_at(const DecoderState *dec, int ws, double freq_hz,
   return hypot(ci * SIM_STRIDE, cq * SIM_STRIDE);
 }
 
-static double compute_subhop_par(const DecoderState *dec, int ws,
-                                 double freq_hz) {
+static double compute_subhop_iq_feats(const DecoderState *dec, int ws,
+                                      double freq_hz, double phase,
+                                      double env_low, double env_high,
+                                      float out_sub_iq[8]) {
   const int sub_len = WIN_SIZE / 4;
   double dphi = (2.0 * M_PI * freq_hz) / SAMPLE_RATE, sp = dphi * SIM_STRIDE;
   double wsr = cos(sp), wsi = -sin(sp);
-  double max_m = 0.0, sum_m = 0.0;
+  double max_m = 0.0, sum_m = 0.0, si_arr[4], sq_arr[4], tot_i = 0.0,
+         tot_q = 0.0;
   for (int q = 0; q < 4; q++) {
     int pos = (ws + q * sub_len) % PRETRIG_RING_SIZE;
-    double wr = 1.0, wi = 0.0, ci = 0.0, cq = 0.0;
+    double p0 = phase - dphi * (q * sub_len);
+    double wr = cos(p0), wi = sin(p0), ci = 0.0, cq = 0.0;
     for (int n = 0; n < sub_len; n += SIM_STRIDE) {
       double x = (double)dec->corr_ring[pos];
       ci += x * wr;
@@ -209,10 +213,32 @@ static double compute_subhop_par(const DecoderState *dec, int ws,
       if (pos >= PRETRIG_RING_SIZE)
         pos -= PRETRIG_RING_SIZE;
     }
+    ci *= SIM_STRIDE;
+    cq *= SIM_STRIDE;
+    si_arr[q] = ci;
+    sq_arr[q] = cq;
+    tot_i += ci;
+    tot_q += cq;
     double m = hypot(ci, cq);
     if (m > max_m)
       max_m = m;
     sum_m += m;
+  }
+  if (out_sub_iq) {
+    double tot_m = hypot(tot_i, tot_q);
+    double ur = (tot_m > 1e-6) ? (tot_i / tot_m) : 1.0;
+    double ui = (tot_m > 1e-6) ? (tot_q / tot_m) : 0.0;
+    double nl = (env_low > 1e-6) ? env_low : 1e-4;
+    double nh = (env_high > nl * 2.1) ? env_high : (nl * 2.1);
+    double sub_span = (nh - nl) * 0.25;
+    if (sub_span < 1e-4)
+      sub_span = 1e-4;
+    for (int q = 0; q < 4; q++) {
+      double rot_i = si_arr[q] * ur + sq_arr[q] * ui;
+      double rot_q = sq_arr[q] * ur - si_arr[q] * ui;
+      out_sub_iq[2 * q] = (float)(rot_i / sub_span);
+      out_sub_iq[2 * q + 1] = (float)(rot_q / sub_span);
+    }
   }
   double mean_m = sum_m * 0.25;
   return (mean_m > 1e-6) ? ((max_m / mean_m) - 1.0) : 0.0;
@@ -244,7 +270,6 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
   double mag_c = probe_mag_at(dec, ws, st->kf_freq_hz, st->iq_phase, &ci, &cq);
   double mag_l = probe_mag_at(dec, ws, st->kf_freq_hz - 9.0, 0.0, NULL, NULL);
   double mag_r = probe_mag_at(dec, ws, st->kf_freq_hz + 9.0, 0.0, NULL, NULL);
-  double subhop_par = compute_subhop_par(dec, ws, st->kf_freq_hz);
   double mag = mag_c, nf = 2.5;
   if (st->env_low <= 1e-6)
     st->env_low = nf;
@@ -262,6 +287,10 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
     st->env_high *= 0.996;
   if (st->env_high < st->env_low * 2.45)
     st->env_high = st->env_low * 2.45;
+  float sub_iq[8] = {0};
+  double subhop_par =
+      compute_subhop_iq_feats(dec, ws, st->kf_freq_hz, st->iq_phase,
+                              st->env_low, st->env_high, sub_iq);
   double coh = (st->has_prev_iq && mag > 1e-6)
                    ? ((ci * st->prev_iq_i + cq * st->prev_iq_q) /
                       (mag * hypot(st->prev_iq_i, st->prev_iq_q) + 1e-9))
@@ -277,7 +306,7 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
   st->has_prev_iq = (mag / st->env_low > 2.4);
   nn_morse_set_phase_coh(&st->nn, coh);
   nn_morse_set_probes(&st->nn, mag_l, mag_c, mag_r);
-  nn_morse_set_beat_feats(&st->nn, dphi_norm, subhop_par);
+  nn_morse_set_beat_feats(&st->nn, dphi_norm, subhop_par, sub_iq);
   nn_morse_push_frame(&st->nn, mag, st->env_low, st->env_high, bins5, step_ms,
                       st->est_dot_ms);
   if (record && rec && rec->n_frames < CTC_MAX_FRAMES) {
@@ -287,9 +316,11 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
       memcpy(dst, st->nn.ring[last], sizeof(float) * NN_FEAT_DIM);
       dst[16] = st->nn.cur_dphi;
       dst[17] = st->nn.cur_par;
+      memcpy(dst + 18, st->nn.cur_sub_iq, sizeof(float) * 8);
     }
   }
 }
+
 typedef struct {
   double freq_hz, drift_hz_s, qrm_hz, qrm_ratio, sig_amp, phase, qrm_phase,
       real_gain, elapsed_s, qrm_dot_s, qrn_imp_amp, qsb_hz, qsb_depth;

@@ -104,10 +104,11 @@ double eval_station_correlator_snr(const DecoderState *state,
   }
   double sum_i = 0.0, sum_q = 0.0, mag_l = 0.0, mag_c = 0.0, mag_r = 0.0;
   double subhop_par = 0.0;
+  float sub_iq[8] = {0};
   double mag =
       correlator_eval_3probe(state, snap, st_idx, st, use_long_win, close_qrm,
                              &sum_i, &sum_q, &mag_l, &mag_c, &mag_r,
-                             &subhop_par);
+                             &subhop_par, sub_iq);
   st->last_corr_mag = mag;
   st->last_neighbor_mag = (mag_l > mag_r) ? mag_l : mag_r;
 
@@ -136,7 +137,7 @@ double eval_station_correlator_snr(const DecoderState *state,
   nn_morse_set_phase_coh(&st->nn, coh);
   nn_morse_set_qrm(&st->nn, st->qrm_collision);
   nn_morse_set_probes(&st->nn, mag_l, mag_c, mag_r);
-  nn_morse_set_beat_feats(&st->nn, dphi_norm, subhop_par);
+  nn_morse_set_beat_feats(&st->nn, dphi_norm, subhop_par, sub_iq);
 
   double min_mag_gate = band_noise_floor * 0.35;
   double local_snr = (det_mag > min_mag_gate) ? (det_mag / st->env_low) : 0.0;
