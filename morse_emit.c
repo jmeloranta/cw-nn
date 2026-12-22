@@ -187,8 +187,7 @@ static int rejoin_split_tokens(StationTracker *st, const char *corrected,
     int stray_alpha_suffix =
         (alpha_tail && prev_len == 4 && has_callsign_shape(prev) &&
          ((wlen == 1 && (after_de || !is_single_noise_letter(corrected, 1))) ||
-          (wlen == 2 && after_de &&
-           !is_single_noise_letter(corrected, 2))));
+          (wlen == 2 && after_de && !is_single_noise_letter(corrected, 2))));
     if (has_callsign_shape(joined) &&
         (scp_hit || repeat_hit || stray_alpha_suffix)) {
       should_join = 1;

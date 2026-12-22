@@ -386,8 +386,9 @@ void ui_channels_update(UiChannels *ch) {
           rc->last_ver != ver) {
         char markup[2048];
         if (!ver && st->rolling_text[0] == '\0') {
-          snprintf(markup, sizeof(markup),
-                   "<span foreground='#8b949e' style='italic'>acquiring...</span>");
+          snprintf(
+              markup, sizeof(markup),
+              "<span foreground='#8b949e' style='italic'>acquiring...</span>");
         } else if (!ver) {
           char inner[1800];
           format_highlighted_markup(st->rolling_text, inner, sizeof(inner));

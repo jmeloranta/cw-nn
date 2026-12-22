@@ -171,10 +171,11 @@ int bayesian_tone_detect(StationTracker *st, double snr, double squelch_snr) {
   int nn_active = (st->verified && st->early_redecoded && st->nn.enabled &&
                    st->nn.has_key_prob);
   double contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
-  double raw_snr = (st->env_low > 1e-6) ? (st->last_corr_mag / st->env_low) : 0.0;
-  int coherent_trough = (st->verified && st->early_redecoded &&
-                         !st->qrm_collision && contrast >= 6.0 &&
-                         raw_snr >= 2.40 && st->last_coh >= 0.78);
+  double raw_snr =
+      (st->env_low > 1e-6) ? (st->last_corr_mag / st->env_low) : 0.0;
+  int coherent_trough =
+      (st->verified && st->early_redecoded && !st->qrm_collision &&
+       contrast >= 6.0 && raw_snr >= 2.40 && st->last_coh >= 0.78);
 
   if (!st->is_tone_active && !coherent_trough && snr < squelch_snr * 0.35 &&
       st->p_tone < 0.01 &&
