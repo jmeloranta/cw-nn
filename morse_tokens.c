@@ -112,6 +112,15 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
        strncmp(in_word + 1, "TU", 2) == 0))
     in_word++;
   size_t len = strlen(in_word);
+  if ((in_word[0] == 'E' || in_word[0] == 'T') && len >= 9 && (len % 2) == 1 &&
+      (calldb_count() <= 0 || !calldb_exists(in_word))) {
+    size_t half = (len - 1) / 2;
+    if (half >= 4 && half <= 7 &&
+        strncmp(in_word + 1, in_word + 1 + half, half) == 0) {
+      in_word++;
+      len--;
+    }
+  }
 
   if (strcmp(in_word, "CQTEST") == 0) {
     snprintf(out_word, out_cap, "CQ TEST");
@@ -235,6 +244,17 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
         snprintf(out_word, out_cap, "%s %s", base_call,
                  (in_word[len - 1] == 'N') ? "5NN" : "599");
         return;
+      }
+    }
+    static const char *garbled_test[] = {"NST", "EST", "TST"};
+    for (size_t i = 0; i < 3; i++) {
+      if (len >= 7 && strcmp(in_word + len - 3, garbled_test[i]) == 0) {
+        char base_call[16];
+        snprintf(base_call, sizeof(base_call), "%.*s", (int)(len - 3), in_word);
+        if (has_callsign_shape(base_call) && calldb_exists(base_call)) {
+          snprintf(out_word, out_cap, "%s TEST", base_call);
+          return;
+        }
       }
     }
   }
