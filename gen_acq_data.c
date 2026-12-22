@@ -1,0 +1,297 @@
+#define MA_NO_ENGINE
+#define MINIAUDIO_IMPLEMENTATION
+#include "miniaudio.h"
+#include "nn_acq.h"
+#include "skimmer.h"
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+int compare_doubles(const void *a, const void *b) {
+  double da = *(const double *)a, db = *(const double *)b;
+  return (da > db) - (da < db);
+}
+
+#define SIM_STRIDE 4
+#define MAX_REAL_SAMPLES (SAMPLE_RATE * 64)
+
+typedef struct {
+  float label;
+  float patch[NN_ACQ_FRAMES][NN_ACQ_BINS];
+} AcqRec;
+
+static float *g_real_buf = NULL;
+static size_t g_real_len = 0;
+
+static inline uint32_t rng_next(uint32_t *s) {
+  uint32_t x = *s;
+  x ^= x << 13;
+  x ^= x >> 17;
+  x ^= x << 5;
+  return (*s = x);
+}
+static inline double rand_u(uint32_t *s) {
+  return (double)(rng_next(s) & 0xFFFFFFu) * (1.0 / 16777216.0);
+}
+static inline double rand_range(uint32_t *s, double lo, double hi) {
+  return lo + rand_u(s) * (hi - lo);
+}
+static inline double rand_gauss(uint32_t *s) {
+  double u1 = rand_u(s) + 1e-12, u2 = rand_u(s);
+  return sqrt(-2.0 * log(u1)) * cos(2.0 * M_PI * u2);
+}
+
+static void append_real_noise_wav(const char *path) {
+  if (!path || !path[0] || g_real_len >= MAX_REAL_SAMPLES)
+    return;
+  ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 0, SAMPLE_RATE);
+  ma_decoder dec;
+  if (ma_decoder_init_file(path, &cfg, &dec) != MA_SUCCESS)
+    return;
+  int ch = (dec.outputChannels >= 2) ? 2 : 1;
+  ma_decoder_uninit(&dec);
+  cfg = ma_decoder_config_init(ma_format_f32, (ma_uint32)ch, SAMPLE_RATE);
+  if (ma_decoder_init_file(path, &cfg, &dec) != MA_SUCCESS)
+    return;
+  if (!g_real_buf) {
+    g_real_buf = malloc((size_t)MAX_REAL_SAMPLES * sizeof(float));
+    if (!g_real_buf) {
+      ma_decoder_uninit(&dec);
+      return;
+    }
+  }
+  size_t start = g_real_len, max_per_file = SAMPLE_RATE * 16;
+  float raw[4096];
+  double dphi = (2.0 * M_PI * 1500.0) / SAMPLE_RATE, sr = cos(dphi),
+         si = sin(dphi), wr = 1.0, wi = 0.0, sum_sq = 0.0;
+  while (g_real_len < MAX_REAL_SAMPLES && (g_real_len - start) < max_per_file) {
+    ma_uint64 got = 0;
+    if (ma_decoder_read_pcm_frames(&dec, raw, 2048, &got) != MA_SUCCESS ||
+        got == 0)
+      break;
+    for (ma_uint64 i = 0; i < got && g_real_len < MAX_REAL_SAMPLES &&
+                          (g_real_len - start) < max_per_file;
+         i++) {
+      double y = (ch == 2)
+                     ? ((double)raw[2 * i] * wr - (double)raw[2 * i + 1] * wi)
+                     : (double)raw[i];
+      g_real_buf[g_real_len++] = (float)y;
+      sum_sq += y * y;
+      double nwr = wr * sr - wi * si;
+      wi = wr * si + wi * sr;
+      wr = nwr;
+    }
+  }
+  ma_decoder_uninit(&dec);
+  size_t added = g_real_len - start;
+  if (added > SAMPLE_RATE) {
+    float scale = (float)(0.04 / (sqrt(sum_sq / (double)added) + 1e-9));
+    for (size_t i = start; i < g_real_len; i++)
+      g_real_buf[i] *= scale;
+    printf("[GEN-ACQ] Added %.1fs off-air noise from %s\n",
+           (double)added / SAMPLE_RATE, path);
+  } else {
+    g_real_len = start;
+  }
+}
+
+static void render_cw_track(float *buf, int total_samples, double freq_hz,
+                            double amp, double wpm, double qsb_depth,
+                            double qsb_hz, uint32_t *rng) {
+  double dot_s = 1.2 / wpm;
+  int ramp = (int)(0.004 * SAMPLE_RATE);
+  double dphi = (2.0 * M_PI * freq_hz) / SAMPLE_RATE;
+  double ph = rand_range(rng, 0.0, 2.0 * M_PI);
+  int pos = 0;
+  int down = (rng_next(rng) & 1u) != 0;
+  while (pos < total_samples) {
+    double units = down ? ((rng_next(rng) & 1u) ? 3.0 : 1.0)
+                        : ((rng_next(rng) % 3u == 0u) ? 3.0 : 1.0);
+    int seg = (int)(units * dot_s * rand_range(rng, 0.88, 1.15) * SAMPLE_RATE);
+    if (seg < 64)
+      seg = 64;
+    if (pos + seg > total_samples)
+      seg = total_samples - pos;
+    for (int i = 0; i < seg; i += SIM_STRIDE) {
+      int idx = pos + i;
+      double env = 0.0;
+      if (down) {
+        env = (i < ramp) ? (0.5 * (1.0 - cos(M_PI * i / (double)ramp)))
+                         : ((i >= seg - ramp)
+                                ? (0.5 * (1.0 - cos(M_PI * (seg - 1 - i) /
+                                                    (double)ramp)))
+                                : 1.0);
+      }
+      double t_s = (double)idx / SAMPLE_RATE;
+      double qsb =
+          1.0 - qsb_depth * 0.5 * (1.0 - cos(2.0 * M_PI * qsb_hz * t_s));
+      buf[idx] += (float)(amp * qsb * env * sin(ph + dphi * idx));
+    }
+    pos += seg;
+    down = !down;
+  }
+}
+int main(int argc, char **argv) {
+  int total = (argc > 1) ? atoi(argv[1]) : 96000;
+  if (total < 200)
+    total = 200;
+  const char *out_path = (argc > 2) ? argv[2] : "nn_acq_data.bin";
+  for (int a = 3; a < argc; a++)
+    append_real_noise_wav(argv[a]);
+
+  AcqRec *recs = calloc((size_t)total, sizeof(AcqRec));
+  FILE *fp = fopen(out_path, "wb");
+  if (!recs || !fp)
+    return 1;
+
+  double hann[WIN_SIZE];
+  for (int i = 0; i < WIN_SIZE; i++)
+    hann[i] = 0.5 * (1.0 - cos((2.0 * M_PI * i) / (WIN_SIZE - 1)));
+
+  const int total_samples = WIN_SIZE + (NN_ACQ_FRAMES - 1) * HOP_SIZE;
+  const int half_b = NN_ACQ_BINS / 2;
+
+#pragma omp parallel
+  {
+    float *buf = malloc((size_t)total_samples * sizeof(float));
+#pragma omp for schedule(static, 64)
+    for (int n = 0; n < total; n++) {
+      uint32_t rng = 0x7A3195C3u ^ (uint32_t)(n * 2654435761u);
+      memset(buf, 0, (size_t)total_samples * sizeof(float));
+
+      int is_pos = (n % 2 == 0);
+      recs[n].label = is_pos ? 1.0f : 0.0f;
+
+      int center_bin = 120 + (int)(rng_next(&rng) % 240u);
+      double center_hz = (MIN_BIN + center_bin) * BIN_HZ;
+      int use_real = (g_real_buf != NULL && rand_u(&rng) < 0.70);
+      double real_gain = rand_range(&rng, 0.6, 1.35);
+      size_t rpos =
+          use_real
+              ? ((size_t)(rand_u(&rng) * (double)(g_real_len - total_samples)) &
+                 ~3u)
+              : 0;
+
+      for (int i = 0; i < total_samples; i += SIM_STRIDE) {
+        double bg = use_real ? (real_gain * (double)g_real_buf[rpos + (size_t)i])
+                             : (0.04 * rand_gauss(&rng));
+        buf[i] = (float)bg;
+      }
+
+      if (is_pos) {
+        double snr_db = rand_range(&rng, 3.2, 24.0);
+        double amp = 0.04 * pow(10.0, snr_db / 20.0) * 0.30;
+        double f_off = rand_range(&rng, -5.5, 5.5);
+        double wpm = rand_range(&rng, 14.0, 44.0);
+        double qsb_d = (rand_u(&rng) < 0.50) ? rand_range(&rng, 0.25, 0.70) : 0.0;
+        render_cw_track(buf, total_samples, center_hz + f_off, amp, wpm, qsb_d,
+                        rand_range(&rng, 0.5, 3.8), &rng);
+        /* 55% of positives have 1..2 adjacent contest pileup signals */
+        int n_qrm = (rand_u(&rng) < 0.55) ? ((rand_u(&rng) < 0.35) ? 2 : 1) : 0;
+        for (int q = 0; q < n_qrm; q++) {
+          int side = (rng_next(&rng) & 1u) ? 1 : -1;
+          int q_bins = 4 + (int)(rng_next(&rng) % 12u);
+          double q_snr = rand_range(&rng, 12.0, 36.0);
+          double q_amp = 0.04 * pow(10.0, q_snr / 20.0) * 0.30;
+          render_cw_track(buf, total_samples,
+                          center_hz + side * q_bins * BIN_HZ, q_amp,
+                          rand_range(&rng, 18.0, 42.0), 0.0, 1.0, &rng);
+        }
+      } else {
+        uint32_t neg_mode = rng_next(&rng) % 20u;
+        if (neg_mode < 9u) {
+          /* Hann window sidelobe from strong station 3..16 bins away */
+          int side = (rng_next(&rng) & 1u) ? 1 : -1;
+          int q_bins = (rng_next(&rng) & 1u)
+                           ? (11 + (int)(rng_next(&rng) % 6u))
+                           : (3 + (int)(rng_next(&rng) % 8u));
+          double q_snr = rand_range(&rng, 22.0, 48.0);
+          double q_amp = 0.04 * pow(10.0, q_snr / 20.0) * 0.30;
+          render_cw_track(buf, total_samples,
+                          center_hz + side * q_bins * BIN_HZ, q_amp,
+                          rand_range(&rng, 16.0, 42.0), 0.0, 1.0, &rng);
+        } else if (neg_mode < 14u) {
+          /* Broadband QRN / key-click impulse across 1..3 frames */
+          int click_f = (int)(rng_next(&rng) % (uint32_t)(NN_ACQ_FRAMES - 2));
+          int click_len = (1 + (int)(rng_next(&rng) % 2u)) * HOP_SIZE;
+          int s0 = click_f * HOP_SIZE;
+          double imp_amp = rand_range(&rng, 0.25, 0.90);
+          for (int i = 0; i < click_len && s0 + i < total_samples;
+               i += SIM_STRIDE)
+            buf[s0 + i] += (float)(imp_amp * rand_gauss(&rng));
+        } else if (neg_mode < 17u) {
+          /* Unkeyed continuous carrier / birdie */
+          double c_snr = rand_range(&rng, 4.0, 24.0);
+          double c_amp = 0.04 * pow(10.0, c_snr / 20.0) * 0.30;
+          double dphi =
+              (2.0 * M_PI * (center_hz + rand_range(&rng, -4.0, 4.0))) /
+              SAMPLE_RATE;
+          double ph = rand_range(&rng, 0.0, 6.28);
+          for (int i = 0; i < total_samples; i += SIM_STRIDE)
+            buf[i] += (float)(c_amp * sin(ph + dphi * i));
+        }
+      }
+
+      /* Compute 16 x 9 Hann-windowed FFT bin magnitudes and normalize by noise floor */
+      double nf_samples[NN_ACQ_FRAMES * 2];
+      int nf_cnt = 0;
+      double raw_patch[NN_ACQ_FRAMES][NN_ACQ_BINS];
+      for (int t = 0; t < NN_ACQ_FRAMES; t++) {
+        int s0 = t * HOP_SIZE;
+        for (int df = -half_b; df <= half_b; df++) {
+          int fft_k = MIN_BIN + center_bin + df;
+          double dphi = (2.0 * M_PI * fft_k * SIM_STRIDE) / FFT_SIZE;
+          double wsr = cos(dphi), wsi = -sin(dphi), wr = 1.0, wi = 0.0;
+          double re = 0.0, im = 0.0;
+          for (int i = 0; i < WIN_SIZE; i += SIM_STRIDE) {
+            double x = (double)buf[s0 + i] * hann[i];
+            re += x * wr;
+            im += x * wi;
+            double nwr = wr * wsr - wi * wsi;
+            wi = wr * wsi + wi * wsr;
+            wr = nwr;
+          }
+          double m = hypot(re, im) * SIM_STRIDE;
+          raw_patch[t][df + half_b] = m;
+          if (df == -half_b || df == half_b)
+            nf_samples[nf_cnt++] = m;
+        }
+      }
+      qsort(nf_samples, (size_t)nf_cnt, sizeof(double), compare_doubles);
+      double nf = nf_samples[nf_cnt / 2];
+      if (nf < 1e-4)
+        nf = 1e-4;
+      for (int t = 0; t < NN_ACQ_FRAMES; t++) {
+        for (int f = 0; f < NN_ACQ_BINS; f++) {
+          double snr = raw_patch[t][f] / nf;
+          if (snr > 25.0)
+            snr = 25.0;
+          recs[n].patch[t][f] = (float)log1p(snr);
+        }
+      }
+      /* Simulate adjacent guard-band masking on outer columns in 35% of patches */
+      if (rand_u(&rng) < 0.35) {
+        int mask_cols = 1 + (int)(rng_next(&rng) % 3u);
+        int left_side = (rng_next(&rng) & 1u) != 0;
+        for (int t = 0; t < NN_ACQ_FRAMES; t++) {
+          for (int c = 0; c < mask_cols; c++) {
+            int col = left_side ? c : (NN_ACQ_BINS - 1 - c);
+            recs[n].patch[t][col] = 0.0f;
+          }
+        }
+      }
+    }
+    free(buf);
+  }
+
+  uint32_t hdr[3] = {(uint32_t)total, NN_ACQ_FRAMES, NN_ACQ_BINS};
+  fwrite(hdr, sizeof(uint32_t), 3, fp);
+  fwrite(recs, sizeof(AcqRec), (size_t)total, fp);
+  fclose(fp);
+  free(recs);
+  free(g_real_buf);
+  printf("[GEN-ACQ] Wrote %d acquisition patches to %s\n", total, out_path);
+  return 0;
+}

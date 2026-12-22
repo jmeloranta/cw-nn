@@ -23,3 +23,10 @@ skimmer-tsan
 *.bin.tmp
 nn_ctc_data.bin
 /train_nn_rerank
+/gen_acq_data
+/nn_acq_data.bin
+/nn_train_data.bin
+/nn_wpm_data.bin
+/train_nn_acq
+/train_nn_morse
+/train_nn_wpm

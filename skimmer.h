@@ -3,6 +3,7 @@
 
 #include "lua_post.h"
 #include "miniaudio.h"
+#include "nn_acq.h"
 #include "nn_morse.h"
 #include <stdatomic.h>
 #include <stdint.h>
@@ -106,7 +107,6 @@ typedef struct {
 
   char rolling_text[TEXT_VIEW_LEN + 1];
   int text_len;
-
   char log_buf[128];
   int log_idx;
   char last_callsign[16];
@@ -203,6 +203,8 @@ typedef struct {
   int spot_count;
   char last_spot_banner[96];
   double acq_accum[NUM_BINS];
+  float acq_tf_ring[NN_ACQ_FRAMES][NUM_BINS];
+  int acq_tf_head;
   unsigned long frame_count;
   int bin_cooldown[NUM_BINS];
   uint8_t fail_count[NUM_BINS];

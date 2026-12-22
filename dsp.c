@@ -381,7 +381,6 @@ void process_fft_frame(DecoderState *state, double step_ms) {
       return;
     }
     state->consecutive_blanked = 0;
-
     double global_alpha = (instant_noise < state->avg_noise_floor) ? 0.15 : 0.015;
     state->avg_noise_floor = ((1.0 - global_alpha) * state->avg_noise_floor) +
                              (global_alpha * instant_noise);
@@ -443,6 +442,20 @@ void process_fft_frame(DecoderState *state, double step_ms) {
 
   if (!run_fft)
     return;
+
+  {
+    int row = state->acq_tf_head % NN_ACQ_FRAMES;
+    for (int b = 0; b < nbins; b++) {
+      double safe_nf = (state->local_noise_floor[b] > 1e-6)
+                           ? state->local_noise_floor[b]
+                           : 1e-6;
+      double snr = residual_mags[b] / safe_nf;
+      if (snr > 25.0)
+        snr = 25.0;
+      state->acq_tf_ring[row][b] = (float)log1p(snr);
+    }
+    state->acq_tf_head = (row + 1) % NN_ACQ_FRAMES;
+  }
 
   double res_p75 = 0.0,
          res_noise = estimate_band_noise(residual_mags + noise_start,

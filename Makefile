@@ -27,7 +27,7 @@ APP_C = skimmer.c fft.c dsp.c dsp_acq.c tracker.c correlator.c correlator_probe.
         morse.c morse_table.c speed_lock.c speed_hyp.c viterbi.c viterbi_helper.c \
         viterbi_score.c viterbi_repair.c morse_emit.c morse_tokens.c morse_callcorr.c \
         spots.c spot_validate.c audio.c audio_wav.c mon_out.c calldb.c telnet_spot.c \
-        rtlsdr_in.c rtltcp_in.c kiwisdr_in.c nn_morse.c nn_wpm.c nn_rerank.c \
+        rtlsdr_in.c rtltcp_in.c kiwisdr_in.c nn_morse.c nn_wpm.c nn_rerank.c nn_acq.c \
         lua_post.c ui.c ui_toolbar.c ui_spectrum.c ui_waterfall.c ui_channels.c \
         ui_markup.c ui_export.c cochannel_shadow.c online_verify.c ui_kiwisdr.c window.c \
         ui_source_popover.c ui_settings_popover.c wav_rec.c config.c spyserver_in.c \
@@ -37,7 +37,7 @@ APP_H = skimmer.h dsp.h dsp_internal.h correlator_internal.h morse.h morse_inter
         speed_lock_internal.h viterbi_internal.h viterbi_grid.h morse_emit_internal.h \
         spotter.h spotter_internal.h audio.h audio_internal.h mon_out.h calldb.h \
         telnet_spot.h rtlsdr_in.h rtltcp_in.h kiwisdr_in.h nn_morse.h nn_wpm.h \
-        nn_rerank.h lua_post.h ui.h ui_toolbar.h ui_spectrum.h ui_spectrum_internal.h \
+        nn_rerank.h nn_acq.h lua_post.h ui.h ui_toolbar.h ui_spectrum.h ui_spectrum_internal.h \
         ui_channels.h ui_markup.h ui_export.h cochannel_shadow.h online_verify.h ui_kiwisdr.h window.h  \
         ui_toolbar_internal.h wav_rec.h config.h spyserver_in.h ui_spyserver.h
 
@@ -46,8 +46,8 @@ DEPS = $(OBJS:.o=.d)
 
 TESTS = gen_test1 gen_test2 gen_test3 gen_test4 gen_test5 gen_test6 gen_test7 gen_contest_test
 WAVS = test_track1.wav test_track2.wav test_track3.wav test_track4.wav test_track5.wav test_track6.wav test_track7.wav test_contest.wav
-NN_TOOLS = gen_nn_data train_nn_morse gen_wpm_data train_nn_wpm train_nn_rerank gen_ctc_data train_nn_ctc
-NN_HEADERS = nn_weights.h nn_wpm_weights.h nn_rerank_weights.h
+NN_TOOLS = gen_nn_data train_nn_morse gen_wpm_data train_nn_wpm train_nn_rerank gen_ctc_data train_nn_ctc gen_acq_data train_nn_acq
+NN_HEADERS = nn_weights.h nn_wpm_weights.h nn_rerank_weights.h nn_acq_weights.h
 TOOL_C = $(addsuffix .c,$(NN_TOOLS) $(TESTS))
 
 SCP_URL ?= https://supercheckpartial.com
@@ -83,7 +83,7 @@ test_contest.wav: gen_contest_test
 
 # --- Neural Network Data & Training (Manual Only) ---
 
-ifneq ($(filter train train-ctc $(NN_TOOLS) $(NN_HEADERS) nn_ctc_weights.h,$(MAKECMDGOALS)),)
+ifneq ($(filter train train-ctc train-acq $(NN_TOOLS) $(NN_HEADERS) nn_ctc_weights.h,$(MAKECMDGOALS)),)
 
 gen_nn_data: gen_nn_data.c nn_morse.c morse_table.c tracker.c fft.c
 	$(CC) $(TRAIN_CFLAGS) -o $@ $^ -lm -lpthread -ldl
@@ -111,6 +111,12 @@ gen_ctc_data: gen_ctc_data.c nn_morse.c morse_table.c tracker.c fft.c
 train_nn_ctc: train_nn_ctc.c nn_morse.h
 	$(CC) $(TRAIN_CFLAGS) -o $@ $< -lm
 
+gen_acq_data: gen_acq_data.c nn_acq.h skimmer.h
+	$(CC) $(TRAIN_CFLAGS) -o $@ gen_acq_data.c -lm -lpthread -ldl
+
+train_nn_acq: train_nn_acq.c nn_acq.h
+	$(CC) $(TRAIN_CFLAGS) -o $@ $< -lm
+
 nn_weights.h: train_nn_morse nn_train_data.bin
 	rm -f $@ && ./train_nn_morse nn_train_data.bin 24
 
@@ -126,16 +132,25 @@ nn_ctc_data.bin: gen_ctc_data $(NOISE_WAV)
 nn_ctc_weights.h: train_nn_ctc nn_ctc_data.bin
 	rm -f $@ && ./train_nn_ctc nn_ctc_data.bin 20
 
+nn_acq_data.bin: gen_acq_data $(NOISE_WAV)
+	./gen_acq_data 96000 $@.tmp $(NOISE_WAV) && mv -f $@.tmp $@
+
+nn_acq_weights.h: train_nn_acq nn_acq_data.bin
+	rm -f $@ && ./train_nn_acq nn_acq_data.bin 16
+
 endif
 train-ctc:
 	$(MAKE) nn_ctc_weights.h
+	$(MAKE) $(TARGET)
+train-acq:
+	$(MAKE) nn_acq_weights.h
 	$(MAKE) $(TARGET)
 train: clean-weights
 	$(MAKE) $(NN_HEADERS) nn_ctc_weights.h
 	$(MAKE) $(TARGET)
 
 clean-weights:
-	rm -f nn_train_data.bin nn_wpm_data.bin nn_ctc_data.bin $(NN_HEADERS) nn_ctc_weights.h
+	rm -f nn_train_data.bin nn_wpm_data.bin nn_ctc_data.bin nn_acq_data.bin $(NN_HEADERS) nn_ctc_weights.h
 # --- Testing & Maintenance ---
 
 tests nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test: export CWSKIMMER_NO_ONLINE_VERIFY := 1
@@ -305,7 +320,7 @@ tsan-test: $(TSAN_TARGET) test_contest.wav
 	fi
 
 clean:
-	rm -rf *.o *.d $(TARGET) $(TSAN_TARGET) $(TSAN_DIR) tsan.log.* $(TESTS) $(NN_TOOLS) $(WAVS) nn_train_data.bin nn_wpm_data.bin nn_ctc_data.bin *.tmp *~
+	rm -rf *.o *.d $(TARGET) $(TSAN_TARGET) $(TSAN_DIR) tsan.log.* $(TESTS) $(NN_TOOLS) $(WAVS) nn_train_data.bin nn_wpm_data.bin nn_ctc_data.bin nn_acq_data.bin *.tmp *~
 
 distclean: clean clean-weights
 
@@ -332,7 +347,8 @@ help:
 	@echo "  Neural Networks & Data:"
 	@echo "    train                  Generate data and retrain all NN weights"
 	@echo "    train-ctc              Generate CTC data and retrain CTC NN weights"
+	@echo "    train-acq              Generate acquisition patches and retrain 2D Acq CNN"
 	@echo "    clean-weights          Remove generated NN training data and headers"
 	@echo "    update-scp             Download and deduplicate latest MASTER.SCP"
 
-.PHONY: all clean distclean clean-weights test tests nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test check-all update-scp format train train-ctc tsan tsan-test help
+.PHONY: all clean distclean clean-weights test tests nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test check-all update-scp format train train-ctc train-acq tsan tsan-test help

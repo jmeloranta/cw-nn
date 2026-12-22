@@ -297,12 +297,14 @@ static int find_best_peak_bin(const DecoderState *state,
   const double far_r2 = 11.0;
   const double side5_r = 1.25;
   const double sens = 0.98;
+  int use_nn_acq = (state->use_nn_decoder && nn_acq_weights_loaded() &&
+                    state->frame_count >= NN_ACQ_FRAMES);
   int edge_bins =
       ((double)nbins * BIN_HZ <= 7000.0) ? (int)llround(125.0 / BIN_HZ) : 5;
   if (edge_bins < 5)
     edge_bins = 5;
   int b_end = nbins - edge_bins;
-  
+
   for (int b = 5; b < b_end; b++) {
     if (bin_cooldown[b] > 0)
       continue;
@@ -314,7 +316,9 @@ static int find_best_peak_bin(const DecoderState *state,
                           state->acq_accum[b] >= (4.20 * sens * sql_scale));
     int deep_dx = (inst_snr >= (3.85 * sens * sql_scale) &&
                    state->acq_accum[b] >= (5.60 * sens * sql_scale));
-    if (!strong_onset && !weak_sustained && !deep_dx)
+    int nn_dx = (use_nn_acq && inst_snr >= (3.85 * sens * sql_scale) &&
+                 state->acq_accum[b] >= (4.80 * sens * sql_scale));
+    if (!strong_onset && !weak_sustained && !deep_dx && !nn_dx)
       continue;
 
     int is_peak = 1;
@@ -326,18 +330,51 @@ static int find_best_peak_bin(const DecoderState *state,
     if (!is_peak)
       continue;
 
+    int heur_ok = (strong_onset || weak_sustained || deep_dx);
     int far_ok = 1;
-    if (b >= 12 && residual_mags[b] < residual_mags[b - 12] * far_r1)
-      far_ok = 0;
-    if (b + 12 < nbins && residual_mags[b] < residual_mags[b + 12] * far_r1)
-      far_ok = 0;
-    if (b >= 14 && residual_mags[b] < residual_mags[b - 14] * far_r2)
-      far_ok = 0;
-    if (b + 14 < nbins && residual_mags[b] < residual_mags[b + 14] * far_r2)
-      far_ok = 0;
-    if (far_ok && residual_mags[b] > rel_floor && inst_snr > best_score &&
-        residual_mags[b] > residual_mags[b - 5] * side5_r &&
-        residual_mags[b] > residual_mags[b + 5] * side5_r) {
+    if (heur_ok) {
+      if (b >= 12 && residual_mags[b] < residual_mags[b - 12] * far_r1)
+        far_ok = 0;
+      if (b + 12 < nbins && residual_mags[b] < residual_mags[b + 12] * far_r1)
+        far_ok = 0;
+      if (b >= 14 && residual_mags[b] < residual_mags[b - 14] * far_r2)
+        far_ok = 0;
+      if (b + 14 < nbins && residual_mags[b] < residual_mags[b + 14] * far_r2)
+        far_ok = 0;
+    } else {
+      for (int d = 12; d <= 14; d++) {
+        double thr = (d == 14) ? 28.0 : 35.0;
+        if ((b >= d && state->display_spectrum[b] <
+                           state->display_spectrum[b - d] * thr) ||
+            (b + d < nbins && state->display_spectrum[b] <
+                                  state->display_spectrum[b + d] * thr)) {
+          far_ok = 0;
+          break;
+        }
+      }
+    }
+    double s5 = heur_ok ? side5_r : 1.38;
+    if (!far_ok || residual_mags[b] <= rel_floor ||
+        residual_mags[b] <= residual_mags[b - 5] * s5 ||
+        residual_mags[b] <= residual_mags[b + 5] * s5)
+      continue;
+
+    if (!heur_ok && use_nn_acq) {
+      float patch[NN_ACQ_FRAMES][NN_ACQ_BINS];
+      int half_f = NN_ACQ_BINS / 2;
+      for (int t = 0; t < NN_ACQ_FRAMES; t++) {
+        int row = (state->acq_tf_head + t) % NN_ACQ_FRAMES;
+        for (int df = -half_f; df <= half_f; df++) {
+          int bi = b + df;
+          patch[t][df + half_f] =
+              (bi >= 0 && bi < nbins) ? state->acq_tf_ring[row][bi] : 0.0f;
+        }
+      }
+      if (nn_acq_eval_patch(patch) < 0.90f)
+        continue;
+    }
+
+    if (inst_snr > best_score) {
       best_score = inst_snr;
       peak_bin = b;
     }
