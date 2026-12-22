@@ -33,26 +33,30 @@ neural network decoding pipeline.
   `CTC v6` BiGRU (40 classes, incorporating inter-hop phase velocity `cur_dphi`,
   4-subhop peak-to-average beat ratio `cur_par`, and 8 phase-normalized 4-subhop
   complex baseband `(I, Q)` channels) in `nn_morse.c` with 16-beam `MASTER.SCP`
-  and ITU callsign-structure CTC search, 64-element Viterbi/NN buffers,
-  rolling CTC phrase retention across split bursts, pre-trigger complex I/Q and
-  sub-hop edge replay (`dsp_acq.c`), multi-hypothesis turnover speed locking
+  (automatically disabled in `general.lua` ragchew mode) and ITU
+  callsign-structure CTC search, 64-element Viterbi/NN buffers, rolling CTC
+  phrase retention across split bursts, pre-trigger complex I/Q and sub-hop
+  edge replay (`dsp_acq.c`), multi-hypothesis turnover speed locking
   (`speed_lock.c`), hand-key/Farnsworth timing tolerance (`viterbi_score.c`),
   neural WPM estimation (`nn_wpm.c`), and normalized cross-word candidate
   reranking (`nn_rerank.c`).
 - **Glued/Split Token Recovery & Callsign Correction (`morse_tokens.c`, `morse_callcorr.c`, `morse_emit.c`):**
   Splits glued contest exchanges (`285NN`, `28ENN`, `HA3NUT4`, `NST`/`TST`
   contest tokens, `E`/`T`-prefixed repeated callsigns, and trailing `MASTER.SCP`
-  callsigns), rejoins QSB-split callsigns (`KE 0UI`, `ES 9C`), recovers clipped
-  opening characters, and filters non-`MASTER.SCP` QRM mashups before track
-  verification.
-- **Lua Post-Processing & Spot Extraction (`lua_post.c`):** Pre-warms
-  per-tracker isolated Lua VMs (plus a private verification worker VM) with
-  minimal standard libraries (`base`, `package`, `table`, `string`, `math`) and
-  live hot-reload switching from the CLI (`--lua <script>`) or the GTK4
-  `Settings` popover. Delegates `pick_token(ctx)`, `extract_spots(ctx)`,
+  callsigns), rejoins QSB-split callsigns (`KE 0UI`, `ES 9C`, `K1TT T`),
+  recovers clipped opening characters, and filters non-`MASTER.SCP` QRM
+  mashups before track verification while bypassing `MASTER.SCP` callsign
+  substitution when `scripts/general.lua` (`NN_BEAM_MODE_GENERAL`) is active.
+- **Lua Post-Processing & Spot Extraction (`lua_post.c`, `ui_settings_popover.c`):**
+  Pre-warms per-tracker isolated Lua VMs (plus a private verification worker VM)
+  with minimal standard libraries (`base`, `package`, `table`, `string`, `math`)
+  and live hot-reload switching from the CLI (`--lua <script>`) or the GTK4
+  `Settings` popover (displaying the selected script's filename with full-path
+  tooltip). Delegates `pick_token(ctx)`, `extract_spots(ctx)`,
   `should_online_verify(base)`, and `filter_online_spot(ctx)` to Lua while
   exposing `cw.morse_dist`, `cw.in_scp`, `cw.has_call_shape`, `cw.is_abbrev`,
-  `cw.has_db`, `cw.scp_suggest`, `cw.is_spot_call`, and `cw.is_cq_mod`.
+  `cw.has_db`, `cw.scp_suggest`, `cw.is_spot_call`, `cw.is_cq_mod`, and
+  `cw.set_beam_mode`.
 - **Background HamDB Verification (`online_verify.c`):** Sends
   `MASTER.SCP`-verified run spots straight to Telnet while checking non-SCP
   spots and S&P candidates serially on a background `pthread` via HamDB
@@ -95,6 +99,7 @@ neural network decoding pipeline.
   TCP/IP client, no extra library needed); `librtlsdr` (`librtlsdr-dev`) for
   direct RTL-SDR USB dongle capture
 - **Optional Formatting:** `clang-format` (`sudo apt install clang-format`)
+
 ## Building
 
 ### Option A: Standard Build (Using Pre-Trained Weights)
@@ -115,7 +120,6 @@ make train
 ```
 *(To retrain only the CTC CRNN or 2D Acquisition CNN individually without
 regenerating the other headers, run `make train-ctc` or `make train-acq`.)*
-
 ## Usage
 
 ```bash
@@ -171,7 +175,10 @@ CWSKIMMER_NO_ONLINE_VERIFY=1 ./skimmer -q --nn test_contest.wav
 - `scripts/cqww.lua`: Wraps `scripts/contest.lua` with soft CQ zone (`1`–`40`)
   prefix cross-checks across all 40 zones and run-station-only spot triggers.
 - `scripts/general.lua`: Preserves Q-codes, ragchew vocabulary, prosigns, and
-  short CW notation alongside general-band QSO spotting (`allow_qso_spots = true`).
+  short CW notation alongside general-band QSO spotting (`allow_qso_spots = true`)
+  while setting `cw.set_beam_mode("general")` to bypass `MASTER.SCP` callsign
+  substitution across CTC beam search, token splitting/rejoining, and Lua
+  post-processing.
 - `scripts/common.lua`: Shared helpers (`split_portable`, `is_dit_noise`,
   `extract_spots` supporting run-station triggers `CQ`, `TEST`, `QRZ?`, and `TU`,
   plus opt-in `allow_qso_spots` for `DE` and `<CALL> 5NN` QSO exchanges,
