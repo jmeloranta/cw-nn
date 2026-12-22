@@ -306,16 +306,15 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
       memcpy(dst + 18, nn->cur_sub_iq, sizeof(float) * 8);
     }
   }
-  if (NN_HAS_WEIGHTS && (nn->qrm_collision || nh < nl * 4.5f)) {
-    if ((nn->ring_head & 1) == 0 || !nn->has_key_prob) {
-      nn->p_key_down = eval_tone_slicer(nn);
-      nn->has_key_prob = 1;
-    }
+  if (NN_HAS_WEIGHTS) {
+    nn->p_key_down = eval_tone_slicer(nn);
+    nn->has_key_prob = 1;
   } else {
     nn->p_key_down = f0;
     nn->has_key_prob = 0;
   }
 }
+
 static void softmax_logp(const float *logits, int n, float *out_lp) {
   float mx = logits[0], sum_e = 0.0f;
   for (int i = 1; i < n; i++)

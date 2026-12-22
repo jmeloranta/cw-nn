@@ -178,9 +178,7 @@ int bayesian_tone_detect(StationTracker *st, double snr, double squelch_snr) {
        contrast >= 6.0 && raw_snr >= 2.40 && st->last_coh >= 0.78);
 
   if (!st->is_tone_active && !coherent_trough && snr < squelch_snr * 0.35 &&
-      st->p_tone < 0.01 &&
-      (!nn_active || (!st->qrm_collision && contrast >= 3.8) ||
-       st->nn.p_key_down < 0.55)) {
+      st->p_tone < 0.01 && (!nn_active || st->nn.p_key_down < 0.50)) {
     st->p_tone *= 0.25;
     for (int h = 0; h < 4; h++)
       st->tone_hist[h] = st->tone_hist[h + 1];
@@ -204,10 +202,7 @@ int bayesian_tone_detect(StationTracker *st, double snr, double squelch_snr) {
   if (nn_active) {
     int heavy_bug =
         (st->est_dot_ms > 1.0 && st->est_dah_ms > st->est_dot_ms * 3.55);
-    double nn_w =
-        heavy_bug
-            ? 0.0
-            : (st->qrm_collision ? 0.52 : ((contrast < 3.8) ? 0.36 : 0.0));
+    double nn_w = heavy_bug ? 0.0 : (st->qrm_collision ? 0.55 : 0.42);
     if (nn_w > 0.0)
       prior_on = ((1.0 - nn_w) * prior_on) + (nn_w * (double)st->nn.p_key_down);
   }
