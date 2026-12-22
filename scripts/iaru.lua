@@ -58,7 +58,7 @@ end
 local function is_hq_call(tok)
   if not tok or tok == "" then return false end
   local base = common.split_portable(tok)
-  if #base < 5 or #base > 6 or base:sub(-2) ~= "HQ" then
+  if #base < 4 or #base > 6 or base:sub(-2) ~= "HQ" then
     return false
   end
   local pfx = base:sub(1, -3)
@@ -66,6 +66,7 @@ local function is_hq_call(tok)
       and pfx:match("[A-Z]") ~= nil
       and cw.has_call_shape(base)
 end
+
 local function parse_itu_zone(tok)
   if not tok or #tok < 1 or #tok > 2 then return nil, nil end
   local out = {}
@@ -94,7 +95,7 @@ function pick_token(ctx)
   local v_base, v_suf = common.split_portable(vit)
   local c_base, c_suf = common.split_portable(ctc)
 
-  -- Preserve valid 5..6 char *HQ calls verbatim even if absent from MASTER.SCP
+  -- Preserve valid 4..6 char *HQ calls verbatim even if absent from MASTER.SCP
   if is_hq_call(v_base) then
     return nil
   end
