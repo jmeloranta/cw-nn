@@ -170,6 +170,8 @@ void cochannel_shadow_step(DecoderState *state, StationTracker *st,
                            double step_ms) {
   if (!state || !st || !st->active || !st->verified || !st->early_redecoded)
     return;
+  if (nn_morse_get_beam_mode() == NN_BEAM_MODE_GENERAL)
+    return;
   int slot = (int)(st - state->stations);
   if (slot < 0 || slot >= MAX_STATIONS)
     return;

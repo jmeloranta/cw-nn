@@ -173,6 +173,12 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
       return;
     }
   }
+  if (len >= 4 && len <= 5 && isdigit((unsigned char)in_word[0]) &&
+      isdigit((unsigned char)in_word[1]) &&
+      strcmp(in_word + len - 2, "TU") == 0) {
+    snprintf(out_word, out_cap, "%.*s TU", (int)(len - 2), in_word);
+    return;
+  }
   if (len >= 7 && isdigit((unsigned char)in_word[0]) &&
       isdigit((unsigned char)in_word[1]) &&
       strncmp(in_word + 2, "TU", 2) == 0) {
@@ -306,7 +312,8 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
       }
     }
   }
-  if (strcmp(in_word, "CONTEST") != 0 && !(use_scp && calldb_exists(in_word))) {
+  if (strcmp(in_word, "CONTEST") != 0 &&
+      !(use_scp && calldb_exists(in_word))) {
     const char *suffixes[] = {"TEST", "5NN", "599", "VNN", "HNN", "ENN", "SNN"};
     for (size_t i = 0; i < 7; i++) {
       size_t slen = strlen(suffixes[i]);
@@ -334,6 +341,7 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
     return;
   snprintf(out_word, out_cap, "%s", in_word);
 }
+
 static int encode_word_elems(const char *w, char *out, size_t cap) {
   size_t p = 0;
   for (size_t i = 0; w[i] != '\0'; i++) {

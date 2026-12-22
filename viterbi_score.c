@@ -146,7 +146,7 @@ double score_viterbi_char(const double *durs, const double *gaps, int start,
         (ch == '9' || ch == '8' || ch == '7' || ch == '5' || ch == '0'))
       cost -= 0.65;
     if (start == 0 && (ch == 'C' || ch == 'K' || ch == 'W' || ch == 'N' ||
-                       ch == 'A' || ch == 'D')) {
+                       ch == 'A' || ch == 'D' || ch == 'G')) {
       cost -= 0.35;
     }
   } else if (callsign_state == 1) {
