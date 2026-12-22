@@ -310,7 +310,7 @@ static int find_best_peak_bin(const DecoderState *state,
     double inst_snr = residual_mags[b] / state->local_noise_floor[b];
 
     int strong_onset = (inst_snr >= (5.10 * sens * sql_scale) &&
-                        state->acq_accum[b] >= (3.80 * sens * sql_scale));
+                        state->acq_accum[b] >= (3.10 * sens * sql_scale));
     int weak_sustained = (inst_snr >= (4.50 * sens * sql_scale) &&
                           state->acq_accum[b] >= (4.20 * sens * sql_scale));
     int deep_dx = (inst_snr >= (3.85 * sens * sql_scale) &&

@@ -7,7 +7,9 @@
 int get_sorted_verified_stations(const DecoderState *state, int *sorted_idx) {
   int count = 0;
   for (int i = 0; i < MAX_STATIONS; i++) {
-    if (state->stations[i].active && state->stations[i].verified) {
+    const StationTracker *st = &state->stations[i];
+    if (st->active &&
+        (st->verified || st->early_redecoded || st->early_buf_len >= 4)) {
       sorted_idx[count++] = i;
     }
   }

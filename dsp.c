@@ -279,7 +279,7 @@ void process_fft_frame(DecoderState *state, double step_ms) {
   }
 
   /* Decimate FFT rate to 100 Hz on ultra-wide (> 24 kHz) spans */
-  int run_fft = (span_hz <= 24000.0 || (state->frame_count & 1u) == 0);
+  int run_fft = (span_hz <= 48000.0 || (state->frame_count & 1u) == 0);
 
   static double cached_mags[NUM_BINS];
   static double cached_band_max = 0.0;

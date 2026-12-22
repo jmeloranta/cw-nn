@@ -11,7 +11,7 @@ typedef struct {
 } DropSlotCtx;
 
 typedef struct {
-  int was_active, last_has_rf, last_wpm, last_snr, last_tx, last_cond;
+  int was_active, last_has_rf, last_wpm, last_snr, last_tx, last_cond, last_ver;
   long long last_freq_key;
   char last_sym[16], last_text[TEXT_VIEW_LEN + 1];
 } RowCache;
@@ -302,6 +302,7 @@ void ui_channels_update(UiChannels *ch) {
       int st_idx = sorted_idx[i];
       ch->station_idx[i] = st_idx;
       const StationTracker *st = &state->stations[st_idx];
+      int ver = st->verified ? 1 : 0;
       double rf_khz = state->dial_khz + (st->kf_freq_hz / 1000.0);
       long long freq_key =
           has_rf ? llround(rf_khz * 100.0) : llround(st->kf_freq_hz * 10.0);
@@ -335,12 +336,18 @@ void ui_channels_update(UiChannels *ch) {
                                               ? 3
                                               : 0)));
       if (rc->was_active != 1 || rc->last_has_rf != has_rf ||
-          rc->last_freq_key != freq_key) {
-        char fbuf[40];
+          rc->last_freq_key != freq_key || rc->last_ver != ver) {
+        char fbuf[40], fmarkup[128];
         snprintf(fbuf, sizeof(fbuf),
                  has_rf ? "[%d] %8.2f kHz" : "[%d] %6.1f Hz", i + 1,
                  has_rf ? rf_khz : st->kf_freq_hz);
-        gtk_label_set_text(GTK_LABEL(ch->freq[i]), fbuf);
+        if (ver) {
+          gtk_label_set_text(GTK_LABEL(ch->freq[i]), fbuf);
+        } else {
+          snprintf(fmarkup, sizeof(fmarkup),
+                   "<span foreground='#d29922'>%s</span>", fbuf);
+          gtk_label_set_markup(GTK_LABEL(ch->freq[i]), fmarkup);
+        }
         rc->last_has_rf = has_rf;
         rc->last_freq_key = freq_key;
       }
@@ -375,12 +382,24 @@ void ui_channels_update(UiChannels *ch) {
         gtk_label_set_text(GTK_LABEL(ch->sym[i]), st->current_symbol);
         snprintf(rc->last_sym, sizeof(rc->last_sym), "%s", st->current_symbol);
       }
-      if (rc->was_active != 1 || strcmp(rc->last_text, st->rolling_text) != 0) {
+      if (rc->was_active != 1 || strcmp(rc->last_text, st->rolling_text) != 0 ||
+          rc->last_ver != ver) {
         char markup[2048];
-        format_highlighted_markup(st->rolling_text, markup, sizeof(markup));
+        if (!ver && st->rolling_text[0] == '\0') {
+          snprintf(markup, sizeof(markup),
+                   "<span foreground='#8b949e' style='italic'>acquiring...</span>");
+        } else if (!ver) {
+          char inner[1800];
+          format_highlighted_markup(st->rolling_text, inner, sizeof(inner));
+          snprintf(markup, sizeof(markup),
+                   "<span foreground='#d29922'>%s</span>", inner);
+        } else {
+          format_highlighted_markup(st->rolling_text, markup, sizeof(markup));
+        }
         gtk_label_set_markup(GTK_LABEL(ch->text[i]), markup);
         snprintf(rc->last_text, sizeof(rc->last_text), "%s", st->rolling_text);
       }
+      rc->last_ver = ver;
       if (rc->was_active != 1) {
         gtk_widget_set_sensitive(ch->drop[i], TRUE);
         rc->was_active = 1;
@@ -401,6 +420,7 @@ void ui_channels_update(UiChannels *ch) {
       rc->last_sym[0] = '\0';
       rc->last_text[0] = '\0';
       rc->last_has_rf = has_rf;
+      rc->last_ver = -1;
       rc->was_active = 0;
     }
   }

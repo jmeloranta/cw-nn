@@ -174,7 +174,8 @@ static void on_draw_spectrum(GtkDrawingArea *area, cairo_t *cr, int width,
   if (!sp || !sp->state || width <= 0 || height <= 0)
     return;
 
-  int sorted_idx[MAX_STATIONS], track_tx[MAX_STATIONS], spot_count = 0;
+  int sorted_idx[MAX_STATIONS], track_tx[MAX_STATIONS], track_ver[MAX_STATIONS],
+      spot_count = 0;
   double track_hz[MAX_STATIONS], dial_khz = 0.0, mon_hz = 1500.0,
                                  mon_bw_hz = 150.0;
   DxSpot spots_copy[MAX_SPOTS];
@@ -185,8 +186,10 @@ static void on_draw_spectrum(GtkDrawingArea *area, cairo_t *cr, int width,
   mon_bw_hz = sp->state->monitor_bw_hz;
   int active_count = get_sorted_verified_stations(sp->state, sorted_idx);
   for (int i = 0; i < active_count; i++) {
-    track_hz[i] = sp->state->stations[sorted_idx[i]].kf_freq_hz;
-    track_tx[i] = sp->state->stations[sorted_idx[i]].is_tone_active;
+    const StationTracker *st = &sp->state->stations[sorted_idx[i]];
+    track_hz[i] = st->kf_freq_hz;
+    track_tx[i] = st->is_tone_active;
+    track_ver[i] = st->verified;
   }
   spot_count =
       (sp->state->spot_count < MAX_SPOTS) ? sp->state->spot_count : MAX_SPOTS;
@@ -233,8 +236,11 @@ static void on_draw_spectrum(GtkDrawingArea *area, cairo_t *cr, int width,
     if (!isfinite(track_hz[i]))
       continue;
     double x = ((track_hz[i] - min_hz) / span_hz) * width;
-    cairo_set_source_rgba(cr, 0.25, track_tx[i] ? 0.95 : 0.78, 0.45,
-                          track_tx[i] ? 0.85 : 0.45);
+    if (track_ver[i])
+      cairo_set_source_rgba(cr, 0.25, track_tx[i] ? 0.95 : 0.78, 0.45,
+                            track_tx[i] ? 0.85 : 0.45);
+    else
+      cairo_set_source_rgba(cr, 0.95, 0.65, 0.25, track_tx[i] ? 0.70 : 0.35);
     cairo_set_line_width(cr, 1.3);
     cairo_move_to(cr, x, spec_h);
     cairo_line_to(cr, x, height);
@@ -242,7 +248,10 @@ static void on_draw_spectrum(GtkDrawingArea *area, cairo_t *cr, int width,
 
     char tag[16];
     snprintf(tag, sizeof(tag), "[%d]", i + 1);
-    cairo_set_source_rgb(cr, 0.95, 0.85, 0.35);
+    if (track_ver[i])
+      cairo_set_source_rgb(cr, 0.95, 0.85, 0.35);
+    else
+      cairo_set_source_rgba(cr, 0.95, 0.65, 0.25, 0.85);
     cairo_move_to(cr, x + 3, wf_y + 12);
     cairo_show_text(cr, tag);
   }
