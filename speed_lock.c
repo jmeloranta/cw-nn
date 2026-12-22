@@ -564,6 +564,17 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
           clen = alen;
         }
       }
+      if (clen >= 4) {
+        char prev_tok[16];
+        extract_last_log_token(st, prev_tok, sizeof(prev_tok));
+        size_t plen = strlen(prev_tok);
+        if (plen >= 2 && strncmp(win_ctc_word, prev_tok, plen) == 0 &&
+            win_ctc_word[plen] == ' ' && win_ctc_word[plen + 1] != '\0') {
+          memmove(win_ctc_word, win_ctc_word + plen + 1,
+                  strlen(win_ctc_word + plen + 1) + 1);
+          clen = (int)strlen(win_ctc_word);
+        }
+      }
       win_ctc_ok = (clen >= 2 && !has_bad_qmark(win_ctc_word) &&
                     !is_sidelobe_dit_chatter(win_ctc_word));
       char vit_tmp[64];
@@ -618,7 +629,7 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
   }
   int keep_ctc_sliding =
       (!add_word_space ||
-       (strlen(decoded_word) <= 3 && !is_known_token(decoded_word) &&
+       (strlen(decoded_word) <= 4 && !is_known_token(decoded_word) &&
         !is_valid_cw_abbrev(decoded_word)));
   if (!keep_ctc_sliding)
     nn_morse_ctc_reset(&st->nn);
