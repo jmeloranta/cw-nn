@@ -536,10 +536,11 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
     }
   }
   if (state->use_nn_decoder && nn_morse_ctc_weights_loaded() && st->verified &&
-      st->viterbi_len >= 3 &&
+      st->viterbi_len >= 1 &&
       (strchr(decoded_word, ' ') == NULL || !used_caller_hyp)) {
     int has_sp = (strchr(decoded_word, ' ') != NULL);
-    int vit_is_abbrev = !has_sp && is_valid_cw_abbrev(decoded_word);
+    int vit_is_abbrev = !has_sp && is_valid_cw_abbrev(decoded_word) &&
+                        strlen(decoded_word) >= 2;
     int vit_in_scp = !has_sp && calldb_match_or_base(decoded_word);
     if (!vit_is_abbrev && !vit_in_scp) {
       int clen = nn_morse_ctc_decode_scaled(
@@ -564,7 +565,8 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
           clen = alen;
         }
       }
-      if (clen >= 4) {
+      /* Strip up to 2 already-logged trailing words from rolling CTC output */
+      for (int strip_pass = 0; strip_pass < 2 && clen >= 4; strip_pass++) {
         char prev_tok[16];
         extract_last_log_token(st, prev_tok, sizeof(prev_tok));
         size_t plen = strlen(prev_tok);
@@ -573,6 +575,8 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
           memmove(win_ctc_word, win_ctc_word + plen + 1,
                   strlen(win_ctc_word + plen + 1) + 1);
           clen = (int)strlen(win_ctc_word);
+        } else {
+          break;
         }
       }
       win_ctc_ok = (clen >= 2 && !has_bad_qmark(win_ctc_word) &&

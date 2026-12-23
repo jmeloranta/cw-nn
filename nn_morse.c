@@ -173,7 +173,7 @@ void nn_morse_ctc_reset(NNMorseState *nn) {
   if (!nn)
     return;
   if (nn->ctc_len > 0) {
-    int keep = (nn->ctc_len < 12) ? nn->ctc_len : 12;
+    int keep = (nn->ctc_len < 128) ? nn->ctc_len : 128;
     memmove(nn->ctc_frames[0], nn->ctc_frames[nn->ctc_len - keep],
             (size_t)keep * sizeof(float) * NN_CTC_FEAT_DIM);
     nn->ctc_len = keep;
