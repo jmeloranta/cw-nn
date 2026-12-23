@@ -136,6 +136,35 @@ static double eval_ring_subhop_on_frac(const DecoderState *state, int start_idx,
   return (frac < 0.08) ? 0.08 : ((frac > 0.92) ? 0.92 : frac);
 }
 
+static void eval_ring_5probe_iq(const DecoderState *state, int start_idx,
+                                const StationTracker *st, double hop_phase,
+                                float out_probe5_iq[10]) {
+  static const double offsets[5] = {-18.0, -9.0, 0.0, 9.0, 18.0};
+  double nl = (st->env_low > 1e-6) ? st->env_low : 1e-4;
+  double nh = (st->env_high > nl * 2.1) ? st->env_high : (nl * 2.1);
+  double span = nh - nl;
+  if (span < 1e-4)
+    span = 1e-4;
+
+  for (int k = 0; k < 5; k++) {
+    double dp = (2.0 * M_PI * (st->kf_freq_hz + offsets[k])) / SAMPLE_RATE;
+    double si = 0.0, sq = 0.0;
+    eval_ring_hop_iq(state, start_idx, dp, hop_phase, &si, &sq);
+    double norm_i = si / span;
+    double norm_q = sq / span;
+    if (norm_i < -1.5)
+      norm_i = -1.5;
+    else if (norm_i > 1.5)
+      norm_i = 1.5;
+    if (norm_q < -1.5)
+      norm_q = -1.5;
+    else if (norm_q > 1.5)
+      norm_q = 1.5;
+    out_probe5_iq[2 * k] = (float)norm_i;
+    out_probe5_iq[2 * k + 1] = (float)norm_q;
+  }
+}
+
 static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
                                       double peak_mag, double step_ms,
                                       double effective_sql) {
@@ -241,6 +270,8 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
       float sub_iq[8] = {0};
       double subhop_par = eval_ring_subhop_iq(
           state, s_idx, dphi, hop_phase, st->env_low, st->env_high, sub_iq);
+      float probe5_iq[10] = {0};
+      eval_ring_5probe_iq(state, s_idx, st, hop_phase, probe5_iq);
       double coh = 0.0, dphi_norm = 0.0;
       if (st->has_prev_iq && mag > 1e-6) {
         double prev_mag = hypot(st->prev_iq_i, st->prev_iq_q);
@@ -258,6 +289,7 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
       nn_morse_set_qrm(&st->nn, st->qrm_collision);
       nn_morse_set_probes(&st->nn, mag_l, mag, mag_r);
       nn_morse_set_beat_feats(&st->nn, dphi_norm, subhop_par, sub_iq);
+      nn_morse_set_probe5_iq(&st->nn, probe5_iq);
       nn_morse_push_frame(&st->nn, mag, st->env_low, st->env_high, bins5,
                           step_ms, st->est_dot_ms);
       if ((mag / st->env_low) > 2.4) {
