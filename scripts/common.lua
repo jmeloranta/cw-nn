@@ -56,8 +56,38 @@ local NON_CALL_WORDS = {
   QSL = true, QTH = true, QRM = true, QRN = true, QSB = true,
 }
 
+local VALID_PORTABLE_SUF = {
+  P = true, M = true, MM = true, AM = true, QRP = true,
+  B = true, R = true, A = true, J = true, LH = true,
+  FF = true, S = true, I = true,
+}
+
+local function is_valid_portable(tok)
+  if not tok:find("/", 1, true) then
+    return true
+  end
+  if tok:sub(1, 1) == "/" or tok:sub(-1, -1) == "/" then
+    return false
+  end
+  local p1, p2, extra = tok:match("^([^/]+)/([^/]+)(.*)$")
+  if not p1 or extra ~= "" then
+    return false
+  end
+  if #p2 == 1 then
+    return p2:match("%d") ~= nil or VALID_PORTABLE_SUF[p2] == true
+  end
+  if VALID_PORTABLE_SUF[p2] then
+    return true
+  end
+  -- Country-prefix portable (e.g. EA8/DL1ABC or VK6/K3LR)
+  return #p1 >= 2 and #p1 <= 4 and #p2 >= 4 and cw.has_call_shape(p2)
+end
+
 local function is_spot_call(tok)
   if not tok or tok == "" or NON_CALL_WORDS[tok] then
+    return false
+  end
+  if not is_valid_portable(tok) then
     return false
   end
   return cw.is_spot_call(tok)
@@ -78,7 +108,6 @@ local function default_parse_exchange(tokens, idx, rst_set)
   end
   return "QSO"
 end
-
 function M.extract_spots(ctx, opts)
   opts = opts or {}
   local prog_tags = opts.prog_tags or DEFAULT_PROG_TAGS
