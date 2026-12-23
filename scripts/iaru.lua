@@ -100,11 +100,29 @@ function pick_token(ctx)
     return nil
   end
 
-  -- Promote confident CTC *HQ candidates without requiring MASTER.SCP membership
-  if c_base ~= "" and not common.is_dit_noise(c_base)
-      and is_hq_call(c_base) and conf >= 0.50
-      and (v_base == "" or cw.morse_dist(v_base, c_base) <= 2) then
-    return c_base .. (c_suf ~= "" and c_suf or v_suf)
+  -- Promote confident CTC *HQ candidates (single token or inside a multi-word CTC phrase)
+  if ctc ~= "" and conf >= 0.50 then
+    if not ctc:find(" ", 1, true) and not common.is_dit_noise(c_base)
+        and is_hq_call(c_base)
+        and (v_base == "" or cw.morse_dist(v_base, c_base) <= 2) then
+      return c_base .. (c_suf ~= "" and c_suf or v_suf)
+    elseif ctc:find(" ", 1, true) and conf >= 0.72 then
+      for w in ctc:gmatch("%S+") do
+        local wb, ws = common.split_portable(w)
+        if is_hq_call(wb) and (v_base == "" or cw.morse_dist(v_base, wb) <= 2) then
+          return wb .. (ws ~= "" and ws or v_suf)
+        end
+      end
+    end
+  end
+
+  -- Handle glued 5NN<society> tokens (e.g. "5NNDARC" -> "5NN DARC")
+  local rst_pfx, glued_ex = vit:match("^(5NN)(%u%u%u%u?%u?)$")
+  if rst_pfx and glued_ex then
+    local soc = match_iaru_society(glued_ex)
+    if soc then
+      return rst_pfx .. " " .. soc
+    end
   end
 
   -- Exchange slot right after RST: society abbreviation or ITU zone 1..90
