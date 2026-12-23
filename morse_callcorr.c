@@ -344,7 +344,8 @@ static void retro_fix_prev_callsign(StationTracker *st, const char *good) {
     memcpy(t1, st->log_buf + s1, (size_t)l1);
     t1[l1] = '\0';
     int same_len_1char = (good_in_db && strlen(t1) == strlen(good) &&
-                          flat_morse_dist(t1, good) <= 2);
+                          flat_morse_dist(t1, good) <= 4);
+    int max_d = same_len_1char ? 4 : 2;
     if (strcmp(t1, good) != 0 && !is_valid_cw_abbrev(t1) &&
         (!has_valid_itu_prefix(t1) || same_len_1char) &&
         (!calldb_exists(t1) || same_len_1char ||
@@ -352,7 +353,7 @@ static void retro_fix_prev_callsign(StationTracker *st, const char *good) {
         (good_in_db || !has_callsign_shape(t1) ||
          morse_elem_count(good) > morse_elem_count(t1) ||
          flat_morse_dist(t1, good) <= 2) &&
-        flat_morse_dist(t1, good) <= 2) {
+        flat_morse_dist(t1, good) <= max_d) {
       retro_replace_tail(st, l1, good);
       return;
     }
@@ -405,9 +406,11 @@ static int rolling_ends_with_call_context(const StationTracker *st) {
 void update_last_callsign(StationTracker *st, const char *w) {
   if (!st || !w || !has_callsign_shape(w))
     return;
-  int use_scp = (nn_morse_get_beam_mode() != NN_BEAM_MODE_GENERAL) &&
+  int nn_mode = (st->nn.enabled != 0);
+  int use_scp = !nn_mode &&
+                (nn_morse_get_beam_mode() != NN_BEAM_MODE_GENERAL) &&
                 (calldb_count() > 0);
-  int w_in_db = (use_scp && calldb_exists(w));
+  int w_in_db = (calldb_count() > 0 && calldb_exists(w));
   if (w_in_db || (use_scp && strlen(w) >= 5))
     retro_fix_prev_callsign(st, w);
   if (st->runner_callsign[0] == '\0') {
@@ -422,7 +425,7 @@ void update_last_callsign(StationTracker *st, const char *w) {
       snprintf(st->runner_callsign, sizeof(st->runner_callsign), "%s", w);
     }
   }
-  if (use_scp && !w_in_db && !has_valid_itu_prefix(w) &&
+  if (!nn_mode && use_scp && !w_in_db && !has_valid_itu_prefix(w) &&
       st->last_callsign[0] != '\0' && calldb_exists(st->last_callsign))
     return;
   snprintf(st->last_callsign, sizeof(st->last_callsign), "%s", w);
@@ -433,6 +436,21 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
   split_glued_contest_tokens(st, in_word, out_word, out_cap);
   if (strchr(out_word, ' ') != NULL)
     return;
+  if (snap_contest_keyword(st, out_word, out_cap))
+    return;
+  if (strcmp(out_word, "DE") == 0)
+    return;
+  if (is_valid_cw_abbrev(out_word))
+    return;
+
+  /* Step 4: In --nn mode, CTC + Lua own token arbitration directly; bypass
+   * post-hoc C MASTER.SCP callsign rewriting while keeping --no-nn unchanged. */
+  if (st && st->nn.enabled) {
+    if (has_callsign_shape(out_word))
+      update_last_callsign(st, out_word);
+    return;
+  }
+
   char cand[16], consensus[16];
   snprintf(cand, sizeof(cand), "%s", out_word);
   double snr_ratio =
@@ -447,13 +465,6 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
     update_last_callsign(st, out_word);
     return;
   }
-  if (snap_contest_keyword(st, out_word, out_cap))
-    return;
-  if (strcmp(out_word, "DE") == 0)
-    return;
-  snprintf(cand, sizeof(cand), "%s", out_word);
-  if (is_valid_cw_abbrev(cand))
-    return;
   if (!use_scp) {
     if (has_callsign_shape(cand))
       update_last_callsign(st, cand);

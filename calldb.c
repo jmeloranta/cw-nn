@@ -6,6 +6,9 @@
 
 #define MAX_CALL_LEN 16
 
+static int edit_dist_bounded(const char *a, int la, const char *b, int lb,
+                             int max_d);
+
 const char *encode_symbol(char c);
 
 static char (*db_calls)[MAX_CALL_LEN] = NULL;
@@ -23,14 +26,11 @@ static int morse_char_dist1(char a, char b) {
   if (!ma || !mb)
     return 99;
   int la = (int)strlen(ma), lb = (int)strlen(mb);
-  int diff = (la > lb) ? (la - lb) : (lb - la), m = (la < lb) ? la : lb;
-  int mismatch = 0;
-  for (int i = 0; i < m; i++)
-    if (ma[i] != mb[i]) {
-      diff++;
-      mismatch++;
-    }
-  return (mismatch == 0 && diff <= 2) ? (diff * 2 - 1) : (diff * 2);
+  int ldiff = (la > lb) ? (la - lb) : (lb - la);
+  int ed = edit_dist_bounded(ma, la, mb, lb, 2);
+  if (ed > 2)
+    return 99;
+  return ed * 2 + ldiff;
 }
 
 static void normalize_call(const char *src, char *dst, size_t cap) {

@@ -73,8 +73,6 @@ function pick_token(ctx)
   if vit == "SNN" or vit == "VNN" or vit == "HNN" then return "5NN" end
 
   local ref = ctx.vit_cost or 0.0
-  if ref <= 0.0 then return nil end
-
   local ctc = ctx.ctc_tok or ""
   local conf = ctx.ctc_conf or 0.0
   local has_db = cw.has_db()
@@ -83,8 +81,70 @@ function pick_token(ctx)
   local v_base, v_suf = split_portable(vit_norm)
   local v_call = not vit_has_space and cw.has_call_shape(v_base)
 
-  local after_de = (ctx.log_buf or ""):match("DE%s*$") ~= nil
+  local log_buf = ctx.log_buf or ""
+  local after_de = log_buf:match("DE%s*$") ~= nil
+  local after_tu = log_buf:match("TU%s*$") ~= nil or log_buf:find(" TU ", 1, true) ~= nil
   local defer_short_de = after_de and v_call and #v_base == 4
+
+  -- Snap corrupted post-TU or glued TU<call> sign-off callsigns using CTC substring or runner_call/log_buf
+  if not after_de then
+    local refs = { ctx.runner_call or "", ctx.last_call or "" }
+    for w in log_buf:gmatch("%S+") do
+      local wb = split_portable(w)
+      if #wb >= 4 and cw.has_call_shape(wb) and (not has_db or cw.in_scp(wb)) then
+        refs[#refs + 1] = wb
+      end
+    end
+    local tu_pfx, call_w, rest = "", nil, ""
+    if after_tu then
+      call_w, rest = vit:match("^(%S+)(.*)$")
+    else
+      local sp_w, sp_rest = vit:match("^TU%s+(%S+)(.*)$")
+      if sp_w then
+        tu_pfx = "TU "
+        call_w = sp_w
+        rest = sp_rest
+      else
+        local glued_w, glued_rest = vit:match("^TU(%S+)(.*)$")
+        if glued_w then
+          tu_pfx = "TU "
+          call_w = glued_w
+          rest = glued_rest
+        end
+      end
+    end
+    if call_w then
+      local core_w, tail_d = call_w:match("^([A-Z0-9/]+%a)(%d)$")
+      if core_w and #core_w >= 4 then
+        call_w = core_w
+        rest = " " .. tail_d .. (rest or "")
+      end
+      if #call_w >= 4 and #call_w <= 7 and not cw.is_abbrev(call_w) and call_w:match("^[A-Z0-9/]+$") then
+        if has_db and ctc ~= "" and conf >= 0.85 then
+          for len = 6, 4, -1 do
+            for i = 1, #ctc - len + 1 do
+              local sub = ctc:sub(i, i + len - 1)
+              if sub ~= call_w and cw.has_call_shape(sub) and cw.in_scp(sub)
+                  and math.abs(#sub - #call_w) <= 1
+                  and cw.morse_dist(call_w, sub) <= 8 then
+                return tu_pfx .. sub .. (rest or "")
+              end
+            end
+          end
+        end
+        for _, rcall in ipairs(refs) do
+          local r_base = split_portable(rcall)
+          if r_base ~= "" and r_base ~= call_w and cw.has_call_shape(r_base) then
+            local ctc_has_ref = (ctc ~= "" and conf >= 0.80 and ctc:find(r_base, 1, true) ~= nil)
+            local dist_ok = (math.abs(#r_base - #call_w) <= 1 and cw.morse_dist(call_w, r_base) <= 8)
+            if ctc_has_ref or dist_ok then
+              return tu_pfx .. r_base .. (rest or "")
+            end
+          end
+        end
+      end
+    end
+  end
 
   local ctc_disagrees = (ctc ~= "" and not ctc:find(" ", 1, true) and ctc ~= vit_norm and conf >= 0.65)
   local cands = {{
@@ -95,8 +155,9 @@ function pick_token(ctx)
     fd = 0,
     in_scp = not vit_has_space and has_db and cw.in_scp(v_base),
     is_runner = not vit_has_space and ctx.runner_call ~= "" and v_base == ctx.runner_call,
-    in_log = not vit_has_space and token_in_log(ctx.log_buf, v_base),
+    in_log = not vit_has_space and token_in_log(log_buf, v_base),
   }}
+
   if ctc ~= "" and ctc:find(" ", 1, true) then
     if not cands[1].in_scp and not ctx.qrm_collision and conf >= 0.72
         and valid_ctc_phrase(ctc, has_db) then
@@ -105,7 +166,6 @@ function pick_token(ctx)
         return ctc
       end
     end
-    -- Extract any individual MASTER.SCP callsign inside a multi-word CTC decode (e.g. "A N2AA 6NN" -> "N2AA")
     if has_db and not cands[1].in_scp and conf >= 0.80 then
       for w in ctc:gmatch("%S+") do
         local c_base, c_suf = split_portable(w)
@@ -120,7 +180,7 @@ function pick_token(ctx)
               fd = (fd <= 2) and fd or 1,
               in_scp = true,
               is_runner = ctx.runner_call ~= "" and c_base == ctx.runner_call,
-              in_log = token_in_log(ctx.log_buf, c_base),
+              in_log = token_in_log(log_buf, c_base),
             }
             break
           end
@@ -141,7 +201,6 @@ function pick_token(ctx)
           or (c_call and conf >= 0.65))
           and fd <= 2
     elseif cands[1].in_scp then
-      -- Allow CTC to override an accidental Viterbi SCP hit when CTC also hits SCP strongly
       allowed = (c_scp and conf >= 0.68 and #c_base >= #v_base)
     else
       local scp_min = defer_short_de and 0.85 or 0.55
@@ -164,8 +223,36 @@ function pick_token(ctx)
         in_scp = c_scp,
         is_unlisted_call = unlisted_call,
         is_runner = ctx.runner_call ~= "" and c_base == ctx.runner_call,
-        in_log = token_in_log(ctx.log_buf, c_base),
+        in_log = token_in_log(log_buf, c_base),
       }
+    end
+  end
+
+  -- Lua-owned repeat-callsign consensus (replaces C resolve_repeat_callsign in --nn mode)
+  if not vit_has_space and not cands[1].in_scp and is_call_loose(v_base) then
+    local refs = { ctx.runner_call or "", ctx.last_call or "" }
+    for _, rcall in ipairs(refs) do
+      local r_base = split_portable(rcall)
+      if r_base ~= "" and r_base ~= v_base and cw.has_call_shape(r_base)
+          and not (after_de and r_base == ctx.runner_call) then
+        local r_scp = has_db and cw.in_scp(r_base)
+        local ldiff = math.abs(#r_base - #v_base)
+        local fd = cw.morse_dist(v_base, r_base)
+        local max_fd = r_scp and 3 or 1
+        if ldiff <= (r_scp and 1 or 0) and fd >= 1 and fd <= max_fd then
+          cands[#cands + 1] = {
+            tok = r_base,
+            suf = v_suf,
+            vit_cost = ref + 0.25,
+            ctc_prob = (ctc == r_base and conf >= 0.40) and conf or 0.30,
+            fd = (fd <= 2) and fd or 2,
+            in_scp = r_scp,
+            is_runner = ctx.runner_call ~= "" and r_base == ctx.runner_call,
+            in_log = token_in_log(log_buf, r_base),
+          }
+          break
+        end
+      end
     end
   end
 
@@ -173,23 +260,30 @@ function pick_token(ctx)
   local weak_or_qrm = ctx.qrm_collision or (snr > 0.0 and snr < 4.5)
   if not vit_has_space and has_db and not cands[1].in_scp and is_call_loose(v_base) then
     local nbr = cw.scp_suggest(v_base)
+    if #v_base == #ctc + 1 and #ctc >= 4 and conf >= 0.85 and v_base:sub(3) == ctc:sub(2) then
+      local cand_call = v_base:sub(1, 1) .. ctc
+      if cand_call ~= v_base and cw.has_call_shape(cand_call) then
+        return cand_call .. v_suf
+      end
+    end
     if nbr and nbr ~= v_base and cw.has_call_shape(nbr)
         and not is_dit_noise(nbr)
         and (#cands < 2 or nbr ~= cands[2].tok) then
       local fd = cw.morse_dist(v_base, nbr)
-      local ctc_agrees = (ctc == nbr and conf >= 0.40)
+      local ctc_agrees = ((ctc == nbr and conf >= 0.40)
+          or (#ctc >= 4 and conf >= 0.85 and nbr:sub(-#ctc) == ctc))
       local hq_1elem = (fd == 1 and nbr:sub(-2) == "HQ"
           and (snr <= 0.0 or snr >= 4.0))
-      local max_nbr_fd = (v_call and #v_base >= 5) and 1 or 2
+      local max_nbr_fd = 2
       local allow_nbr = ctc_agrees
           or hq_1elem
-          or (not defer_short_de and (weak_or_qrm or not v_call or ref > 1.25) and fd <= max_nbr_fd)
+          or (not defer_short_de and fd <= max_nbr_fd)
       if fd >= 1 and allow_nbr then
         cands[#cands + 1] = {
           tok = nbr, suf = v_suf, vit_cost = ref + 0.35,
           ctc_prob = ctc_agrees and conf or 0.25, fd = fd, in_scp = true,
           is_runner = ctx.runner_call ~= "" and nbr == ctx.runner_call,
-          in_log = token_in_log(ctx.log_buf, nbr),
+          in_log = token_in_log(log_buf, nbr),
         }
       end
     end
@@ -228,3 +322,4 @@ end
 function filter_online_spot(ctx)
   return common.filter_online_spot(ctx)
 end
+
