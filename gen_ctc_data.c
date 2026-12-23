@@ -345,13 +345,15 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
 typedef struct {
   double freq_hz, drift_hz_s, qrm_hz, qrm_ratio, sig_amp, phase, qrm_phase,
       real_gain, elapsed_s, qrm_dot_s, qrn_imp_amp, qsb_hz, qsb_depth;
+  double qrm2_hz, qrm2_ratio, qrm2_phase, qrm2_dot_s;
   int use_watterson, delay_taps, d_head;
   double watt_alpha, watt_beta, path2_gain;
   double g1_i, g1_q, g2_i, g2_q;
   double dline_i[WATTERSON_DELAY_MAX], dline_q[WATTERSON_DELAY_MAX];
   int has_qrm, qrm_on, qrm_rem, qrm_state, qrn_imp_rem, use_real, frame_stride,
       tick_counter;
-  uint32_t qrm_bits;
+  int has_qrm2, qrm2_on, qrm2_rem;
+  uint32_t qrm_bits, qrm2_bits;
   size_t real_pos;
 } SimChan;
 
@@ -371,6 +373,22 @@ static void advance_morse_qrm(uint32_t *rng, SimChan *sc) {
     sc->qrm_rem = SIM_STRIDE * 2;
 }
 
+static void advance_morse_qrm2(uint32_t *rng, SimChan *sc) {
+  sc->qrm2_on = !sc->qrm2_on;
+  if (sc->qrm2_on) {
+    int is_dah = (sc->qrm2_bits & 1u) != 0u;
+    sc->qrm2_bits = (sc->qrm2_bits >> 1) | ((rng_next(rng) & 1u) << 31);
+    double units = is_dah ? 3.0 : 1.0;
+    sc->qrm2_rem = (int)(units * sc->qrm2_dot_s * SAMPLE_RATE);
+  } else {
+    uint32_t r = rng_next(rng) % 10u;
+    double units = (r < 5u) ? 1.0 : ((r < 8u) ? 3.0 : 6.0);
+    sc->qrm2_rem = (int)(units * sc->qrm2_dot_s * SAMPLE_RATE);
+  }
+  if (sc->qrm2_rem < SIM_STRIDE * 2)
+    sc->qrm2_rem = SIM_STRIDE * 2;
+}
+
 static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
                      const float *ntbl, SimChan *sc, int down, int nsamp,
                      CtcRec *rec, int record) {
@@ -378,8 +396,12 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
                dt = (double)SIM_STRIDE / SAMPLE_RATE;
   double qp_r = cos(sc->qrm_phase), qp_i = sin(sc->qrm_phase),
          qd = 2.0 * M_PI * sc->qrm_hz * dt, qs_r = cos(qd), qs_i = sin(qd);
+  double q2p_r = cos(sc->qrm2_phase), q2p_i = sin(sc->qrm2_phase),
+         q2d = 2.0 * M_PI * sc->qrm2_hz * dt, q2s_r = cos(q2d),
+         q2s_i = sin(q2d);
   int ramp = (int)(0.004 * SAMPLE_RATE);
   double qamp = sc->sig_amp * sc->qrm_ratio;
+  double q2amp = sc->sig_amp * sc->qrm2_ratio;
   uint32_t ni = rng_next(rng) & NOISE_TBL_MASK;
   st->is_tone_active = down;
   for (int i = 0; i < nsamp; i += SIM_STRIDE) {
@@ -421,10 +443,20 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
       if ((sc->qrm_rem -= SIM_STRIDE) <= 0)
         advance_morse_qrm(rng, sc);
       if (sc->qrm_on) {
-        qrm = qamp * qp_i;
+        qrm += qamp * qp_i;
         double nr = qp_r * qs_r - qp_i * qs_i;
         qp_i = qp_r * qs_i + qp_i * qs_r;
         qp_r = nr;
+      }
+    }
+    if (sc->has_qrm2) {
+      if ((sc->qrm2_rem -= SIM_STRIDE) <= 0)
+        advance_morse_qrm2(rng, sc);
+      if (sc->qrm2_on) {
+        qrm += q2amp * q2p_i;
+        double nr2 = q2p_r * q2s_r - q2p_i * q2s_i;
+        q2p_i = q2p_r * q2s_i + q2p_i * q2s_r;
+        q2p_r = nr2;
       }
     }
     double bg = (sc->use_real && g_real_buf)
@@ -451,6 +483,7 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
     }
   }
   sc->qrm_phase = atan2(qp_i, qp_r);
+  sc->qrm2_phase = atan2(q2p_i, q2p_r);
 }
 
 static void pick_call(uint32_t *rng, char out[16]) {
@@ -622,7 +655,7 @@ static int is_rubber_stamp_word(const char *phrase, int start, int end) {
 }
 
 int main(int argc, char **argv) {
-  int total = (argc > 1) ? atoi(argv[1]) : 80000;
+  int total = (argc > 1) ? atoi(argv[1]) : 120000;
   if (total < 100)
     total = 100;
   const char *out_path = (argc > 2) ? argv[2] : "nn_ctc_data.bin";
@@ -692,6 +725,9 @@ int main(int argc, char **argv) {
                                          : rand_range(&rng, 0.35, 1.00))
                 : rand_range(&rng, 0.35, hard ? 1.35 : 0.90);
         double qrm_wpm = rand_range(&rng, 16.0, 42.0);
+        int has_qrm2 = (hard && close_pileup && rand_u(&rng) < 0.55);
+        double qrm2_off = rand_range(&rng, 10.0, 95.0);
+        double qrm2_wpm = rand_range(&rng, 18.0, 40.0);
         double dt_step = (double)SIM_STRIDE / SAMPLE_RATE;
         double alpha = exp(
             -M_PI *
@@ -714,6 +750,10 @@ int main(int argc, char **argv) {
             .qsb_hz = has_qsb ? rand_range(&rng, 0.4, 3.8) : 0.2,
             .qsb_depth = has_qsb ? rand_range(&rng, 0.25, 0.68) : 0.0,
             .qrm_dot_s = 1.2 / qrm_wpm,
+            .qrm2_hz = fhz + ((rand_u(&rng) < 0.5) ? -1.0 : 1.0) * qrm2_off,
+            .qrm2_ratio = rand_range(&rng, 0.45, 1.85),
+            .qrm2_phase = rand_range(&rng, 0.0, 6.28),
+            .qrm2_dot_s = 1.2 / qrm2_wpm,
             .use_watterson = use_watt,
             .delay_taps = dtaps,
             .watt_alpha = alpha,
@@ -727,6 +767,10 @@ int main(int argc, char **argv) {
             .qrm_on = (rand_u(&rng) < 0.5),
             .qrm_rem = (int)(0.05 * SAMPLE_RATE),
             .qrm_bits = rng_next(&rng),
+            .has_qrm2 = has_qrm2,
+            .qrm2_on = (rand_u(&rng) < 0.5),
+            .qrm2_rem = (int)(0.04 * SAMPLE_RATE),
+            .qrm2_bits = rng_next(&rng),
             .use_real = use_real,
             .frame_stride = fstride,
             .real_pos =

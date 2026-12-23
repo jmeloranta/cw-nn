@@ -86,26 +86,50 @@ function pick_token(ctx)
   local after_de = (ctx.log_buf or ""):match("DE%s*$") ~= nil
   local defer_short_de = after_de and v_call and #v_base == 4
 
+  local ctc_disagrees = (ctc ~= "" and not ctc:find(" ", 1, true) and ctc ~= vit_norm and conf >= 0.65)
   local cands = {{
     tok = v_base,
     suf = v_suf,
     vit_cost = ref,
-    ctc_prob = (not vit_has_space and ctc == vit_norm) and conf or 0.25,
+    ctc_prob = (not vit_has_space and ctc == vit_norm) and conf or (ctc_disagrees and 0.08 or 0.25),
     fd = 0,
     in_scp = not vit_has_space and has_db and cw.in_scp(v_base),
     is_runner = not vit_has_space and ctx.runner_call ~= "" and v_base == ctx.runner_call,
     in_log = not vit_has_space and token_in_log(ctx.log_buf, v_base),
   }}
-  if not cands[1].in_scp and ctc ~= "" and ctc:find(" ", 1, true)
-      and not ctx.qrm_collision and conf >= 0.78
-      and valid_ctc_phrase(ctc, has_db) then
-    local ctc_norm = ctc:gsub(" ", "")
-    if cw.morse_dist(vit_norm, ctc_norm) <= 2 then
-      return ctc
+  if ctc ~= "" and ctc:find(" ", 1, true) then
+    if not cands[1].in_scp and not ctx.qrm_collision and conf >= 0.72
+        and valid_ctc_phrase(ctc, has_db) then
+      local ctc_norm = ctc:gsub(" ", "")
+      if cw.morse_dist(vit_norm, ctc_norm) <= 3 then
+        return ctc
+      end
+    end
+    -- Extract any individual MASTER.SCP callsign inside a multi-word CTC decode (e.g. "A N2AA 6NN" -> "N2AA")
+    if has_db and not cands[1].in_scp and conf >= 0.80 then
+      for w in ctc:gmatch("%S+") do
+        local c_base, c_suf = split_portable(w)
+        if #c_base >= 4 and cw.has_call_shape(c_base) and cw.in_scp(c_base) then
+          local fd = cw.morse_dist(v_base, c_base)
+          if fd <= 3 or #v_base <= 4 then
+            cands[#cands + 1] = {
+              tok = c_base,
+              suf = (c_suf ~= "") and c_suf or v_suf,
+              vit_cost = ref + 0.25,
+              ctc_prob = conf,
+              fd = (fd <= 2) and fd or 1,
+              in_scp = true,
+              is_runner = ctx.runner_call ~= "" and c_base == ctx.runner_call,
+              in_log = token_in_log(ctx.log_buf, c_base),
+            }
+            break
+          end
+        end
+      end
     end
   end
 
-  if not cands[1].in_scp and ctc ~= "" and not ctc:find(" ", 1, true)
+  if ctc ~= "" and not ctc:find(" ", 1, true)
       and not is_dit_noise(ctc) then
     local c_base, c_suf = split_portable(ctc)
     local c_scp = has_db and cw.in_scp(c_base)
@@ -116,6 +140,9 @@ function pick_token(ctx)
       allowed = ((c_scp and conf >= 0.70)
           or (c_call and conf >= 0.65))
           and fd <= 2
+    elseif cands[1].in_scp then
+      -- Allow CTC to override an accidental Viterbi SCP hit when CTC also hits SCP strongly
+      allowed = (c_scp and conf >= 0.68 and #c_base >= #v_base)
     else
       local scp_min = defer_short_de and 0.85 or 0.55
       allowed = (
@@ -131,7 +158,9 @@ function pick_token(ctx)
       cands[#cands + 1] = {
         tok = c_base,
         suf = (c_suf ~= "") and c_suf or v_suf,
-        vit_cost = nil, ctc_prob = conf, fd = fd,
+        vit_cost = c_scp and (ref + 0.25) or nil,
+        ctc_prob = conf,
+        fd = fd,
         in_scp = c_scp,
         is_unlisted_call = unlisted_call,
         is_runner = ctx.runner_call ~= "" and c_base == ctx.runner_call,

@@ -488,7 +488,7 @@ static void export_header(const Net *m, const char *path, int n_tot, int epochs,
           "// Trained on %d samples (%d epochs) | val: tone=%.2f%% "
           "mark=%.2f%% gap=%.2f%% char=%.2f%%\n"
           "#ifndef NN_WEIGHTS_H\n#define NN_WEIGHTS_H\n#define "
-          "NN_WEIGHTS_VERSION 11\n#pragma GCC diagnostic push\n#pragma GCC "
+          "NN_WEIGHTS_VERSION 12\n#pragma GCC diagnostic push\n#pragma GCC "
           "diagnostic ignored %c-Wmissing-braces%c\n\nstatic const int "
           "NN_HAS_WEIGHTS = 1;\n",
           n_tot, epochs, tone_acc, mark_acc, gap_acc, char_acc, '"', '"');

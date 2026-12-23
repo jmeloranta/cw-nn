@@ -8,7 +8,7 @@ const char *encode_symbol(char c);
 
 #if __has_include("nn_weights.h")
 #include "nn_weights.h"
-#if !defined(NN_WEIGHTS_VERSION) || NN_WEIGHTS_VERSION != 11
+#if !defined(NN_WEIGHTS_VERSION) || NN_WEIGHTS_VERSION != 12
 #warning "nn_weights.h is out of date — disabling Morse NN (run 'make train')"
 #define NN_DISABLE_STALE_WEIGHTS 1
 #endif
@@ -18,7 +18,7 @@ const char *encode_symbol(char c);
 
 #if __has_include("nn_ctc_weights.h")
 #include "nn_ctc_weights.h"
-#if !defined(NN_CTC_WEIGHTS_VERSION) || NN_CTC_WEIGHTS_VERSION != 7
+#if !defined(NN_CTC_WEIGHTS_VERSION) || NN_CTC_WEIGHTS_VERSION != 8
 #warning                                                                       \
     "nn_ctc_weights.h is out of date — disabling CTC NN (run 'make train-ctc')"
 #define NN_DISABLE_STALE_CTC 1
@@ -54,9 +54,9 @@ static const float B_TO = 0.0f;
 #ifdef NN_DISABLE_STALE_CTC
 #define NN_CTC_MAX_FRAMES 256
 #define NN_CTC_T 256
-#define NN_CTC_C1 48
-#define NN_CTC_C2 64
-#define NN_CTC_GRU_H 80
+#define NN_CTC_C1 64
+#define NN_CTC_C2 96
+#define NN_CTC_GRU_H 128
 static const int NN_CTC_HAS_WEIGHTS = 0;
 static const float NN_CTC_BLOB[1] = {0.0f};
 #endif
@@ -172,14 +172,9 @@ void nn_morse_set_beat_feats(NNMorseState *nn, double dphi_norm,
 void nn_morse_ctc_reset(NNMorseState *nn) {
   if (!nn)
     return;
-  if (nn->ctc_len > 0) {
-    int keep = (nn->ctc_len < 128) ? nn->ctc_len : 128;
-    memmove(nn->ctc_frames[0], nn->ctc_frames[nn->ctc_len - keep],
-            (size_t)keep * sizeof(float) * NN_CTC_FEAT_DIM);
-    nn->ctc_len = keep;
-  }
+  nn->ctc_len = 0;
   nn->ctc_tick = 0;
-  nn->ctc_stride = 0;
+  nn->ctc_stride = 1;
 }
 
 void nn_morse_reset(NNMorseState *nn) {
@@ -303,22 +298,19 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
   memcpy(nn->ring[nn->ring_head], feat, sizeof(float) * NN_FEAT_DIM);
   nn->ring_head = (nn->ring_head + 1) % NN_WIN_TICKS;
   if (NN_CTC_HAS_WEIGHTS) {
-    if (nn->ctc_stride <= 0)
-      nn->ctc_stride = (est_dot_ms >= 68.0) ? 2 : 1;
-    if ((nn->ctc_tick++ % nn->ctc_stride) == 0) {
-      if (nn->ctc_len >= NN_CTC_BUF_FRAMES) {
-        int drop = 32;
-        memmove(nn->ctc_frames[0], nn->ctc_frames[drop],
-                (size_t)(NN_CTC_BUF_FRAMES - drop) * sizeof(float) *
-                    NN_CTC_FEAT_DIM);
-        nn->ctc_len = NN_CTC_BUF_FRAMES - drop;
-      }
-      float *dst = nn->ctc_frames[nn->ctc_len++];
-      memcpy(dst, feat, sizeof(float) * NN_FEAT_DIM);
-      dst[26] = nn->cur_dphi;
-      dst[27] = nn->cur_par;
-      memcpy(dst + 28, nn->cur_sub_iq, sizeof(float) * 8);
+    nn->ctc_stride = 1;
+    if (nn->ctc_len >= NN_CTC_BUF_FRAMES) {
+      int drop = 48;
+      memmove(nn->ctc_frames[0], nn->ctc_frames[drop],
+              (size_t)(NN_CTC_BUF_FRAMES - drop) * sizeof(float) *
+                  NN_CTC_FEAT_DIM);
+      nn->ctc_len = NN_CTC_BUF_FRAMES - drop;
     }
+    float *dst = nn->ctc_frames[nn->ctc_len++];
+    memcpy(dst, feat, sizeof(float) * NN_FEAT_DIM);
+    dst[26] = nn->cur_dphi;
+    dst[27] = nn->cur_par;
+    memcpy(dst + 28, nn->cur_sub_iq, sizeof(float) * 8);
   }
   if (NN_HAS_WEIGHTS) {
     nn->p_key_down = eval_tone_slicer(nn);
@@ -842,8 +834,10 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
   if (decimate < 1)
     decimate = 1;
   static _Thread_local float frames_in[NN_CTC_T][NN_CTC_FEAT_DIM];
+  int max_raw = NN_CTC_T * decimate;
+  int start_i = (nn->ctc_len > max_raw) ? (nn->ctc_len - max_raw) : 0;
   int T = 0;
-  for (int i = 0; i < nn->ctc_len && T < NN_CTC_T; i += decimate)
+  for (int i = start_i; i < nn->ctc_len && T < NN_CTC_T; i += decimate)
     memcpy(frames_in[T++], nn->ctc_frames[i], sizeof(float) * NN_CTC_FEAT_DIM);
   if (T < 12)
     return 0;

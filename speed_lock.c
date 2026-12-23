@@ -9,6 +9,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+static int is_sidelobe_dit_chatter(const char *w);
+static int calldb_match_or_base(const char *call);
+
 static int has_bad_qmark(const char *w) {
   return strchr(w, '?') && strcmp(w, "QRZ?") != 0;
 }
@@ -221,7 +224,64 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
     }
   }
   nn_morse_bind_viterbi(NULL);
-  nn_morse_ctc_reset(&st->nn);
+
+  if (state->use_nn_decoder && nn_morse_ctc_weights_loaded() &&
+      st->nn.ctc_len >= 24) {
+    char early_ctc[64] = {0};
+    float early_conf = 0.0f;
+    int clen = nn_morse_ctc_decode_scaled(&st->nn, st->est_dot_ms, early_ctc,
+                                          sizeof(early_ctc), &early_conf);
+    if (st->est_dot_ms >= 35.0) {
+      char fast_ctc[64] = {0};
+      float fast_conf = 0.0f;
+      int flen = nn_morse_ctc_decode_scaled(
+          &st->nn, st->est_dot_ms * 0.72, fast_ctc, sizeof(fast_ctc),
+          &fast_conf);
+      if (flen >= 4 && fast_conf > early_conf + 0.04f) {
+        snprintf(early_ctc, sizeof(early_ctc), "%s", fast_ctc);
+        early_conf = fast_conf;
+        clen = flen;
+      }
+    }
+    if (clen >= 4 && early_conf >= 0.70f && !has_bad_qmark(early_ctc) &&
+        !is_sidelobe_dit_chatter(early_ctc)) {
+      int has_scp_call = 0;
+      char scan[64];
+      snprintf(scan, sizeof(scan), "%s", early_ctc);
+      char *sp = NULL, *tk = strtok_r(scan, " ", &sp);
+      while (tk) {
+        if (calldb_match_or_base(tk)) {
+          has_scp_call = 1;
+          break;
+        }
+        tk = strtok_r(NULL, " ", &sp);
+      }
+      if (has_scp_call) {
+        st->text_len = 0;
+        st->rolling_text[0] = '\0';
+        st->log_idx = 0;
+        st->log_buf[0] = '\0';
+        st->last_callsign[0] = '\0';
+        st->verified = 1;
+        emit_word_and_space(state, st, early_ctc, 1);
+      }
+    }
+  }
+
+  if (wlen == 0) {
+    nn_morse_ctc_reset(&st->nn);
+  } else if (wstart > 0) {
+    int est_hops =
+        (int)llround((double)wlen * (st->est_dot_ms / 5.0) * 3.0) + 20;
+    if (est_hops < 32)
+      est_hops = 32;
+    if (st->nn.ctc_len > est_hops) {
+      memmove(st->nn.ctc_frames[0],
+              st->nn.ctc_frames[st->nn.ctc_len - est_hops],
+              (size_t)est_hops * sizeof(float) * NN_CTC_FEAT_DIM);
+      st->nn.ctc_len = est_hops;
+    }
+  }
   st->viterbi_len = 0;
   for (int i = 0; i < wlen && i < 32; i++) {
     st->viterbi_durs[i] = word_durs[i];
@@ -536,19 +596,22 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
     }
   }
   if (state->use_nn_decoder && nn_morse_ctc_weights_loaded() && st->verified &&
-      st->viterbi_len >= 1 &&
-      (strchr(decoded_word, ' ') == NULL || !used_caller_hyp)) {
+      st->viterbi_len >= 1) {
     int has_sp = (strchr(decoded_word, ' ') != NULL);
-    int vit_is_abbrev = !has_sp && is_valid_cw_abbrev(decoded_word) &&
-                        strlen(decoded_word) >= 2;
-    int vit_in_scp = !has_sp && calldb_match_or_base(decoded_word);
-    if (!vit_is_abbrev && !vit_in_scp) {
+    int vit_is_short_abbrev = !has_sp && is_valid_cw_abbrev(decoded_word) &&
+                              strlen(decoded_word) >= 2 &&
+                              strlen(decoded_word) <= 3;
+    if (!vit_is_short_abbrev) {
       int clen = nn_morse_ctc_decode_scaled(
           &st->nn, win_dot, win_ctc_word, sizeof(win_ctc_word), &win_ctc_conf);
-      if (fabs(win_dot - st->est_dot_ms) > st->est_dot_ms * 0.16) {
+      double alt_dot_cand =
+          (fabs(win_dot - st->est_dot_ms) > st->est_dot_ms * 0.16)
+              ? st->est_dot_ms
+              : ((win_dot >= 35.0) ? (win_dot * 0.72) : 0.0);
+      if (alt_dot_cand > 20.0) {
         char ctc_alt[64] = {0};
         float alt_conf = 0.0f;
-        int alen = nn_morse_ctc_decode_scaled(&st->nn, st->est_dot_ms, ctc_alt,
+        int alen = nn_morse_ctc_decode_scaled(&st->nn, alt_dot_cand, ctc_alt,
                                               sizeof(ctc_alt), &alt_conf);
         int cur_known =
             (clen >= 2) &&
@@ -593,6 +656,10 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
   float env_snr =
       (st->env_low > 1e-6) ? (float)(st->env_high / st->env_low) : 0.0f;
   char lua_word[64] = {0};
+  if (state->debug_elements)
+    fprintf(stderr, "[DBG-CTC TRK %02d @ %.1f Hz] vit='%s' (cost=%.2f) ctc='%s' (conf=%.2f, ok=%d, len=%d)\n",
+            st->track_id, st->kf_freq_hz, decoded_word, win_vit_cost,
+            win_ctc_word, win_ctc_conf, win_ctc_ok, st->nn.ctc_len);
   if (cw_lua_pick_token(&st->lua_vm, st, decoded_word, (float)win_vit_cost,
                         win_ctc_ok ? win_ctc_word : NULL,
                         win_ctc_ok ? win_ctc_conf : 0.0f, st->kf_freq_hz, wpm,
@@ -602,34 +669,7 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
       st->viterbi_len = 0;
       return;
     }
-    if (win_vit_cost > 0.0 && nn_rerank_weights_loaded() &&
-        strcmp(lua_word, decoded_word) != 0) {
-      char prev_tok[16];
-      extract_last_log_token(st, prev_tok, sizeof(prev_tok));
-      const char *raw_cands[2] = {decoded_word, lua_word};
-      char cands[4][72] = {{0}};
-      double costs[4] = {0.0};
-      if (prev_tok[0] != '\0' && st->viterbi_lead_gap_ms < 1400.0) {
-        snprintf(cands[0], sizeof(cands[0]), "%.15s %.54s", prev_tok,
-                 decoded_word);
-        snprintf(cands[1], sizeof(cands[1]), "%.15s %.54s", prev_tok, lua_word);
-      } else {
-        snprintf(cands[0], sizeof(cands[0]), "%.71s", decoded_word);
-        snprintf(cands[1], sizeof(cands[1]), "%.71s", lua_word);
-      }
-      int vit_chars = (int)strlen(decoded_word);
-      double norm_vit =
-          (vit_chars > 0) ? (win_vit_cost / (double)vit_chars) : win_vit_cost;
-      costs[0] = norm_vit * 2.2;
-      int ctc_matched = (win_ctc_ok && strcmp(lua_word, win_ctc_word) == 0 &&
-                         win_ctc_conf > 0.05f);
-      double safe_conf = ctc_matched ? (double)win_ctc_conf : 0.25;
-      costs[1] = -log(safe_conf) * 0.85;
-      int pick = nn_rerank_pick_best(cands, costs, 2);
-      snprintf(decoded_word, sizeof(decoded_word), "%s", raw_cands[pick]);
-    } else {
-      snprintf(decoded_word, sizeof(decoded_word), "%s", lua_word);
-    }
+    snprintf(decoded_word, sizeof(decoded_word), "%s", lua_word);
   }
   int keep_ctc_sliding =
       (!add_word_space ||

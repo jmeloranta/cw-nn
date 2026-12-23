@@ -9,9 +9,9 @@
 #define CTC_MAX_FRAMES 256
 #define CTC_T CTC_MAX_FRAMES
 #define CTC_MAX_LABEL 24
-#define CTC_C1 48
-#define CTC_C2 64
-#define CTC_GRU_H 80
+#define CTC_C1 64
+#define CTC_C2 96
+#define CTC_GRU_H 128
 #define CTC_CLASSES NN_CTC_CLASSES
 #define CTC_BLANK NN_CTC_BLANK_ID
 
@@ -387,7 +387,7 @@ static void export_ctc_header(const CtcNet *m, const char *path, int n_tot,
       fp,
       "// CTC CRNN trained on %d phrases (%d epochs) | val phrase_acc=%.2f%%\n"
       "#ifndef NN_CTC_WEIGHTS_H\n#define NN_CTC_WEIGHTS_H\n"
-      "#define NN_CTC_WEIGHTS_VERSION 7\n"
+      "#define NN_CTC_WEIGHTS_VERSION 8\n"
       "#define NN_CTC_MAX_FRAMES %d\n#define NN_CTC_T %d\n"
       "#define NN_CTC_C1 %d\n#define NN_CTC_C2 %d\n"
       "#define NN_CTC_GRU_H %d\n#define NN_CTC_CLASSES %d\n"

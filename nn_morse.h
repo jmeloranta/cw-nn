@@ -7,12 +7,12 @@
 #define NN_WIN_TICKS 32
 #define NN_FEAT_DIM 26
 #define NN_CTC_FEAT_DIM 36
-#define NN_C1_CH 20
-#define NN_C2_CH 24
-#define NN_C3_CH 28
+#define NN_C1_CH 32
+#define NN_C2_CH 48
+#define NN_C3_CH 64
 #define NN_TIMING_DIM 14
 #define NN_POOL_DIM (NN_C3_CH * 3 + NN_TIMING_DIM)
-#define NN_HID_DIM 64
+#define NN_HID_DIM 96
 #define NN_MARK_CLASSES 3
 #define NN_GAP_CLASSES 3
 #define NN_CHAR_CLASSES 38
@@ -21,7 +21,7 @@
 #define NN_CTC_CLASSES 40
 #define NN_TONE_WIN 16
 #define NN_TONE_CH 16
-#define NN_CTC_BUF_FRAMES 256
+#define NN_CTC_BUF_FRAMES 640
 #define NN_MAX_SLOTS 64
 
 typedef struct {
