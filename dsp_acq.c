@@ -1,8 +1,11 @@
+#include "calldb.h"
 #include "dsp_internal.h"
 #include "morse.h"
+#include "morse_emit_internal.h"
 #include "nn_morse.h"
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 static inline int wrap_ring_idx(int idx, int cap) {
   int r = idx % cap;
@@ -312,6 +315,63 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
     if (!st->active)
       break;
   }
+
+  /* Direct NN Acquisition Decode: when the pre-trigger spectrogram patch
+   * already contains a high-confidence SCP callsign paired with a contest/CQ
+   * anchor (or repeated callsign), verify and emit it immediately without
+   * blocking subsequent WPM/bug-weight speed lock. */
+  if (st->active && !st->verified && state->use_nn_decoder &&
+      nn_morse_ctc_weights_loaded() && st->nn.ctc_len >= 64) {
+    char acq_ctc[64] = {0};
+    float acq_conf = 0.0f;
+    int clen = nn_morse_ctc_decode_scaled(&st->nn, st->est_dot_ms, acq_ctc,
+                                          sizeof(acq_ctc), &acq_conf);
+    if (st->est_dot_ms >= 35.0) {
+      char fast_ctc[64] = {0};
+      float fast_conf = 0.0f;
+      int flen = nn_morse_ctc_decode_scaled(
+          &st->nn, st->est_dot_ms * 0.72, fast_ctc, sizeof(fast_ctc),
+          &fast_conf);
+      if (flen >= 4 && fast_conf > acq_conf + 0.04f) {
+        snprintf(acq_ctc, sizeof(acq_ctc), "%s", fast_ctc);
+        acq_conf = fast_conf;
+        clen = flen;
+      }
+    }
+    if (clen >= 6 && acq_conf >= 0.85f && strchr(acq_ctc, '?') == NULL &&
+        strchr(acq_ctc, ' ') != NULL) {
+      int has_scp = 0, has_anchor = 0;
+      char first_call[16] = {0};
+      char scan[64];
+      snprintf(scan, sizeof(scan), "%s", acq_ctc);
+      char *sp = NULL, *tk = strtok_r(scan, " ", &sp);
+      while (tk) {
+        if (strcmp(tk, "CQ") == 0 || strcmp(tk, "TEST") == 0 ||
+            strcmp(tk, "DE") == 0 || strcmp(tk, "QRZ") == 0 ||
+            strcmp(tk, "5NN") == 0) {
+          has_anchor = 1;
+        } else if (calldb_count() > 0 && has_callsign_shape(tk) &&
+                   calldb_exists(tk)) {
+          if (first_call[0] != '\0' && strcmp(first_call, tk) == 0)
+            has_anchor = 1;
+          if (first_call[0] == '\0')
+            snprintf(first_call, sizeof(first_call), "%s", tk);
+          has_scp = 1;
+        }
+        tk = strtok_r(NULL, " ", &sp);
+      }
+      if (has_scp && has_anchor) {
+        st->text_len = 0;
+        st->rolling_text[0] = '\0';
+        st->log_idx = 0;
+        st->log_buf[0] = '\0';
+        st->verified = 1;
+        emit_word_and_space(state, st, acq_ctc, 1);
+        nn_morse_ctc_reset(&st->nn);
+      }
+    }
+  }
+
   st->iq_phase = fmod(dphi * ((max_rewind - 1) * HOP_SIZE), 2.0 * M_PI);
   if (st->iq_phase < 0.0)
     st->iq_phase += 2.0 * M_PI;
