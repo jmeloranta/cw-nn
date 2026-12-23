@@ -9,9 +9,9 @@
 #define CTC_MAX_FRAMES 256
 #define CTC_T CTC_MAX_FRAMES
 #define CTC_MAX_LABEL 24
-#define CTC_C1 32
-#define CTC_C2 48
-#define CTC_GRU_H 64
+#define CTC_C1 48
+#define CTC_C2 64
+#define CTC_GRU_H 80
 #define CTC_CLASSES NN_CTC_CLASSES
 #define CTC_BLANK NN_CTC_BLANK_ID
 
@@ -387,7 +387,7 @@ static void export_ctc_header(const CtcNet *m, const char *path, int n_tot,
       fp,
       "// CTC CRNN trained on %d phrases (%d epochs) | val phrase_acc=%.2f%%\n"
       "#ifndef NN_CTC_WEIGHTS_H\n#define NN_CTC_WEIGHTS_H\n"
-      "#define NN_CTC_WEIGHTS_VERSION 6\n"
+      "#define NN_CTC_WEIGHTS_VERSION 7\n"
       "#define NN_CTC_MAX_FRAMES %d\n#define NN_CTC_T %d\n"
       "#define NN_CTC_C1 %d\n#define NN_CTC_C2 %d\n"
       "#define NN_CTC_GRU_H %d\n#define NN_CTC_CLASSES %d\n"
@@ -483,6 +483,18 @@ int main(int argc, char **argv) {
           for (int t = 0; t < nf; t++)
             for (int c = 0; c < NN_CTC_FEAT_DIM; c++)
               jframes[t][c] = r->frames[t][c] + rand_n(&lrng) * 0.015f;
+          /* Global carrier phase rotation invariance on 5-probe I/Q */
+          float phi_c =
+              ((float)(rng_next(&lrng) & 0xFFFFFFu) / 16777216.0f) * 6.2831853f;
+          float cc = cosf(phi_c), sc_p = sinf(phi_c);
+          for (int t = 0; t < nf; t++) {
+            for (int k = 0; k < 5; k++) {
+              float iv = jframes[t][16 + 2 * k];
+              float qv = jframes[t][16 + 2 * k + 1];
+              jframes[t][16 + 2 * k] = iv * cc - qv * sc_p;
+              jframes[t][16 + 2 * k + 1] = iv * sc_p + qv * cc;
+            }
+          }
           /* SpecAugment temporal masking: 1-2 short QSB/blanker drops */
           if (nf > 24 && (rng_next(&lrng) % 10u) < 6u) {
             int n_masks = 1 + (int)(rng_next(&lrng) & 1u);

@@ -5,8 +5,8 @@
 #include <stdint.h>
 
 #define NN_WIN_TICKS 32
-#define NN_FEAT_DIM 16
-#define NN_CTC_FEAT_DIM 26
+#define NN_FEAT_DIM 26
+#define NN_CTC_FEAT_DIM 36
 #define NN_C1_CH 20
 #define NN_C2_CH 24
 #define NN_C3_CH 28

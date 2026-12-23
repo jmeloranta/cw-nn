@@ -358,6 +358,15 @@ static void bwd_head_joint(const Net *m, Net *g,
     }
 }
 
+static void rotate_probe5_iq(float *feat, float cos_p, float sin_p) {
+  for (int k = 0; k < 5; k++) {
+    float i_val = feat[16 + 2 * k];
+    float q_val = feat[16 + 2 * k + 1];
+    feat[16 + 2 * k] = i_val * cos_p - q_val * sin_p;
+    feat[16 + 2 * k + 1] = i_val * sin_p + q_val * cos_p;
+  }
+}
+
 static void step_sample(const Net *m, Net *g, const ElemRec *r, uint32_t *rng,
                         float inv_bs) {
   float xm[NN_WIN_TICKS][NN_FEAT_DIM], xg[NN_WIN_TICKS][NN_FEAT_DIM],
@@ -367,6 +376,15 @@ static void step_sample(const Net *m, Net *g, const ElemRec *r, uint32_t *rng,
       xm[t][c] = r->x_mark[t][c] + rand_n(rng) * 0.015f;
       xg[t][c] = r->x_gap[t][c] + rand_n(rng) * 0.015f;
     }
+  float phi_m = rand_u(rng) * 6.2831853f;
+  float cm = cosf(phi_m), sm = sinf(phi_m);
+  for (int t = 0; t < NN_WIN_TICKS; t++)
+    rotate_probe5_iq(xm[t], cm, sm);
+  float phi_g = rand_u(rng) * 6.2831853f;
+  float cg = cosf(phi_g), sg = sinf(phi_g);
+  for (int t = 0; t < NN_WIN_TICKS; t++)
+    rotate_probe5_iq(xg[t], cg, sg);
+
   /* QSB trough / noise-blanker hit masking on 1-2 ticks */
   if (rand_u(rng) < 0.45f) {
     int mw = 1 + (int)(rng_next(rng) & 1u);
@@ -382,6 +400,11 @@ static void step_sample(const Net *m, Net *g, const ElemRec *r, uint32_t *rng,
   for (int t = 0; t < NN_TONE_WIN; t++)
     for (int c = 0; c < NN_FEAT_DIM; c++)
       xt[t][c] = r->x_tone[t][c] + rand_n(rng) * 0.015f;
+  float phi_t = rand_u(rng) * 6.2831853f;
+  float ct = cosf(phi_t), st_p = sinf(phi_t);
+  for (int t = 0; t < NN_TONE_WIN; t++)
+    rotate_probe5_iq(xt[t], ct, st_p);
+
   int char_y = resolve_char_target(r);
   for (int i = 0; i < NN_TIMING_DIM; i++) {
     tfm[i] = r->tf_mark[i] + ((i >= 2) ? rand_n(rng) * 0.012f : 0.0f);
@@ -465,7 +488,7 @@ static void export_header(const Net *m, const char *path, int n_tot, int epochs,
           "// Trained on %d samples (%d epochs) | val: tone=%.2f%% "
           "mark=%.2f%% gap=%.2f%% char=%.2f%%\n"
           "#ifndef NN_WEIGHTS_H\n#define NN_WEIGHTS_H\n#define "
-          "NN_WEIGHTS_VERSION 10\n#pragma GCC diagnostic push\n#pragma GCC "
+          "NN_WEIGHTS_VERSION 11\n#pragma GCC diagnostic push\n#pragma GCC "
           "diagnostic ignored %c-Wmissing-braces%c\n\nstatic const int "
           "NN_HAS_WEIGHTS = 1;\n",
           n_tot, epochs, tone_acc, mark_acc, gap_acc, char_acc, '"', '"');
@@ -519,7 +542,7 @@ static void export_header(const Net *m, const char *path, int n_tot, int epochs,
   fprintf(fp, "static const float B_TO = %.6ff;\n", m->bto);
   fprintf(fp, "\n#pragma GCC diagnostic pop\n#endif\n");
   fclose(fp);
-  printf("[TRAIN] Exported v10 3-layer + char-head weights to %s\n", path);
+  printf("[TRAIN] Exported v11 3-layer + char-head weights to %s\n", path);
 }
 
 int main(int argc, char **argv) {

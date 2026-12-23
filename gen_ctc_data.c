@@ -244,6 +244,25 @@ static double compute_subhop_iq_feats(const DecoderState *dec, int ws,
   return (mean_m > 1e-6) ? ((max_m / mean_m) - 1.0) : 0.0;
 }
 
+static void compute_probe5_iq_sim(const DecoderState *dec, int ws,
+                                  const StationTracker *st,
+                                  float out_probe5_iq[10]) {
+  static const double offsets[5] = {-18.0, -9.0, 0.0, 9.0, 18.0};
+  double nl = (st->env_low > 1e-6) ? st->env_low : 1e-4;
+  double nh = (st->env_high > nl * 2.1) ? st->env_high : (nl * 2.1);
+  double span = (nh - nl > 1e-4) ? (nh - nl) : 1e-4;
+  for (int k = 0; k < 5; k++) {
+    double si = 0.0, sq = 0.0;
+    probe_mag_at(dec, ws, st->kf_freq_hz + offsets[k], st->iq_phase, &si, &sq);
+    double norm_i = si / span;
+    double norm_q = sq / span;
+    out_probe5_iq[2 * k] =
+        (float)((norm_i < -1.5) ? -1.5 : ((norm_i > 1.5) ? 1.5 : norm_i));
+    out_probe5_iq[2 * k + 1] =
+        (float)((norm_q < -1.5) ? -1.5 : ((norm_q > 1.5) ? 1.5 : norm_q));
+  }
+}
+
 static void step_sim_frame(DecoderState *dec, StationTracker *st,
                            double step_ms, CtcRec *rec, int record,
                            int frame_stride, int *tick_counter) {
@@ -290,6 +309,8 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
   float sub_iq[8] = {0};
   double subhop_par = compute_subhop_iq_feats(
       dec, ws, st->kf_freq_hz, st->iq_phase, st->env_low, st->env_high, sub_iq);
+  float probe5_iq[10] = {0};
+  compute_probe5_iq_sim(dec, ws, st, probe5_iq);
   double coh = (st->has_prev_iq && mag > 1e-6)
                    ? ((ci * st->prev_iq_i + cq * st->prev_iq_q) /
                       (mag * hypot(st->prev_iq_i, st->prev_iq_q) + 1e-9))
@@ -306,6 +327,7 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
   nn_morse_set_phase_coh(&st->nn, coh);
   nn_morse_set_probes(&st->nn, mag_l, mag_c, mag_r);
   nn_morse_set_beat_feats(&st->nn, dphi_norm, subhop_par, sub_iq);
+  nn_morse_set_probe5_iq(&st->nn, probe5_iq);
   nn_morse_push_frame(&st->nn, mag, st->env_low, st->env_high, bins5, step_ms,
                       st->est_dot_ms);
   if (record && rec && rec->n_frames < CTC_MAX_FRAMES) {
@@ -313,9 +335,9 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
       int last = (st->nn.ring_head + NN_WIN_TICKS - 1) % NN_WIN_TICKS;
       float *dst = rec->frames[rec->n_frames++];
       memcpy(dst, st->nn.ring[last], sizeof(float) * NN_FEAT_DIM);
-      dst[16] = st->nn.cur_dphi;
-      dst[17] = st->nn.cur_par;
-      memcpy(dst + 18, st->nn.cur_sub_iq, sizeof(float) * 8);
+      dst[26] = st->nn.cur_dphi;
+      dst[27] = st->nn.cur_par;
+      memcpy(dst + 28, st->nn.cur_sub_iq, sizeof(float) * 8);
     }
   }
 }

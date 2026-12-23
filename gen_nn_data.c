@@ -118,6 +118,25 @@ static double probe_mag_at(const DecoderState *dec, int ws, double freq_hz,
   return hypot(ci * SIM_STRIDE, cq * SIM_STRIDE);
 }
 
+static void compute_probe5_iq_sim(const DecoderState *dec, int ws,
+                                  const StationTracker *st,
+                                  float out_probe5_iq[10]) {
+  static const double offsets[5] = {-18.0, -9.0, 0.0, 9.0, 18.0};
+  double nl = (st->env_low > 1e-6) ? st->env_low : 1e-4;
+  double nh = (st->env_high > nl * 2.1) ? st->env_high : (nl * 2.1);
+  double span = (nh - nl > 1e-4) ? (nh - nl) : 1e-4;
+  for (int k = 0; k < 5; k++) {
+    double si = 0.0, sq = 0.0;
+    probe_mag_at(dec, ws, st->kf_freq_hz + offsets[k], st->iq_phase, &si, &sq);
+    double norm_i = si / span;
+    double norm_q = sq / span;
+    out_probe5_iq[2 * k] =
+        (float)((norm_i < -1.5) ? -1.5 : ((norm_i > 1.5) ? 1.5 : norm_i));
+    out_probe5_iq[2 * k + 1] =
+        (float)((norm_q < -1.5) ? -1.5 : ((norm_q > 1.5) ? 1.5 : norm_q));
+  }
+}
+
 static void step_sim_frame(DecoderState *dec, StationTracker *st,
                            double step_ms) {
   int ws = (dec->corr_head + PRETRIG_RING_SIZE - WIN_SIZE) % PRETRIG_RING_SIZE,
@@ -160,6 +179,8 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
     st->env_high *= 0.996;
   if (st->env_high < st->env_low * 2.45)
     st->env_high = st->env_low * 2.45;
+  float probe5_iq[10] = {0};
+  compute_probe5_iq_sim(dec, ws, st, probe5_iq);
   double coh = (st->has_prev_iq && mag > 1e-6)
                    ? ((ci * st->prev_iq_i + cq * st->prev_iq_q) /
                       (mag * hypot(st->prev_iq_i, st->prev_iq_q) + 1e-9))
@@ -176,6 +197,7 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
   nn_morse_set_phase_coh(&st->nn, coh);
   nn_morse_set_probes(&st->nn, mag_l, mag_c, mag_r);
   nn_morse_set_beat_feats(&st->nn, dphi_norm, 0.0, NULL);
+  nn_morse_set_probe5_iq(&st->nn, probe5_iq);
   nn_morse_push_frame(&st->nn, mag, st->env_low, st->env_high, bins5, step_ms,
                       st->est_dot_ms);
 }

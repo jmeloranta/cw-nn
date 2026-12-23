@@ -8,7 +8,7 @@ const char *encode_symbol(char c);
 
 #if __has_include("nn_weights.h")
 #include "nn_weights.h"
-#if !defined(NN_WEIGHTS_VERSION) || NN_WEIGHTS_VERSION != 10
+#if !defined(NN_WEIGHTS_VERSION) || NN_WEIGHTS_VERSION != 11
 #warning "nn_weights.h is out of date — disabling Morse NN (run 'make train')"
 #define NN_DISABLE_STALE_WEIGHTS 1
 #endif
@@ -18,7 +18,7 @@ const char *encode_symbol(char c);
 
 #if __has_include("nn_ctc_weights.h")
 #include "nn_ctc_weights.h"
-#if !defined(NN_CTC_WEIGHTS_VERSION) || NN_CTC_WEIGHTS_VERSION != 6
+#if !defined(NN_CTC_WEIGHTS_VERSION) || NN_CTC_WEIGHTS_VERSION != 7
 #warning                                                                       \
     "nn_ctc_weights.h is out of date — disabling CTC NN (run 'make train-ctc')"
 #define NN_DISABLE_STALE_CTC 1
@@ -54,9 +54,9 @@ static const float B_TO = 0.0f;
 #ifdef NN_DISABLE_STALE_CTC
 #define NN_CTC_MAX_FRAMES 256
 #define NN_CTC_T 256
-#define NN_CTC_C1 32
-#define NN_CTC_C2 48
-#define NN_CTC_GRU_H 64
+#define NN_CTC_C1 48
+#define NN_CTC_C2 64
+#define NN_CTC_GRU_H 80
 static const int NN_CTC_HAS_WEIGHTS = 0;
 static const float NN_CTC_BLOB[1] = {0.0f};
 #endif
@@ -297,6 +297,7 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
           rel = (bm > nl) ? ((bm - nl) / span) : 0.0f;
     feat[4 + b] = clampf(log1pf(rel) * inv_ln, 0.0f, 1.35f);
   }
+  memcpy(feat + 16, nn->cur_probe5_iq, sizeof(float) * 10);
   nn->prev_f0 = f0;
   nn->prev_df0 = df0;
   memcpy(nn->ring[nn->ring_head], feat, sizeof(float) * NN_FEAT_DIM);
@@ -314,9 +315,9 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
       }
       float *dst = nn->ctc_frames[nn->ctc_len++];
       memcpy(dst, feat, sizeof(float) * NN_FEAT_DIM);
-      dst[16] = nn->cur_dphi;
-      dst[17] = nn->cur_par;
-      memcpy(dst + 18, nn->cur_sub_iq, sizeof(float) * 8);
+      dst[26] = nn->cur_dphi;
+      dst[27] = nn->cur_par;
+      memcpy(dst + 28, nn->cur_sub_iq, sizeof(float) * 8);
     }
   }
   if (NN_HAS_WEIGHTS) {

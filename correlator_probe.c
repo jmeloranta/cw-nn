@@ -335,7 +335,11 @@ void correlator_eval_5probe_iq(const DecoderState *state,
                                const StationTracker *st, int use_long_win,
                                float out_probe5_iq[10]) {
   static const double offsets[5] = {-18.0, -9.0, 0.0, 9.0, 18.0};
-  double raw_i[5], raw_q[5];
+  double nl = (st->env_low > 1e-6) ? st->env_low : 1e-4;
+  double nh = (st->env_high > nl * 2.1) ? st->env_high : (nl * 2.1);
+  double span = nh - nl;
+  if (span < 1e-4)
+    span = 1e-4;
 
   for (int k = 0; k < 5; k++) {
     double f = st->kf_freq_hz + offsets[k];
@@ -355,41 +359,18 @@ void correlator_eval_5probe_iq(const DecoderState *state,
       correlate_samples(state->sample_ring, state->hann_window, WIN_SIZE, 0,
                         WIN_SIZE, st->iq_phase, dphi, &si, &sq);
     }
-    raw_i[k] = si;
-    raw_q[k] = sq;
-  }
-
-  /* Derotate all 5 probes by the center-bin (or previous key-down) phase
-   * so carrier phase offset cancels out while cross-bin phase gradients remain */
-  double ref_i = raw_i[2], ref_q = raw_q[2];
-  double ref_m = hypot(ref_i, ref_q);
-  if (ref_m <= st->env_low * 2.2 && st->has_prev_iq) {
-    ref_i = st->prev_iq_i;
-    ref_q = st->prev_iq_q;
-    ref_m = hypot(ref_i, ref_q);
-  }
-  double ur = (ref_m > 1e-6) ? (ref_i / ref_m) : 1.0;
-  double ui = (ref_m > 1e-6) ? (ref_q / ref_m) : 0.0;
-
-  double nl = (st->env_low > 1e-6) ? st->env_low : 1e-4;
-  double nh = (st->env_high > nl * 2.1) ? st->env_high : (nl * 2.1);
-  double span = nh - nl;
-  if (span < 1e-4)
-    span = 1e-4;
-
-  for (int k = 0; k < 5; k++) {
-    double rot_i = (raw_i[k] * ur + raw_q[k] * ui) / span;
-    double rot_q = (raw_q[k] * ur - raw_i[k] * ui) / span;
-    if (rot_i < -1.5)
-      rot_i = -1.5;
-    else if (rot_i > 1.5)
-      rot_i = 1.5;
-    if (rot_q < -1.5)
-      rot_q = -1.5;
-    else if (rot_q > 1.5)
-      rot_q = 1.5;
-    out_probe5_iq[2 * k] = (float)rot_i;
-    out_probe5_iq[2 * k + 1] = (float)rot_q;
+    double norm_i = si / span;
+    double norm_q = sq / span;
+    if (norm_i < -1.5)
+      norm_i = -1.5;
+    else if (norm_i > 1.5)
+      norm_i = 1.5;
+    if (norm_q < -1.5)
+      norm_q = -1.5;
+    else if (norm_q > 1.5)
+      norm_q = 1.5;
+    out_probe5_iq[2 * k] = (float)norm_i;
+    out_probe5_iq[2 * k + 1] = (float)norm_q;
   }
 }
 
