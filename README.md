@@ -21,10 +21,10 @@ hybrid neural network + Viterbi decoding pipeline.
   unkeyed carriers, and window sidelobes before allocating tracker slots.
 - **Hybrid Neural Network & Viterbi Decoding:** Combines a spectro-temporal
   element/gap CNN, a 36-feature `CTC v9` BiGRU sequence decoder (trained on
-  multi-caller CW pileups with complex 5-probe and sub-hop I/Q features),
-  `MASTER.SCP` / ITU callsign beam search, multi-hypothesis speed locking,
-  hand-key/Farnsworth timing tolerance, neural WPM estimation, and cross-word
-  reranking.
+  multi-caller CW pileups with complex 5-probe and sub-hop I/Q features,
+  Kalman AFC pull-in, and long-window DX integration), `MASTER.SCP` / ITU
+  callsign beam search, multi-hypothesis speed locking, hand-key/Farnsworth
+  timing tolerance, neural WPM estimation, and cross-word reranking.
 - **Lua Post-Processing & Spot Extraction:** Isolates per-tracker Lua VMs with
   live hot-reload switching from the CLI (`--lua <script>`) or the GTK4
   `Settings` popover. Delegates token arbitration, spot-trigger extraction, and
@@ -42,7 +42,9 @@ hybrid neural network + Viterbi decoding pipeline.
   and `MASTER.SCP` callsign validation.
 - **Zero Python Dependencies:** Synthetic training data generation (including
   Watterson HF fading, QSB troughs, and overlapping multi-caller pileups) and
-  model training are implemented in pure OpenMP-accelerated C.
+  model training are implemented in pure OpenMP-accelerated C, with centralized
+  tuning constants in `nn_config.h`, validation `CER` early stopping, and
+  `--finetune` checkpoint adaptation.
 
 ## Dependencies
 - **Compiler & Build:** `gcc` (with `-std=c11` and `-fopenmp`), `make`,
@@ -65,15 +67,26 @@ If `nn_weights.h`, `nn_wpm_weights.h`, `nn_rerank_weights.h`,
 make
 ```
 
-### Training & Build from Scratch
-Training is isolated from regular `make` builds and samples background noise
-from any `Winrad*.wav` I/Q recordings present in the project directory:
+### Training & Fine-Tuning from Scratch
+Training is isolated from regular `make` builds, reads shared feature,
+curriculum, and early-stopping hyperparameters from `nn_config.h`, and samples
+background noise from any `Winrad*.wav` I/Q recordings present in the project
+directory:
 ```bash
+# Full data generation and training from scratch
 make train
-```
-*(To retrain only the CTC CRNN or 2D Acquisition CNN individually, run
-`make train-ctc` or `make train-acq`.)*
 
+# Retrain only the CTC CRNN (with validation CER plateau LR decay & early stopping)
+make train-ctc
+
+# Fine-tune existing nn_ctc_weights.h on a newly generated dataset
+./gen_ctc_data 96000 nn_ctc_data.bin Winrad*.wav
+./train_nn_ctc nn_ctc_data.bin 12 --finetune
+make
+
+# Retrain only the 2D Acquisition CNN
+make train-acq
+```
 ## Usage
 
 ```bash
@@ -118,8 +131,9 @@ CWSKIMMER_NO_ONLINE_VERIFY=1 ./skimmer -q --nn test_contest.wav
 
 ## Lua Profiles
 - `scripts/contest.lua` (default): Contest token arbitration across Viterbi,
-  CTC, and `MASTER.SCP` candidates, post-`TU` sign-off recovery, run-station
-  spot extraction (with S&P separation for pileup callers), and HamDB hooks.
+  CTC, and `MASTER.SCP` candidates, post-`TU` sign-off recovery, QSK-clipped
+  callsign/exchange rescue, run-station spot extraction (with S&P separation
+  for pileup callers), and HamDB hooks.
 - `scripts/iaru.lua`: Wraps `scripts/contest.lua` with `*HQ` callsign handling
   (including unlisted HQ stations), ITU zone (`1`–`90`) cut-digit parsing, and
   IARU member-society abbreviations.
