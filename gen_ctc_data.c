@@ -16,7 +16,7 @@ int compare_doubles(const void *a, const void *b) {
   return (da > db) - (da < db);
 }
 
-#define SIM_STRIDE 8
+#define SIM_STRIDE NN_CFG_SIM_STRIDE
 #define NOISE_TBL_SIZE 16384
 #define NOISE_TBL_MASK (NOISE_TBL_SIZE - 1)
 #define MAX_REAL_SAMPLES (SAMPLE_RATE * 96)
@@ -249,11 +249,16 @@ static void compute_probe5_all_sim(const DecoderState *dec, int ws,
                                    double *out_mag_c, double *out_mag_r,
                                    double *out_ci, double *out_cq,
                                    float out_probe5_iq[10]) {
-  static const double offsets[5] = {-18.0, -9.0, 0.0, 9.0, 18.0};
+  static const double offsets[5] = {
+      -2.0 * NN_CFG_PROBE_DF_HZ, -NN_CFG_PROBE_DF_HZ, 0.0, NN_CFG_PROBE_DF_HZ,
+      2.0 * NN_CFG_PROBE_DF_HZ};
   double nl = (st->env_low > 1e-6) ? st->env_low : 1e-4;
-  double nh = (st->env_high > nl * 2.1) ? st->env_high : (nl * 2.1);
+  double nh = (st->env_high > nl * (double)NN_CFG_ENV_HIGH_MIN_RATIO)
+                  ? st->env_high
+                  : (nl * (double)NN_CFG_ENV_HIGH_MIN_RATIO);
   double span = (nh - nl > 1e-4) ? (nh - nl) : 1e-4;
   double inv_span = 1.0 / span;
+  const double clamp = (double)NN_CFG_PROBE5_IQ_CLAMP;
   for (int k = 0; k < 5; k++) {
     double si = 0.0, sq = 0.0;
     double m = probe_mag_at(dec, ws, st->kf_freq_hz + offsets[k], st->iq_phase,
@@ -269,9 +274,9 @@ static void compute_probe5_all_sim(const DecoderState *dec, int ws,
     double norm_i = si * inv_span;
     double norm_q = sq * inv_span;
     out_probe5_iq[2 * k] =
-        (float)((norm_i < -1.5) ? -1.5 : ((norm_i > 1.5) ? 1.5 : norm_i));
+        (float)((norm_i < -clamp) ? -clamp : ((norm_i > clamp) ? clamp : norm_i));
     out_probe5_iq[2 * k + 1] =
-        (float)((norm_q < -1.5) ? -1.5 : ((norm_q > 1.5) ? 1.5 : norm_q));
+        (float)((norm_q < -clamp) ? -clamp : ((norm_q > clamp) ? clamp : norm_q));
   }
 }
 
@@ -754,15 +759,18 @@ int main(int argc, char **argv) {
           pick_phrase(&rng, phrase);
         int plen = (int)strlen(phrase);
         int is_multi = (memchr(phrase, ' ', (size_t)plen) != NULL);
-        int hard = ((n & 1) == 0);
+        int hard = (rand_u(&rng) < NN_CFG_HARD_BUG_PROB);
         double wpm = is_multi
                          ? rand_range(&rng, 22.0, 42.0)
                          : rand_range(&rng, (attempt >= 2) ? 20.0 : 14.0, 42.0);
         double dot = 1200.0 / wpm, est_dot = dot * rand_range(&rng, 0.88, 1.15);
-        int fstride = (est_dot > 10.0) ? (int)llround(est_dot / 13.0) : 2;
+        int fstride = (est_dot > 10.0)
+                          ? (int)llround(est_dot / NN_CFG_CTC_STRIDE_DIVISOR)
+                          : 2;
         fstride = (fstride < 1) ? 1 : ((fstride > 8) ? 8 : fstride);
-        double dah_ratio =
-            hard ? rand_range(&rng, 2.75, 4.25) : rand_range(&rng, 2.85, 3.20);
+        double dah_ratio = hard
+                               ? rand_range(&rng, 2.75, NN_CFG_DAH_RATIO_MAX)
+                               : rand_range(&rng, 2.85, 3.20);
         double jit = rand_range(&rng, 0.0, hard ? 0.15 : 0.07);
         double qsk_frac =
             (hard && rand_u(&rng) < 0.45) ? rand_range(&rng, 0.15, 0.55) : 0.0;
@@ -773,12 +781,17 @@ int main(int argc, char **argv) {
         double snr = rand_range(&rng, 6.0, 48.0);
         int use_real = (g_real_buf != NULL && rand_u(&rng) < 0.70);
         int use_watt = (rand_u(&rng) < 0.45),
-            close_pileup = (rand_u(&rng) < 0.35);
-        double qrm_off = close_pileup ? rand_range(&rng, 12.0, 45.0)
-                                      : rand_range(&rng, 50.0, 210.0);
-        double qrm_ratio = close_pileup
-                               ? rand_range(&rng, 0.35, 1.25)
-                               : rand_range(&rng, 0.35, hard ? 1.15 : 0.85);
+            close_pileup = (rand_u(&rng) < NN_CFG_CLOSE_PILEUP_PROB);
+        double qrm_off =
+            close_pileup
+                ? rand_range(&rng, NN_CFG_CLOSE_PILEUP_OFF_MIN,
+                             NN_CFG_CLOSE_PILEUP_OFF_MAX)
+                : rand_range(&rng, 50.0, 210.0);
+        double qrm_ratio =
+            close_pileup
+                ? rand_range(&rng, NN_CFG_CLOSE_PILEUP_RATIO_MIN,
+                             NN_CFG_CLOSE_PILEUP_RATIO_MAX)
+                : rand_range(&rng, 0.35, hard ? 1.15 : 0.85);
         double qrm_wpm = rand_range(&rng, 16.0, 42.0);
         int has_qrm2 = (close_pileup && rand_u(&rng) < 0.25);
         double qrm2_off = rand_range(&rng, 22.0, 95.0);

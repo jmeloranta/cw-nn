@@ -1,6 +1,6 @@
 #ifndef NN_MORSE_H
 #define NN_MORSE_H
-
+#include "nn_config.h"
 #include <stddef.h>
 #include <stdint.h>
 

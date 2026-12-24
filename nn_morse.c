@@ -128,7 +128,8 @@ void nn_morse_set_probe5_iq(NNMorseState *nn, const float probe5_iq[10]) {
     return;
   if (probe5_iq) {
     for (int i = 0; i < 10; i++)
-      nn->cur_probe5_iq[i] = clampf(probe5_iq[i], -1.5f, 1.5f);
+      nn->cur_probe5_iq[i] = clampf(probe5_iq[i], -NN_CFG_PROBE5_IQ_CLAMP,
+                                    NN_CFG_PROBE5_IQ_CLAMP);
   } else {
     memset(nn->cur_probe5_iq, 0, sizeof(nn->cur_probe5_iq));
   }
@@ -163,7 +164,8 @@ void nn_morse_set_beat_feats(NNMorseState *nn, double dphi_norm,
   nn->cur_par = clampf((float)subhop_par, 0.0f, 2.0f);
   if (sub_iq) {
     for (int i = 0; i < 8; i++)
-      nn->cur_sub_iq[i] = clampf(sub_iq[i], -1.5f, 1.5f);
+      nn->cur_sub_iq[i] = clampf(sub_iq[i], -NN_CFG_PROBE5_IQ_CLAMP,
+                                 NN_CFG_PROBE5_IQ_CLAMP);
   } else {
     memset(nn->cur_sub_iq, 0, sizeof(nn->cur_sub_iq));
   }
@@ -245,12 +247,14 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
     return;
   float nl = (env_low > 1e-6) ? (float)env_low : 1e-4f, cur_m = (float)mag;
   float nh = (env_high > (double)cur_m) ? (float)env_high : cur_m;
-  if (nh < nl * 2.1f)
-    nh = nl * 2.1f;
+  if (nh < nl * NN_CFG_ENV_HIGH_MIN_RATIO)
+    nh = nl * NN_CFG_ENV_HIGH_MIN_RATIO;
   float pc = (nn->probe_c > 1e-5f) ? nn->probe_c : cur_m;
   float pl = (nn->probe_c > 1e-5f) ? nn->probe_l : (cur_m * 0.65f);
   float pr = (nn->probe_c > 1e-5f) ? nn->probe_r : (cur_m * 0.65f);
-  float bleed = nn->qrm_collision ? (fminf(pl, pr) * 0.35f) : 0.0f;
+  float bleed = nn->qrm_collision
+                    ? (fminf(pl, pr) * NN_CFG_QRM_BLEED_FACTOR)
+                    : 0.0f;
   float clean_m = (cur_m - bleed > nl) ? (cur_m - bleed) : nl;
   float span = nh - nl, f0 = clampf((clean_m - nl) / span, 0.0f, 1.35f);
   float df0 = f0 - nn->prev_f0;
@@ -827,7 +831,9 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
   int use_scp = (atomic_load(&g_ctc_beam_mode) != NN_BEAM_MODE_GENERAL);
   int cap_stride = (nn->ctc_stride > 0) ? nn->ctc_stride : 1;
   int desired_stride =
-      (target_dot_ms > 10.0) ? (int)llround(target_dot_ms / 13.0) : cap_stride;
+      (target_dot_ms > 10.0)
+          ? (int)llround(target_dot_ms / NN_CFG_CTC_STRIDE_DIVISOR)
+          : cap_stride;
   if (desired_stride < 1)
     desired_stride = 1;
   if (desired_stride > 8)
@@ -939,8 +945,8 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
                       p_tot + logp[blank], -1e30f, b->lm);
       for (int ki = 0; ki < TOP_K; ki++) {
         int c = top_c[ki];
-        char ch = (logp[c] >= -4.8f) ? id_to_char(c) : '\0';
-        if (ch == '\0' ||
+        char ch = (logp[c] >= NN_CFG_CTC_MIN_CONF_LOGP) ? id_to_char(c) : '\0';
+	if (ch == '\0' ||
             (ch == ' ' && (b->len == 0 || b->seq[b->len - 1] == ' ')))
           continue;
         if (b->len > 0 && b->seq[b->len - 1] == ch) {

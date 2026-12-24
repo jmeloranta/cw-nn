@@ -36,7 +36,7 @@ APP_C = skimmer.c fft.c dsp.c dsp_acq.c tracker.c correlator.c correlator_probe.
 APP_H = skimmer.h dsp.h dsp_internal.h correlator_internal.h morse.h morse_internal.h \
         speed_lock_internal.h viterbi_internal.h viterbi_grid.h morse_emit_internal.h \
         spotter.h spotter_internal.h audio.h audio_internal.h mon_out.h calldb.h \
-        telnet_spot.h rtlsdr_in.h rtltcp_in.h kiwisdr_in.h nn_morse.h nn_wpm.h \
+        telnet_spot.h rtlsdr_in.h rtltcp_in.h kiwisdr_in.h nn_config.h nn_morse.h nn_wpm.h \
         nn_rerank.h nn_acq.h lua_post.h ui.h ui_toolbar.h ui_spectrum.h ui_spectrum_internal.h \
         ui_channels.h ui_markup.h ui_export.h cochannel_shadow.h online_verify.h ui_kiwisdr.h window.h  \
         ui_toolbar_internal.h wav_rec.h config.h spyserver_in.h ui_spyserver.h
@@ -85,16 +85,16 @@ test_contest.wav: gen_contest_test
 
 ifneq ($(filter train train-ctc train-acq $(NN_TOOLS) $(NN_HEADERS) nn_ctc_weights.h,$(MAKECMDGOALS)),)
 
-gen_nn_data: gen_nn_data.c nn_morse.c morse_table.c tracker.c fft.c
-	$(CC) $(TRAIN_CFLAGS) -o $@ $^ -lm -lpthread -ldl
+gen_nn_data: gen_nn_data.c nn_morse.c morse_table.c tracker.c fft.c nn_morse.h nn_config.h
+	$(CC) $(TRAIN_CFLAGS) -o $@ $(filter %.c,$^) -lm -lpthread -ldl
 
-train_nn_morse: train_nn_morse.c nn_morse.h
+train_nn_morse: train_nn_morse.c nn_morse.h nn_config.h
 	$(CC) $(TRAIN_CFLAGS) -o $@ $< -lm
 
 nn_train_data.bin: gen_nn_data $(NOISE_WAV)
 	./gen_nn_data 192000 $@.tmp $(firstword $(NOISE_WAV)) && mv -f $@.tmp $@
-gen_wpm_data: gen_wpm_data.c nn_wpm.c morse_table.c
-	$(CC) $(TRAIN_CFLAGS) -o $@ $^ -lm
+gen_wpm_data: gen_wpm_data.c nn_wpm.c morse_table.c nn_wpm.h
+	$(CC) $(TRAIN_CFLAGS) -o $@ $(filter %.c,$^) -lm
 
 train_nn_wpm: train_nn_wpm.c nn_wpm.h
 	$(CC) $(TRAIN_CFLAGS) -o $@ $< -lm
@@ -105,10 +105,10 @@ nn_wpm_data.bin: gen_wpm_data
 train_nn_rerank: train_nn_rerank.c nn_rerank.h
 	$(CC) $(TRAIN_CFLAGS) -o $@ $< -lm
 
-gen_ctc_data: gen_ctc_data.c nn_morse.c morse_table.c tracker.c fft.c
-	$(CC) $(TRAIN_CFLAGS) -o $@ $^ -lm -lpthread -ldl
+gen_ctc_data: gen_ctc_data.c nn_morse.c morse_table.c tracker.c fft.c nn_morse.h nn_config.h
+	$(CC) $(TRAIN_CFLAGS) -o $@ $(filter %.c,$^) -lm -lpthread -ldl
 
-train_nn_ctc: train_nn_ctc.c nn_morse.h
+train_nn_ctc: train_nn_ctc.c nn_morse.h nn_config.h
 	$(CC) $(TRAIN_CFLAGS) -o $@ $< -lm
 
 gen_acq_data: gen_acq_data.c nn_acq.h skimmer.h
@@ -116,7 +116,6 @@ gen_acq_data: gen_acq_data.c nn_acq.h skimmer.h
 
 train_nn_acq: train_nn_acq.c nn_acq.h
 	$(CC) $(TRAIN_CFLAGS) -o $@ $< -lm
-
 nn_weights.h: train_nn_morse nn_train_data.bin
 	rm -f $@ && ./train_nn_morse nn_train_data.bin 24
 
@@ -130,7 +129,7 @@ nn_ctc_data.bin: gen_ctc_data $(NOISE_WAV)
 	./gen_ctc_data 180000 $@.tmp $(NOISE_WAV) && mv -f $@.tmp $@
 
 nn_ctc_weights.h: train_nn_ctc nn_ctc_data.bin
-	rm -f $@ && ./train_nn_ctc nn_ctc_data.bin 24
+	rm -f $@ && ./train_nn_ctc nn_ctc_data.bin 28
 
 nn_acq_data.bin: gen_acq_data $(NOISE_WAV)
 	./gen_acq_data 96000 $@.tmp $(NOISE_WAV) && mv -f $@.tmp $@

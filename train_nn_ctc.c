@@ -468,7 +468,7 @@ static void load_record_subset(FILE *fp, const int *indices, int count,
 
 int main(int argc, char **argv) {
   const char *data_path = (argc > 1) ? argv[1] : "nn_ctc_data.bin";
-  int epochs = (argc > 2) ? atoi(argv[2]) : 24, bs = 64;
+  int epochs = (argc > 2) ? atoi(argv[2]) : 28, bs = NN_CFG_CTC_BATCH_SIZE;
   int max_recs = (argc > 3) ? atoi(argv[3]) : 0;
   FILE *fp = fopen(data_path, "rb");
   uint32_t hdr[3];
@@ -499,8 +499,9 @@ int main(int argc, char **argv) {
     perm[i] = perm[j];
     perm[j] = t;
   }
-  printf("[TRAIN-CTC] Training on %d/%d sequences for %d epochs\n", n_tot,
-         n_file, epochs);
+  printf("[TRAIN-CTC] Training on %d/%d sequences (max %d epochs, "
+         "early-stop patience=%d)\n",
+         n_tot, n_file, epochs, NN_CFG_CTC_STOP_PATIENCE);
 
   int n_val = n_tot / 10;
   if (n_val > CHUNK_RECS)
@@ -517,9 +518,12 @@ int main(int argc, char **argv) {
   init_ctc_net(net, &rng);
   *best_net = *net;
   float *w = (float *)net, *g = (float *)grad;
-  double best_wacc = -1.0;
+  double best_wacc = -1.0, best_cer = 100.0;
+  float lr_mult = 1.0f;
+  int no_improve_lr = 0, no_improve_stop = 0, epochs_ran = 0;
 
   for (int ep = 1; ep <= epochs; ep++) {
+    epochs_ran = ep;
     for (int i = n_tr - 1; i > 0; i--) {
       int j = (int)(rng_next(&rng) % (uint32_t)(i + 1));
       int t = perm[n_val + i];
@@ -635,7 +639,10 @@ int main(int argc, char **argv) {
                      step, steps, (tr_valid > 0) ? (tr_loss / tr_valid) : 0.0);
               fflush(stdout);
             }
-            float peak_lr = 1.8e-3f, min_lr = 1.0e-4f;
+            float peak_lr = NN_CFG_CTC_PEAK_LR * lr_mult;
+            float min_lr = NN_CFG_CTC_MIN_LR;
+            if (peak_lr < min_lr)
+              peak_lr = min_lr;
             float lr;
             if (step <= warmup_steps) {
               lr = min_lr +
@@ -656,10 +663,12 @@ int main(int argc, char **argv) {
               gnorm += g[p] * g[p];
             gnorm = sqrtf(gnorm);
             if (isfinite(gnorm) && gnorm > 0.0f) {
-              float gscale = (gnorm > 5.0f) ? (5.0f / gnorm) : 1.0f;
+              float gscale = (gnorm > NN_CFG_CTC_GRAD_CLIP)
+                                 ? (NN_CFG_CTC_GRAD_CLIP / gnorm)
+                                 : 1.0f;
               for (int p = 0; p < CTC_N_PARAMS; p++) {
                 float gp = g[p] * gscale;
-                w[p] *= (1.0f - lr * 1e-4f);
+                w[p] *= (1.0f - lr * NN_CFG_CTC_WEIGHT_DECAY);
                 m1[p] = 0.9f * m1[p] + 0.1f * gp;
                 m2[p] = 0.999f * m2[p] + 0.001f * gp * gp;
                 w[p] -= lr * (m1[p] / bc1) / (sqrtf(m2[p] / bc2) + 1e-8f);
@@ -713,17 +722,46 @@ int main(int argc, char **argv) {
     double cacc = (clean_tot > 0) ? (100.0 * clean_ok / clean_tot) : 0.0;
     double pacc = (pileup_tot > 0) ? (100.0 * pileup_ok / pileup_tot) : 0.0;
     double cer = (char_tot > 0) ? (100.0 * char_edits / char_tot) : 0.0;
-    if (wacc > best_wacc) {
+
+    int improved_wacc = (wacc > best_wacc + 0.12);
+    int improved_cer = (cer + 0.08 < best_cer);
+    if (wacc > best_wacc || (wacc >= best_wacc - 0.05 && cer < best_cer)) {
       best_wacc = wacc;
       *best_net = *net;
     }
+    if (cer < best_cer)
+      best_cer = cer;
+    if (improved_cer) {
+      no_improve_lr = 0;
+    } else if (ep > 2) {
+      no_improve_lr++;
+      if (no_improve_lr >= NN_CFG_CTC_LR_PATIENCE && lr_mult > 0.125f) {
+        lr_mult *= 0.5f;
+        no_improve_lr = 0;
+        *net = *best_net;
+        printf("  [TRAIN-CTC] CER plateau -> halving LR mult to %.3f and "
+               "restoring best checkpoint (val_acc=%.2f%%, best_cer=%.2f%%)\n",
+               lr_mult, best_wacc, best_cer);
+      }
+    }
+    if (improved_wacc || improved_cer) {
+      no_improve_stop = 0;
+    } else if (ep >= NN_CFG_CTC_MIN_EPOCHS) {
+      no_improve_stop++;
+    }
     printf("Epoch %2d/%d | loss=%.3f | val_acc=%.2f%% (clean=%.2f%% "
-           "pileup=%.2f%%) | CER=%.2f%%          \n",
+           "pileup=%.2f%%) | CER=%.2f%% (best_cer=%.2f%%)          \n",
            ep, epochs, (tr_valid > 0) ? (tr_loss / tr_valid) : 0.0, wacc, cacc,
-           pacc, cer);
+           pacc, cer, best_cer);
     fflush(stdout);
+    if (no_improve_stop >= NN_CFG_CTC_STOP_PATIENCE) {
+      printf("[TRAIN-CTC] Early stopping at epoch %d/%d (no improvement for "
+             "%d epochs | best val_acc=%.2f%%, best CER=%.2f%%)\n",
+             ep, epochs, NN_CFG_CTC_STOP_PATIENCE, best_wacc, best_cer);
+      break;
+    }
   }
-  export_ctc_header(best_net, "nn_ctc_weights.h", n_tot, epochs, best_wacc);
+  export_ctc_header(best_net, "nn_ctc_weights.h", n_tot, epochs_ran, best_wacc);
   fclose(fp);
   free(m1);
   free(m2);

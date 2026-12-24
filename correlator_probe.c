@@ -1,8 +1,9 @@
 #include "correlator_internal.h"
+#include "nn_config.h"
 #include <math.h>
 #include <string.h>
 
-#define PROBE_DF_HZ 9.0
+#define PROBE_DF_HZ NN_CFG_PROBE_DF_HZ
 #define SIC_STRIDE 4
 #define SIC_SUB_BLOCKS 4
 #define SIC_SUB_LEN (WIN_SIZE / SIC_SUB_BLOCKS)
@@ -334,7 +335,8 @@ double correlator_eval_3probe(const DecoderState *state,
 void correlator_eval_5probe_iq(const DecoderState *state,
                                const StationTracker *st, int use_long_win,
                                float out_probe5_iq[10]) {
-  static const double offsets[5] = {-18.0, -9.0, 0.0, 9.0, 18.0};
+  static const double offsets[5] = {
+      -2.0 * PROBE_DF_HZ, -PROBE_DF_HZ, 0.0, PROBE_DF_HZ, 2.0 * PROBE_DF_HZ};
   int st_idx = (int)(st - state->stations);
   if (st_idx < 0 || st_idx >= MAX_STATIONS)
     st_idx = -1;
@@ -361,11 +363,14 @@ void correlator_eval_5probe_iq(const DecoderState *state,
   }
 
   double nl = (st->env_low > 1e-6) ? st->env_low : 1e-4;
-  double nh = (st->env_high > nl * 2.1) ? st->env_high : (nl * 2.1);
+  double nh = (st->env_high > nl * (double)NN_CFG_ENV_HIGH_MIN_RATIO)
+                  ? st->env_high
+                  : (nl * (double)NN_CFG_ENV_HIGH_MIN_RATIO);
   double span = nh - nl;
   if (span < 1e-4)
     span = 1e-4;
 
+  const double clamp = (double)NN_CFG_PROBE5_IQ_CLAMP;
   for (int k = 0; k < 5; k++) {
     double f = st->kf_freq_hz + offsets[k];
     double dphi = (2.0 * M_PI * f) / SAMPLE_RATE;
@@ -389,14 +394,14 @@ void correlator_eval_5probe_iq(const DecoderState *state,
     }
     double norm_i = si / span;
     double norm_q = sq / span;
-    if (norm_i < -1.5)
-      norm_i = -1.5;
-    else if (norm_i > 1.5)
-      norm_i = 1.5;
-    if (norm_q < -1.5)
-      norm_q = -1.5;
-    else if (norm_q > 1.5)
-      norm_q = 1.5;
+    if (norm_i < -clamp)
+      norm_i = -clamp;
+    else if (norm_i > clamp)
+      norm_i = clamp;
+    if (norm_q < -clamp)
+      norm_q = -clamp;
+    else if (norm_q > clamp)
+      norm_q = clamp;
     out_probe5_iq[2 * k] = (float)norm_i;
     out_probe5_iq[2 * k + 1] = (float)norm_q;
   }
