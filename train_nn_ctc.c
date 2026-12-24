@@ -506,7 +506,7 @@ int main(int argc, char **argv) {
   if (n_val > CHUNK_RECS)
     n_val = CHUNK_RECS;
   int n_tr = n_tot - n_val, steps = epochs * (n_tr / bs),
-      warmup_steps = (n_tr / bs > 1) ? (n_tr / bs) : 1, step = 0;
+      warmup_steps = (n_tr / bs > 1) ? ((n_tr / bs) * 3 / 2) : 1, step = 0;
   CtcNet *net = calloc(1, sizeof(CtcNet));
   CtcNet *best_net = calloc(1, sizeof(CtcNet));
   CtcNet *grad = calloc(1, sizeof(CtcNet));
@@ -539,7 +539,6 @@ int main(int argc, char **argv) {
         c_len = CHUNK_RECS;
       load_record_subset(fp, perm + n_val + c_start, c_len, chunk_buf);
 
-      /* Shuffle records inside chunk_buf after sorted disk read */
       for (int i = c_len - 1; i > 0; i--) {
         int j = (int)(rng_next(&rng) % (uint32_t)(i + 1));
         CtcRec tmp = chunk_buf[i];
@@ -636,18 +635,19 @@ int main(int argc, char **argv) {
                      step, steps, (tr_valid > 0) ? (tr_loss / tr_valid) : 0.0);
               fflush(stdout);
             }
+            float peak_lr = 1.8e-3f, min_lr = 1.0e-4f;
             float lr;
             if (step <= warmup_steps) {
-              lr = 2e-4f +
-                   (3.2e-3f - 2e-4f) * ((float)step / (float)warmup_steps);
+              lr = min_lr +
+                   (peak_lr - min_lr) * ((float)step / (float)warmup_steps);
             } else {
               int decay_steps =
                   (steps - warmup_steps > 1) ? (steps - warmup_steps) : 1;
               float prog = (float)(step - warmup_steps) / (float)decay_steps;
               if (prog > 1.0f)
                 prog = 1.0f;
-              lr = 2e-4f +
-                   0.5f * (3.2e-3f - 2e-4f) * (1.0f + cosf((float)M_PI * prog));
+              lr = min_lr + 0.5f * (peak_lr - min_lr) *
+                                (1.0f + cosf((float)M_PI * prog));
             }
             float bc1 = 1.0f - powf(0.9f, (float)step),
                   bc2 = 1.0f - powf(0.999f, (float)step);
@@ -655,13 +655,15 @@ int main(int argc, char **argv) {
             for (int p = 0; p < CTC_N_PARAMS; p++)
               gnorm += g[p] * g[p];
             gnorm = sqrtf(gnorm);
-            float gscale = (gnorm > 15.0f) ? (15.0f / gnorm) : 1.0f;
-            for (int p = 0; p < CTC_N_PARAMS; p++) {
-              float gp = g[p] * gscale;
-              w[p] *= (1.0f - lr * 1e-4f);
-              m1[p] = 0.9f * m1[p] + 0.1f * gp;
-              m2[p] = 0.999f * m2[p] + 0.001f * gp * gp;
-              w[p] -= lr * (m1[p] / bc1) / (sqrtf(m2[p] / bc2) + 1e-8f);
+            if (isfinite(gnorm) && gnorm > 0.0f) {
+              float gscale = (gnorm > 5.0f) ? (5.0f / gnorm) : 1.0f;
+              for (int p = 0; p < CTC_N_PARAMS; p++) {
+                float gp = g[p] * gscale;
+                w[p] *= (1.0f - lr * 1e-4f);
+                m1[p] = 0.9f * m1[p] + 0.1f * gp;
+                m2[p] = 0.999f * m2[p] + 0.001f * gp * gp;
+                w[p] -= lr * (m1[p] / bc1) / (sqrtf(m2[p] / bc2) + 1e-8f);
+              }
             }
           }
         }
