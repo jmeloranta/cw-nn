@@ -127,10 +127,10 @@ nn_rerank_weights.h: train_nn_rerank
 	./train_nn_rerank
 
 nn_ctc_data.bin: gen_ctc_data $(NOISE_WAV)
-	./gen_ctc_data 120000 $@.tmp $(NOISE_WAV) && mv -f $@.tmp $@
+	./gen_ctc_data 180000 $@.tmp $(NOISE_WAV) && mv -f $@.tmp $@
 
 nn_ctc_weights.h: train_nn_ctc nn_ctc_data.bin
-	rm -f $@ && ./train_nn_ctc nn_ctc_data.bin 20
+	rm -f $@ && ./train_nn_ctc nn_ctc_data.bin 24
 
 nn_acq_data.bin: gen_acq_data $(NOISE_WAV)
 	./gen_acq_data 96000 $@.tmp $(NOISE_WAV) && mv -f $@.tmp $@

@@ -234,9 +234,9 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
     if (st->est_dot_ms >= 35.0) {
       char fast_ctc[64] = {0};
       float fast_conf = 0.0f;
-      int flen = nn_morse_ctc_decode_scaled(
-          &st->nn, st->est_dot_ms * 0.72, fast_ctc, sizeof(fast_ctc),
-          &fast_conf);
+      int flen =
+          nn_morse_ctc_decode_scaled(&st->nn, st->est_dot_ms * 0.72, fast_ctc,
+                                     sizeof(fast_ctc), &fast_conf);
       if (flen >= 4 && fast_conf > early_conf + 0.04f) {
         snprintf(early_ctc, sizeof(early_ctc), "%s", fast_ctc);
         early_conf = fast_conf;
@@ -657,7 +657,9 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
       (st->env_low > 1e-6) ? (float)(st->env_high / st->env_low) : 0.0f;
   char lua_word[64] = {0};
   if (state->debug_elements)
-    fprintf(stderr, "[DBG-CTC TRK %02d @ %.1f Hz] vit='%s' (cost=%.2f) ctc='%s' (conf=%.2f, ok=%d, len=%d)\n",
+    fprintf(stderr,
+            "[DBG-CTC TRK %02d @ %.1f Hz] vit='%s' (cost=%.2f) ctc='%s' "
+            "(conf=%.2f, ok=%d, len=%d)\n",
             st->track_id, st->kf_freq_hz, decoded_word, win_vit_cost,
             win_ctc_word, win_ctc_conf, win_ctc_ok, st->nn.ctc_len);
   if (cw_lua_pick_token(&st->lua_vm, st, decoded_word, (float)win_vit_cost,

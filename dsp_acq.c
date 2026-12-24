@@ -329,9 +329,9 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
     if (st->est_dot_ms >= 35.0) {
       char fast_ctc[64] = {0};
       float fast_conf = 0.0f;
-      int flen = nn_morse_ctc_decode_scaled(
-          &st->nn, st->est_dot_ms * 0.72, fast_ctc, sizeof(fast_ctc),
-          &fast_conf);
+      int flen =
+          nn_morse_ctc_decode_scaled(&st->nn, st->est_dot_ms * 0.72, fast_ctc,
+                                     sizeof(fast_ctc), &fast_conf);
       if (flen >= 4 && fast_conf > acq_conf + 0.04f) {
         snprintf(acq_ctc, sizeof(acq_ctc), "%s", fast_ctc);
         acq_conf = fast_conf;

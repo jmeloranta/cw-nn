@@ -18,7 +18,7 @@ const char *encode_symbol(char c);
 
 #if __has_include("nn_ctc_weights.h")
 #include "nn_ctc_weights.h"
-#if !defined(NN_CTC_WEIGHTS_VERSION) || NN_CTC_WEIGHTS_VERSION != 8
+#if !defined(NN_CTC_WEIGHTS_VERSION) || NN_CTC_WEIGHTS_VERSION != 9
 #warning                                                                       \
     "nn_ctc_weights.h is out of date — disabling CTC NN (run 'make train-ctc')"
 #define NN_DISABLE_STALE_CTC 1
@@ -297,6 +297,8 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
   nn->prev_df0 = df0;
   memcpy(nn->ring[nn->ring_head], feat, sizeof(float) * NN_FEAT_DIM);
   nn->ring_head = (nn->ring_head + 1) % NN_WIN_TICKS;
+  if (nn->enabled == 2)
+    return;
   if (NN_CTC_HAS_WEIGHTS) {
     nn->ctc_stride = 1;
     if (nn->ctc_len >= NN_CTC_BUF_FRAMES) {

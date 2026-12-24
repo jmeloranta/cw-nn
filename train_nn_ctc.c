@@ -53,14 +53,17 @@ static inline uint32_t rng_next(uint32_t *s) {
   x ^= x << 5;
   return (*s = x);
 }
+
 static inline float rand_n(uint32_t *s) {
   float u1 = (float)(rng_next(s) & 0xFFFFFFu) / 16777216.0f;
   float u2 = (float)(rng_next(s) & 0xFFFFFFu) / 16777216.0f;
   float u3 = (float)(rng_next(s) & 0xFFFFFFu) / 16777216.0f;
   return (u1 + u2 + u3 - 1.5f) * 2.0f;
 }
+
 static inline float lrelu(float x) { return x > 0.0f ? x : 0.05f * x; }
 static inline float dlrelu(float y) { return y > 0.0f ? 1.0f : 0.05f; }
+
 static inline float sigf(float x) {
   if (x < -16.0f)
     return 0.0f;
@@ -68,6 +71,7 @@ static inline float sigf(float x) {
     return 1.0f;
   return 1.0f / (1.0f + expf(-x));
 }
+
 static inline float logaddexpf(float a, float b) {
   if (a <= -1e20f)
     return b;
@@ -93,7 +97,6 @@ static void init_ctc_net(CtcNet *m, uint32_t *rng) {
     m->bbz[h] = 1.5f;
   }
 }
-
 static int ctc_fwd(const CtcNet *m,
                    const float frames[CTC_MAX_FRAMES][NN_CTC_FEAT_DIM],
                    int n_frames, CtcCache *ca) {
@@ -195,7 +198,6 @@ static int ctc_fwd(const CtcNet *m,
   }
   return T;
 }
-
 static float ctc_loss_and_grad(const CtcCache *ca, int T, const int *lbl, int L,
                                float dlogits[CTC_T][CTC_CLASSES]) {
   int S = 2 * L + 1;
@@ -252,6 +254,7 @@ static float ctc_loss_and_grad(const CtcCache *ca, int T, const int *lbl, int L,
   }
   return -log_prob;
 }
+
 static void ctc_bwd(const CtcNet *m, CtcNet *g,
                     const float frames[CTC_MAX_FRAMES][NN_CTC_FEAT_DIM],
                     int n_frames, int T, const CtcCache *ca,
@@ -387,7 +390,7 @@ static void export_ctc_header(const CtcNet *m, const char *path, int n_tot,
       fp,
       "// CTC CRNN trained on %d phrases (%d epochs) | val phrase_acc=%.2f%%\n"
       "#ifndef NN_CTC_WEIGHTS_H\n#define NN_CTC_WEIGHTS_H\n"
-      "#define NN_CTC_WEIGHTS_VERSION 8\n"
+      "#define NN_CTC_WEIGHTS_VERSION 9\n"
       "#define NN_CTC_MAX_FRAMES %d\n#define NN_CTC_T %d\n"
       "#define NN_CTC_C1 %d\n#define NN_CTC_C2 %d\n"
       "#define NN_CTC_GRU_H %d\n#define NN_CTC_CLASSES %d\n"
@@ -405,9 +408,68 @@ static void export_ctc_header(const CtcNet *m, const char *path, int n_tot,
   printf("[TRAIN-CTC] Exported %d params to %s\n", CTC_N_PARAMS, path);
 }
 
+static int edit_distance(const int *a, int la, const int *b, int lb) {
+  int dp[CTC_MAX_LABEL + 1];
+  for (int j = 0; j <= lb; j++)
+    dp[j] = j;
+  for (int i = 1; i <= la; i++) {
+    int prev = dp[0];
+    dp[0] = i;
+    for (int j = 1; j <= lb; j++) {
+      int tmp = dp[j];
+      int cost = (a[i - 1] == b[j - 1]) ? 0 : 1;
+      int del = dp[j] + 1;
+      int ins = dp[j - 1] + 1;
+      int sub = prev + cost;
+      int m = (del < ins) ? del : ins;
+      dp[j] = (sub < m) ? sub : m;
+      prev = tmp;
+    }
+  }
+  return dp[lb];
+}
+
+static int is_pileup_rec(const CtcRec *r) {
+  int nf = (r->n_frames > CTC_MAX_FRAMES) ? CTC_MAX_FRAMES : r->n_frames;
+  int qrm_frames = 0;
+  for (int t = 0; t < nf; t++) {
+    if (r->frames[t][13] > 0.5f)
+      qrm_frames++;
+  }
+  return (qrm_frames > nf / 4);
+}
+
+static int cmp_int_asc(const void *a, const void *b) {
+  int ia = *(const int *)a;
+  int ib = *(const int *)b;
+  return (ia > ib) - (ia < ib);
+}
+
+#define CHUNK_RECS 32768
+
+static void load_record_subset(FILE *fp, const int *indices, int count,
+                               CtcRec *buf) {
+  int *sorted = malloc((size_t)count * sizeof(int));
+  if (sorted) {
+    memcpy(sorted, indices, (size_t)count * sizeof(int));
+    qsort(sorted, (size_t)count, sizeof(int), cmp_int_asc);
+  }
+  const int *src = sorted ? sorted : indices;
+  for (int i = 0; i < count; i++) {
+    int64_t off = (int64_t)sizeof(uint32_t) * 3 +
+                  (int64_t)src[i] * (int64_t)sizeof(CtcRec);
+    if (fseek(fp, (long)off, SEEK_SET) != 0 ||
+        fread(&buf[i], sizeof(CtcRec), 1, fp) != 1) {
+      memset(&buf[i], 0, sizeof(CtcRec));
+    }
+  }
+  free(sorted);
+}
+
 int main(int argc, char **argv) {
   const char *data_path = (argc > 1) ? argv[1] : "nn_ctc_data.bin";
-  int epochs = (argc > 2) ? atoi(argv[2]) : 22, bs = 64;
+  int epochs = (argc > 2) ? atoi(argv[2]) : 24, bs = 64;
+  int max_recs = (argc > 3) ? atoi(argv[3]) : 0;
   FILE *fp = fopen(data_path, "rb");
   uint32_t hdr[3];
   if (!fp || fread(hdr, sizeof(uint32_t), 3, fp) != 3)
@@ -419,25 +481,31 @@ int main(int argc, char **argv) {
     fclose(fp);
     return 1;
   }
-  int n_tot = (int)hdr[0];
-  CtcRec *recs = malloc((size_t)n_tot * sizeof(CtcRec));
-  int *perm = malloc((size_t)n_tot * sizeof(int));
-  if (!recs || !perm ||
-      fread(recs, sizeof(CtcRec), (size_t)n_tot, fp) != (size_t)n_tot)
+  int n_file = (int)hdr[0];
+  int n_tot = n_file;
+  if (max_recs > 0 && max_recs < n_tot)
+    n_tot = max_recs;
+  int *perm = malloc((size_t)n_file * sizeof(int));
+  CtcRec *chunk_buf = malloc((size_t)CHUNK_RECS * sizeof(CtcRec));
+  if (!perm || !chunk_buf)
     return 1;
-  fclose(fp);
 
   uint32_t rng = 0x20261212u;
-  for (int i = 0; i < n_tot; i++)
+  for (int i = 0; i < n_file; i++)
     perm[i] = i;
-  for (int i = n_tot - 1; i > 0; i--) {
+  for (int i = n_file - 1; i > 0; i--) {
     int j = (int)(rng_next(&rng) % (uint32_t)(i + 1));
     int t = perm[i];
     perm[i] = perm[j];
     perm[j] = t;
   }
+  printf("[TRAIN-CTC] Training on %d/%d sequences for %d epochs\n", n_tot,
+         n_file, epochs);
 
-  int n_val = n_tot / 10, n_tr = n_tot - n_val, steps = epochs * (n_tr / bs),
+  int n_val = n_tot / 10;
+  if (n_val > CHUNK_RECS)
+    n_val = CHUNK_RECS;
+  int n_tr = n_tot - n_val, steps = epochs * (n_tr / bs),
       warmup_steps = (n_tr / bs > 1) ? (n_tr / bs) : 1, step = 0;
   CtcNet *net = calloc(1, sizeof(CtcNet));
   CtcNet *best_net = calloc(1, sizeof(CtcNet));
@@ -460,150 +528,207 @@ int main(int argc, char **argv) {
     }
     double tr_loss = 0.0;
     int tr_valid = 0;
-    for (int s = 0; s + bs <= n_tr; s += bs) {
-      memset(grad, 0, sizeof(CtcNet));
+    int w_ok = 0, n_valid = 0;
+    int clean_ok = 0, clean_tot = 0;
+    int pileup_ok = 0, pileup_tot = 0;
+    int char_edits = 0, char_tot = 0;
+
+    for (int c_start = 0; c_start < n_tr; c_start += CHUNK_RECS) {
+      int c_len = n_tr - c_start;
+      if (c_len > CHUNK_RECS)
+        c_len = CHUNK_RECS;
+      load_record_subset(fp, perm + n_val + c_start, c_len, chunk_buf);
+
+      /* Shuffle records inside chunk_buf after sorted disk read */
+      for (int i = c_len - 1; i > 0; i--) {
+        int j = (int)(rng_next(&rng) % (uint32_t)(i + 1));
+        CtcRec tmp = chunk_buf[i];
+        chunk_buf[i] = chunk_buf[j];
+        chunk_buf[j] = tmp;
+      }
+
 #pragma omp parallel reduction(+ : tr_loss, tr_valid)
       {
         CtcNet *lg = calloc(1, sizeof(CtcNet));
         CtcCache *ca = calloc(1, sizeof(CtcCache));
         float dlogits[CTC_T][CTC_CLASSES];
         float jframes[CTC_MAX_FRAMES][NN_CTC_FEAT_DIM];
-        uint32_t lrng = 0x9E3779B9u ^ (uint32_t)(step * 747796405u + s);
-#pragma omp for schedule(static)
-        for (int i = 0; i < bs; i++) {
-          if (!lg || !ca)
-            continue;
-          const CtcRec *r = &recs[perm[n_val + s + i]];
-          if (r->label_len <= 0 || r->label_len > CTC_MAX_LABEL ||
-              r->n_frames < 2 * r->label_len + 1)
-            continue;
-          int nf = r->n_frames;
-          if (nf > CTC_MAX_FRAMES)
-            nf = CTC_MAX_FRAMES;
-          for (int t = 0; t < nf; t++)
-            for (int c = 0; c < NN_CTC_FEAT_DIM; c++)
-              jframes[t][c] = r->frames[t][c] + rand_n(&lrng) * 0.015f;
-          /* Global carrier phase rotation invariance on 5-probe I/Q */
-          float phi_c =
-              ((float)(rng_next(&lrng) & 0xFFFFFFu) / 16777216.0f) * 6.2831853f;
-          float cc = cosf(phi_c), sc_p = sinf(phi_c);
-          for (int t = 0; t < nf; t++) {
-            for (int k = 0; k < 5; k++) {
-              float iv = jframes[t][16 + 2 * k];
-              float qv = jframes[t][16 + 2 * k + 1];
-              jframes[t][16 + 2 * k] = iv * cc - qv * sc_p;
-              jframes[t][16 + 2 * k + 1] = iv * sc_p + qv * cc;
-            }
+
+        for (int s = 0; s + bs <= c_len; s += bs) {
+#pragma omp single
+          {
+            memset(grad, 0, sizeof(CtcNet));
           }
-          /* SpecAugment temporal masking: 1-2 short QSB/blanker drops */
-          if (nf > 24 && (rng_next(&lrng) % 10u) < 6u) {
-            int n_masks = 1 + (int)(rng_next(&lrng) & 1u);
-            for (int mk = 0; mk < n_masks; mk++) {
-              int mw = 1 + (int)(rng_next(&lrng) % 3u);
-              int mt = 2 + (int)(rng_next(&lrng) % (uint32_t)(nf - mw - 4));
-              float att =
-                  0.15f + 0.25f * ((float)(rng_next(&lrng) & 0xFFu) / 255.0f);
-              for (int dt = 0; dt < mw; dt++) {
-                jframes[mt + dt][0] *= att;
-                for (int b = 4; b < 9; b++)
-                  jframes[mt + dt][b] *= att;
-                jframes[mt + dt][15] *= att;
+          if (lg)
+            memset(lg, 0, sizeof(CtcNet));
+          uint32_t lrng = 0x9E3779B9u ^ (uint32_t)((step + 1) * 747796405u + s);
+#pragma omp for schedule(dynamic, 4)
+          for (int i = 0; i < bs; i++) {
+            if (!lg || !ca)
+              continue;
+            const CtcRec *r = &chunk_buf[s + i];
+            if (r->label_len <= 0 || r->label_len > CTC_MAX_LABEL ||
+                r->n_frames < 2 * r->label_len + 1)
+              continue;
+            int nf = r->n_frames;
+            if (nf > CTC_MAX_FRAMES)
+              nf = CTC_MAX_FRAMES;
+            for (int t = 0; t < nf; t++)
+              for (int c = 0; c < NN_CTC_FEAT_DIM; c++)
+                jframes[t][c] = r->frames[t][c] + rand_n(&lrng) * 0.015f;
+            float phi_c = ((float)(rng_next(&lrng) & 0xFFFFFFu) / 16777216.0f) *
+                          6.2831853f;
+            float cc = cosf(phi_c), sc_p = sinf(phi_c);
+            for (int t = 0; t < nf; t++) {
+              for (int k = 0; k < 5; k++) {
+                float iv = jframes[t][16 + 2 * k];
+                float qv = jframes[t][16 + 2 * k + 1];
+                jframes[t][16 + 2 * k] = iv * cc - qv * sc_p;
+                jframes[t][16 + 2 * k + 1] = iv * sc_p + qv * cc;
               }
             }
-          }
-          /* Spectral / off-bin QRM augmentation for VFO-drift invariance */
-          if ((rng_next(&lrng) % 10u) < 5u) {
-            int side = (rng_next(&lrng) & 1u) ? 4 : 8;
-            float boost =
-                0.70f + 0.65f * ((float)(rng_next(&lrng) & 0xFFu) / 255.0f);
-            float p_shift = rand_n(&lrng) * 0.08f;
-            for (int t = 0; t < nf; t++) {
-              jframes[t][side] *= boost;
-              jframes[t][9] += p_shift;
-              jframes[t][10] -= p_shift;
+            if (nf > 24 && (rng_next(&lrng) % 10u) < 6u) {
+              int n_masks = 1 + (int)(rng_next(&lrng) & 1u);
+              for (int mk = 0; mk < n_masks; mk++) {
+                int mw = 1 + (int)(rng_next(&lrng) % 3u);
+                int mt = 2 + (int)(rng_next(&lrng) % (uint32_t)(nf - mw - 4));
+                float att =
+                    0.15f + 0.25f * ((float)(rng_next(&lrng) & 0xFFu) / 255.0f);
+                for (int dt = 0; dt < mw; dt++) {
+                  jframes[mt + dt][0] *= att;
+                  for (int b = 4; b < 9; b++)
+                    jframes[mt + dt][b] *= att;
+                  jframes[mt + dt][15] *= att;
+                }
+              }
+            }
+            if ((rng_next(&lrng) % 10u) < 5u) {
+              int side = (rng_next(&lrng) & 1u) ? 4 : 8;
+              float boost =
+                  0.70f + 0.65f * ((float)(rng_next(&lrng) & 0xFFu) / 255.0f);
+              float p_shift = rand_n(&lrng) * 0.08f;
+              for (int t = 0; t < nf; t++) {
+                jframes[t][side] *= boost;
+                jframes[t][9] += p_shift;
+                jframes[t][10] -= p_shift;
+              }
+            }
+            int T = ctc_fwd(net, jframes, nf, ca);
+            float l =
+                ctc_loss_and_grad(ca, T, r->labels, r->label_len, dlogits);
+            if (l > 0.0f) {
+              tr_loss += l;
+              tr_valid++;
+              ctc_bwd(net, lg, jframes, nf, T, ca, dlogits, 1.0f / (float)bs);
             }
           }
-          int T = ctc_fwd(net, jframes, nf, ca);
-          float l = ctc_loss_and_grad(ca, T, r->labels, r->label_len, dlogits);
-          if (l > 0.0f) {
-            tr_loss += l;
-            tr_valid++;
-            ctc_bwd(net, lg, jframes, nf, T, ca, dlogits, 1.0f / (float)bs);
-          }
-        }
 #pragma omp critical
-        if (lg) {
-          for (int p = 0; p < CTC_N_PARAMS; p++)
-            g[p] += ((float *)lg)[p];
+          if (lg) {
+            for (int p = 0; p < CTC_N_PARAMS; p++)
+              g[p] += ((float *)lg)[p];
+          }
+#pragma omp barrier
+#pragma omp single
+          {
+            step++;
+            if ((step % 128) == 0) {
+              printf("  [ep %d/%d | step %d/%d | loss=%.3f]\r", ep, epochs,
+                     step, steps, (tr_valid > 0) ? (tr_loss / tr_valid) : 0.0);
+              fflush(stdout);
+            }
+            float lr;
+            if (step <= warmup_steps) {
+              lr = 2e-4f +
+                   (3.2e-3f - 2e-4f) * ((float)step / (float)warmup_steps);
+            } else {
+              int decay_steps =
+                  (steps - warmup_steps > 1) ? (steps - warmup_steps) : 1;
+              float prog = (float)(step - warmup_steps) / (float)decay_steps;
+              if (prog > 1.0f)
+                prog = 1.0f;
+              lr = 2e-4f +
+                   0.5f * (3.2e-3f - 2e-4f) * (1.0f + cosf((float)M_PI * prog));
+            }
+            float bc1 = 1.0f - powf(0.9f, (float)step),
+                  bc2 = 1.0f - powf(0.999f, (float)step);
+            float gnorm = 0.0f;
+            for (int p = 0; p < CTC_N_PARAMS; p++)
+              gnorm += g[p] * g[p];
+            gnorm = sqrtf(gnorm);
+            float gscale = (gnorm > 15.0f) ? (15.0f / gnorm) : 1.0f;
+            for (int p = 0; p < CTC_N_PARAMS; p++) {
+              float gp = g[p] * gscale;
+              w[p] *= (1.0f - lr * 1e-4f);
+              m1[p] = 0.9f * m1[p] + 0.1f * gp;
+              m2[p] = 0.999f * m2[p] + 0.001f * gp * gp;
+              w[p] -= lr * (m1[p] / bc1) / (sqrtf(m2[p] / bc2) + 1e-8f);
+            }
+          }
         }
         free(ca);
         free(lg);
       }
-      step++;
-      float lr;
-      if (step <= warmup_steps) {
-        lr = 2e-4f + (3.2e-3f - 2e-4f) * ((float)step / (float)warmup_steps);
-      } else {
-        int decay_steps =
-            (steps - warmup_steps > 1) ? (steps - warmup_steps) : 1;
-        float prog = (float)(step - warmup_steps) / (float)decay_steps;
-        if (prog > 1.0f)
-          prog = 1.0f;
-        lr = 2e-4f +
-             0.5f * (3.2e-3f - 2e-4f) * (1.0f + cosf((float)M_PI * prog));
-      }
-      float bc1 = 1.0f - powf(0.9f, (float)step),
-            bc2 = 1.0f - powf(0.999f, (float)step);
-      float gnorm = 0.0f;
-      for (int p = 0; p < CTC_N_PARAMS; p++)
-        gnorm += g[p] * g[p];
-      gnorm = sqrtf(gnorm);
-      float gscale = (gnorm > 15.0f) ? (15.0f / gnorm) : 1.0f;
-      for (int p = 0; p < CTC_N_PARAMS; p++) {
-        float gp = g[p] * gscale;
-        w[p] *= (1.0f - lr * 1e-4f);
-        m1[p] = 0.9f * m1[p] + 0.1f * gp;
-        m2[p] = 0.999f * m2[p] + 0.001f * gp * gp;
-        w[p] -= lr * (m1[p] / bc1) / (sqrtf(m2[p] / bc2) + 1e-8f);
-      }
     }
-    int w_ok = 0, n_valid = 0;
-#pragma omp parallel reduction(+ : w_ok, n_valid)
+
+    load_record_subset(fp, perm, n_val, chunk_buf);
+#pragma omp parallel reduction(+ : w_ok, n_valid, clean_ok, clean_tot,         \
+                                   pileup_ok, pileup_tot, char_edits,          \
+                                   char_tot)
     {
       CtcCache *ca = calloc(1, sizeof(CtcCache));
-#pragma omp for schedule(static)
+#pragma omp for schedule(dynamic, 8)
       for (int i = 0; i < n_val; i++) {
         if (!ca)
           continue;
-        const CtcRec *r = &recs[perm[i]];
+        const CtcRec *r = &chunk_buf[i];
         if (r->label_len <= 0 || r->label_len > CTC_MAX_LABEL ||
             r->n_frames < 2 * r->label_len + 1)
           continue;
         n_valid++;
+        int is_pu = is_pileup_rec(r);
+        if (is_pu)
+          pileup_tot++;
+        else
+          clean_tot++;
         int pred[CTC_MAX_LABEL];
         int T = ctc_fwd(net, r->frames, r->n_frames, ca);
         int plen = greedy_decode(ca, T, pred);
-        if (plen == r->label_len &&
-            memcmp(pred, r->labels, (size_t)plen * sizeof(int)) == 0)
+        int exact = (plen == r->label_len &&
+                     memcmp(pred, r->labels, (size_t)plen * sizeof(int)) == 0);
+        if (exact) {
           w_ok++;
+          if (is_pu)
+            pileup_ok++;
+          else
+            clean_ok++;
+        }
+        char_edits += edit_distance(pred, plen, r->labels, r->label_len);
+        char_tot += r->label_len;
       }
       free(ca);
     }
     double wacc = (n_valid > 0) ? (100.0 * w_ok / n_valid) : 0.0;
+    double cacc = (clean_tot > 0) ? (100.0 * clean_ok / clean_tot) : 0.0;
+    double pacc = (pileup_tot > 0) ? (100.0 * pileup_ok / pileup_tot) : 0.0;
+    double cer = (char_tot > 0) ? (100.0 * char_edits / char_tot) : 0.0;
     if (wacc > best_wacc) {
       best_wacc = wacc;
       *best_net = *net;
     }
-    printf("Epoch %2d/%d | loss=%.3f | val_phrase_acc=%.2f%%\n", ep, epochs,
-           (tr_valid > 0) ? (tr_loss / tr_valid) : 0.0, wacc);
+    printf("Epoch %2d/%d | loss=%.3f | val_acc=%.2f%% (clean=%.2f%% "
+           "pileup=%.2f%%) | CER=%.2f%%          \n",
+           ep, epochs, (tr_valid > 0) ? (tr_loss / tr_valid) : 0.0, wacc, cacc,
+           pacc, cer);
+    fflush(stdout);
   }
   export_ctc_header(best_net, "nn_ctc_weights.h", n_tot, epochs, best_wacc);
+  fclose(fp);
   free(m1);
   free(m2);
   free(grad);
   free(best_net);
   free(net);
   free(perm);
-  free(recs);
+  free(chunk_buf);
   return 0;
 }

@@ -444,7 +444,8 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
     return;
 
   /* Step 4: In --nn mode, CTC + Lua own token arbitration directly; bypass
-   * post-hoc C MASTER.SCP callsign rewriting while keeping --no-nn unchanged. */
+   * post-hoc C MASTER.SCP callsign rewriting while keeping --no-nn unchanged.
+   */
   if (st && st->nn.enabled) {
     if (has_callsign_shape(out_word))
       update_last_callsign(st, out_word);
