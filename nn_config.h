@@ -26,9 +26,17 @@
 #define NN_CFG_CTC_MIN_CONF_LOGP -4.8f
 #endif
 
-/* --- CTC Dataset Curriculum Constants (gen_ctc_data.c) --- */
+/* --- CTC Dataset Curriculum & Simulator Constants (gen_ctc_data.c) --- */
 #ifndef NN_CFG_SIM_STRIDE
-#define NN_CFG_SIM_STRIDE 8
+#define NN_CFG_SIM_STRIDE 4
+#endif
+
+#ifndef NN_CFG_SIM_AFC_GAIN
+#define NN_CFG_SIM_AFC_GAIN 0.14
+#endif
+
+#ifndef NN_CFG_SIM_AFC_MAX_PULL_HZ
+#define NN_CFG_SIM_AFC_MAX_PULL_HZ 18.0
 #endif
 
 #ifndef NN_CFG_CLOSE_PILEUP_PROB

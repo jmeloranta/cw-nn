@@ -36,6 +36,21 @@ typedef struct {
 
 #define CTC_N_PARAMS ((int)(sizeof(CtcNet) / sizeof(float)))
 
+#if __has_include("nn_ctc_weights.h")
+#include "nn_ctc_weights.h"
+#if defined(NN_CTC_WEIGHTS_VERSION) && NN_CTC_WEIGHTS_VERSION == 9
+_Static_assert(sizeof(NN_CTC_BLOB) == sizeof(CtcNet),
+               "NN_CTC_BLOB size mismatch with CtcNet");
+#define TRAIN_HAS_EXISTING_CTC 1
+#else
+#define TRAIN_HAS_EXISTING_CTC 0
+static const float NN_CTC_BLOB[1] = {0.0f};
+#endif
+#else
+#define TRAIN_HAS_EXISTING_CTC 0
+static const float NN_CTC_BLOB[1] = {0.0f};
+#endif
+
 typedef struct {
   float c1[CTC_T][CTC_C1];
   float c2[CTC_T][CTC_C2];
@@ -467,9 +482,23 @@ static void load_record_subset(FILE *fp, const int *indices, int count,
 }
 
 int main(int argc, char **argv) {
-  const char *data_path = (argc > 1) ? argv[1] : "nn_ctc_data.bin";
-  int epochs = (argc > 2) ? atoi(argv[2]) : 28, bs = NN_CFG_CTC_BATCH_SIZE;
-  int max_recs = (argc > 3) ? atoi(argv[3]) : 0;
+  const char *data_path = "nn_ctc_data.bin";
+  int epochs = 28, bs = NN_CFG_CTC_BATCH_SIZE, max_recs = 0, finetune = 0;
+  int pos_arg = 0;
+  for (int a = 1; a < argc; a++) {
+    if (strcmp(argv[a], "--finetune") == 0) {
+      finetune = 1;
+    } else if (pos_arg == 0) {
+      data_path = argv[a];
+      pos_arg++;
+    } else if (pos_arg == 1) {
+      epochs = atoi(argv[a]);
+      pos_arg++;
+    } else if (pos_arg == 2) {
+      max_recs = atoi(argv[a]);
+      pos_arg++;
+    }
+  }
   FILE *fp = fopen(data_path, "rb");
   uint32_t hdr[3];
   if (!fp || fread(hdr, sizeof(uint32_t), 3, fp) != 3)
@@ -499,15 +528,26 @@ int main(int argc, char **argv) {
     perm[i] = perm[j];
     perm[j] = t;
   }
-  printf("[TRAIN-CTC] Training on %d/%d sequences (max %d epochs, "
+
+  int use_ft = (finetune && TRAIN_HAS_EXISTING_CTC);
+  if (finetune && !TRAIN_HAS_EXISTING_CTC)
+    printf("[TRAIN-CTC] Warning: --finetune requested but no v9 weights "
+           "found; training from scratch\n");
+  printf("[TRAIN-CTC] %s on %d/%d sequences (max %d epochs, "
          "early-stop patience=%d)\n",
-         n_tot, n_file, epochs, NN_CFG_CTC_STOP_PATIENCE);
+         use_ft ? "Fine-tuning" : "Training", n_tot, n_file, epochs,
+         NN_CFG_CTC_STOP_PATIENCE);
 
   int n_val = n_tot / 10;
   if (n_val > CHUNK_RECS)
     n_val = CHUNK_RECS;
-  int n_tr = n_tot - n_val, steps = epochs * (n_tr / bs),
-      warmup_steps = (n_tr / bs > 1) ? ((n_tr / bs) * 3 / 2) : 1, step = 0;
+  int n_tr = n_tot - n_val, steps = epochs * (n_tr / bs);
+  int warmup_steps = (n_tr / bs > 1)
+                         ? (use_ft ? ((n_tr / bs) / 2) : ((n_tr / bs) * 3 / 2))
+                         : 1;
+  if (warmup_steps < 1)
+    warmup_steps = 1;
+  int step = 0;
   CtcNet *net = calloc(1, sizeof(CtcNet));
   CtcNet *best_net = calloc(1, sizeof(CtcNet));
   CtcNet *grad = calloc(1, sizeof(CtcNet));
@@ -515,13 +555,64 @@ int main(int argc, char **argv) {
   float *m2 = calloc(CTC_N_PARAMS, sizeof(float));
   if (!net || !best_net || !grad || !m1 || !m2)
     return 1;
-  init_ctc_net(net, &rng);
+  if (use_ft)
+    memcpy(net, NN_CTC_BLOB, sizeof(CtcNet));
+  else
+    init_ctc_net(net, &rng);
   *best_net = *net;
   float *w = (float *)net, *g = (float *)grad;
   double best_wacc = -1.0, best_cer = 100.0;
-  float lr_mult = 1.0f;
+  float lr_mult = use_ft ? 0.25f : 1.0f;
   int no_improve_lr = 0, no_improve_stop = 0, epochs_ran = 0;
 
+  if (use_ft) {
+    int w_ok = 0, n_valid = 0, clean_ok = 0, clean_tot = 0, pileup_ok = 0,
+        pileup_tot = 0, char_edits = 0, char_tot = 0;
+    load_record_subset(fp, perm, n_val, chunk_buf);
+#pragma omp parallel reduction(+ : w_ok, n_valid, clean_ok, clean_tot,         \
+                                   pileup_ok, pileup_tot, char_edits,          \
+                                   char_tot)
+    {
+      CtcCache *ca = calloc(1, sizeof(CtcCache));
+#pragma omp for schedule(dynamic, 8)
+      for (int i = 0; i < n_val; i++) {
+        if (!ca)
+          continue;
+        const CtcRec *r = &chunk_buf[i];
+        if (r->label_len <= 0 || r->label_len > CTC_MAX_LABEL ||
+            r->n_frames < 2 * r->label_len + 1)
+          continue;
+        n_valid++;
+        int is_pu = is_pileup_rec(r);
+        if (is_pu)
+          pileup_tot++;
+        else
+          clean_tot++;
+        int pred[CTC_MAX_LABEL];
+        int T = ctc_fwd(net, r->frames, r->n_frames, ca);
+        int plen = greedy_decode(ca, T, pred);
+        if (plen == r->label_len &&
+            memcmp(pred, r->labels, (size_t)plen * sizeof(int)) == 0) {
+          w_ok++;
+          if (is_pu)
+            pileup_ok++;
+          else
+            clean_ok++;
+        }
+        char_edits += edit_distance(pred, plen, r->labels, r->label_len);
+        char_tot += r->label_len;
+      }
+      free(ca);
+    }
+    best_wacc = (n_valid > 0) ? (100.0 * w_ok / n_valid) : 0.0;
+    best_cer = (char_tot > 0) ? (100.0 * char_edits / char_tot) : 100.0;
+    double cacc = (clean_tot > 0) ? (100.0 * clean_ok / clean_tot) : 0.0;
+    double pacc = (pileup_tot > 0) ? (100.0 * pileup_ok / pileup_tot) : 0.0;
+    printf("Epoch  0/%d | baseline  | val_acc=%.2f%% (clean=%.2f%% "
+           "pileup=%.2f%%) | CER=%.2f%%\n",
+           epochs, best_wacc, cacc, pacc, best_cer);
+    fflush(stdout);
+  }
   for (int ep = 1; ep <= epochs; ep++) {
     epochs_ran = ep;
     for (int i = n_tr - 1; i > 0; i--) {
@@ -731,11 +822,12 @@ int main(int argc, char **argv) {
     }
     if (cer < best_cer)
       best_cer = cer;
+
     if (improved_cer) {
       no_improve_lr = 0;
     } else if (ep > 2) {
       no_improve_lr++;
-      if (no_improve_lr >= NN_CFG_CTC_LR_PATIENCE && lr_mult > 0.125f) {
+      if (no_improve_lr >= NN_CFG_CTC_LR_PATIENCE && lr_mult > 0.0625f) {
         lr_mult *= 0.5f;
         no_improve_lr = 0;
         *net = *best_net;
@@ -744,16 +836,19 @@ int main(int argc, char **argv) {
                lr_mult, best_wacc, best_cer);
       }
     }
+
     if (improved_wacc || improved_cer) {
       no_improve_stop = 0;
-    } else if (ep >= NN_CFG_CTC_MIN_EPOCHS) {
+    } else if (use_ft || ep >= NN_CFG_CTC_MIN_EPOCHS) {
       no_improve_stop++;
     }
+
     printf("Epoch %2d/%d | loss=%.3f | val_acc=%.2f%% (clean=%.2f%% "
            "pileup=%.2f%%) | CER=%.2f%% (best_cer=%.2f%%)          \n",
            ep, epochs, (tr_valid > 0) ? (tr_loss / tr_valid) : 0.0, wacc, cacc,
            pacc, cer, best_cer);
     fflush(stdout);
+
     if (no_improve_stop >= NN_CFG_CTC_STOP_PATIENCE) {
       printf("[TRAIN-CTC] Early stopping at epoch %d/%d (no improvement for "
              "%d epochs | best val_acc=%.2f%%, best CER=%.2f%%)\n",
@@ -761,7 +856,8 @@ int main(int argc, char **argv) {
       break;
     }
   }
-  export_ctc_header(best_net, "nn_ctc_weights.h", n_tot, epochs_ran, best_wacc);
+  export_ctc_header(best_net, "nn_ctc_weights.h", n_tot, epochs_ran,
+                    best_wacc);
   fclose(fp);
   free(m1);
   free(m2);

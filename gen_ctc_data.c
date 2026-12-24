@@ -280,9 +280,29 @@ static void compute_probe5_all_sim(const DecoderState *dec, int ws,
   }
 }
 
+typedef struct {
+  char text[32];
+  const char *pat;
+  int pos, pat_idx, is_mark, rem_samp, ramp_samp, total_samp;
+  double dot_s, dah_ratio, ratio, hz, phase, amp;
+  int active;
+} CwInterferer;
+
+typedef struct {
+  double freq_hz, true_freq_hz, anchor_hz, drift_hz_s, sig_amp, phase,
+      real_gain, elapsed_s, qrn_imp_amp, qsb_hz, qsb_depth;
+  CwInterferer qrm1, qrm2;
+  int use_watterson, delay_taps, d_head;
+  double watt_alpha, watt_beta, path2_gain;
+  double g1_i, g1_q, g2_i, g2_q;
+  double dline_i[WATTERSON_DELAY_MAX], dline_q[WATTERSON_DELAY_MAX];
+  int qrn_imp_rem, use_real, frame_stride, tick_counter;
+  size_t real_pos;
+} SimChan;
+
 static void step_sim_frame(DecoderState *dec, StationTracker *st,
-                           double step_ms, CtcRec *rec, int record,
-                           int frame_stride, int *tick_counter) {
+                           const SimChan *sc, double step_ms, CtcRec *rec,
+                           int record, int frame_stride, int *tick_counter) {
   int ws = (dec->corr_head + PRETRIG_RING_SIZE - WIN_SIZE) % PRETRIG_RING_SIZE,
       b0 = st->tracked_bin - 2;
   b0 = (b0 < 0) ? 0 : ((b0 > NUM_BINS - 5) ? NUM_BINS - 5 : b0);
@@ -336,9 +356,42 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
     double dotp = st->prev_iq_i * ci + st->prev_iq_q * cq;
     dphi_norm = atan2(cross, dotp) / M_PI;
   }
-  st->prev_iq_i = ci;
-  st->prev_iq_q = cq;
-  st->has_prev_iq = (mag / st->env_low > 2.4);
+  if ((mag / st->env_low) > 3.6) {
+    if (!st->qrm_collision && (mag_l > 0.0 || mag_r > 0.0) && sc) {
+      double peak_m = mag_c, offset_hz = 0.0;
+      if (mag_l > peak_m) {
+        peak_m = mag_l;
+        offset_hz = -NN_CFG_PROBE_DF_HZ;
+      }
+      if (mag_r > peak_m) {
+        peak_m = mag_r;
+        offset_hz = NN_CFG_PROBE_DF_HZ;
+      }
+      if (offset_hz == 0.0) {
+        double denom = mag_l - 2.0 * mag_c + mag_r;
+        if (denom < -1e-6) {
+          double delta = 0.5 * (mag_l - mag_r) / denom;
+          if (delta < -0.5)
+            delta = -0.5;
+          if (delta > 0.5)
+            delta = 0.5;
+          offset_hz = delta * NN_CFG_PROBE_DF_HZ;
+        }
+      }
+      double target_hz = st->kf_freq_hz + offset_hz * 0.35;
+      if (fabs(target_hz - sc->anchor_hz) <= NN_CFG_SIM_AFC_MAX_PULL_HZ) {
+        st->kf_freq_hz += NN_CFG_SIM_AFC_GAIN * (target_hz - st->kf_freq_hz);
+        int nb = (int)llround((st->kf_freq_hz / BIN_HZ) - MIN_BIN);
+        if (nb >= 5 && nb < NUM_BINS - 5)
+          st->tracked_bin = nb;
+      }
+    }
+    st->prev_iq_i = ci;
+    st->prev_iq_q = cq;
+    st->has_prev_iq = 1;
+  } else {
+    st->has_prev_iq = 0;
+  }
   nn_morse_set_phase_coh(&st->nn, coh);
   nn_morse_set_probes(&st->nn, mag_l, mag_c, mag_r);
   nn_morse_set_beat_feats(&st->nn, dphi_norm, subhop_par, sub_iq);
@@ -356,26 +409,6 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
     }
   }
 }
-
-typedef struct {
-  char text[32];
-  const char *pat;
-  int pos, pat_idx, is_mark, rem_samp, ramp_samp, total_samp;
-  double dot_s, dah_ratio, ratio, hz, phase, amp;
-  int active;
-} CwInterferer;
-
-typedef struct {
-  double freq_hz, drift_hz_s, sig_amp, phase, real_gain, elapsed_s, qrn_imp_amp,
-      qsb_hz, qsb_depth;
-  CwInterferer qrm1, qrm2;
-  int use_watterson, delay_taps, d_head;
-  double watt_alpha, watt_beta, path2_gain;
-  double g1_i, g1_q, g2_i, g2_q;
-  double dline_i[WATTERSON_DELAY_MAX], dline_q[WATTERSON_DELAY_MAX];
-  int qrn_imp_rem, use_real, frame_stride, tick_counter;
-  size_t real_pos;
-} SimChan;
 
 static void pick_qrm_burst(uint32_t *rng, char out[32]) {
   static const char *const QRM_KW[] = {"CQ",   "TEST", "5NN",  "TU",  "DE",
@@ -487,11 +520,29 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
   int ramp = (int)(0.004 * SAMPLE_RATE);
   uint32_t ni = rng_next(rng) & NOISE_TBL_MASK;
   st->is_tone_active = down;
+  double wr = cos(sc->phase), wi = sin(sc->phase);
+  double base_dp = 2.0 * M_PI * (sc->freq_hz + sc->drift_hz_s * sc->elapsed_s) * dt;
+  double wsr = cos(base_dp), wsi = sin(base_dp);
+  int step_cnt = 0;
+
   for (int i = 0; i < nsamp; i += SIM_STRIDE) {
     double sig = 0.0;
     sc->elapsed_s += dt;
     double inst_f = sc->freq_hz + sc->drift_hz_s * sc->elapsed_s;
-    sc->phase = fmod(sc->phase + 2.0 * M_PI * inst_f * dt, 2.0 * M_PI);
+    sc->true_freq_hz = inst_f;
+    if (sc->drift_hz_s != 0.0) {
+      double dp = 2.0 * M_PI * inst_f * dt;
+      wsr = cos(dp);
+      wsi = sin(dp);
+    }
+    double nwr = wr * wsr - wi * wsi;
+    wi = wr * wsi + wi * wsr;
+    wr = nwr;
+    if ((++step_cnt & 63) == 0) {
+      double inv_n = 1.5 - 0.5 * (wr * wr + wi * wi);
+      wr *= inv_n;
+      wi *= inv_n;
+    }
     double env = 0.0;
     if (down) {
       env = (i < ramp)
@@ -503,8 +554,8 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
     }
     double qsb = 1.0 - sc->qsb_depth * 0.5 *
                            (1.0 - cos(2.0 * M_PI * sc->qsb_hz * sc->elapsed_s));
-    double bb_i = sc->sig_amp * qsb * env * cos(sc->phase);
-    double bb_q = sc->sig_amp * qsb * env * sin(sc->phase);
+    double bb_i = sc->sig_amp * qsb * env * wr;
+    double bb_q = sc->sig_amp * qsb * env * wi;
     if (sc->use_watterson) {
       sc->g1_i = sc->watt_alpha * sc->g1_i + sc->watt_beta * rand_gauss(rng);
       sc->g1_q = sc->watt_alpha * sc->g1_q + sc->watt_beta * rand_gauss(rng);
@@ -543,10 +594,11 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
       dec->corr_head -= PRETRIG_RING_SIZE;
     if ((dec->ring_fill += SIM_STRIDE) >= HOP_SIZE) {
       dec->ring_fill -= HOP_SIZE;
-      step_sim_frame(dec, st, step_ms, rec, record, sc->frame_stride,
+      step_sim_frame(dec, st, sc, step_ms, rec, record, sc->frame_stride,
                      &sc->tick_counter);
     }
   }
+  sc->phase = atan2(wi, wr);
 }
 
 static void pick_call(uint32_t *rng, char out[16]) {
@@ -806,8 +858,12 @@ int main(int argc, char **argv) {
                     ? 1
                     : ((dtaps >= WATTERSON_DELAY_MAX) ? WATTERSON_DELAY_MAX - 1
                                                       : dtaps);
+        int bin = (int)llround((fhz / BIN_HZ) - MIN_BIN);
+        bin = (bin < 5) ? 5 : ((bin >= NUM_BINS - 5) ? NUM_BINS - 6 : bin);
         SimChan sc = {
             .freq_hz = fhz,
+            .true_freq_hz = fhz,
+            .anchor_hz = bin_to_hz(bin),
             .drift_hz_s = hard ? rand_range(&rng, -3.0, 3.0) : 0.0,
             .sig_amp = 0.04 * pow(10.0, snr / 20.0) * 0.25,
             .phase = rand_range(&rng, 0.0, 6.28),
@@ -845,8 +901,6 @@ int main(int argc, char **argv) {
                 use_real
                     ? ((size_t)(rand_u(&rng) * (double)(g_real_len - 1)) & ~7u)
                     : 0};
-        int bin = (int)llround((fhz / BIN_HZ) - MIN_BIN);
-        bin = (bin < 5) ? 5 : ((bin >= NUM_BINS - 5) ? NUM_BINS - 6 : bin);
         dec->ring_fill = dec->corr_head = 0;
         memset(dec->corr_ring, 0, sizeof(dec->corr_ring));
         StationTracker st;
