@@ -189,6 +189,21 @@ function pick_token(ctx)
     end
   end
 
+  -- Rescue high-confidence CTC callsign glued to a clipped RST/exchange tail when Viterbi has high cost
+  if has_db and not cands[1].in_scp and ref >= 4.0 and ctc ~= ""
+      and not ctc:find(" ", 1, true) and conf >= 0.85 and #ctc >= 5 and #ctc <= 9 then
+    for clen = math.min(6, #ctc - 1), 4, -1 do
+      local pfx = ctc:sub(1, clen)
+      local tail = ctc:sub(clen + 1)
+      if cw.has_call_shape(pfx) and cw.in_scp(pfx)
+          and (tail == "5NN" or tail == "ENN" or tail == "599" or tail == "NE" or tail == "NN") then
+        return pfx .. v_suf .. " 5NN"
+      elseif cw.has_call_shape(pfx) and cw.in_scp(pfx) and #tail <= 2 then
+        return pfx .. v_suf
+      end
+    end
+  end
+
   if ctc ~= "" and not ctc:find(" ", 1, true)
       and not is_dit_noise(ctc) then
     local c_base, c_suf = split_portable(ctc)
@@ -227,7 +242,6 @@ function pick_token(ctx)
       }
     end
   end
-
   -- Lua-owned repeat-callsign consensus (replaces C resolve_repeat_callsign in --nn mode)
   if not vit_has_space and not cands[1].in_scp and is_call_loose(v_base) then
     local refs = { ctx.runner_call or "", ctx.last_call or "" }
@@ -322,4 +336,3 @@ end
 function filter_online_spot(ctx)
   return common.filter_online_spot(ctx)
 end
-

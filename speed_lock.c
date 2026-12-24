@@ -225,6 +225,7 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
   }
   nn_morse_bind_viterbi(NULL);
 
+  int early_ctc_verified = 0;
   if (state->use_nn_decoder && nn_morse_ctc_weights_loaded() &&
       st->nn.ctc_len >= 24) {
     char early_ctc[64] = {0};
@@ -263,9 +264,17 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
         st->log_buf[0] = '\0';
         st->last_callsign[0] = '\0';
         st->verified = 1;
+        early_ctc_verified = 1;
         emit_word_and_space(state, st, early_ctc, 1);
       }
     }
+  }
+  if (heavy_bug_early && !st->verified && !early_ctc_verified) {
+    st->text_len = 0;
+    st->rolling_text[0] = '\0';
+    st->log_idx = 0;
+    st->log_buf[0] = '\0';
+    st->valid_elements = 0;
   }
 
   if (wlen == 0) {
@@ -600,7 +609,8 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
     int has_sp = (strchr(decoded_word, ' ') != NULL);
     int vit_is_short_abbrev = !has_sp && is_valid_cw_abbrev(decoded_word) &&
                               strlen(decoded_word) >= 2 &&
-                              strlen(decoded_word) <= 3;
+                              strlen(decoded_word) <= 3 &&
+                              strpbrk(decoded_word, "0123456789") == NULL;
     if (!vit_is_short_abbrev) {
       int clen = nn_morse_ctc_decode_scaled(
           &st->nn, win_dot, win_ctc_word, sizeof(win_ctc_word), &win_ctc_conf);

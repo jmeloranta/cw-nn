@@ -428,8 +428,14 @@ void correlator_pull_afc(StationTracker *st, int close_qrm, double mag_l,
         offset_hz = delta * PROBE_DF_HZ;
       }
     }
-    double target_hz = st->kf_freq_hz + offset_hz * 0.35;
-    if (fabs(target_hz - bin_to_hz(st->anchor_bin)) <= 18.0)
+    double prev_hz = st->kf_freq_hz;
+    double target_hz = prev_hz + offset_hz * 0.35;
+    if (fabs(target_hz - bin_to_hz(st->anchor_bin)) <= 18.0) {
       kalman_update_freq(st, target_hz, dt_s);
+      if (st->nn.enabled && st->nn.ctc_len > 24 &&
+          fabs(st->kf_freq_hz - prev_hz) > 1.2) {
+        nn_morse_ctc_reset(&st->nn);
+      }
+    }
   }
 }

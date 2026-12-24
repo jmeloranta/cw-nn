@@ -245,10 +245,10 @@ static double compute_subhop_iq_feats(const DecoderState *dec, int ws,
 }
 
 static void compute_probe5_all_sim(const DecoderState *dec, int ws,
-                                   const StationTracker *st,
-                                   double *out_mag_l, double *out_mag_c,
-                                   double *out_mag_r, double *out_ci,
-                                   double *out_cq, float out_probe5_iq[10]) {
+                                   const StationTracker *st, double *out_mag_l,
+                                   double *out_mag_c, double *out_mag_r,
+                                   double *out_ci, double *out_cq,
+                                   float out_probe5_iq[10]) {
   static const double offsets[5] = {-18.0, -9.0, 0.0, 9.0, 18.0};
   double nl = (st->env_low > 1e-6) ? st->env_low : 1e-4;
   double nh = (st->env_high > nl * 2.1) ? st->env_high : (nl * 2.1);
@@ -256,8 +256,8 @@ static void compute_probe5_all_sim(const DecoderState *dec, int ws,
   double inv_span = 1.0 / span;
   for (int k = 0; k < 5; k++) {
     double si = 0.0, sq = 0.0;
-    double m = probe_mag_at(dec, ws, st->kf_freq_hz + offsets[k],
-                            st->iq_phase, &si, &sq);
+    double m = probe_mag_at(dec, ws, st->kf_freq_hz + offsets[k], st->iq_phase,
+                            &si, &sq);
     if (k == 1)
       *out_mag_l = m;
     else if (k == 2) {
@@ -776,9 +776,9 @@ int main(int argc, char **argv) {
             close_pileup = (rand_u(&rng) < 0.35);
         double qrm_off = close_pileup ? rand_range(&rng, 12.0, 45.0)
                                       : rand_range(&rng, 50.0, 210.0);
-        double qrm_ratio =
-            close_pileup ? rand_range(&rng, 0.35, 1.25)
-                         : rand_range(&rng, 0.35, hard ? 1.15 : 0.85);
+        double qrm_ratio = close_pileup
+                               ? rand_range(&rng, 0.35, 1.25)
+                               : rand_range(&rng, 0.35, hard ? 1.15 : 0.85);
         double qrm_wpm = rand_range(&rng, 16.0, 42.0);
         int has_qrm2 = (close_pileup && rand_u(&rng) < 0.25);
         double qrm2_off = rand_range(&rng, 22.0, 95.0);
@@ -838,9 +838,9 @@ int main(int argc, char **argv) {
         memset(dec->corr_ring, 0, sizeof(dec->corr_ring));
         StationTracker st;
         init_tracker(&st, 1, bin, dummy);
-	st.verified = st.early_redecoded = 1;
-	st.nn.enabled = 2;
-	st.kf_freq_hz = fhz + rand_range(&rng, -7.0, 7.0);
+        st.verified = st.early_redecoded = 1;
+        st.nn.enabled = 2;
+        st.kf_freq_hz = fhz + rand_range(&rng, -7.0, 7.0);
         st.est_dot_ms = est_dot;
         st.qrm_collision =
             ((sc.qrm1.active && fabs(sc.qrm1.hz - fhz) <= 220.0) ||
