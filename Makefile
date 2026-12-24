@@ -108,7 +108,7 @@ train_nn_rerank: train_nn_rerank.c nn_rerank.h
 gen_ctc_data: gen_ctc_data.c nn_morse.c morse_table.c tracker.c fft.c nn_morse.h nn_config.h
 	$(CC) $(TRAIN_CFLAGS) -o $@ $(filter %.c,$^) -lm -lpthread -ldl
 
-train_nn_ctc: train_nn_ctc.c nn_morse.h nn_config.h
+train_nn_ctc: train_nn_ctc.c nn_morse.h nn_config.h nn_ctc_weights.h
 	$(CC) $(TRAIN_CFLAGS) -o $@ $< -lm
 
 gen_acq_data: gen_acq_data.c nn_acq.h skimmer.h
