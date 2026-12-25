@@ -7,6 +7,7 @@
 #include <lauxlib.h>
 #include <lua.h>
 #include <lualib.h>
+#include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
@@ -255,6 +256,7 @@ void cw_lua_tracker_close(lua_State **slot) {
     *slot = NULL;
   }
 }
+
 int cw_lua_pick_token(lua_State **slot, const void *st_ptr, const char *vit_tok,
                       float vit_cost, const char *ctc_tok, float ctc_conf,
                       double freq_hz, float wpm, float snr_db, char *out,
@@ -387,10 +389,11 @@ int cw_lua_extract_spots(lua_State **slot, const void *state_ptr,
   return out_n;
 }
 
+static pthread_mutex_t g_verify_vm_lock = PTHREAD_MUTEX_INITIALIZER;
 static lua_State *g_verify_vm = NULL;
 static unsigned int g_verify_gen = 0;
 
-static lua_State *ensure_verify_vm(void) {
+static lua_State *ensure_verify_vm_locked(void) {
   const char *path = cw_lua_get_script();
   if (!path)
     return NULL;
@@ -419,12 +422,18 @@ static lua_State *ensure_verify_vm(void) {
 }
 
 int cw_lua_should_online_verify(const char *call) {
-  lua_State *L = ensure_verify_vm();
-  if (!L || !call)
+  if (!call)
     return 1;
+  pthread_mutex_lock(&g_verify_vm_lock);
+  lua_State *L = ensure_verify_vm_locked();
+  if (!L) {
+    pthread_mutex_unlock(&g_verify_vm_lock);
+    return 1;
+  }
   lua_getglobal(L, "should_online_verify");
   if (!lua_isfunction(L, -1)) {
     lua_pop(L, 1);
+    pthread_mutex_unlock(&g_verify_vm_lock);
     return 1;
   }
   lua_pushstring(L, call);
@@ -432,10 +441,12 @@ int cw_lua_should_online_verify(const char *call) {
     fprintf(stderr, "[LUA] should_online_verify error: %s\n",
             lua_tostring(L, -1));
     lua_pop(L, 1);
+    pthread_mutex_unlock(&g_verify_vm_lock);
     return 1;
   }
   int res = lua_isnil(L, -1) ? 1 : lua_toboolean(L, -1);
   lua_pop(L, 1);
+  pthread_mutex_unlock(&g_verify_vm_lock);
   return res;
 }
 
@@ -443,13 +454,18 @@ int cw_lua_filter_online_spot(const char *call, const char *base_call,
                               const char *status, int snr_db, int wpm,
                               double freq_hz, const char *mode_tag,
                               int decode_hits) {
-  lua_State *L = ensure_verify_vm();
-  if (!L)
-    return strcmp(status, "invalid") != 0;
+  int fallback = strcmp(status ? status : "unknown", "invalid") != 0;
+  pthread_mutex_lock(&g_verify_vm_lock);
+  lua_State *L = ensure_verify_vm_locked();
+  if (!L) {
+    pthread_mutex_unlock(&g_verify_vm_lock);
+    return fallback;
+  }
   lua_getglobal(L, "filter_online_spot");
   if (!lua_isfunction(L, -1)) {
     lua_pop(L, 1);
-    return strcmp(status, "invalid") != 0;
+    pthread_mutex_unlock(&g_verify_vm_lock);
+    return fallback;
   }
   lua_newtable(L);
   lua_pushstring(L, call ? call : "");
@@ -472,10 +488,12 @@ int cw_lua_filter_online_spot(const char *call, const char *base_call,
     fprintf(stderr, "[LUA] filter_online_spot error: %s\n",
             lua_tostring(L, -1));
     lua_pop(L, 1);
-    return strcmp(status, "invalid") != 0;
+    pthread_mutex_unlock(&g_verify_vm_lock);
+    return fallback;
   }
-  int allow = lua_isnil(L, -1) ? (strcmp(status, "invalid") != 0)
-                               : lua_toboolean(L, -1);
+  int allow = lua_isnil(L, -1) ? fallback : lua_toboolean(L, -1);
   lua_pop(L, 1);
+  pthread_mutex_unlock(&g_verify_vm_lock);
   return allow;
 }
+
