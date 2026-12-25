@@ -28,7 +28,6 @@ _Static_assert(sizeof(NN_CTC_BLOB) == sizeof(CtcNetV10),
 #define TRAIN_HAS_EXISTING_CTC 1
 #else
 #define TRAIN_HAS_EXISTING_CTC 0
-static const float NN_CTC_BLOB[1] = {0.0f};
 #endif
 #else
 #define TRAIN_HAS_EXISTING_CTC 0
