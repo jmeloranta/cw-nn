@@ -335,8 +335,8 @@ double correlator_eval_3probe(const DecoderState *state,
 void correlator_eval_5probe_iq(const DecoderState *state,
                                const StationTracker *st, int use_long_win,
                                float out_probe5_iq[10]) {
-  static const double offsets[5] = {
-      -2.0 * PROBE_DF_HZ, -PROBE_DF_HZ, 0.0, PROBE_DF_HZ, 2.0 * PROBE_DF_HZ};
+  static const double offsets[5] = {-2.0 * PROBE_DF_HZ, -PROBE_DF_HZ, 0.0,
+                                    PROBE_DF_HZ, 2.0 * PROBE_DF_HZ};
   int st_idx = (int)(st - state->stations);
   if (st_idx < 0 || st_idx >= MAX_STATIONS)
     st_idx = -1;

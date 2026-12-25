@@ -144,7 +144,8 @@ static void print_usage(const char *prog) {
   printf("      --lua <script>       Lua token post-processing profile\n");
   printf("      --telnet [port]      Start Telnet DX server (default: 7300)\n");
   printf("      --nn / --no-nn       Enable/disable neural decoder + WPM\n");
-  printf("      --hybrid-spots       Rescue MASTER.SCP spots from shadow Viterbi decode\n");
+  printf("      --hybrid-spots       Rescue MASTER.SCP spots from shadow "
+         "Viterbi decode\n");
   printf("      --nn-wpm / --no-nn-wpm  Toggle neural WPM independently\n");
   printf("      --iq                 Stereo I/Q WAV (+1500 Hz IF + AGC)\n");
   printf("      --iq-offset <khz>    Pan I/Q baseband offset in kHz\n");
@@ -162,7 +163,8 @@ static void print_usage(const char *prog) {
   printf("      --monitor / --no-monitor  Toggle speaker monitor audio\n");
   printf("      --record [path]      Record live stream to WAV (auto-named if "
          "omitted)\n");
-  printf("      --dump-ctc-data <f>  Dump verified CTC training records to .bin\n");
+  printf("      --dump-ctc-data <f>  Dump verified CTC training records to "
+         ".bin\n");
   printf("  -l, --log <path>         Decoded text log file\n");
   printf("  -c, --csv <path>         DX spot CSV log file\n");
   printf("  -q, --quiet              Headless mode (no GUI)\n");
@@ -334,7 +336,8 @@ static int parse_args(int argc, char **argv, DecoderState *state,
       snprintf(state->ctc_dump_path, sizeof(state->ctc_dump_path), "%s",
                argv[++i]);
     } else if (strncmp(a, "--dump-ctc-data=", 16) == 0) {
-      snprintf(state->ctc_dump_path, sizeof(state->ctc_dump_path), "%s", a + 16);
+      snprintf(state->ctc_dump_path, sizeof(state->ctc_dump_path), "%s",
+               a + 16);
     } else if ((strcmp(a, "-l") == 0 || strcmp(a, "--log") == 0) && has_val) {
       snprintf(state->log_path, sizeof(state->log_path), "%s", argv[++i]);
     } else if ((strcmp(a, "-c") == 0 || strcmp(a, "--csv") == 0) && has_val) {

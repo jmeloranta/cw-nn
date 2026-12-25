@@ -252,8 +252,8 @@ static double probe_mag_long_at(const DecoderState *dec, double freq_hz,
   double wsr = cos(sp), wsi = -sin(sp);
   double wr = cos(start_phase), wi = sin(start_phase);
   double ci = 0.0, cq = 0.0;
-  int pos = (dec->corr_head + PRETRIG_RING_SIZE - CORR_WIN_SIZE) %
-            PRETRIG_RING_SIZE;
+  int pos =
+      (dec->corr_head + PRETRIG_RING_SIZE - CORR_WIN_SIZE) % PRETRIG_RING_SIZE;
   for (int n = 0; n < CORR_WIN_SIZE; n += SIM_STRIDE) {
     double x = (double)dec->corr_ring[pos] * dec->corr_hann_window[n];
     ci += x * wr;
@@ -265,7 +265,8 @@ static double probe_mag_long_at(const DecoderState *dec, double freq_hz,
     if (pos >= PRETRIG_RING_SIZE)
       pos -= PRETRIG_RING_SIZE;
   }
-  double scale = (double)SIM_STRIDE * ((double)WIN_SIZE / (double)CORR_WIN_SIZE);
+  double scale =
+      (double)SIM_STRIDE * ((double)WIN_SIZE / (double)CORR_WIN_SIZE);
   ci *= scale;
   cq *= scale;
   if (oi)
@@ -293,9 +294,8 @@ static void compute_probe5_all_sim(const DecoderState *dec, int ws,
   for (int k = 0; k < 5; k++) {
     double si = 0.0, sq = 0.0;
     double f = st->kf_freq_hz + offsets[k];
-    double m = use_long_win
-                   ? probe_mag_long_at(dec, f, st->iq_phase, &si, &sq)
-                   : probe_mag_at(dec, ws, f, st->iq_phase, &si, &sq);
+    double m = use_long_win ? probe_mag_long_at(dec, f, st->iq_phase, &si, &sq)
+                            : probe_mag_at(dec, ws, f, st->iq_phase, &si, &sq);
     if (k == 1)
       *out_mag_l = m;
     else if (k == 2) {
@@ -307,9 +307,11 @@ static void compute_probe5_all_sim(const DecoderState *dec, int ws,
     double norm_i = si * inv_span;
     double norm_q = sq * inv_span;
     out_probe5_iq[2 * k] =
-        (float)((norm_i < -clamp) ? -clamp : ((norm_i > clamp) ? clamp : norm_i));
+        (float)((norm_i < -clamp) ? -clamp
+                                  : ((norm_i > clamp) ? clamp : norm_i));
     out_probe5_iq[2 * k + 1] =
-        (float)((norm_q < -clamp) ? -clamp : ((norm_q > clamp) ? clamp : norm_q));
+        (float)((norm_q < -clamp) ? -clamp
+                                  : ((norm_q > clamp) ? clamp : norm_q));
   }
 }
 
@@ -360,14 +362,13 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
                         ? (st->env_high / st->env_low)
                         : 10.0;
   int is_weak_sig = (contrast < 4.8 && st->est_dot_ms >= 42.0);
-  int use_long_win =
-      (st->est_dot_ms >= 80.0 || is_weak_sig ||
-       (st->qrm_collision && st->est_dot_ms >= 58.0));
+  int use_long_win = (st->est_dot_ms >= 80.0 || is_weak_sig ||
+                      (st->qrm_collision && st->est_dot_ms >= 58.0));
 
   double mag_l = 0.0, mag_c = 0.0, mag_r = 0.0, ci = 0.0, cq = 0.0;
   float probe5_iq[10] = {0};
-  compute_probe5_all_sim(dec, ws, st, use_long_win, &mag_l, &mag_c, &mag_r,
-                         &ci, &cq, probe5_iq);
+  compute_probe5_all_sim(dec, ws, st, use_long_win, &mag_l, &mag_c, &mag_r, &ci,
+                         &cq, probe5_iq);
 
   double mag = mag_c, nf = 2.5;
   if (st->env_low <= 1e-6)
@@ -590,7 +591,8 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
   uint32_t ni = rng_next(rng) & NOISE_TBL_MASK;
   st->is_tone_active = down;
   double wr = cos(sc->phase), wi = sin(sc->phase);
-  double base_dp = 2.0 * M_PI * (sc->freq_hz + sc->drift_hz_s * sc->elapsed_s) * dt;
+  double base_dp =
+      2.0 * M_PI * (sc->freq_hz + sc->drift_hz_s * sc->elapsed_s) * dt;
   double wsr = cos(base_dp), wsi = sin(base_dp);
   int step_cnt = 0;
 
@@ -892,9 +894,8 @@ int main(int argc, char **argv) {
                           ? (int)llround(est_dot / NN_CFG_CTC_STRIDE_DIVISOR)
                           : 2;
         fstride = (fstride < 1) ? 1 : ((fstride > 8) ? 8 : fstride);
-        double dah_ratio = hard
-                               ? rand_range(&rng, 2.75, NN_CFG_DAH_RATIO_MAX)
-                               : rand_range(&rng, 2.85, 3.20);
+        double dah_ratio = hard ? rand_range(&rng, 2.75, NN_CFG_DAH_RATIO_MAX)
+                                : rand_range(&rng, 2.85, 3.20);
         double jit = rand_range(&rng, 0.0, hard ? 0.15 : 0.07);
         double qsk_frac =
             (hard && rand_u(&rng) < 0.45) ? rand_range(&rng, 0.15, 0.55) : 0.0;
@@ -906,16 +907,14 @@ int main(int argc, char **argv) {
         int use_real = (g_real_buf != NULL && rand_u(&rng) < 0.70);
         int use_watt = (rand_u(&rng) < 0.45),
             close_pileup = (rand_u(&rng) < NN_CFG_CLOSE_PILEUP_PROB);
-        double qrm_off =
-            close_pileup
-                ? rand_range(&rng, NN_CFG_CLOSE_PILEUP_OFF_MIN,
-                             NN_CFG_CLOSE_PILEUP_OFF_MAX)
-                : rand_range(&rng, 50.0, 210.0);
-        double qrm_ratio =
-            close_pileup
-                ? rand_range(&rng, NN_CFG_CLOSE_PILEUP_RATIO_MIN,
-                             NN_CFG_CLOSE_PILEUP_RATIO_MAX)
-                : rand_range(&rng, 0.35, hard ? 1.15 : 0.85);
+        double qrm_off = close_pileup
+                             ? rand_range(&rng, NN_CFG_CLOSE_PILEUP_OFF_MIN,
+                                          NN_CFG_CLOSE_PILEUP_OFF_MAX)
+                             : rand_range(&rng, 50.0, 210.0);
+        double qrm_ratio = close_pileup
+                               ? rand_range(&rng, NN_CFG_CLOSE_PILEUP_RATIO_MIN,
+                                            NN_CFG_CLOSE_PILEUP_RATIO_MAX)
+                               : rand_range(&rng, 0.35, hard ? 1.15 : 0.85);
         double qrm_wpm = rand_range(&rng, 16.0, 42.0);
         int has_qrm2 = (close_pileup && rand_u(&rng) < 0.25);
         double qrm2_off = rand_range(&rng, 22.0, 95.0);

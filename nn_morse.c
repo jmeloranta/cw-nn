@@ -100,8 +100,8 @@ void nn_morse_set_probe5_iq(NNMorseState *nn, const float probe5_iq[10]) {
     return;
   if (probe5_iq) {
     for (int i = 0; i < 10; i++)
-      nn->cur_probe5_iq[i] = clampf(probe5_iq[i], -NN_CFG_PROBE5_IQ_CLAMP,
-                                    NN_CFG_PROBE5_IQ_CLAMP);
+      nn->cur_probe5_iq[i] =
+          clampf(probe5_iq[i], -NN_CFG_PROBE5_IQ_CLAMP, NN_CFG_PROBE5_IQ_CLAMP);
   } else {
     memset(nn->cur_probe5_iq, 0, sizeof(nn->cur_probe5_iq));
   }
@@ -133,8 +133,8 @@ void nn_morse_set_beat_feats(NNMorseState *nn, double dphi_norm,
   nn->cur_par = clampf((float)subhop_par, 0.0f, 2.0f);
   if (sub_iq) {
     for (int i = 0; i < 8; i++)
-      nn->cur_sub_iq[i] = clampf(sub_iq[i], -NN_CFG_PROBE5_IQ_CLAMP,
-                                 NN_CFG_PROBE5_IQ_CLAMP);
+      nn->cur_sub_iq[i] =
+          clampf(sub_iq[i], -NN_CFG_PROBE5_IQ_CLAMP, NN_CFG_PROBE5_IQ_CLAMP);
   } else {
     memset(nn->cur_sub_iq, 0, sizeof(nn->cur_sub_iq));
   }
@@ -221,9 +221,8 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
   float pc = (nn->probe_c > 1e-5f) ? nn->probe_c : cur_m;
   float pl = (nn->probe_c > 1e-5f) ? nn->probe_l : (cur_m * 0.65f);
   float pr = (nn->probe_c > 1e-5f) ? nn->probe_r : (cur_m * 0.65f);
-  float bleed = nn->qrm_collision
-                    ? (fminf(pl, pr) * NN_CFG_QRM_BLEED_FACTOR)
-                    : 0.0f;
+  float bleed =
+      nn->qrm_collision ? (fminf(pl, pr) * NN_CFG_QRM_BLEED_FACTOR) : 0.0f;
   float clean_m = (cur_m - bleed > nl) ? (cur_m - bleed) : nl;
   float span = nh - nl, f0 = clampf((clean_m - nl) / span, 0.0f, 1.35f);
   float df0 = f0 - nn->prev_f0;
@@ -244,13 +243,22 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
                   : 8.0f;
   const float inv_ln = 1.0f / 1.6094379f;
   float feat[NN_FEAT_DIM] = {
-      f0, df0, nn->cur_coh, tanhf(logf((nh / nl) + 1e-4f) * 0.50f),
-      0, 0, 0, 0, 0,
+      f0,
+      df0,
+      nn->cur_coh,
+      tanhf(logf((nh / nl) + 1e-4f) * 0.50f),
+      0,
+      0,
+      0,
+      0,
+      0,
       tanhf(((pc - pl) / (pc + pl + 1e-4f)) * 2.5f),
       tanhf(((pc - pr) / (pc + pr + 1e-4f)) * 2.5f),
       clampf((logf(tpd) - 2.1f) * 0.8f, -1.2f, 1.5f),
-      ddf0, f0 * coh_pos,
-      tanhf(((pc - p_avg) / (pc + p_avg + 1e-4f)) * 3.0f), f_fast};
+      ddf0,
+      f0 * coh_pos,
+      tanhf(((pc - p_avg) / (pc + p_avg + 1e-4f)) * 3.0f),
+      f_fast};
   for (int b = 0; b < 5; b++) {
     float bm = bins5 ? (float)bins5[b] : nl,
           rel = (bm > nl) ? ((bm - nl) / span) : 0.0f;
@@ -803,8 +811,9 @@ static float ctc_word_end_bonus(const char *seq, int len, int use_scp) {
     return 0.25f;
   return 0.0f;
 }
-static void ctc10_ln_cpu(const float x[][CTC10_D], int T, const float g[CTC10_D],
-                         const float b[CTC10_D], float out[][CTC10_D]) {
+static void ctc10_ln_cpu(const float x[][CTC10_D], int T,
+                         const float g[CTC10_D], const float b[CTC10_D],
+                         float out[][CTC10_D]) {
   const float inv_d = 1.0f / (float)CTC10_D;
   for (int t = 0; t < T; t++) {
     float mu = 0.0f, var = 0.0f;
@@ -821,19 +830,22 @@ static void ctc10_ln_cpu(const float x[][CTC10_D], int T, const float g[CTC10_D]
   }
 }
 
-static void ctc10_eval_cpu(const CtcNetV10 *m,
-                           const float frames[CTC10_T][CTC10_FEAT], int T,
-                           float out_logp[CTC10_T][CTC10_CLASSES]) {
-  static _Thread_local float s1[CTC10_T][CTC10_C1], x[CTC10_T][CTC10_D],
+static int ctc10_eval_cpu(const CtcNetV10 *m,
+                          const float frames[CTC10_T_IN][CTC10_FEAT], int T_in,
+                          float out_logp[CTC10_T][CTC10_CLASSES]) {
+  static _Thread_local float s1[CTC10_T_IN][CTC10_C1], x[CTC10_T][CTC10_D],
       h[CTC10_T][CTC10_D], dw[CTC10_T][CTC10_D], q[CTC10_T][CTC10_D],
       k[CTC10_T][CTC10_D], v[CTC10_T][CTC10_D], av[CTC10_T][CTC10_D],
       att[CTC10_T];
-  for (int t = 0; t < T; t++)
+  int T = (T_in + 1) / 2;
+  if (T > CTC10_T)
+    T = CTC10_T;
+  for (int t = 0; t < T_in; t++)
     for (int o = 0; o < CTC10_C1; o++) {
       float a = m->bs1[o];
       for (int kw = 0; kw < 5; kw++) {
         int si = t + kw - 2;
-        if ((unsigned)si < (unsigned)T)
+        if ((unsigned)si < (unsigned)T_in)
           for (int c = 0; c < CTC10_FEAT; c++)
             a += m->ws1[o][kw][c] * frames[si][c];
       }
@@ -843,8 +855,8 @@ static void ctc10_eval_cpu(const CtcNetV10 *m,
     for (int o = 0; o < CTC10_D; o++) {
       float a = m->bs2[o];
       for (int kw = 0; kw < 3; kw++) {
-        int ti = t + (kw - 1) * 3;
-        if ((unsigned)ti < (unsigned)T)
+        int ti = t * 2 + kw - 1;
+        if ((unsigned)ti < (unsigned)T_in)
           for (int c = 0; c < CTC10_C1; c++)
             a += m->ws2[o][kw][c] * s1[ti][c];
       }
@@ -882,31 +894,33 @@ static void ctc10_eval_cpu(const CtcNetV10 *m,
           ak += bk->wk[o][c] * h[t][c];
           av0 += bk->wv[o][c] * h[t][c];
         }
-        q[t][o] = aq; k[t][o] = ak; v[t][o] = av0;
+        q[t][o] = aq;
+        k[t][o] = ak;
+        v[t][o] = av0;
       }
     for (int hd = 0; hd < CTC10_HEADS; hd++) {
       int off = hd * CTC10_DH;
       for (int tq = 0; tq < T; tq++) {
+        int tk0 = (tq - CTC10_REL_MAX > 0) ? (tq - CTC10_REL_MAX) : 0;
+        int tk1 = (tq + CTC10_REL_MAX + 1 < T) ? (tq + CTC10_REL_MAX + 1) : T;
         float mx = -1e30f, se = 0.0f;
-        for (int tk = 0; tk < T; tk++) {
+        for (int tk = tk0; tk < tk1; tk++) {
           float dp = 0.0f;
           for (int d = 0; d < CTC10_DH; d++)
             dp += q[tq][off + d] * k[tk][off + d];
-          int rel = tk - tq;
-          if (rel < -CTC10_REL_MAX) rel = -CTC10_REL_MAX;
-          if (rel > CTC10_REL_MAX) rel = CTC10_REL_MAX;
-          float sc = dp * ascale + bk->rel_bias[hd][rel + CTC10_REL_MAX];
+          float sc = dp * ascale + bk->rel_bias[hd][tk - tq + CTC10_REL_MAX];
           att[tk] = sc;
-          if (sc > mx) mx = sc;
+          if (sc > mx)
+            mx = sc;
         }
-        for (int tk = 0; tk < T; tk++) {
+        for (int tk = tk0; tk < tk1; tk++) {
           att[tk] = expf(att[tk] - mx);
           se += att[tk];
         }
         float inv_se = 1.0f / (se + 1e-12f);
         for (int d = 0; d < CTC10_DH; d++) {
           float s = 0.0f;
-          for (int tk = 0; tk < T; tk++)
+          for (int tk = tk0; tk < tk1; tk++)
             s += (att[tk] * inv_se) * v[tk][off + d];
           av[tq][off + d] = s;
         }
@@ -947,6 +961,7 @@ static void ctc10_eval_cpu(const CtcNetV10 *m,
     }
     softmax_logp(logits, CTC10_CLASSES, out_logp[t]);
   }
+  return T;
 }
 
 int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
@@ -984,24 +999,25 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
   int decimate = (desired_stride + cap_stride / 2) / cap_stride;
   if (decimate < 1)
     decimate = 1;
-  static _Thread_local float frames_in[CTC10_T][CTC10_FEAT];
+  static _Thread_local float frames_in[CTC10_T_IN][CTC10_FEAT];
   static _Thread_local float all_logp[CTC10_T][CTC10_CLASSES];
-  int max_raw = CTC10_T * decimate;
+  int max_raw = CTC10_T_IN * decimate;
   int start_i = (nn->ctc_len > max_raw) ? (nn->ctc_len - max_raw) : 0;
-  int T = 0;
-  for (int i = start_i; i < nn->ctc_len && T < CTC10_T; i += decimate)
-    memcpy(frames_in[T++], nn->ctc_frames[i], sizeof(float) * CTC10_FEAT);
-  if (T < 12)
+  int T_in = 0;
+  for (int i = start_i; i < nn->ctc_len && T_in < CTC10_T_IN; i += decimate)
+    memcpy(frames_in[T_in++], nn->ctc_frames[i], sizeof(float) * CTC10_FEAT);
+  if (T_in < 16)
     return 0;
 
-  int ran_gpu = 0;
-  if (T == CTC10_T && nn_ggml_available()) {
-    ran_gpu = nn_ggml_ctc_eval_batch(
-        1, (const float(*)[CTC10_T][CTC10_FEAT])frames_in,
-        (float(*)[CTC10_T][CTC10_CLASSES])all_logp);
+  int T = 0;
+  if (T_in == CTC10_T_IN && nn_ggml_available() &&
+      nn_ggml_ctc_eval_batch(
+          1, (const float(*)[CTC10_T_IN][CTC10_FEAT])frames_in,
+          (float(*)[CTC10_T][CTC10_CLASSES])all_logp)) {
+    T = CTC10_T;
+  } else {
+    T = ctc10_eval_cpu(m, frames_in, T_in, all_logp);
   }
-  if (!ran_gpu)
-    ctc10_eval_cpu(m, frames_in, T, all_logp);
   const int blank = NN_CTC_BLANK_ID, BEAM_W = 16, TOP_K = 6;
   CtcBeam beams[16], next_beams[96];
   int n_beams = 1;

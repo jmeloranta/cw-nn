@@ -496,4 +496,3 @@ int cw_lua_filter_online_spot(const char *call, const char *base_call,
   pthread_mutex_unlock(&g_verify_vm_lock);
   return allow;
 }
-

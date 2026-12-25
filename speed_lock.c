@@ -468,8 +468,7 @@ static int ctc_dump_char_id(char c) {
 static void dump_verified_ctc_record(DecoderState *state,
                                      const StationTracker *st,
                                      const char *final_word,
-                                     const char *vit_word,
-                                     const char *ctc_word,
+                                     const char *vit_word, const char *ctc_word,
                                      float ctc_conf, double dot_ms) {
   if (!state || !state->ctc_dump_file || !st || !st->verified ||
       st->nn.ctc_len < 28 || !final_word || final_word[0] == '\0')
@@ -489,9 +488,9 @@ static void dump_verified_ctc_record(DecoderState *state,
     return;
 
   int cap_stride = (st->nn.ctc_stride > 0) ? st->nn.ctc_stride : 1;
-  int desired_stride =
-      (dot_ms > 10.0) ? (int)llround(dot_ms / NN_CFG_CTC_STRIDE_DIVISOR)
-                      : cap_stride;
+  int desired_stride = (dot_ms > 10.0)
+                           ? (int)llround(dot_ms / NN_CFG_CTC_STRIDE_DIVISOR)
+                           : cap_stride;
   if (desired_stride < 1)
     desired_stride = 1;
   if (desired_stride > 8)
@@ -517,7 +516,8 @@ static void dump_verified_ctc_record(DecoderState *state,
 
   int max_raw = 256 * decimate;
   int start_i = (st->nn.ctc_len > max_raw) ? (st->nn.ctc_len - max_raw) : 0;
-  for (int i = start_i; i < st->nn.ctc_len && rec.n_frames < 256; i += decimate) {
+  for (int i = start_i; i < st->nn.ctc_len && rec.n_frames < 256;
+       i += decimate) {
     memcpy(rec.frames[rec.n_frames++], st->nn.ctc_frames[i],
            sizeof(float) * NN_CTC_FEAT_DIM);
   }
@@ -531,7 +531,7 @@ static void dump_verified_ctc_record(DecoderState *state,
 }
 
 static void append_shadow_viterbi_word(DecoderState *state, StationTracker *st,
-                                     const char *vit_word, int add_space) {
+                                       const char *vit_word, int add_space) {
   if (!state || !state->hybrid_spots || !st || !st->verified || !vit_word ||
       vit_word[0] == '\0' || has_bad_qmark(vit_word) ||
       is_sidelobe_dit_chatter(vit_word))
