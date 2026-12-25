@@ -153,7 +153,7 @@ static int build_eval_slot(GgmlEvalSlot *s, int batch) {
   struct ggml_tensor *x = ggml_leaky_relu(
       s->ctx, conv1d_3d(s->ctx, s->inp, w_ws1, w_bs1, 1, 2, 1, CTC10_C1), 0.05f, true);
   x = ggml_leaky_relu(
-      s->ctx, conv1d_3d(s->ctx, x, w_ws2, w_bs2, 2, 1, 1, CTC10_D), 0.05f, true);
+      s->ctx, conv1d_3d(s->ctx, x, w_ws2, w_bs2, 1, 1, 1, CTC10_D), 0.05f, true);
 
   const int dils[CTC10_BLOCKS] = {1, 4};
   const float ascale = 1.0f / sqrtf((float)CTC10_DH);
