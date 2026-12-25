@@ -252,7 +252,6 @@ dw_conv1d_3d(struct ggml_context *ctx, struct ggml_tensor *x,
              struct ggml_tensor *w, struct ggml_tensor *b, int dil) {
   int batch = (int)x->ne[2];
   size_t s1 = x->nb[1], s2 = x->nb[2];
-  /* Reshape w[5, 1, D] -> wt[D, 5] via permute so tap k is a contiguous [D, 1, 1] slice */
   struct ggml_tensor *wt = ggml_cont(ctx, ggml_permute(ctx, w, 2, 1, 0, 3));
   struct ggml_tensor *acc = NULL;
   for (int k = 0; k < 5; k++) {
@@ -264,14 +263,24 @@ dw_conv1d_3d(struct ggml_context *ctx, struct ggml_tensor *x,
       continue;
     struct ggml_tensor *wk =
         ggml_view_3d(ctx, wt, CTC10_D, 1, 1, wt->nb[1], wt->nb[2],
-                     (size_t)k * wt->nb[1]);
+                     (size_t)k * wt->nb[2]);
     struct ggml_tensor *xs =
         ggml_view_3d(ctx, x, CTC10_D, len, batch, s1, s2, (size_t)t0 * s1);
     struct ggml_tensor *prod = ggml_mul(ctx, xs, wk);
     int pad_l = t0 + shift;
     int pad_r = CTC10_T - (pad_l + len);
-    if (pad_l > 0 || pad_r > 0)
-      prod = ggml_pad_ext(ctx, prod, 0, 0, pad_l, pad_r, 0, 0, 0, 0);
+    if (pad_l > 0) {
+      struct ggml_tensor *zl =
+          ggml_new_tensor_3d(ctx, GGML_TYPE_F32, CTC10_D, pad_l, batch);
+      ggml_set_zero(zl);
+      prod = ggml_concat(ctx, zl, prod, 1);
+    }
+    if (pad_r > 0) {
+      struct ggml_tensor *zr =
+          ggml_new_tensor_3d(ctx, GGML_TYPE_F32, CTC10_D, pad_r, batch);
+      ggml_set_zero(zr);
+      prod = ggml_concat(ctx, prod, zr, 1);
+    }
     acc = acc ? ggml_add(ctx, acc, prod) : prod;
   }
   return ggml_add(ctx, acc, ggml_reshape_3d(ctx, b, CTC10_D, 1, 1));

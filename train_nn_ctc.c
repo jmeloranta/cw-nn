@@ -657,13 +657,14 @@ static void eval_val_set(const CtcNetV10 *net, const CtcRec *buf, int n_val,
                          double *out_wacc, double *out_cacc, double *out_pacc,
                          double *out_cer) {
   int w_ok = 0, n_valid = 0, clean_ok = 0, clean_tot = 0, pileup_ok = 0,
-      pileup_tot = 0, char_edits = 0, char_tot = 0;
+      pileup_tot = 0, char_edits = 0, char_tot = 0, checked_parity = 0;
   for (int base = 0; base < n_val; base += NN_GGML_MAX_BATCH) {
     int bsz =
         (n_val - base > NN_GGML_MAX_BATCH) ? NN_GGML_MAX_BATCH : (n_val - base);
     static float b_frames[NN_GGML_MAX_BATCH][CTC_MAX_FRAMES][NN_CTC_FEAT_DIM];
     static float b_logp[NN_GGML_MAX_BATCH][CTC_T][CTC_CLASSES];
     int b_nf[NN_GGML_MAX_BATCH] = {0};
+    memset(b_frames, 0, (size_t)bsz * sizeof(b_frames[0]));
     for (int i = 0; i < bsz; i++) {
       const CtcRec *r = &buf[base + i];
       if (r->label_len > 0 && r->label_len <= CTC_MAX_LABEL &&
@@ -678,6 +679,27 @@ static void eval_val_set(const CtcNetV10 *net, const CtcRec *buf, int n_val,
 #ifdef USE_GGML
     if (nn_ggml_available())
       gpu_ok = nn_ggml_ctc_eval_batch(bsz, b_frames, b_logp);
+    if (gpu_ok && !checked_parity) {
+      for (int i = 0; i < bsz; i++) {
+        if (b_nf[i] > 0) {
+          CtcCacheV10 *ref = calloc(1, sizeof(CtcCacheV10));
+          int Tref = ctc_fwd(net, b_frames[i], CTC_MAX_FRAMES, ref);
+          float max_diff = 0.0f;
+          for (int t = 0; t < Tref; t++)
+            for (int c = 0; c < CTC_CLASSES; c++) {
+              float d = fabsf(ref->logp[t][c] - b_logp[i][t][c]);
+              if (d > max_diff) max_diff = d;
+            }
+          free(ref);
+          if (max_diff > 0.05f) {
+            printf("  [GGML-WARN] GPU vs CPU max logp diff = %.4f (falling back to CPU)\n", max_diff);
+            gpu_ok = 0;
+          }
+          checked_parity = 1;
+          break;
+        }
+      }
+    }
 #endif
 #pragma omp parallel reduction(+ : w_ok, n_valid, clean_ok, clean_tot,         \
                                    pileup_ok, pileup_tot, char_edits,          \
