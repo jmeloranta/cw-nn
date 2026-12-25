@@ -863,7 +863,7 @@ static int ctc10_eval_cpu(const CtcNetV10 *m,
       }
       x[t][o] = lrelu(a);
     }
-  const int dils[CTC10_BLOCKS] = {1, 4};
+  const int dils[CTC10_BLOCKS] = {1, 2, 4, 8};
   const float ascale = 1.0f / sqrtf((float)CTC10_DH);
   for (int b = 0; b < CTC10_BLOCKS; b++) {
     const CtcBlockV10 *bk = &m->blk[b];

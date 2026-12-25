@@ -165,7 +165,7 @@ static int ctc_fwd(const CtcNetV10 *m,
     }
   float x[CTC_T][CTC10_D], h[CTC_T][CTC10_D];
   memcpy(x, ca->s2, (size_t)T * sizeof(x[0]));
-  const int dils[CTC10_BLOCKS] = {1, 4};
+  const int dils[CTC10_BLOCKS] = {1, 2, 4, 8};
   const float scale = 1.0f / sqrtf((float)CTC10_DH);
   for (int b = 0; b < CTC10_BLOCKS; b++) {
     const CtcBlockV10 *bk = &m->blk[b];
@@ -658,7 +658,7 @@ static void eval_val_set(const CtcNetV10 *net, const CtcRec *buf, int n_val,
                          double *out_wacc, double *out_cacc, double *out_pacc,
                          double *out_cer) {
   int w_ok = 0, n_valid = 0, clean_ok = 0, clean_tot = 0, pileup_ok = 0,
-      pileup_tot = 0, char_edits = 0, char_tot = 0, checked_parity = 0;
+      pileup_tot = 0, char_edits = 0, char_tot = 0;
   for (int base = 0; base < n_val; base += NN_GGML_MAX_BATCH) {
     int bsz =
         (n_val - base > NN_GGML_MAX_BATCH) ? NN_GGML_MAX_BATCH : (n_val - base);

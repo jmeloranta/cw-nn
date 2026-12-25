@@ -143,11 +143,11 @@ static struct ggml_tensor *conv1d_3d(struct ggml_context *ctx,
 static int build_eval_slot(GgmlEvalSlot *s, int batch) {
   free_eval_slot(s);
   struct ggml_init_params gp = {
-      .mem_size = 262144, .mem_buffer = NULL, .no_alloc = true};
+      .mem_size = 524288, .mem_buffer = NULL, .no_alloc = true};
   s->ctx = ggml_init(gp);
   if (!s->ctx)
     return 0;
-  s->gf = ggml_new_graph_custom(s->ctx, 512, false);
+  s->gf = ggml_new_graph_custom(s->ctx, 1024, false);
   s->inp = ggml_new_tensor_3d(s->ctx, GGML_TYPE_F32, CTC10_FEAT, CTC10_T_IN, batch);
   ggml_set_input(s->inp);
 
@@ -156,7 +156,7 @@ static int build_eval_slot(GgmlEvalSlot *s, int batch) {
   x = ggml_leaky_relu(
       s->ctx, conv1d_3d(s->ctx, x, w_ws2, w_bs2, 1, 1, 1, CTC10_D), 0.05f, true);
 
-  const int dils[CTC10_BLOCKS] = {1, 4};
+  const int dils[CTC10_BLOCKS] = {1, 2, 4, 8};
   const float ascale = 1.0f / sqrtf((float)CTC10_DH);
   for (int b = 0; b < CTC10_BLOCKS; b++) {
     GgmlBlockV10 *gb = &w_blk[b];
@@ -205,6 +205,7 @@ static int build_eval_slot(GgmlEvalSlot *s, int batch) {
   s->batch = batch;
   return 1;
 }
+
 #define SET_T(t, arr) ggml_backend_tensor_set((t), (arr), 0, sizeof(arr))
 
 static void upload_rel_bias(struct ggml_tensor *dst,
@@ -258,7 +259,7 @@ int nn_ggml_upload_weights(const float *blob, size_t n_floats) {
   if (g_weight_buf) { ggml_backend_buffer_free(g_weight_buf); g_weight_buf = NULL; }
   if (g_weight_ctx) { ggml_free(g_weight_ctx); g_weight_ctx = NULL; }
 
-  struct ggml_init_params p = {.mem_size = ggml_tensor_overhead() * 72, .mem_buffer = NULL, .no_alloc = true};
+  struct ggml_init_params p = {.mem_size = ggml_tensor_overhead() * 144, .mem_buffer = NULL, .no_alloc = true};
   g_weight_ctx = ggml_init(p);
   if (!g_weight_ctx) { pthread_mutex_unlock(&g_ggml_lock); return 0; }
 
