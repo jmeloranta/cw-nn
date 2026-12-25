@@ -30,3 +30,4 @@ nn_ctc_data.bin
 /train_nn_acq
 /train_nn_morse
 /train_nn_wpm
+real_iaru.bin
