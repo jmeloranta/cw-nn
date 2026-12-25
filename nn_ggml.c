@@ -308,7 +308,7 @@ int nn_ggml_ctc_eval_batch(
                  ctx,
                  ggml_reshape_4d(ctx, lin_3d(ctx, h, gb->wv, gb->bv, CTC10_D),
                                  CTC10_DH, CTC10_HEADS, CTC10_T, batch),
-                 1, 2, 0, 3));
+                 2, 0, 1, 3));
     struct ggml_tensor *att = ggml_mul_mat(ctx, k, q);
     att = ggml_soft_max_ext(
         ctx, att,
