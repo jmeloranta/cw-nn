@@ -45,15 +45,17 @@ static inline uint32_t rng_next(uint32_t *s) {
   x ^= x << 5;
   return (*s = x);
 }
+
 static inline double rand_u(uint32_t *s) {
   return (double)(rng_next(s) & 0xFFFFFFu) * (1.0 / 16777216.0);
 }
+
 static inline double rand_range(uint32_t *s, double lo, double hi) {
   return lo + rand_u(s) * (hi - lo);
 }
+
 static inline double rand_gauss(uint32_t *s) {
-  double u1 = rand_u(s) + 1e-12, u2 = rand_u(s);
-  return sqrt(-2.0 * log(u1)) * cos(2.0 * M_PI * u2);
+  return (rand_u(s) + rand_u(s) + rand_u(s) - 1.5) * 2.0;
 }
 
 static int char_to_id(char c) {
@@ -567,16 +569,23 @@ static inline double eval_cw_interferer(uint32_t *rng, CwInterferer *q,
     int elapsed = q->total_samp - q->rem_samp;
     double env = 1.0;
     if (q->ramp_samp > 0) {
-      if (elapsed < q->ramp_samp)
-        env = 0.5 * (1.0 - cos(M_PI * elapsed / (double)q->ramp_samp));
-      else if (q->rem_samp < q->ramp_samp)
-        env = 0.5 * (1.0 - cos(M_PI * q->rem_samp / (double)q->ramp_samp));
+      if (elapsed < q->ramp_samp) {
+        double u = (double)elapsed / (double)q->ramp_samp;
+        env = u * u * (3.0 - 2.0 * u);
+      } else if (q->rem_samp < q->ramp_samp) {
+        double u = (double)q->rem_samp / (double)q->ramp_samp;
+        env = u * u * (3.0 - 2.0 * u);
+      }
     }
     double dp = 2.0 * M_PI * q->hz * dt;
     q->phase += dp;
     if (q->phase > 6.283185307179586)
       q->phase -= 6.283185307179586;
-    out = q->amp * env * sin(q->phase);
+    /* Fast 5th-order Taylor/minimax sin on [0, 2*pi] */
+    double x = q->phase - 3.141592653589793;
+    double x2 = x * x;
+    double s = -x * (1.0 - x2 * (0.16666667 - x2 * (0.00833333 - x2 * 0.0001984)));
+    out = q->amp * env * s;
   }
   q->rem_samp -= SIM_STRIDE;
   return out;
@@ -588,43 +597,58 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
   const double step_ms = (HOP_SIZE * 1000.0) / SAMPLE_RATE,
                dt = (double)SIM_STRIDE / SAMPLE_RATE;
   int ramp = (int)(0.004 * SAMPLE_RATE);
+  double inv_ramp = (ramp > 0) ? (1.0 / (double)ramp) : 0.0;
   uint32_t ni = rng_next(rng) & NOISE_TBL_MASK;
   st->is_tone_active = down;
   double wr = cos(sc->phase), wi = sin(sc->phase);
   double base_dp =
       2.0 * M_PI * (sc->freq_hz + sc->drift_hz_s * sc->elapsed_s) * dt;
   double wsr = cos(base_dp), wsi = sin(base_dp);
+  double qsb_dp = 2.0 * M_PI * sc->qsb_hz * dt;
+  double qsb_wr = cos(2.0 * M_PI * sc->qsb_hz * sc->elapsed_s);
+  double qsb_wi = sin(2.0 * M_PI * sc->qsb_hz * sc->elapsed_s);
+  double qsb_sr = cos(qsb_dp), qsb_si = sin(qsb_dp);
   int step_cnt = 0;
 
   for (int i = 0; i < nsamp; i += SIM_STRIDE) {
     double sig = 0.0;
     sc->elapsed_s += dt;
-    double inst_f = sc->freq_hz + sc->drift_hz_s * sc->elapsed_s;
-    sc->true_freq_hz = inst_f;
     if (sc->drift_hz_s != 0.0) {
+      double inst_f = sc->freq_hz + sc->drift_hz_s * sc->elapsed_s;
+      sc->true_freq_hz = inst_f;
       double dp = 2.0 * M_PI * inst_f * dt;
       wsr = cos(dp);
       wsi = sin(dp);
+    } else {
+      sc->true_freq_hz = sc->freq_hz;
     }
     double nwr = wr * wsr - wi * wsi;
     wi = wr * wsi + wi * wsr;
     wr = nwr;
+    double nqr = qsb_wr * qsb_sr - qsb_wi * qsb_si;
+    qsb_wi = qsb_wr * qsb_si + qsb_wi * qsb_sr;
+    qsb_wr = nqr;
     if ((++step_cnt & 63) == 0) {
       double inv_n = 1.5 - 0.5 * (wr * wr + wi * wi);
       wr *= inv_n;
       wi *= inv_n;
+      double inv_q = 1.5 - 0.5 * (qsb_wr * qsb_wr + qsb_wi * qsb_wi);
+      qsb_wr *= inv_q;
+      qsb_wi *= inv_q;
     }
     double env = 0.0;
     if (down) {
-      env = (i < ramp)
-                ? (0.5 * (1.0 - cos(M_PI * i / (double)ramp)))
-                : ((i >= nsamp - ramp)
-                       ? (0.5 *
-                          (1.0 - cos(M_PI * (nsamp - 1 - i) / (double)ramp)))
-                       : 1.0);
+      if (i < ramp) {
+        double u = (double)i * inv_ramp;
+        env = u * u * (3.0 - 2.0 * u);
+      } else if (i >= nsamp - ramp) {
+        double u = (double)(nsamp - 1 - i) * inv_ramp;
+        env = u * u * (3.0 - 2.0 * u);
+      } else {
+        env = 1.0;
+      }
     }
-    double qsb = 1.0 - sc->qsb_depth * 0.5 *
-                           (1.0 - cos(2.0 * M_PI * sc->qsb_hz * sc->elapsed_s));
+    double qsb = 1.0 - sc->qsb_depth * 0.5 * (1.0 - qsb_wr);
     double bb_i = sc->sig_amp * qsb * env * wr;
     double bb_q = sc->sig_amp * qsb * env * wi;
     if (sc->use_watterson) {
@@ -847,7 +871,7 @@ int main(int argc, char **argv) {
   for (int a = 3; a < argc; a++)
     append_real_noise_wav(argv[a]);
   load_scp_vocab("MASTER.SCP");
-  CtcRec *recs = calloc((size_t)total, sizeof(CtcRec));
+  CtcRec *recs = malloc((size_t)total * sizeof(CtcRec));
   FILE *fp = fopen(out_path, "wb");
   if (!recs || !fp)
     return 1;
