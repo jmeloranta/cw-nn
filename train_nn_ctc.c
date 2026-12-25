@@ -136,12 +136,10 @@ static void ln_fwd(const float x[][CTC10_D], int T, const float g[CTC10_D],
 static int ctc_fwd(const CtcNetV10 *m,
                    const float frames[CTC_MAX_FRAMES][NN_CTC_FEAT_DIM],
                    int n_frames, CtcCacheV10 *ca) {
-  int T_in = (n_frames < 2)
-                 ? 2
+  int T_in = (n_frames < 1)
+                 ? 1
                  : ((n_frames > CTC_MAX_FRAMES) ? CTC_MAX_FRAMES : n_frames);
-  int T = (T_in + 1) / 2;
-  if (T > CTC_T)
-    T = CTC_T;
+  int T = (T_in > CTC_T) ? CTC_T : T_in;
   ca->T_in = T_in;
   for (int t = 0; t < T_in; t++)
     for (int o = 0; o < CTC10_C1; o++) {
@@ -158,7 +156,7 @@ static int ctc_fwd(const CtcNetV10 *m,
     for (int o = 0; o < CTC10_D; o++) {
       float a = m->bs2[o];
       for (int k = 0; k < 3; k++) {
-        int ti = t * 2 + k - 1;
+        int ti = t + k - 1;
         if ((unsigned)ti < (unsigned)T_in)
           for (int c = 0; c < CTC10_C1; c++)
             a += m->ws2[o][k][c] * ca->s1[ti][c];
@@ -284,6 +282,7 @@ static int ctc_fwd(const CtcNetV10 *m,
   }
   return T;
 }
+
 static void ln_bwd(const float dy[][CTC10_D], const float xn[][CTC10_D],
                    const float inv[CTC_T], int T, const float g[CTC10_D],
                    float gg[CTC10_D], float gb[CTC10_D], float dx[][CTC10_D]) {
@@ -417,6 +416,7 @@ static void ctc_bwd(const CtcNetV10 *m, CtcNetV10 *g,
     for (int t = 0; t < T; t++)
       for (int d = 0; d < CTC10_D; d++)
         dx[t][d] += dln[t][d];
+
     float ddw[CTC_T][CTC10_D] = {{0}};
     memset(dh, 0, sizeof(dh));
     for (int t = 0; t < T; t++)
@@ -446,13 +446,14 @@ static void ctc_bwd(const CtcNetV10 *m, CtcNetV10 *g,
       for (int d = 0; d < CTC10_D; d++)
         dx[t][d] += dln[t][d];
   }
+
   float ds1[CTC_MAX_FRAMES][CTC10_C1] = {{0}};
   for (int t = 0; t < T; t++)
     for (int o = 0; o < CTC10_D; o++) {
       float d2 = dx[t][o] * dlrelu(ca->s2[t][o]);
       g->bs2[o] += d2;
       for (int k = 0; k < 3; k++) {
-        int ti = t * 2 + k - 1;
+        int ti = t + k - 1;
         if ((unsigned)ti < (unsigned)T_in)
           for (int c = 0; c < CTC10_C1; c++) {
             g->ws2[o][k][c] += d2 * ca->s1[ti][c];
@@ -668,7 +669,7 @@ static void eval_val_set(const CtcNetV10 *net, const CtcRec *buf, int n_val,
     for (int i = 0; i < bsz; i++) {
       const CtcRec *r = &buf[base + i];
       if (r->label_len > 0 && r->label_len <= CTC_MAX_LABEL &&
-          r->n_frames >= 4 * r->label_len + 2) {
+          r->n_frames >= 2 * r->label_len + 1) {
         int nf = (r->n_frames > CTC_MAX_FRAMES) ? CTC_MAX_FRAMES : r->n_frames;
         b_nf[i] = nf;
         memcpy(b_frames[i], r->frames,
@@ -686,12 +687,11 @@ static void eval_val_set(const CtcNetV10 *net, const CtcRec *buf, int n_val,
           int Tref = ctc_fwd(net, b_frames[i], CTC_MAX_FRAMES, ref);
           float max_diff = 0.0f;
           for (int t = 0; t < Tref; t++)
-            for (int c = 0; c < CTC_CLASSES; c++) {
-	      if (ref->logp[t][c] > -15.0f) {
-		float d = fabsf(ref->logp[t][c] - b_logp[i][t][c]);
-		if (d > max_diff) max_diff = d;
-	      }
-            }
+            for (int c = 0; c < CTC_CLASSES; c++)
+              if (ref->logp[t][c] > -15.0f) {
+                float d = fabsf(ref->logp[t][c] - b_logp[i][t][c]);
+                if (d > max_diff) max_diff = d;
+              }
           free(ref);
           if (max_diff > 0.05f) {
             printf("  [GGML-WARN] GPU vs CPU max logp diff = %.4f (falling back to CPU)\n", max_diff);
@@ -719,9 +719,7 @@ static void eval_val_set(const CtcNetV10 *net, const CtcRec *buf, int n_val,
           pileup_tot++;
         else
           clean_tot++;
-        int T = (b_nf[i] + 1) / 2;
-        if (T > CTC_T)
-          T = CTC_T;
+        int T = (b_nf[i] > CTC_T) ? CTC_T : b_nf[i];
         if (gpu_ok)
           memcpy(ca->logp, b_logp[i], (size_t)T * sizeof(float) * CTC_CLASSES);
         else

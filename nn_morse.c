@@ -837,9 +837,9 @@ static int ctc10_eval_cpu(const CtcNetV10 *m,
       h[CTC10_T][CTC10_D], dw[CTC10_T][CTC10_D], q[CTC10_T][CTC10_D],
       k[CTC10_T][CTC10_D], v[CTC10_T][CTC10_D], av[CTC10_T][CTC10_D],
       att[CTC10_T];
-  int T = (T_in + 1) / 2;
-  if (T > CTC10_T)
-    T = CTC10_T;
+  int T = (T_in > CTC10_T) ? CTC10_T : T_in;
+  if (T < 1)
+    T = 1;
   for (int t = 0; t < T_in; t++)
     for (int o = 0; o < CTC10_C1; o++) {
       float a = m->bs1[o];
@@ -855,7 +855,7 @@ static int ctc10_eval_cpu(const CtcNetV10 *m,
     for (int o = 0; o < CTC10_D; o++) {
       float a = m->bs2[o];
       for (int kw = 0; kw < 3; kw++) {
-        int ti = t * 2 + kw - 1;
+        int ti = t + kw - 1;
         if ((unsigned)ti < (unsigned)T_in)
           for (int c = 0; c < CTC10_C1; c++)
             a += m->ws2[o][kw][c] * s1[ti][c];
