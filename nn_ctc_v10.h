@@ -16,9 +16,10 @@
 #define CTC10_REL_MAX 64
 
 typedef struct {
-  /* Pre-norm + Dilated Depthwise/Grouped-style Conv1D (k=5, full 128x128) */
+  /* Pre-norm + Dilated Depthwise Conv1D (k=5) + Pointwise 1x1 */
   float ln1_g[CTC10_D], ln1_b[CTC10_D];
-  float wc[CTC10_D][5][CTC10_D], bc[CTC10_D];
+  float wdw[CTC10_D][5], bdw[CTC10_D];
+  float wpw[CTC10_D][CTC10_D], bpw[CTC10_D];
   /* Pre-norm + 4-Head Self-Attention + Relative Distance Bias */
   float ln2_g[CTC10_D], ln2_b[CTC10_D];
   float wq[CTC10_D][CTC10_D], bq[CTC10_D];
@@ -33,12 +34,9 @@ typedef struct {
 } CtcBlockV10;
 
 typedef struct {
-  /* Stem: Conv1D(36->64, k=5) -> Conv1D(64->128, k=3, d=3) */
   float ws1[CTC10_C1][5][CTC10_FEAT], bs1[CTC10_C1];
   float ws2[CTC10_D][3][CTC10_C1], bs2[CTC10_D];
-  /* 2x Parallel Temporal Blocks (d=1, d=4) */
   CtcBlockV10 blk[CTC10_BLOCKS];
-  /* Final Norm + Classifier Head (128 -> 40) */
   float lnf_g[CTC10_D], lnf_b[CTC10_D];
   float wcls[CTC10_CLASSES][CTC10_D], bcls[CTC10_CLASSES];
 } CtcNetV10;

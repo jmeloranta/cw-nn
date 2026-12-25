@@ -825,8 +825,9 @@ static void ctc10_eval_cpu(const CtcNetV10 *m,
                            const float frames[CTC10_T][CTC10_FEAT], int T,
                            float out_logp[CTC10_T][CTC10_CLASSES]) {
   static _Thread_local float s1[CTC10_T][CTC10_C1], x[CTC10_T][CTC10_D],
-      h[CTC10_T][CTC10_D], q[CTC10_T][CTC10_D], k[CTC10_T][CTC10_D],
-      v[CTC10_T][CTC10_D], av[CTC10_T][CTC10_D], att[CTC10_T];
+      h[CTC10_T][CTC10_D], dw[CTC10_T][CTC10_D], q[CTC10_T][CTC10_D],
+      k[CTC10_T][CTC10_D], v[CTC10_T][CTC10_D], av[CTC10_T][CTC10_D],
+      att[CTC10_T];
   for (int t = 0; t < T; t++)
     for (int o = 0; o < CTC10_C1; o++) {
       float a = m->bs1[o];
@@ -856,14 +857,20 @@ static void ctc10_eval_cpu(const CtcNetV10 *m,
     int dil = dils[b];
     ctc10_ln_cpu(x, T, bk->ln1_g, bk->ln1_b, h);
     for (int t = 0; t < T; t++)
-      for (int o = 0; o < CTC10_D; o++) {
-        float a = bk->bc[o];
+      for (int d = 0; d < CTC10_D; d++) {
+        float a = bk->bdw[d];
         for (int kw = 0; kw < 5; kw++) {
           int ti = t + (kw - 2) * dil;
           if ((unsigned)ti < (unsigned)T)
-            for (int c = 0; c < CTC10_D; c++)
-              a += bk->wc[o][kw][c] * h[ti][c];
+            a += bk->wdw[d][kw] * h[ti][d];
         }
+        dw[t][d] = lrelu(a);
+      }
+    for (int t = 0; t < T; t++)
+      for (int o = 0; o < CTC10_D; o++) {
+        float a = bk->bpw[o];
+        for (int c = 0; c < CTC10_D; c++)
+          a += bk->wpw[o][c] * dw[t][c];
         x[t][o] += lrelu(a);
       }
     ctc10_ln_cpu(x, T, bk->ln2_g, bk->ln2_b, h);
