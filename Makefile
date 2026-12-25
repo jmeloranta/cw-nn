@@ -295,7 +295,7 @@ format:
 TSAN_TARGET = $(TARGET)-tsan
 TSAN_DIR = build-tsan
 TSAN_OBJS = $(addprefix $(TSAN_DIR)/,$(OBJS))
-TSAN_CFLAGS = -O1 -g -fsanitize=thread -fno-omit-frame-pointer -Wall -Wextra -Wno-unknown-pragmas -std=c11 \
+TSAN_CFLAGS = -O1 -g -fsanitize=thread -fno-omit-frame-pointer -Wall -Wextra -std=c11 -fopenmp \
               $(shell pkg-config --cflags gtk4 $(LUA_PKG))
 TSAN_LDFLAGS = -fsanitize=thread -lgomp -lm -lpthread -ldl $(shell pkg-config --libs gtk4 $(LUA_PKG))
 
@@ -321,8 +321,9 @@ $(TSAN_TARGET): $(TSAN_OBJS)
 tsan: $(TSAN_TARGET)
 
 tsan-test: $(TSAN_TARGET) test_contest.wav
-	@rm -f tsan.log.*
-	TSAN_OPTIONS="halt_on_error=0 log_path=tsan.log" ./$(TSAN_TARGET) -q --nn --telnet 7399 --lua scripts/contest.lua test_contest.wav
+	@rm -f tsan.log.* /tmp/tsan_ctc.bin
+	TSAN_OPTIONS="halt_on_error=0 log_path=tsan.log" ./$(TSAN_TARGET) -q --nn --telnet 7399 --dump-ctc-data /tmp/tsan_ctc.bin --lua scripts/contest.lua test_contest.wav
+	@rm -f /tmp/tsan_ctc.bin
 	@if ls tsan.log.* >/dev/null 2>&1; then \
 		echo "=== ThreadSanitizer Warnings ==="; \
 		cat tsan.log.*; \

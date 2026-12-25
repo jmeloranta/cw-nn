@@ -451,6 +451,84 @@ static int calldb_match_or_base(const char *call) {
   return calldb_exists(base);
 }
 
+static int ctc_dump_char_id(char c) {
+  if (c == ' ')
+    return NN_CTC_SPACE_ID;
+  if (c >= 'A' && c <= 'Z')
+    return c - 'A';
+  if (c >= '0' && c <= '9')
+    return 26 + (c - '0');
+  if (c == '/')
+    return 36;
+  if (c == '?')
+    return 37;
+  return -1;
+}
+
+static void dump_verified_ctc_record(DecoderState *state,
+                                     const StationTracker *st,
+                                     const char *final_word,
+                                     const char *vit_word,
+                                     const char *ctc_word,
+                                     float ctc_conf, double dot_ms) {
+  if (!state || !state->ctc_dump_file || !st || !st->verified ||
+      st->nn.ctc_len < 28 || !final_word || final_word[0] == '\0')
+    return;
+  int wlen = (int)strlen(final_word);
+  if (wlen < 3 || wlen > 24 || has_bad_qmark(final_word) ||
+      is_sidelobe_dit_chatter(final_word))
+    return;
+
+  int vit_agrees = (vit_word && strcmp(final_word, vit_word) == 0);
+  int ctc_agrees = (ctc_word && strcmp(final_word, ctc_word) == 0);
+  int trusted =
+      (vit_agrees && ctc_agrees && ctc_conf >= 0.84f) ||
+      (ctc_agrees && ctc_conf >= 0.90f &&
+       (is_known_token(final_word) || is_valid_cw_abbrev(final_word)));
+  if (!trusted)
+    return;
+
+  int cap_stride = (st->nn.ctc_stride > 0) ? st->nn.ctc_stride : 1;
+  int desired_stride =
+      (dot_ms > 10.0) ? (int)llround(dot_ms / NN_CFG_CTC_STRIDE_DIVISOR)
+                      : cap_stride;
+  if (desired_stride < 1)
+    desired_stride = 1;
+  if (desired_stride > 8)
+    desired_stride = 8;
+  int decimate = (desired_stride + cap_stride / 2) / cap_stride;
+  if (decimate < 1)
+    decimate = 1;
+
+  struct {
+    int32_t n_frames;
+    int32_t label_len;
+    int32_t labels[24];
+    float frames[256][NN_CTC_FEAT_DIM];
+  } rec;
+  memset(&rec, 0, sizeof(rec));
+
+  for (int i = 0; i < wlen && rec.label_len < 24; i++) {
+    int id = ctc_dump_char_id(final_word[i]);
+    if (id < 0)
+      return;
+    rec.labels[rec.label_len++] = id;
+  }
+
+  int max_raw = 256 * decimate;
+  int start_i = (st->nn.ctc_len > max_raw) ? (st->nn.ctc_len - max_raw) : 0;
+  for (int i = start_i; i < st->nn.ctc_len && rec.n_frames < 256; i += decimate) {
+    memcpy(rec.frames[rec.n_frames++], st->nn.ctc_frames[i],
+           sizeof(float) * NN_CTC_FEAT_DIM);
+  }
+  if (rec.label_len <= 0 || rec.n_frames < 2 * rec.label_len + 1)
+    return;
+
+  ma_mutex_lock(&state->ctc_dump_mutex);
+  if (fwrite(&rec, sizeof(rec), 1, state->ctc_dump_file) == 1)
+    state->ctc_dump_count++;
+  ma_mutex_unlock(&state->ctc_dump_mutex);
+}
 void flush_viterbi_window(DecoderState *state, StationTracker *st,
                           int add_word_space) {
   if (st->viterbi_len <= 0) {
@@ -665,6 +743,8 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
   float wpm = (dot_ms > 0.0) ? (float)(1200.0 / dot_ms) : 0.0f;
   float env_snr =
       (st->env_low > 1e-6) ? (float)(st->env_high / st->env_low) : 0.0f;
+  char orig_vit_word[64];
+  snprintf(orig_vit_word, sizeof(orig_vit_word), "%s", decoded_word);
   char lua_word[64] = {0};
   if (state->debug_elements)
     fprintf(stderr,
@@ -687,8 +767,12 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
       (!add_word_space ||
        (strlen(decoded_word) <= 4 && !is_known_token(decoded_word) &&
         !is_valid_cw_abbrev(decoded_word)));
-  if (!keep_ctc_sliding)
+  if (!keep_ctc_sliding) {
+    dump_verified_ctc_record(state, st, decoded_word, orig_vit_word,
+                             win_ctc_ok ? win_ctc_word : NULL, win_ctc_conf,
+                             win_dot);
     nn_morse_ctc_reset(&st->nn);
+  }
   if (state->use_nn_decoder && !is_valid_cw_abbrev(decoded_word) &&
       !calldb_match_or_base(decoded_word) && st->viterbi_len >= 4) {
     char pure_word[64];

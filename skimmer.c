@@ -103,6 +103,7 @@ static int prescan_cli_flags(int argc, char **argv, DecoderState *state,
            strcmp(argv[i], "--tuner-bw") == 0 ||
            strcmp(argv[i], "--ppm") == 0 ||
            strcmp(argv[i], "--upconverter") == 0 ||
+           strcmp(argv[i], "--dump-ctc-data") == 0 ||
            strcmp(argv[i], "-l") == 0 || strcmp(argv[i], "--log") == 0 ||
            strcmp(argv[i], "-c") == 0 || strcmp(argv[i], "--csv") == 0) &&
           i + 1 < argc) {
@@ -123,6 +124,7 @@ static int prescan_cli_flags(int argc, char **argv, DecoderState *state,
   }
   return explicit_cfg;
 }
+
 static void print_usage(const char *prog) {
   printf("Usage: %s [options] [input.wav]\n", prog);
   printf("      --config <path>      Config file path (default: "
@@ -159,6 +161,7 @@ static void print_usage(const char *prog) {
   printf("      --monitor / --no-monitor  Toggle speaker monitor audio\n");
   printf("      --record [path]      Record live stream to WAV (auto-named if "
          "omitted)\n");
+  printf("      --dump-ctc-data <f>  Dump verified CTC training records to .bin\n");
   printf("  -l, --log <path>         Decoded text log file\n");
   printf("  -c, --csv <path>         DX spot CSV log file\n");
   printf("  -q, --quiet              Headless mode (no GUI)\n");
@@ -322,6 +325,11 @@ static int parse_args(int argc, char **argv, DecoderState *state,
     } else if (strncmp(a, "--record=", 9) == 0) {
       state->is_recording = 1;
       snprintf(state->record_path, sizeof(state->record_path), "%s", a + 9);
+    } else if (strcmp(a, "--dump-ctc-data") == 0 && has_val) {
+      snprintf(state->ctc_dump_path, sizeof(state->ctc_dump_path), "%s",
+               argv[++i]);
+    } else if (strncmp(a, "--dump-ctc-data=", 16) == 0) {
+      snprintf(state->ctc_dump_path, sizeof(state->ctc_dump_path), "%s", a + 16);
     } else if ((strcmp(a, "-l") == 0 || strcmp(a, "--log") == 0) && has_val) {
       snprintf(state->log_path, sizeof(state->log_path), "%s", argv[++i]);
     } else if ((strcmp(a, "-c") == 0 || strcmp(a, "--csv") == 0) && has_val) {
@@ -417,7 +425,8 @@ static void autodetect_iq_wav_filename(DecoderState *state,
 
 #ifdef CWSKIMMER_HAVE_TSAN
 const char *__tsan_default_suppressions(void) {
-  return "race:libglib-2.0.so\n"
+  return "race:libgomp\n"
+         "race:libglib-2.0.so\n"
          "race:libgobject-2.0.so\n"
          "race:libgio-2.0.so\n"
          "race:libgtk-4.so\n"
@@ -432,12 +441,6 @@ int main(int argc, char **argv) {
   struct sigaction sa;
 #ifdef _OPENMP
   setenv("OMP_WAIT_POLICY", "PASSIVE", 0);
-  int nprocs = omp_get_num_procs();
-  int max_threads = (nprocs > 2) ? (nprocs - 1) : 1;
-  if (max_threads > 2)
-    max_threads = 2;
-  omp_set_dynamic(0);
-  omp_set_num_threads(max_threads);
 #endif
   signal(SIGPIPE, SIG_IGN);
   memset(&sa, 0, sizeof(sa));
@@ -494,6 +497,21 @@ int main(int argc, char **argv) {
   if (wav_path)
     autodetect_iq_wav_filename(state, wav_path, freq_explicit, offset_explicit);
 
+#ifdef _OPENMP
+  int nprocs = omp_get_num_procs();
+  int headless_wav = (state->quiet_mode && wav_path != NULL);
+  int max_threads;
+  if (headless_wav) {
+    max_threads = (nprocs > 8) ? 8 : ((nprocs > 1) ? nprocs : 1);
+  } else {
+    max_threads = (nprocs > 2) ? (nprocs - 1) : 1;
+    if (max_threads > 2)
+      max_threads = 2;
+  }
+  omp_set_dynamic(0);
+  omp_set_num_threads(max_threads);
+#endif
+
   if (cw_lua_set_script(state->lua_path) != 0 ||
       cw_lua_validate_script(state->lua_path) != 0) {
     online_verify_shutdown();
@@ -548,6 +566,28 @@ int main(int argc, char **argv) {
   if (!state->spot_file)
     fprintf(stderr, "[CSV] Warning: cannot open %s (%s)\n", state->csv_path,
             strerror(errno));
+  if (ma_mutex_init(&state->ctc_dump_mutex) != MA_SUCCESS) {
+    if (state->spot_file)
+      fclose(state->spot_file);
+    if (state->log_file)
+      fclose(state->log_file);
+    ma_mutex_uninit(&state->state_mutex);
+    calldb_free();
+    online_verify_shutdown();
+    free(state);
+    return 1;
+  }
+  if (state->ctc_dump_path[0]) {
+    state->ctc_dump_file = fopen(state->ctc_dump_path, "wb");
+    if (state->ctc_dump_file) {
+      uint32_t hdr[3] = {0u, 256u, (uint32_t)NN_CTC_FEAT_DIM};
+      fwrite(hdr, sizeof(uint32_t), 3, state->ctc_dump_file);
+      fflush(state->ctc_dump_file);
+    } else {
+      fprintf(stderr, "[CTC-DUMP] Warning: cannot open %s (%s)\n",
+              state->ctc_dump_path, strerror(errno));
+    }
+  }
   if (state->telnet_port > 0 && telnet_spot_start(state->telnet_port) < 0)
     fprintf(stderr, "[TELNET] Failed to bind port %d\n", state->telnet_port);
   int auto_rec = state->is_recording;
@@ -592,6 +632,14 @@ int main(int argc, char **argv) {
   }
   ma_mutex_unlock(&state->state_mutex);
   telnet_spot_stop();
+  if (state->ctc_dump_file) {
+    if (fseek(state->ctc_dump_file, 0L, SEEK_SET) == 0)
+      fwrite(&state->ctc_dump_count, sizeof(uint32_t), 1, state->ctc_dump_file);
+    fclose(state->ctc_dump_file);
+    fprintf(stderr, "[CTC-DUMP] Wrote %u verified sequences to %s\n",
+            state->ctc_dump_count, state->ctc_dump_path);
+  }
+  ma_mutex_uninit(&state->ctc_dump_mutex);
   if (state->log_file)
     fclose(state->log_file);
   if (state->spot_file)

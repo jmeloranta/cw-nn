@@ -200,6 +200,10 @@ typedef struct {
   atomic_int playback_finished;
   FILE *log_file;
   FILE *spot_file;
+  ma_mutex ctc_dump_mutex;
+  FILE *ctc_dump_file;
+  uint32_t ctc_dump_count;
+  char ctc_dump_path[512];
   DxSpot spots[MAX_SPOTS];
   int spot_count;
   char last_spot_banner[96];
