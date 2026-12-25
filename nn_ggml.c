@@ -246,13 +246,35 @@ static struct ggml_tensor *conv1d_3d(struct ggml_context *ctx,
   return ggml_cont(ctx, ggml_permute(ctx, yt, 1, 0, 2, 3));
 }
 
+/* Batch-safe dilated depthwise Conv1D on x[D, T, B] with wdw[5, 1, D] */
 static struct ggml_tensor *
 dw_conv1d_3d(struct ggml_context *ctx, struct ggml_tensor *x,
-             struct ggml_tensor *w, struct ggml_tensor *b, int pad, int dil) {
-  struct ggml_tensor *xt = ggml_cont(ctx, ggml_permute(ctx, x, 1, 0, 2, 3));
-  struct ggml_tensor *yt = ggml_conv_1d_dw(ctx, w, xt, 1, pad, dil);
-  yt = ggml_add(ctx, yt, ggml_reshape_3d(ctx, b, 1, CTC10_D, 1));
-  return ggml_cont(ctx, ggml_permute(ctx, yt, 1, 0, 2, 3));
+             struct ggml_tensor *w, struct ggml_tensor *b, int dil) {
+  int batch = (int)x->ne[2];
+  size_t s1 = x->nb[1], s2 = x->nb[2];
+  /* Reshape w[5, 1, D] -> wt[D, 5] via permute so tap k is a contiguous [D, 1, 1] slice */
+  struct ggml_tensor *wt = ggml_cont(ctx, ggml_permute(ctx, w, 2, 1, 0, 3));
+  struct ggml_tensor *acc = NULL;
+  for (int k = 0; k < 5; k++) {
+    int shift = (k - 2) * dil;
+    int t0 = (shift < 0) ? -shift : 0;
+    int t1 = (shift > 0) ? (CTC10_T - shift) : CTC10_T;
+    int len = t1 - t0;
+    if (len <= 0)
+      continue;
+    struct ggml_tensor *wk =
+        ggml_view_3d(ctx, wt, CTC10_D, 1, 1, wt->nb[1], wt->nb[2],
+                     (size_t)k * wt->nb[1]);
+    struct ggml_tensor *xs =
+        ggml_view_3d(ctx, x, CTC10_D, len, batch, s1, s2, (size_t)t0 * s1);
+    struct ggml_tensor *prod = ggml_mul(ctx, xs, wk);
+    int pad_l = t0 + shift;
+    int pad_r = CTC10_T - (pad_l + len);
+    if (pad_l > 0 || pad_r > 0)
+      prod = ggml_pad_ext(ctx, prod, 0, 0, pad_l, pad_r, 0, 0, 0, 0);
+    acc = acc ? ggml_add(ctx, acc, prod) : prod;
+  }
+  return ggml_add(ctx, acc, ggml_reshape_3d(ctx, b, CTC10_D, 1, 1));
 }
 
 int nn_ggml_ctc_eval_batch(
@@ -281,9 +303,8 @@ int nn_ggml_ctc_eval_batch(
   for (int b = 0; b < CTC10_BLOCKS; b++) {
     GgmlBlockV10 *gb = &w_blk[b];
     struct ggml_tensor *h = apply_ln(ctx, x, gb->ln1_g, gb->ln1_b);
-    h = ggml_leaky_relu(
-        ctx, dw_conv1d_3d(ctx, h, gb->wdw, gb->bdw, 2 * dils[b], dils[b]),
-        0.05f, true);
+    h = ggml_leaky_relu(ctx, dw_conv1d_3d(ctx, h, gb->wdw, gb->bdw, dils[b]),
+                        0.05f, true);
     h = ggml_leaky_relu(ctx, lin_3d(ctx, h, gb->wpw, gb->bpw, CTC10_D), 0.05f,
                         true);
     x = ggml_add(ctx, x, h);
