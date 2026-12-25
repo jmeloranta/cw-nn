@@ -57,7 +57,7 @@ static void col2im_1d(const float *col, int B, int T, int C, int K, int dil, flo
 static int gpu_gemm_nt(ggml_backend_t be, ggml_gallocr_t al,
                        const float *A, int K, int N,
                        const float *B, int M, float *C) {
-  static uint8_t mem[32768];
+  static uint8_t mem[131072];
   struct ggml_init_params gp = {.mem_size = sizeof(mem), .mem_buffer = mem, .no_alloc = true};
   struct ggml_context *ctx = ggml_init(gp);
   struct ggml_cgraph *gf = ggml_new_graph(ctx);
@@ -84,7 +84,7 @@ static int gpu_gemm_nt(ggml_backend_t be, ggml_gallocr_t al,
 static int gpu_gemm_tn(ggml_backend_t be, ggml_gallocr_t al,
                        const float *A, int K, int N,
                        const float *B, int M, float *C) {
-  static uint8_t mem[32768];
+  static uint8_t mem[131072];
   struct ggml_init_params gp = {.mem_size = sizeof(mem), .mem_buffer = mem, .no_alloc = true};
   struct ggml_context *ctx = ggml_init(gp);
   struct ggml_cgraph *gf = ggml_new_graph(ctx);
@@ -111,7 +111,7 @@ static int gpu_gemm_tn(ggml_backend_t be, ggml_gallocr_t al,
 static int gpu_gemm_nn(ggml_backend_t be, ggml_gallocr_t al,
                        const float *A, int M, int N,
                        const float *B, int K, float *C) {
-  static uint8_t mem[32768];
+  static uint8_t mem[131072];
   struct ggml_init_params gp = {.mem_size = sizeof(mem), .mem_buffer = mem, .no_alloc = true};
   struct ggml_context *ctx = ggml_init(gp);
   struct ggml_cgraph *gf = ggml_new_graph(ctx);
