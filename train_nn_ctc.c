@@ -1,5 +1,6 @@
 #define _DEFAULT_SOURCE
 #include "nn_ctc_v10.h"
+#include "nn_ggml.h"
 #include "nn_morse.h"
 #include <math.h>
 #include <stdint.h>
@@ -629,6 +630,63 @@ static void load_record_subset(const CtcDataset *ds, const int *indices,
   }
   free(sorted);
 }
+static void eval_val_set(const CtcNetV10 *net, const CtcRec *buf, int n_val,
+                         double *out_wacc, double *out_cacc, double *out_pacc,
+                         double *out_cer) {
+  int w_ok = 0, n_valid = 0, clean_ok = 0, clean_tot = 0, pileup_ok = 0,
+      pileup_tot = 0, char_edits = 0, char_tot = 0;
+  for (int base = 0; base < n_val; base += NN_GGML_MAX_BATCH) {
+    int bsz = (n_val - base > NN_GGML_MAX_BATCH) ? NN_GGML_MAX_BATCH : (n_val - base);
+    static float b_frames[NN_GGML_MAX_BATCH][CTC_T][NN_CTC_FEAT_DIM];
+    static float b_logp[NN_GGML_MAX_BATCH][CTC_T][CTC_CLASSES];
+    int b_nf[NN_GGML_MAX_BATCH] = {0};
+    for (int i = 0; i < bsz; i++) {
+      const CtcRec *r = &buf[base + i];
+      if (r->label_len > 0 && r->label_len <= CTC_MAX_LABEL &&
+          r->n_frames >= 2 * r->label_len + 1) {
+        int nf = (r->n_frames > CTC_T) ? CTC_T : r->n_frames;
+        b_nf[i] = nf;
+        memcpy(b_frames[i], r->frames, (size_t)nf * sizeof(float) * NN_CTC_FEAT_DIM);
+      }
+    }
+    int gpu_ok = 0;
+#ifdef USE_GGML
+    if (nn_ggml_available())
+      gpu_ok = nn_ggml_ctc_eval_batch(bsz, b_frames, b_logp);
+#endif
+#pragma omp parallel reduction(+ : w_ok, n_valid, clean_ok, clean_tot, pileup_ok, pileup_tot, char_edits, char_tot)
+    {
+      CtcCacheV10 *ca = calloc(1, sizeof(CtcCacheV10));
+#pragma omp for schedule(static)
+      for (int i = 0; i < bsz; i++) {
+        if (!ca || b_nf[i] <= 0) continue;
+        const CtcRec *r = &buf[base + i];
+        n_valid++;
+        int is_pu = is_pileup_rec(r);
+        if (is_pu) pileup_tot++; else clean_tot++;
+        int T = b_nf[i];
+        if (gpu_ok)
+          memcpy(ca->logp, b_logp[i], (size_t)T * sizeof(float) * CTC_CLASSES);
+        else
+          T = ctc_fwd(net, r->frames, r->n_frames, ca);
+        int pred[CTC_MAX_LABEL];
+        int plen = greedy_decode(ca, T, pred);
+        if (plen == r->label_len && memcmp(pred, r->labels, (size_t)plen * sizeof(int)) == 0) {
+          w_ok++;
+          if (is_pu) pileup_ok++; else clean_ok++;
+        }
+        char_edits += edit_distance(pred, plen, r->labels, r->label_len);
+        char_tot += r->label_len;
+      }
+      free(ca);
+    }
+  }
+  *out_wacc = (n_valid > 0) ? (100.0 * w_ok / n_valid) : 0.0;
+  *out_cacc = (clean_tot > 0) ? (100.0 * clean_ok / clean_tot) : 0.0;
+  *out_pacc = (pileup_tot > 0) ? (100.0 * pileup_ok / pileup_tot) : 0.0;
+  *out_cer = (char_tot > 0) ? (100.0 * char_edits / char_tot) : 100.0;
+}
+
 int main(int argc, char **argv) {
   const char *data_path = "nn_ctc_data.bin", *mix_path = NULL;
   int epochs = 28, bs = NN_CFG_CTC_BATCH_SIZE, max_recs = 0, finetune = 0;
@@ -712,44 +770,21 @@ int main(int argc, char **argv) {
   else
     init_ctc_net(net, &rng);
   *best_net = *net;
+#ifdef USE_GGML
+  nn_ggml_init();
+  nn_ggml_upload_weights((const float *)net, (size_t)CTC10_N_PARAMS);
+#endif
   float *w = (float *)net, *g = (float *)grad;
   double best_wacc = -1.0, best_cer = 100.0;
   float lr_mult = use_ft ? 0.25f : 1.0f;
   int no_improve_lr = 0, no_improve_stop = 0, epochs_ran = 0;
 
   if (use_ft) {
-    int w_ok = 0, n_valid = 0, clean_ok = 0, clean_tot = 0, pileup_ok = 0,
-        pileup_tot = 0, char_edits = 0, char_tot = 0;
+    double cacc = 0.0, pacc = 0.0;
     load_record_subset(&ds, perm, n_val, chunk_buf);
-#pragma omp parallel reduction(+ : w_ok, n_valid, clean_ok, clean_tot, pileup_ok, pileup_tot, char_edits, char_tot)
-    {
-      CtcCacheV10 *ca = calloc(1, sizeof(CtcCacheV10));
-#pragma omp for schedule(dynamic, 8)
-      for (int i = 0; i < n_val; i++) {
-        if (!ca) continue;
-        const CtcRec *r = &chunk_buf[i];
-        if (r->label_len <= 0 || r->label_len > CTC_MAX_LABEL || r->n_frames < 2 * r->label_len + 1)
-          continue;
-        n_valid++;
-        int is_pu = is_pileup_rec(r);
-        if (is_pu) pileup_tot++; else clean_tot++;
-        int pred[CTC_MAX_LABEL];
-        int T = ctc_fwd(net, r->frames, r->n_frames, ca);
-        int plen = greedy_decode(ca, T, pred);
-        if (plen == r->label_len && memcmp(pred, r->labels, (size_t)plen * sizeof(int)) == 0) {
-          w_ok++;
-          if (is_pu) pileup_ok++; else clean_ok++;
-        }
-        char_edits += edit_distance(pred, plen, r->labels, r->label_len);
-        char_tot += r->label_len;
-      }
-      free(ca);
-    }
-    best_wacc = (n_valid > 0) ? (100.0 * w_ok / n_valid) : 0.0;
-    best_cer = (char_tot > 0) ? (100.0 * char_edits / char_tot) : 100.0;
+    eval_val_set(net, chunk_buf, n_val, &best_wacc, &cacc, &pacc, &best_cer);
     printf("Epoch  0/%d | baseline  | val_acc=%.2f%% (clean=%.2f%% pileup=%.2f%%) | CER=%.2f%%\n",
-           epochs, best_wacc, (clean_tot > 0) ? (100.0 * clean_ok / clean_tot) : 0.0,
-           (pileup_tot > 0) ? (100.0 * pileup_ok / pileup_tot) : 0.0, best_cer);
+           epochs, best_wacc, cacc, pacc, best_cer);
     fflush(stdout);
   }
   for (int ep = 1; ep <= epochs; ep++) {
@@ -759,8 +794,7 @@ int main(int argc, char **argv) {
       int t = perm[n_val + i]; perm[n_val + i] = perm[n_val + j]; perm[n_val + j] = t;
     }
     double tr_loss = 0.0;
-    int tr_valid = 0, w_ok = 0, n_valid = 0, clean_ok = 0, clean_tot = 0,
-        pileup_ok = 0, pileup_tot = 0, char_edits = 0, char_tot = 0;
+    int tr_valid = 0;
 
     for (int c_start = 0; c_start < n_tr; c_start += CHUNK_RECS) {
       int c_len = n_tr - c_start;
@@ -866,6 +900,9 @@ int main(int argc, char **argv) {
                 m2[p] = 0.999f * m2[p] + 0.001f * gp * gp;
                 w[p] -= lr * (m1[p] / bc1) / (sqrtf(m2[p] / bc2) + 1e-8f);
               }
+#ifdef USE_GGML
+              nn_ggml_upload_weights((const float *)net, (size_t)CTC10_N_PARAMS);
+#endif
             }
           }
         }
@@ -874,33 +911,9 @@ int main(int argc, char **argv) {
       }
     }
 
+    double wacc = 0.0, cacc = 0.0, pacc = 0.0, cer = 0.0;
     load_record_subset(&ds, perm, n_val, chunk_buf);
-#pragma omp parallel reduction(+ : w_ok, n_valid, clean_ok, clean_tot, pileup_ok, pileup_tot, char_edits, char_tot)
-    {
-      CtcCacheV10 *ca = calloc(1, sizeof(CtcCacheV10));
-#pragma omp for schedule(dynamic, 8)
-      for (int i = 0; i < n_val; i++) {
-        if (!ca) continue;
-        const CtcRec *r = &chunk_buf[i];
-        if (r->label_len <= 0 || r->label_len > CTC_MAX_LABEL || r->n_frames < 2 * r->label_len + 1)
-          continue;
-        n_valid++;
-        int is_pu = is_pileup_rec(r);
-        if (is_pu) pileup_tot++; else clean_tot++;
-        int pred[CTC_MAX_LABEL];
-        int T = ctc_fwd(net, r->frames, r->n_frames, ca);
-        int plen = greedy_decode(ca, T, pred);
-        if (plen == r->label_len && memcmp(pred, r->labels, (size_t)plen * sizeof(int)) == 0) {
-          w_ok++;
-          if (is_pu) pileup_ok++; else clean_ok++;
-        }
-        char_edits += edit_distance(pred, plen, r->labels, r->label_len);
-        char_tot += r->label_len;
-      }
-      free(ca);
-    }
-    double wacc = (n_valid > 0) ? (100.0 * w_ok / n_valid) : 0.0;
-    double cer = (char_tot > 0) ? (100.0 * char_edits / char_tot) : 0.0;
+    eval_val_set(net, chunk_buf, n_val, &wacc, &cacc, &pacc, &cer);
     int improved_wacc = (wacc > best_wacc + 0.12), improved_cer = (cer + 0.08 < best_cer);
     if (wacc > best_wacc || (wacc >= best_wacc - 0.05 && cer < best_cer)) {
       best_wacc = wacc; *best_net = *net;
@@ -910,6 +923,9 @@ int main(int argc, char **argv) {
       no_improve_lr = 0;
     } else if (ep > 2 && ++no_improve_lr >= NN_CFG_CTC_LR_PATIENCE && lr_mult > 0.0625f) {
       lr_mult *= 0.5f; no_improve_lr = 0; *net = *best_net;
+#ifdef USE_GGML
+      nn_ggml_upload_weights((const float *)net, (size_t)CTC10_N_PARAMS);
+#endif
       printf("  [TRAIN-CTC] CER plateau -> halving LR mult to %.3f (val_acc=%.2f%%, best_cer=%.2f%%)\n",
              lr_mult, best_wacc, best_cer);
     }
@@ -917,9 +933,7 @@ int main(int argc, char **argv) {
     else if (use_ft || ep >= NN_CFG_CTC_MIN_EPOCHS) no_improve_stop++;
 
     printf("Epoch %2d/%d | loss=%.3f | val_acc=%.2f%% (clean=%.2f%% pileup=%.2f%%) | CER=%.2f%% (best_cer=%.2f%%)          \n",
-           ep, epochs, (tr_valid > 0) ? (tr_loss / tr_valid) : 0.0, wacc,
-           (clean_tot > 0) ? (100.0 * clean_ok / clean_tot) : 0.0,
-           (pileup_tot > 0) ? (100.0 * pileup_ok / pileup_tot) : 0.0, cer, best_cer);
+           ep, epochs, (tr_valid > 0) ? (tr_loss / tr_valid) : 0.0, wacc, cacc, pacc, cer, best_cer);
     fflush(stdout);
     if (no_improve_stop >= NN_CFG_CTC_STOP_PATIENCE) {
       printf("[TRAIN-CTC] Early stopping at epoch %d/%d (best val_acc=%.2f%%, best CER=%.2f%%)\n",
@@ -928,6 +942,9 @@ int main(int argc, char **argv) {
     }
   }
   export_ctc_header(best_net, "nn_ctc_weights.h", n_tot, epochs_ran, best_wacc);
+#ifdef USE_GGML
+  nn_ggml_shutdown();
+#endif
   if (ds.fp_a) fclose(ds.fp_a);
   if (ds.fp_b) fclose(ds.fp_b);
   free(m1); free(m2); free(grad); free(best_net); free(net); free(perm); free(chunk_buf);
