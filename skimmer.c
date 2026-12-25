@@ -529,7 +529,7 @@ int main(int argc, char **argv) {
     state->dial_khz = 7020.0;
   if (state->iq_mode && state->dial_khz > 1.5)
     state->dial_khz += state->iq_offset_khz - 1.5;
-  if (!skip_cfg && (explicit_cfg || argc > 1))
+  if (!skip_cfg && !state->quiet_mode && (explicit_cfg || argc > 1))
     config_save(state);
   if (state->use_nn_decoder && !nn_morse_weights_loaded())
     fprintf(stderr, "[NN] Warning: nn_weights.h not compiled in.\n");
