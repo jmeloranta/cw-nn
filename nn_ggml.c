@@ -278,6 +278,8 @@ int nn_ggml_ctc_eval_batch(
       ctx, conv1d_3d(ctx, inp, w_ws1, w_bs1, 1, 2, 1, CTC10_C1), 0.05f, true);
   x = ggml_leaky_relu(ctx, conv1d_3d(ctx, x, w_ws2, w_bs2, 2, 1, 1, CTC10_D),
                       0.05f, true);
+  struct ggml_tensor *dbg_s2 = x, *dbg_b0 = NULL, *dbg_b1 = NULL;
+  ggml_set_output(dbg_s2);
 
   const int dils[CTC10_BLOCKS] = {1, 4};
   for (int b = 0; b < CTC10_BLOCKS; b++) {
@@ -321,6 +323,8 @@ int nn_ggml_ctc_eval_batch(
     h = ggml_leaky_relu(ctx, lin_3d(ctx, h, gb->wf1, gb->bf1, CTC10_FFN), 0.05f,
                         true);
     x = ggml_add(ctx, x, lin_3d(ctx, h, gb->wf2, gb->bf2, CTC10_D));
+    if (b == 0) { dbg_b0 = x; ggml_set_output(dbg_b0); }
+    else        { dbg_b1 = x; ggml_set_output(dbg_b1); }
   }
   x = apply_ln(ctx, x, w_lnf_g, w_lnf_b);
   struct ggml_tensor *probs =
@@ -329,18 +333,24 @@ int nn_ggml_ctc_eval_batch(
 
   ggml_build_forward_expand(gf, probs);
   if (!ggml_gallocr_alloc_graph(g_allocr, gf)) {
-    ggml_free(ctx);
-    pthread_mutex_unlock(&g_ggml_lock);
-    return 0;
+    ggml_free(ctx); pthread_mutex_unlock(&g_ggml_lock); return 0;
   }
   ggml_backend_tensor_set(inp, frames_batch, 0,
-                          (size_t)batch * CTC10_T_IN * CTC10_FEAT *
-                              sizeof(float));
+                          (size_t)batch * CTC10_T_IN * CTC10_FEAT * sizeof(float));
   enum ggml_status st = ggml_backend_graph_compute(g_backend, gf);
+  static int probed = 0;
+  if (st == GGML_STATUS_SUCCESS && !probed) {
+    probed = 1;
+    static float s2_g[CTC10_T][CTC10_D], b0_g[CTC10_T][CTC10_D], b1_g[CTC10_T][CTC10_D];
+    ggml_backend_tensor_get(dbg_s2, s2_g, 0, sizeof(s2_g));
+    ggml_backend_tensor_get(dbg_b0, b0_g, 0, sizeof(b0_g));
+    ggml_backend_tensor_get(dbg_b1, b1_g, 0, sizeof(b1_g));
+    fprintf(stderr, "[GGML-PROBE] s2[0][0]=%.4f b0[0][0]=%.4f b1[0][0]=%.4f\n",
+            s2_g[0][0], b0_g[0][0], b1_g[0][0]);
+  }
   if (st == GGML_STATUS_SUCCESS) {
     ggml_backend_tensor_get(probs, out_logp, 0,
-                            (size_t)batch * CTC10_T * CTC10_CLASSES *
-                                sizeof(float));
+                            (size_t)batch * CTC10_T * CTC10_CLASSES * sizeof(float));
     float *fp = &out_logp[0][0][0];
     size_t tot = (size_t)batch * CTC10_T * CTC10_CLASSES;
     for (size_t i = 0; i < tot; i++)
@@ -356,17 +366,9 @@ int nn_ggml_init(void) { return 0; }
 void nn_ggml_shutdown(void) {}
 int nn_ggml_available(void) { return 0; }
 const char *nn_ggml_device_name(void) { return "disabled (USE_GGML=0)"; }
-int nn_ggml_upload_weights(const float *blob, size_t n_floats) {
-  (void)blob;
-  (void)n_floats;
-  return 0;
-}
-int nn_ggml_ctc_eval_batch(
-    int batch, const float frames_batch[][NN_GGML_T][NN_GGML_FEAT_DIM],
-    float out_logp[][CTC10_T][NN_GGML_CLASSES]) {
-  (void)batch;
-  (void)frames_batch;
-  (void)out_logp;
-  return 0;
+int nn_ggml_upload_weights(const float *blob, size_t n_floats) { (void)blob; (void)n_floats; return 0; }
+int nn_ggml_ctc_eval_batch(int batch, const float frames_batch[][NN_GGML_T][NN_GGML_FEAT_DIM],
+                           float out_logp[][CTC10_T][NN_GGML_CLASSES]) {
+  (void)batch; (void)frames_batch; (void)out_logp; return 0;
 }
 #endif
