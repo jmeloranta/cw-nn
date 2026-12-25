@@ -309,11 +309,12 @@ int nn_ggml_ctc_eval_batch(
                  ggml_reshape_4d(ctx, lin_3d(ctx, h, gb->wv, gb->bv, CTC10_D),
                                  CTC10_DH, CTC10_HEADS, CTC10_T, batch),
                  2, 0, 1, 3));
-    struct ggml_tensor *att = ggml_mul_mat(ctx, k, q);
-    att = ggml_soft_max_ext(
+    struct ggml_tensor *att =
+        ggml_scale(ctx, ggml_mul_mat(ctx, k, q), 1.0f / sqrtf((float)CTC10_DH));
+    att = ggml_add(
         ctx, att,
-        ggml_reshape_4d(ctx, gb->rel_mat, CTC10_T, CTC10_T, CTC10_HEADS, 1),
-        1.0f / sqrtf((float)CTC10_DH), 0.0f);
+        ggml_reshape_4d(ctx, gb->rel_mat, CTC10_T, CTC10_T, CTC10_HEADS, 1));
+    att = ggml_soft_max(ctx, att);
     struct ggml_tensor *av = ggml_mul_mat(ctx, v, att);
     av = ggml_cont(ctx, ggml_permute(ctx, av, 0, 2, 1, 3));
     av = ggml_reshape_3d(ctx, av, CTC10_D, CTC10_T, batch);
