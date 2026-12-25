@@ -108,7 +108,7 @@ train_nn_rerank: train_nn_rerank.c nn_rerank.h
 gen_ctc_data: gen_ctc_data.c nn_morse.c morse_table.c tracker.c fft.c nn_morse.h nn_config.h
 	$(CC) $(TRAIN_CFLAGS) -o $@ $(filter %.c,$^) -lm -lpthread -ldl
 
-train_nn_ctc: train_nn_ctc.c nn_morse.h nn_config.h nn_ctc_weights.h
+train_nn_ctc: train_nn_ctc.c nn_morse.h nn_config.h
 	$(CC) $(TRAIN_CFLAGS) -o $@ $< -lm
 
 gen_acq_data: gen_acq_data.c nn_acq.h skimmer.h
@@ -152,7 +152,7 @@ clean-weights:
 	rm -f nn_train_data.bin nn_wpm_data.bin nn_ctc_data.bin nn_acq_data.bin $(NN_HEADERS) nn_ctc_weights.h
 # --- Testing & Maintenance ---
 
-tests nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test: export CWSKIMMER_NO_ONLINE_VERIFY := 1
+tests nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test iaru-fullband-test: export CWSKIMMER_NO_ONLINE_VERIFY := 1
 
 test: tests
 
@@ -259,6 +259,19 @@ nn-iaru-contest-test: $(TARGET) Winrad_20090913_202519Z_7020kHz.wav
 	test "$$scp_spots" -ge 48 || { echo "FAIL: expected >= 48 MASTER.SCP spots, got $$scp_spots"; exit 1; }; \
 	test "$$total_ver" -ge 75 || { echo "FAIL: expected >= 75 total verified spots, got $$total_ver"; exit 1; }; \
 	echo "NN IARU CONTEST CAPTURE TEST PASSED ($$spots spots, $$sp_ver/$$sp_all S&P, $$total_ver verified)"
+
+iaru-fullband-test: $(TARGET) Winrad_20090913_202519Z_7020kHz.wav
+	@set -e; \
+	echo "=== Winrad_20090913_202519Z_7020kHz.wav Full-Band 48 kHz (NN, --iq-offset -20, iaru.lua) ==="; \
+	out=$$(./$(TARGET) -q --no-nb --nn --iq --iq-offset -20 --lua scripts/iaru.lua Winrad_20090913_202519Z_7020kHz.wav); \
+	spots=$$(echo "$$out" | grep -E '\[SPOT.?\] ' | awk '{print $$3}' | sort -u | wc -l); \
+	scp_spots=$$(echo "$$out" | grep -E '\[SPOT\*\] ' | awk '{print $$3}' | sort -u | wc -l); \
+	sp_ver=$$(echo "$$out" | grep -E '\[S&P\*\] ' | awk '{print $$3}' | sort -u | wc -l); \
+	sp_all=$$(echo "$$out" | grep -E '\[S&P.?\] ' | awk '{print $$3}' | sort -u | wc -l); \
+	total_ver=$$(echo "$$out" | grep -E '\[(SPOT|S&P)\*\] ' | awk '{print $$3}' | sort -u | wc -l); \
+	echo "Full-band unique spots: $$spots ($$scp_spots MASTER.SCP, $$sp_ver/$$sp_all S&P verified, $$total_ver total verified)"; \
+	test "$$scp_spots" -ge 65 || { echo "FAIL: expected >= 65 MASTER.SCP spots across full 48 kHz span, got $$scp_spots"; exit 1; }
+
 check-all: tests nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test
 
 update-scp:
@@ -340,6 +353,7 @@ help:
 	@echo "    nn-contest-test        Run NN contest test (contest.lua)"
 	@echo "    iaru-contest-test      Run Viterbi IARU contest capture test (iaru.lua)"
 	@echo "    nn-iaru-contest-test   Run NN IARU contest capture test (iaru.lua)"
+	@echo "    iaru-fullband-test     Run NN full-band 48 kHz IARU capture test (--iq-offset -20)"
 	@echo "    check-all              Run all regression and contest tests"
 	@echo "    tsan-test              Run ThreadSanitizer race-detection test"
 	@echo ""
@@ -350,4 +364,4 @@ help:
 	@echo "    clean-weights          Remove generated NN training data and headers"
 	@echo "    update-scp             Download and deduplicate latest MASTER.SCP"
 
-.PHONY: all clean distclean clean-weights test tests nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test check-all update-scp format train train-ctc train-acq tsan tsan-test help
+.PHONY: all clean distclean clean-weights test tests nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test iaru-fullband-test check-all update-scp format train train-ctc train-acq tsan tsan-test help
