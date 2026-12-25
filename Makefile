@@ -91,7 +91,7 @@ test_contest.wav: gen_contest_test
 gen_ctc_data: gen_ctc_data.c nn_morse.c nn_ggml.c morse_table.c tracker.c fft.c nn_morse.h nn_ggml.h nn_config.h nn_ctc_v10.h
 	$(CC) $(TRAIN_CFLAGS) -o $@ $(filter %.c,$^) -lm -lpthread -ldl
 
-TRAIN_GGML_C := $(if $(filter 1,$(USE_GGML)),nn_ggml.c,)
+TRAIN_GGML_C := $(if $(filter 1,$(USE_GGML)),nn_ggml.c nn_ggml_train.c,)
 TRAIN_GGML_LIBS := $(if $(filter 1,$(USE_GGML)),-lggml -lggml-base,)
 
 train_nn_ctc: train_nn_ctc.c $(TRAIN_GGML_C) nn_morse.h nn_ggml.h nn_config.h nn_ctc_v10.h
