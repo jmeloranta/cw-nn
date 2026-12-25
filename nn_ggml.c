@@ -119,6 +119,38 @@ static void upload_dw_kernel(struct ggml_tensor *dst,
   ggml_backend_tensor_set(dst, diag, 0, sizeof(diag));
 }
 
+#define SET_T(t, arr) ggml_backend_tensor_set((t), (arr), 0, sizeof(arr))
+
+static void upload_conv_kernel_5(struct ggml_tensor *dst,
+                                 const float w[CTC10_C1][5][CTC10_FEAT]) {
+  static float tr[CTC10_C1][CTC10_FEAT][5];
+  for (int o = 0; o < CTC10_C1; o++)
+    for (int c = 0; c < CTC10_FEAT; c++)
+      for (int k = 0; k < 5; k++)
+        tr[o][c][k] = w[o][k][c];
+  ggml_backend_tensor_set(dst, tr, 0, sizeof(tr));
+}
+
+static void upload_conv_kernel_3(struct ggml_tensor *dst,
+                                 const float w[CTC10_D][3][CTC10_C1]) {
+  static float tr[CTC10_D][CTC10_C1][3];
+  for (int o = 0; o < CTC10_D; o++)
+    for (int c = 0; c < CTC10_C1; c++)
+      for (int k = 0; k < 3; k++)
+        tr[o][c][k] = w[o][k][c];
+  ggml_backend_tensor_set(dst, tr, 0, sizeof(tr));
+}
+
+static void upload_dw_kernel(struct ggml_tensor *dst,
+                             const float wdw[CTC10_D][5]) {
+  static float diag[CTC10_D][CTC10_D][5];
+  memset(diag, 0, sizeof(diag));
+  for (int d = 0; d < CTC10_D; d++)
+    for (int k = 0; k < 5; k++)
+      diag[d][d][k] = wdw[d][k];
+  ggml_backend_tensor_set(dst, diag, 0, sizeof(diag));
+}
+
 int nn_ggml_upload_weights(const float *blob, size_t n_floats) {
   if (!g_initialized || !blob || n_floats != (size_t)CTC10_N_PARAMS)
     return 0;
@@ -190,9 +222,9 @@ int nn_ggml_upload_weights(const float *blob, size_t n_floats) {
     return 0;
   }
 
-  SET_T(w_ws1, net->ws1);
+  upload_conv_kernel_5(w_ws1, net->ws1);
   SET_T(w_bs1, net->bs1);
-  SET_T(w_ws2, net->ws2);
+  upload_conv_kernel_3(w_ws2, net->ws2);
   SET_T(w_bs2, net->bs2);
   for (int b = 0; b < CTC10_BLOCKS; b++) {
     const CtcBlockV10 *sb = &net->blk[b];
@@ -230,6 +262,7 @@ int nn_ggml_upload_weights(const float *blob, size_t n_floats) {
   return 1;
 }
 #undef SET_T
+
 static struct ggml_tensor *apply_ln(struct ggml_context *ctx,
                                     struct ggml_tensor *x,
                                     struct ggml_tensor *g,
