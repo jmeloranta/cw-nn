@@ -354,7 +354,7 @@ tsan-test: $(TSAN_TARGET) test_contest.wav
 	fi
 
 clean:
-	rm -rf *.o *.d $(TARGET) $(TSAN_TARGET) $(TSAN_DIR) tsan.log.* $(TESTS) $(NN_TOOLS) $(WAVS) nn_train_data.bin nn_wpm_data.bin nn_ctc_data.bin nn_acq_data.bin *.tmp *~
+	rm -rf *.o *.d $(TARGET) $(TSAN_TARGET) $(TSAN_DIR) tsan.log.* $(TESTS) $(NN_TOOLS) $(WAVS) *.tmp *~
 
 distclean: clean clean-weights
 	rm -f real_iaru.bin
