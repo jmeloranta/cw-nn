@@ -86,7 +86,7 @@ gen_contest_test: gen_contest_test.c
 
 test_contest.wav: gen_contest_test
 	./$<
-# --- CTC Dataset, Training & Off-Air Fine-Tuning ---
+# --- CTC Dataset, Training & Off-Air Fine-Tuning (Manual Only) ---
 
 gen_ctc_data: gen_ctc_data.c nn_morse.c nn_ggml.c morse_table.c tracker.c fft.c nn_morse.h nn_ggml.h nn_config.h nn_ctc_v10.h
 	$(CC) $(TRAIN_CFLAGS) -o $@ $(filter %.c,$^) -lm -lpthread -ldl
@@ -97,11 +97,13 @@ TRAIN_GGML_LIBS := $(if $(filter 1,$(USE_GGML)),-lggml -lggml-base,)
 train_nn_ctc: train_nn_ctc.c $(TRAIN_GGML_C) nn_morse.h nn_ggml.h nn_config.h nn_ctc_v10.h
 	$(CC) $(TRAIN_CFLAGS) $(if $(filter 1,$(USE_GGML)),-DUSE_GGML,) -o $@ $(filter %.c,$^) $(TRAIN_GGML_LIBS) -lm
 
+ifneq ($(filter train train-ctc finetune-ctc nn_ctc_data.bin nn_ctc_weights.h,$(MAKECMDGOALS)),)
 nn_ctc_data.bin: gen_ctc_data $(NOISE_WAV)
 	./gen_ctc_data 180000 $@.tmp $(NOISE_WAV) && mv -f $@.tmp $@
 
 nn_ctc_weights.h: train_nn_ctc nn_ctc_data.bin
 	rm -f $@ && ./train_nn_ctc nn_ctc_data.bin 28
+endif
 
 real_iaru.bin: $(TARGET) Winrad_20090913_202519Z_7020kHz.wav
 	@set -e; \
