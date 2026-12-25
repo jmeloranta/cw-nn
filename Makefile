@@ -262,15 +262,16 @@ nn-iaru-contest-test: $(TARGET) Winrad_20090913_202519Z_7020kHz.wav
 
 iaru-fullband-test: $(TARGET) Winrad_20090913_202519Z_7020kHz.wav
 	@set -e; \
-	echo "=== Winrad_20090913_202519Z_7020kHz.wav Full-Band 48 kHz (NN, --iq-offset -20, iaru.lua) ==="; \
-	out=$$(./$(TARGET) -q --no-nb --nn --iq --iq-offset -20 --lua scripts/iaru.lua Winrad_20090913_202519Z_7020kHz.wav); \
+	echo "=== Winrad_20090913_202519Z_7020kHz.wav Full-Band 48 kHz (NN + hybrid-spots, --iq-offset -24, iaru.lua) ==="; \
+	out=$$(./$(TARGET) -q --no-nb --nn --hybrid-spots --iq --iq-offset -24 --lua scripts/iaru.lua Winrad_20090913_202519Z_7020kHz.wav); \
 	spots=$$(echo "$$out" | grep -E '\[SPOT.?\] ' | awk '{print $$3}' | sort -u | wc -l); \
 	scp_spots=$$(echo "$$out" | grep -E '\[SPOT\*\] ' | awk '{print $$3}' | sort -u | wc -l); \
 	sp_ver=$$(echo "$$out" | grep -E '\[S&P\*\] ' | awk '{print $$3}' | sort -u | wc -l); \
 	sp_all=$$(echo "$$out" | grep -E '\[S&P.?\] ' | awk '{print $$3}' | sort -u | wc -l); \
 	total_ver=$$(echo "$$out" | grep -E '\[(SPOT|S&P)\*\] ' | awk '{print $$3}' | sort -u | wc -l); \
 	echo "Full-band unique spots: $$spots ($$scp_spots MASTER.SCP, $$sp_ver/$$sp_all S&P verified, $$total_ver total verified)"; \
-	test "$$scp_spots" -ge 65 || { echo "FAIL: expected >= 65 MASTER.SCP spots across full 48 kHz span, got $$scp_spots"; exit 1; }
+	test "$$scp_spots" -ge 70 || { echo "FAIL: expected >= 70 MASTER.SCP spots across full 48 kHz span, got $$scp_spots"; exit 1; }; \
+	test "$$total_ver" -ge 105 || { echo "FAIL: expected >= 105 total verified spots across full 48 kHz span, got $$total_ver"; exit 1; }
 
 check-all: tests nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test
 
@@ -354,7 +355,7 @@ help:
 	@echo "    nn-contest-test        Run NN contest test (contest.lua)"
 	@echo "    iaru-contest-test      Run Viterbi IARU contest capture test (iaru.lua)"
 	@echo "    nn-iaru-contest-test   Run NN IARU contest capture test (iaru.lua)"
-	@echo "    iaru-fullband-test     Run NN full-band 48 kHz IARU capture test (--iq-offset -20)"
+	@echo "    iaru-fullband-test     Run NN + hybrid full-band 48 kHz IARU capture test (--iq-offset -24)"
 	@echo "    check-all              Run all regression and contest tests"
 	@echo "    tsan-test              Run ThreadSanitizer race-detection test"
 	@echo ""
