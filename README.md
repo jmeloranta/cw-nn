@@ -24,7 +24,8 @@ hybrid neural network + Viterbi decoding pipeline.
   multi-caller CW pileups with complex 5-probe and sub-hop I/Q features,
   Kalman AFC pull-in, and long-window DX integration), `MASTER.SCP` / ITU
   callsign beam search, multi-hypothesis speed locking, hand-key/Farnsworth
-  timing tolerance, neural WPM estimation, and cross-word reranking.
+  timing tolerance, neural WPM estimation, cross-word reranking, and optional
+  shadow-Viterbi `MASTER.SCP` spot rescue (`--hybrid-spots`).
 - **Lua Post-Processing & Spot Extraction:** Isolates per-tracker Lua VMs with
   live hot-reload switching from the CLI (`--lua <script>`) or the GTK4
   `Settings` popover. Delegates token arbitration, spot-trigger extraction, and
@@ -96,6 +97,7 @@ make train-acq
 
 # Headless mode with IARU HF Championship or CQ WW CW contest profiles
 ./skimmer -q --nn --iq --lua scripts/iaru.lua Winrad_20090913_202519Z_7020kHz.wav
+./skimmer -q --nn --hybrid-spots --iq --lua scripts/iaru.lua Winrad_20090913_202519Z_7020kHz.wav
 ./skimmer -q --nn --lua scripts/cqww.lua test_contest.wav
 
 # Headless mode with general band / ragchew profile or raw pass-through mode
@@ -129,8 +131,9 @@ make train-acq
 # Disable background HamDB lookups at launch
 CWSKIMMER_NO_ONLINE_VERIFY=1 ./skimmer -q --nn test_contest.wav
 
-# Launch the GTK4 graphical waterfall & channel monitor
+# Launch the GTK4 graphical waterfall & channel monitor (optionally with --hybrid-spots)
 ./skimmer
+./skimmer --hybrid-spots
 ```
 
 ## Lua Profiles
