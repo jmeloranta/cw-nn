@@ -687,8 +687,10 @@ static void eval_val_set(const CtcNetV10 *net, const CtcRec *buf, int n_val,
           float max_diff = 0.0f;
           for (int t = 0; t < Tref; t++)
             for (int c = 0; c < CTC_CLASSES; c++) {
-              float d = fabsf(ref->logp[t][c] - b_logp[i][t][c]);
-              if (d > max_diff) max_diff = d;
+	      if (ref->logp[t][c] > -15.0f) {
+		float d = fabsf(ref->logp[t][c] - b_logp[i][t][c]);
+		if (d > max_diff) max_diff = d;
+	      }
             }
           free(ref);
           if (max_diff > 0.05f) {

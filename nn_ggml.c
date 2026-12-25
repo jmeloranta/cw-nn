@@ -354,7 +354,7 @@ int nn_ggml_ctc_eval_batch(
     float *fp = &out_logp[0][0][0];
     size_t tot = (size_t)batch * CTC10_T * CTC10_CLASSES;
     for (size_t i = 0; i < tot; i++)
-      fp[i] = logf(fp[i] > 1e-12f ? fp[i] : 1e-12f);
+      fp[i] = logf(fp[i] > 1e-30f ? fp[i] : 1e-30f);
   }
   ggml_free(ctx);
   pthread_mutex_unlock(&g_ggml_lock);
