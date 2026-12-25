@@ -20,12 +20,14 @@ hybrid neural network + Viterbi decoding pipeline.
   time-frequency patches to detect weak DX stations while rejecting key clicks,
   unkeyed carriers, and window sidelobes before allocating tracker slots.
 - **Hybrid Neural Network & Viterbi Decoding:** Combines a spectro-temporal
-  element/gap CNN, a 36-feature `CTC v9` BiGRU sequence decoder (trained on
-  multi-caller CW pileups with complex 5-probe and sub-hop I/Q features,
-  Kalman AFC pull-in, and long-window DX integration), `MASTER.SCP` / ITU
-  callsign beam search, multi-hypothesis speed locking, hand-key/Farnsworth
-  timing tolerance, neural WPM estimation, cross-word reranking, and optional
-  shadow-Viterbi `MASTER.SCP` spot rescue (`--hybrid-spots`).
+  element/gap CNN, a 36-feature `CTC v10` Dilated Depthwise-Separable Conv1D +
+  4-head Relative-Bias Multi-Head Self-Attention (MHSA) sequence decoder (with
+  dual-hypothesis speed batching, optional `ggml` Vulkan/GPU acceleration,
+  complex 5-probe and sub-hop I/Q features, Kalman AFC pull-in, and long-window
+  DX integration), `MASTER.SCP` / ITU callsign beam search, multi-hypothesis
+  speed locking, hand-key/Farnsworth timing tolerance, neural WPM estimation,
+  cross-word reranking, and optional shadow-Viterbi `MASTER.SCP` spot rescue
+  (`--hybrid-spots`).
 - **Lua Post-Processing & Spot Extraction:** Isolates per-tracker Lua VMs with
   live hot-reload switching from the CLI (`--lua <script>`) or the GTK4
   `Settings` popover. Delegates token arbitration, spot-trigger extraction, and
@@ -53,20 +55,25 @@ hybrid neural network + Viterbi decoding pipeline.
   `pkg-config`
 - **Libraries:** `gtk4` (`libgtk-4-dev`), Lua (`lua5.4`, `lua5.3`, `lua`, or
   `luajit` development package via `pkg-config`), `libm`, `libpthread`, `libdl`
+- **Optional GPU Acceleration:** `ggml` (`libggml` + `libggml-base` with
+  Vulkan, CUDA, or Metal backend) enabled via `make USE_GGML=1`
 - **Optional Network Support:** `libcurl` (`libcurl4-openssl-dev`) for
   KiwiSDR/SpyServer directory refreshes and background HamDB lookups (disable at
   launch with `CWSKIMMER_NO_ONLINE_VERIFY=1` or toggle live in `Settings`)
 - **Optional Hardware Support:** Airspy / Airspy HF+ via `spyserver` (built-in
   TCP/IP client); `librtlsdr` (`librtlsdr-dev`) for direct RTL-SDR USB capture
 - **Optional Formatting:** `clang-format` (`sudo apt install clang-format`)
-
 ## Building
 
 ### Standard Build (Using Pre-Trained Weights)
 If `nn_weights.h`, `nn_wpm_weights.h`, `nn_rerank_weights.h`,
 `nn_ctc_weights.h`, and `nn_acq_weights.h` are already present:
 ```bash
+# Standard CPU build
 make
+
+# GPU-accelerated build (Vulkan / CUDA / Metal via ggml)
+make USE_GGML=1
 ```
 
 ### Training & Fine-Tuning from Scratch
@@ -78,20 +85,21 @@ directory:
 # Full data generation and training from scratch
 make train
 
-# Retrain only the CTC CRNN (with validation CER plateau LR decay & early stopping)
-make train-ctc
+# Retrain only the CTC v10 sequence model (pass USE_GGML=1 for GPU validation)
+make USE_GGML=1 train-ctc
 
 # Dump verified off-air CTC records and fine-tune existing nn_ctc_weights.h
 make real_iaru.bin
-make finetune-ctc
+make USE_GGML=1 finetune-ctc
 
 # Or invoke train_nn_ctc directly with custom off-air mixing ratio
 ./train_nn_ctc nn_ctc_data.bin 12 --finetune --mix real_iaru.bin --mix-pct 15
-make
+make USE_GGML=1
 
 # Retrain only the 2D Acquisition CNN
 make train-acq
 ```
+
 ## Usage
 
 ```bash
@@ -138,7 +146,6 @@ CWSKIMMER_NO_ONLINE_VERIFY=1 ./skimmer -q --nn test_contest.wav
 ./skimmer
 ./skimmer --hybrid-spots
 ```
-
 ## Lua Profiles
 - `scripts/contest.lua` (default): Contest token arbitration across Viterbi,
   CTC, and `MASTER.SCP` candidates, post-`TU` sign-off recovery, QSK-clipped
@@ -174,7 +181,8 @@ make tsan-test
 # Format C source and header files
 make format
 
-# Clean build artifacts (preserves .bin datasets), or distclean to remove all datasets and weights
+# Clean build artifacts (preserves trained weight headers and .bin datasets),
+# or distclean to remove all datasets and weights
 make clean
 make distclean
 ```
