@@ -639,6 +639,7 @@ static float contest_bigram_bonus(CwTokKind prev, CwTokKind cur) {
     return 0.35f;
   return 0.0f;
 }
+
 static int is_valid_portable_suffix(const char *suf, int slen, int partial) {
   if (slen <= 0)
     return partial ? 1 : 0;
@@ -659,6 +660,7 @@ static int is_valid_portable_suffix(const char *suf, int slen, int partial) {
           strcmp(suf, "AM") == 0 || strcmp(suf, "LH") == 0 ||
           strcmp(suf, "KT") == 0);
 }
+
 static int is_exchange_number(const char *w, int wlen) {
   if (wlen < 1 || wlen > 4)
     return 0;
@@ -707,6 +709,7 @@ static float ctc_prefix_lm_bonus(const char *s, int len) {
     return 0.20f;
   return 0.0f;
 }
+
 static float ctc_word_bonus(const char *w, int wlen) {
   if (wlen < 2)
     return 0.0f;
@@ -738,6 +741,7 @@ static float ctc_word_bonus(const char *w, int wlen) {
     return 0.55f;
   return 0.0f;
 }
+
 static float ctc_final_lm_bonus(const char *s, int len) {
   float total = 0.0f;
   CwTokKind prev_kind = CW_TOK_NONE;
@@ -762,6 +766,7 @@ static float ctc_final_lm_bonus(const char *s, int len) {
   }
   return total;
 }
+
 typedef struct {
   char seq[24];
   int len;
@@ -769,6 +774,7 @@ typedef struct {
   float pnb;
   float lm;
 } CtcBeam;
+
 static void ctc_beam_insert(CtcBeam *arr, int *cnt, int cap, const char *seq,
                             int len, float pb, float pnb, float lm) {
   for (int i = 0; i < *cnt; i++) {
@@ -809,6 +815,26 @@ static void ctc_beam_insert(CtcBeam *arr, int *cnt, int cap, const char *seq,
     b->pnb = pnb;
     b->lm = lm;
   }
+}
+
+static float ctc_word_end_bonus(const char *seq, int len, int use_scp) {
+  if (len < 2)
+    return 0.0f;
+  int ws = len;
+  while (ws > 0 && seq[ws - 1] != ' ')
+    ws--;
+  int wlen = len - ws;
+  if (wlen < 2 || wlen >= 16)
+    return 0.0f;
+  char wbuf[16];
+  memcpy(wbuf, seq + ws, (size_t)wlen);
+  wbuf[wlen] = '\0';
+  if (is_cw_lex_prefix_or_exact(wbuf, 1) ||
+      (use_scp && wlen >= 4 && calldb_exists_or_base(wbuf, wlen)))
+    return 0.35f;
+  if (wlen >= 3 && is_itu_callsign_shape(wbuf, wlen))
+    return 0.25f;
+  return 0.0f;
 }
 
 int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
@@ -943,10 +969,13 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
       float prev_pfx_lm = ctc_prefix_lm_bonus(b->seq, b->len);
       ctc_beam_insert(next_beams, &n_next, 96, b->seq, b->len,
                       p_tot + logp[blank], -1e30f, b->lm);
+      int space_handled = 0;
       for (int ki = 0; ki < TOP_K; ki++) {
         int c = top_c[ki];
+        if (c == NN_CTC_SPACE_ID)
+          space_handled = 1;
         char ch = (logp[c] >= NN_CFG_CTC_MIN_CONF_LOGP) ? id_to_char(c) : '\0';
-	if (ch == '\0' ||
+        if (ch == '\0' ||
             (ch == ' ' && (b->len == 0 || b->seq[b->len - 1] == ' ')))
           continue;
         if (b->len > 0 && b->seq[b->len - 1] == ch) {
@@ -964,23 +993,8 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
                             b->pb + logp[c], nlm);
           }
         } else if ((unsigned)b->len < 22u) {
-          float word_done_bonus = 0.0f;
-          if (ch == ' ' && b->len >= 2) {
-            int ws = b->len;
-            while (ws > 0 && b->seq[ws - 1] != ' ')
-              ws--;
-            int wlen = b->len - ws;
-            if (wlen >= 2 && wlen < 16) {
-              char wbuf[16];
-              memcpy(wbuf, b->seq + ws, (size_t)wlen);
-              wbuf[wlen] = '\0';
-              if (is_cw_lex_prefix_or_exact(wbuf, 1) ||
-                  (use_scp && wlen >= 4 && calldb_exists_or_base(wbuf, wlen)))
-                word_done_bonus = 0.35f;
-              else if (wlen >= 3 && is_itu_callsign_shape(wbuf, wlen))
-                word_done_bonus = 0.25f;
-            }
-          }
+          float word_done_bonus =
+              (ch == ' ') ? ctc_word_end_bonus(b->seq, b->len, use_scp) : 0.0f;
           char nseq[24];
           size_t bl = (size_t)b->len;
           memcpy(nseq, b->seq, bl);
@@ -993,37 +1007,17 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
                           p_tot + logp[c], nlm);
         }
       }
-      if (b->len > 0 && b->seq[b->len - 1] != ' ' &&
+      if (!space_handled && b->len > 0 && b->seq[b->len - 1] != ' ' &&
           logp[NN_CTC_SPACE_ID] >= -6.0f && (unsigned)b->len < 22u) {
-        int already_in_top = 0;
-        for (int ki = 0; ki < TOP_K; ki++)
-          if (top_c[ki] == NN_CTC_SPACE_ID)
-            already_in_top = 1;
-        if (!already_in_top) {
-          int ws = b->len;
-          while (ws > 0 && b->seq[ws - 1] != ' ')
-            ws--;
-          int wlen = b->len - ws;
-          float word_done_bonus = 0.0f;
-          if (wlen >= 2 && wlen < 16) {
-            char wbuf[16];
-            memcpy(wbuf, b->seq + ws, (size_t)wlen);
-            wbuf[wlen] = '\0';
-            if (is_cw_lex_prefix_or_exact(wbuf, 1) ||
-                (use_scp && wlen >= 4 && calldb_exists_or_base(wbuf, wlen)))
-              word_done_bonus = 0.35f;
-            else if (wlen >= 3 && is_itu_callsign_shape(wbuf, wlen))
-              word_done_bonus = 0.25f;
-          }
-          char nseq[24];
-          size_t bl = (size_t)b->len;
-          memcpy(nseq, b->seq, bl);
-          nseq[bl] = ' ';
-          nseq[bl + 1] = '\0';
-          float nlm = b->lm - prev_pfx_lm + word_done_bonus;
-          ctc_beam_insert(next_beams, &n_next, 96, nseq, (int)bl + 1, -1e30f,
-                          p_tot + logp[NN_CTC_SPACE_ID], nlm);
-        }
+        char nseq[24];
+        size_t bl = (size_t)b->len;
+        memcpy(nseq, b->seq, bl);
+        nseq[bl] = ' ';
+        nseq[bl + 1] = '\0';
+        float nlm =
+            b->lm - prev_pfx_lm + ctc_word_end_bonus(b->seq, b->len, use_scp);
+        ctc_beam_insert(next_beams, &n_next, 96, nseq, (int)bl + 1, -1e30f,
+                        p_tot + logp[NN_CTC_SPACE_ID], nlm);
       }
     }
     for (int i = 0; i < n_next - 1; i++) {
