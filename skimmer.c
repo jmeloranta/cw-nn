@@ -144,6 +144,7 @@ static void print_usage(const char *prog) {
   printf("      --lua <script>       Lua token post-processing profile\n");
   printf("      --telnet [port]      Start Telnet DX server (default: 7300)\n");
   printf("      --nn / --no-nn       Enable/disable neural decoder + WPM\n");
+  printf("      --hybrid-spots       Rescue MASTER.SCP spots from shadow Viterbi decode\n");
   printf("      --nn-wpm / --no-nn-wpm  Toggle neural WPM independently\n");
   printf("      --iq                 Stereo I/Q WAV (+1500 Hz IF + AGC)\n");
   printf("      --iq-offset <khz>    Pan I/Q baseband offset in kHz\n");
@@ -237,6 +238,10 @@ static int parse_args(int argc, char **argv, DecoderState *state,
       state->use_nn_wpm = 1;
     } else if (strcmp(a, "--no-nn-wpm") == 0) {
       state->use_nn_wpm = 0;
+    } else if (strcmp(a, "--no-nn-wpm") == 0) {
+      state->use_nn_wpm = 0;
+    } else if (strcmp(a, "--hybrid-spots") == 0) {
+      state->hybrid_spots = 1;
     } else if (strcmp(a, "--iq") == 0) {
       state->iq_mode = 1;
       if (!monitor_explicit)

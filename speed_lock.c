@@ -529,6 +529,37 @@ static void dump_verified_ctc_record(DecoderState *state,
     state->ctc_dump_count++;
   ma_mutex_unlock(&state->ctc_dump_mutex);
 }
+
+static void append_shadow_viterbi_word(DecoderState *state, StationTracker *st,
+                                     const char *vit_word, int add_space) {
+  if (!state || !state->hybrid_spots || !st || !st->verified || !vit_word ||
+      vit_word[0] == '\0' || has_bad_qmark(vit_word) ||
+      is_sidelobe_dit_chatter(vit_word))
+    return;
+  char corrected[64];
+  correct_callsign_with_db(st, vit_word, corrected, sizeof(corrected));
+  size_t add_len = strlen(corrected) + (add_space ? 1 : 0);
+  if (add_len == 0 || add_len >= TEXT_VIEW_LEN)
+    return;
+  if (st->vit_log_len + (int)add_len > TEXT_VIEW_LEN) {
+    int drop = (st->vit_log_len + (int)add_len) - TEXT_VIEW_LEN;
+    if (drop >= st->vit_log_len) {
+      st->vit_log_len = 0;
+    } else {
+      memmove(st->vit_log_buf, st->vit_log_buf + drop,
+              (size_t)(st->vit_log_len - drop));
+      st->vit_log_len -= drop;
+    }
+  }
+  size_t clen = strlen(corrected);
+  memcpy(st->vit_log_buf + st->vit_log_len, corrected, clen);
+  st->vit_log_len += (int)clen;
+  if (add_space && st->vit_log_len < TEXT_VIEW_LEN)
+    st->vit_log_buf[st->vit_log_len++] = ' ';
+  st->vit_log_buf[st->vit_log_len] = '\0';
+  spotter_process_shadow_viterbi(state, st);
+}
+
 void flush_viterbi_window(DecoderState *state, StationTracker *st,
                           int add_word_space) {
   if (st->viterbi_len <= 0) {
@@ -827,5 +858,9 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
     return;
   }
   emit_word_and_space(state, st, decoded_word, add_word_space);
+  if (state->hybrid_spots && strcmp(orig_vit_word, decoded_word) != 0)
+    append_shadow_viterbi_word(state, st, orig_vit_word, add_word_space);
+  else if (state->hybrid_spots)
+    append_shadow_viterbi_word(state, st, decoded_word, add_word_space);
   st->viterbi_len = 0;
 }

@@ -11,5 +11,6 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
 int snap_contest_keyword(const StationTracker *st, char *word, size_t cap);
 void correct_callsign_with_db(StationTracker *st, const char *in_word,
                               char *out_word, size_t out_cap);
+void spotter_process_shadow_viterbi(DecoderState *state, StationTracker *st);
 
 #endif

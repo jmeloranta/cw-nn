@@ -110,6 +110,8 @@ typedef struct {
   int text_len;
   char log_buf[128];
   int log_idx;
+  char vit_log_buf[TEXT_VIEW_LEN + 1];
+  int vit_log_len;
   char last_callsign[16];
   char runner_callsign[16];
 
@@ -155,6 +157,7 @@ typedef struct {
   int telnet_port;
   int use_nn_decoder;
   int use_nn_wpm;
+  int hybrid_spots;
   int iq_mode;
   double iq_offset_khz;
   int rtlsdr_mode;
