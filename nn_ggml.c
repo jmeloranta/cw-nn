@@ -109,6 +109,16 @@ upload_rel_bias(struct ggml_tensor *dst,
 }
 #define SET_T(t, arr) ggml_backend_tensor_set((t), (arr), 0, sizeof(arr))
 
+static void upload_dw_kernel(struct ggml_tensor *dst,
+                             const float wdw[CTC10_D][5]) {
+  static float diag[CTC10_D][CTC10_D][5];
+  memset(diag, 0, sizeof(diag));
+  for (int d = 0; d < CTC10_D; d++)
+    for (int k = 0; k < 5; k++)
+      diag[d][d][k] = wdw[d][k];
+  ggml_backend_tensor_set(dst, diag, 0, sizeof(diag));
+}
+
 int nn_ggml_upload_weights(const float *blob, size_t n_floats) {
   if (!g_initialized || !blob || n_floats != (size_t)CTC10_N_PARAMS)
     return 0;
@@ -142,7 +152,8 @@ int nn_ggml_upload_weights(const float *blob, size_t n_floats) {
     GgmlBlockV10 *gb = &w_blk[b];
     gb->ln1_g = ggml_new_tensor_1d(g_weight_ctx, GGML_TYPE_F32, CTC10_D);
     gb->ln1_b = ggml_new_tensor_1d(g_weight_ctx, GGML_TYPE_F32, CTC10_D);
-    gb->wdw = ggml_new_tensor_3d(g_weight_ctx, GGML_TYPE_F32, 5, 1, CTC10_D);
+    gb->wdw =
+        ggml_new_tensor_3d(g_weight_ctx, GGML_TYPE_F32, 5, CTC10_D, CTC10_D);
     gb->bdw = ggml_new_tensor_1d(g_weight_ctx, GGML_TYPE_F32, CTC10_D);
     gb->wpw = ggml_new_tensor_2d(g_weight_ctx, GGML_TYPE_F32, CTC10_D, CTC10_D);
     gb->bpw = ggml_new_tensor_1d(g_weight_ctx, GGML_TYPE_F32, CTC10_D);
@@ -188,7 +199,7 @@ int nn_ggml_upload_weights(const float *blob, size_t n_floats) {
     GgmlBlockV10 *db = &w_blk[b];
     SET_T(db->ln1_g, sb->ln1_g);
     SET_T(db->ln1_b, sb->ln1_b);
-    SET_T(db->wdw, sb->wdw);
+    upload_dw_kernel(db->wdw, sb->wdw);
     SET_T(db->bdw, sb->bdw);
     SET_T(db->wpw, sb->wpw);
     SET_T(db->bpw, sb->bpw);
@@ -246,46 +257,6 @@ static struct ggml_tensor *conv1d_3d(struct ggml_context *ctx,
   return ggml_cont(ctx, ggml_permute(ctx, yt, 1, 0, 2, 3));
 }
 
-/* Batch-safe dilated depthwise Conv1D on x[D, T, B] with wdw[5, 1, D] */
-static struct ggml_tensor *
-dw_conv1d_3d(struct ggml_context *ctx, struct ggml_tensor *x,
-             struct ggml_tensor *w, struct ggml_tensor *b, int dil) {
-  int batch = (int)x->ne[2];
-  size_t s1 = x->nb[1], s2 = x->nb[2];
-  struct ggml_tensor *wt = ggml_cont(ctx, ggml_permute(ctx, w, 2, 1, 0, 3));
-  struct ggml_tensor *acc = NULL;
-  for (int k = 0; k < 5; k++) {
-    int shift = (k - 2) * dil;
-    int t0 = (shift < 0) ? -shift : 0;
-    int t1 = (shift > 0) ? (CTC10_T - shift) : CTC10_T;
-    int len = t1 - t0;
-    if (len <= 0)
-      continue;
-    struct ggml_tensor *wk =
-        ggml_view_3d(ctx, wt, CTC10_D, 1, 1, wt->nb[1], wt->nb[2],
-                     (size_t)k * wt->nb[2]);
-    struct ggml_tensor *xs =
-        ggml_view_3d(ctx, x, CTC10_D, len, batch, s1, s2, (size_t)t0 * s1);
-    struct ggml_tensor *prod = ggml_mul(ctx, xs, wk);
-    int pad_l = t0 + shift;
-    int pad_r = CTC10_T - (pad_l + len);
-    if (pad_l > 0) {
-      struct ggml_tensor *zl =
-          ggml_new_tensor_3d(ctx, GGML_TYPE_F32, CTC10_D, pad_l, batch);
-      ggml_set_zero(zl);
-      prod = ggml_concat(ctx, zl, prod, 1);
-    }
-    if (pad_r > 0) {
-      struct ggml_tensor *zr =
-          ggml_new_tensor_3d(ctx, GGML_TYPE_F32, CTC10_D, pad_r, batch);
-      ggml_set_zero(zr);
-      prod = ggml_concat(ctx, prod, zr, 1);
-    }
-    acc = acc ? ggml_add(ctx, acc, prod) : prod;
-  }
-  return ggml_add(ctx, acc, ggml_reshape_3d(ctx, b, CTC10_D, 1, 1));
-}
-
 int nn_ggml_ctc_eval_batch(
     int batch, const float frames_batch[][NN_GGML_T][NN_GGML_FEAT_DIM],
     float out_logp[][CTC10_T][NN_GGML_CLASSES]) {
@@ -312,8 +283,9 @@ int nn_ggml_ctc_eval_batch(
   for (int b = 0; b < CTC10_BLOCKS; b++) {
     GgmlBlockV10 *gb = &w_blk[b];
     struct ggml_tensor *h = apply_ln(ctx, x, gb->ln1_g, gb->ln1_b);
-    h = ggml_leaky_relu(ctx, dw_conv1d_3d(ctx, h, gb->wdw, gb->bdw, dils[b]),
-                        0.05f, true);
+    h = ggml_leaky_relu(
+        ctx, conv1d_3d(ctx, h, gb->wdw, gb->bdw, 1, 2 * dils[b], dils[b], CTC10_D),
+        0.05f, true);
     h = ggml_leaky_relu(ctx, lin_3d(ctx, h, gb->wpw, gb->bpw, CTC10_D), 0.05f,
                         true);
     x = ggml_add(ctx, x, h);
