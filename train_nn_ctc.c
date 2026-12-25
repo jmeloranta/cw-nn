@@ -453,8 +453,11 @@ static void ctc_bwd(const CtcNetV10 *m, CtcNetV10 *g,
       }
     }
 }
+
 static float ctc_loss_and_grad(const CtcCacheV10 *ca, int T, const int *lbl,
                                int L, float dlogits[CTC_T][CTC_CLASSES]) {
+  if (L <= 0 || L > CTC_MAX_LABEL)
+    return 0.0f;
   int S = 2 * L + 1;
   if (S > T)
     return 0.0f;
