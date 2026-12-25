@@ -31,7 +31,7 @@ static pthread_mutex_t g_ggml_lock = PTHREAD_MUTEX_INITIALIZER;
 static ggml_backend_t g_backend = NULL;
 static ggml_backend_buffer_t g_weight_buf = NULL;
 static struct ggml_context *g_weight_ctx = NULL;
-static GgmlEvalSlot g_slot1 = {0}, g_slot64 = {0};
+static GgmlEvalSlot g_slot1 = {0}, g_slot2 = {0}, g_slot64 = {0};
 static char g_dev_name[128] = "disabled";
 static int g_initialized = 0, g_is_gpu = 0, g_weights_ready = 0;
 
@@ -93,6 +93,7 @@ int nn_ggml_init(void) {
 void nn_ggml_shutdown(void) {
   pthread_mutex_lock(&g_ggml_lock);
   free_eval_slot(&g_slot1);
+  free_eval_slot(&g_slot2);
   free_eval_slot(&g_slot64);
   if (g_weight_buf) {
     ggml_backend_buffer_free(g_weight_buf);
@@ -252,6 +253,7 @@ int nn_ggml_upload_weights(const float *blob, size_t n_floats) {
   pthread_mutex_lock(&g_ggml_lock);
   g_weights_ready = 0;
   free_eval_slot(&g_slot1);
+  free_eval_slot(&g_slot2);
   free_eval_slot(&g_slot64);
   if (g_weight_buf) { ggml_backend_buffer_free(g_weight_buf); g_weight_buf = NULL; }
   if (g_weight_ctx) { ggml_free(g_weight_ctx); g_weight_ctx = NULL; }
@@ -319,7 +321,9 @@ int nn_ggml_upload_weights(const float *blob, size_t n_floats) {
   SET_T(w_lnf_g, net->lnf_g); SET_T(w_lnf_b, net->lnf_b);
   SET_T(w_wcls, net->wcls);   SET_T(w_bcls, net->bcls);
 
-  g_weights_ready = build_eval_slot(&g_slot1, 1) && build_eval_slot(&g_slot64, NN_GGML_MAX_BATCH);
+  g_weights_ready = build_eval_slot(&g_slot1, 1) &&
+                    build_eval_slot(&g_slot2, 2) &&
+                    build_eval_slot(&g_slot64, NN_GGML_MAX_BATCH);
   pthread_mutex_unlock(&g_ggml_lock);
   return g_weights_ready;
 }
@@ -331,7 +335,7 @@ int nn_ggml_ctc_eval_batch(int batch,
   if (!nn_ggml_available() || batch <= 0 || batch > NN_GGML_MAX_BATCH || !frames_batch || !out_logp)
     return 0;
   pthread_mutex_lock(&g_ggml_lock);
-  GgmlEvalSlot *s = (batch == 1) ? &g_slot1 : &g_slot64;
+  GgmlEvalSlot *s = (batch == 1) ? &g_slot1 : ((batch == 2) ? &g_slot2 : &g_slot64);
   if (!s->gf) { pthread_mutex_unlock(&g_ggml_lock); return 0; }
   ggml_backend_tensor_set(s->inp, frames_batch, 0,
                           (size_t)batch * CTC10_T_IN * CTC10_FEAT * sizeof(float));
@@ -347,7 +351,6 @@ int nn_ggml_ctc_eval_batch(int batch,
   pthread_mutex_unlock(&g_ggml_lock);
   return (st == GGML_STATUS_SUCCESS) ? 1 : 0;
 }
-
 #else /* !USE_GGML */
 int nn_ggml_init(void) { return 0; }
 void nn_ggml_shutdown(void) {}

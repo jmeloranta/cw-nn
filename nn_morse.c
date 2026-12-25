@@ -294,6 +294,7 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
     nn->has_key_prob = 0;
   }
 }
+
 static void softmax_logp(const float *logits, int n, float *out_lp) {
   float mx = logits[0], sum_e = 0.0f;
   for (int i = 1; i < n; i++)
@@ -964,29 +965,8 @@ static int ctc10_eval_cpu(const CtcNetV10 *m,
   return T;
 }
 
-int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
-                               char *out_word, size_t out_cap,
-                               float *out_conf) {
-  if (out_word && out_cap > 0)
-    out_word[0] = '\0';
-  if (out_conf)
-    *out_conf = 0.0f;
-  if (!nn || !nn->enabled || !NN_CTC_HAS_WEIGHTS || nn->ctc_len < 16 ||
-      !out_word || out_cap < 2)
-    return 0;
-  static _Thread_local CtcNetV10 m_cache;
-  static _Thread_local int m_loaded = 0;
-  if (!m_loaded) {
-    memcpy(&m_cache, NN_CTC_BLOB, sizeof(m_cache));
-    m_loaded = 1;
-  }
-  static _Atomic int g_ggml_booted = 0;
-  if (atomic_exchange(&g_ggml_booted, 1) == 0) {
-    nn_ggml_init();
-    nn_ggml_upload_weights(NN_CTC_BLOB, (size_t)CTC10_N_PARAMS);
-  }
-  const CtcNetV10 *m = &m_cache;
-  int use_scp = (atomic_load(&g_ctc_beam_mode) != NN_BEAM_MODE_GENERAL);
+static int ctc_prepare_frames(const NNMorseState *nn, double target_dot_ms,
+                              float frames_out[CTC10_T_IN][CTC10_FEAT]) {
   int cap_stride = (nn->ctc_stride > 0) ? nn->ctc_stride : 1;
   int desired_stride =
       (target_dot_ms > 10.0)
@@ -999,25 +979,20 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
   int decimate = (desired_stride + cap_stride / 2) / cap_stride;
   if (decimate < 1)
     decimate = 1;
-  static _Thread_local float frames_in[CTC10_T_IN][CTC10_FEAT];
-  static _Thread_local float all_logp[CTC10_T][CTC10_CLASSES];
   int max_raw = CTC10_T_IN * decimate;
   int start_i = (nn->ctc_len > max_raw) ? (nn->ctc_len - max_raw) : 0;
   int T_in = 0;
   for (int i = start_i; i < nn->ctc_len && T_in < CTC10_T_IN; i += decimate)
-    memcpy(frames_in[T_in++], nn->ctc_frames[i], sizeof(float) * CTC10_FEAT);
-  if (T_in < 16)
-    return 0;
+    memcpy(frames_out[T_in++], nn->ctc_frames[i], sizeof(float) * CTC10_FEAT);
+  if (T_in > 0 && T_in < CTC10_T_IN)
+    memset(frames_out[T_in], 0,
+           (size_t)(CTC10_T_IN - T_in) * sizeof(float) * CTC10_FEAT);
+  return T_in;
+}
 
-  int T = 0;
-  if (T_in == CTC10_T_IN && nn_ggml_available() &&
-      nn_ggml_ctc_eval_batch(
-          1, (const float(*)[CTC10_T_IN][CTC10_FEAT])frames_in,
-          (float(*)[CTC10_T][CTC10_CLASSES])all_logp)) {
-    T = CTC10_T;
-  } else {
-    T = ctc10_eval_cpu(m, frames_in, T_in, all_logp);
-  }
+static int ctc_beam_search_logp(const float all_logp[CTC10_T][CTC10_CLASSES],
+                                int T, int use_scp, char *out_word,
+                                size_t out_cap, float *out_conf) {
   const int blank = NN_CTC_BLANK_ID, BEAM_W = 16, TOP_K = 6;
   CtcBeam beams[16], next_beams[96];
   int n_beams = 1;
@@ -1148,6 +1123,95 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
     *out_conf = clampf(c, 0.0f, 1.0f);
   }
   return wlen;
+}
+
+int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
+                               char *out_word, size_t out_cap,
+                               float *out_conf) {
+  if (out_word && out_cap > 0)
+    out_word[0] = '\0';
+  if (out_conf)
+    *out_conf = 0.0f;
+  if (!nn || !nn->enabled || !NN_CTC_HAS_WEIGHTS || nn->ctc_len < 16 ||
+      !out_word || out_cap < 2)
+    return 0;
+  static _Thread_local CtcNetV10 m_cache;
+  static _Thread_local int m_loaded = 0;
+  if (!m_loaded) {
+    memcpy(&m_cache, NN_CTC_BLOB, sizeof(m_cache));
+    m_loaded = 1;
+  }
+  static _Atomic int g_ggml_booted = 0;
+  if (atomic_exchange(&g_ggml_booted, 1) == 0) {
+    nn_ggml_init();
+    nn_ggml_upload_weights(NN_CTC_BLOB, (size_t)CTC10_N_PARAMS);
+  }
+  static _Thread_local float frames_in[CTC10_T_IN][CTC10_FEAT];
+  static _Thread_local float all_logp[CTC10_T][CTC10_CLASSES];
+  int T_in = ctc_prepare_frames(nn, target_dot_ms, frames_in);
+  if (T_in < 16)
+    return 0;
+  int use_scp = (atomic_load(&g_ctc_beam_mode) != NN_BEAM_MODE_GENERAL);
+
+  int T = 0;
+  if (T_in == CTC10_T_IN && nn_ggml_available() &&
+      nn_ggml_ctc_eval_batch(
+          1, (const float(*)[CTC10_T_IN][CTC10_FEAT])frames_in,
+          (float(*)[CTC10_T][CTC10_CLASSES])all_logp)) {
+    T = CTC10_T;
+  } else {
+    T = ctc10_eval_cpu(&m_cache, frames_in, T_in, all_logp);
+  }
+  return ctc_beam_search_logp(all_logp, T, use_scp, out_word, out_cap, out_conf);
+}
+
+int nn_morse_ctc_decode_dual(const NNMorseState *nn, double dot_a, double dot_b,
+                             char *out_a, size_t cap_a, float *conf_a,
+                             char *out_b, size_t cap_b, float *conf_b) {
+  if (out_a && cap_a > 0)
+    out_a[0] = '\0';
+  if (out_b && cap_b > 0)
+    out_b[0] = '\0';
+  if (conf_a)
+    *conf_a = 0.0f;
+  if (conf_b)
+    *conf_b = 0.0f;
+  if (!nn || !nn->enabled || !NN_CTC_HAS_WEIGHTS || nn->ctc_len < 16)
+    return 0;
+  if (dot_b <= 20.0)
+    return nn_morse_ctc_decode_scaled(nn, dot_a, out_a, cap_a, conf_a);
+
+  static _Thread_local CtcNetV10 m_cache;
+  static _Thread_local int m_loaded = 0;
+  if (!m_loaded) {
+    memcpy(&m_cache, NN_CTC_BLOB, sizeof(m_cache));
+    m_loaded = 1;
+  }
+  static _Atomic int g_ggml_booted = 0;
+  if (atomic_exchange(&g_ggml_booted, 1) == 0) {
+    nn_ggml_init();
+    nn_ggml_upload_weights(NN_CTC_BLOB, (size_t)CTC10_N_PARAMS);
+  }
+  static _Thread_local float f_batch[2][CTC10_T_IN][CTC10_FEAT];
+  static _Thread_local float lp_batch[2][CTC10_T][CTC10_CLASSES];
+  int Ta = ctc_prepare_frames(nn, dot_a, f_batch[0]);
+  int Tb = ctc_prepare_frames(nn, dot_b, f_batch[1]);
+  if (Ta < 16)
+    return 0;
+  int use_scp = (atomic_load(&g_ctc_beam_mode) != NN_BEAM_MODE_GENERAL);
+
+  int ran_gpu = 0;
+  if (Ta == CTC10_T_IN && Tb == CTC10_T_IN && nn_ggml_available())
+    ran_gpu = nn_ggml_ctc_eval_batch(2, f_batch, lp_batch);
+  if (!ran_gpu) {
+    ctc10_eval_cpu(&m_cache, f_batch[0], Ta, lp_batch[0]);
+    if (Tb >= 16)
+      ctc10_eval_cpu(&m_cache, f_batch[1], Tb, lp_batch[1]);
+  }
+  int la = ctc_beam_search_logp(lp_batch[0], Ta, use_scp, out_a, cap_a, conf_a);
+  if (Tb >= 16)
+    ctc_beam_search_logp(lp_batch[1], Tb, use_scp, out_b, cap_b, conf_b);
+  return la;
 }
 
 int nn_morse_ctc_decode(const NNMorseState *nn, char *out_word, size_t out_cap,

@@ -99,6 +99,9 @@ int nn_morse_ctc_decode(const NNMorseState *nn, char *out_word, size_t out_cap,
                         float *out_conf);
 int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
                                char *out_word, size_t out_cap, float *out_conf);
+int nn_morse_ctc_decode_dual(const NNMorseState *nn, double dot_a, double dot_b,
+                             char *out_a, size_t cap_a, float *conf_a,
+                             char *out_b, size_t cap_b, float *conf_b);
 int nn_morse_viterbi_active(void);
 
 #endif

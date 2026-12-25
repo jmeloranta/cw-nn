@@ -228,21 +228,17 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
   int early_ctc_verified = 0;
   if (state->use_nn_decoder && nn_morse_ctc_weights_loaded() &&
       st->nn.ctc_len >= 24) {
-    char early_ctc[64] = {0};
-    float early_conf = 0.0f;
-    int clen = nn_morse_ctc_decode_scaled(&st->nn, st->est_dot_ms, early_ctc,
-                                          sizeof(early_ctc), &early_conf);
-    if (st->est_dot_ms >= 35.0) {
-      char fast_ctc[64] = {0};
-      float fast_conf = 0.0f;
-      int flen =
-          nn_morse_ctc_decode_scaled(&st->nn, st->est_dot_ms * 0.72, fast_ctc,
-                                     sizeof(fast_ctc), &fast_conf);
-      if (flen >= 4 && fast_conf > early_conf + 0.04f) {
-        snprintf(early_ctc, sizeof(early_ctc), "%s", fast_ctc);
-        early_conf = fast_conf;
-        clen = flen;
-      }
+    char early_ctc[64] = {0}, fast_ctc[64] = {0};
+    float early_conf = 0.0f, fast_conf = 0.0f;
+    double fast_dot = (st->est_dot_ms >= 35.0) ? (st->est_dot_ms * 0.72) : 0.0;
+    int clen = nn_morse_ctc_decode_dual(&st->nn, st->est_dot_ms, fast_dot,
+                                        early_ctc, sizeof(early_ctc), &early_conf,
+                                        fast_ctc, sizeof(fast_ctc), &fast_conf);
+    int flen = (int)strlen(fast_ctc);
+    if (flen >= 4 && fast_conf > early_conf + 0.04f) {
+      snprintf(early_ctc, sizeof(early_ctc), "%s", fast_ctc);
+      early_conf = fast_conf;
+      clen = flen;
     }
     if (clen >= 4 && early_conf >= 0.70f && !has_bad_qmark(early_ctc) &&
         !is_sidelobe_dit_chatter(early_ctc)) {
@@ -276,7 +272,6 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
     st->log_buf[0] = '\0';
     st->valid_elements = 0;
   }
-
   if (wlen == 0) {
     nn_morse_ctc_reset(&st->nn);
   } else if (wstart > 0) {
@@ -721,33 +716,31 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
                               strlen(decoded_word) <= 3 &&
                               strpbrk(decoded_word, "0123456789") == NULL;
     if (!vit_is_short_abbrev) {
-      int clen = nn_morse_ctc_decode_scaled(
-          &st->nn, win_dot, win_ctc_word, sizeof(win_ctc_word), &win_ctc_conf);
       double alt_dot_cand =
           (fabs(win_dot - st->est_dot_ms) > st->est_dot_ms * 0.16)
               ? st->est_dot_ms
               : ((win_dot >= 35.0) ? (win_dot * 0.72) : 0.0);
-      if (alt_dot_cand > 20.0) {
-        char ctc_alt[64] = {0};
-        float alt_conf = 0.0f;
-        int alen = nn_morse_ctc_decode_scaled(&st->nn, alt_dot_cand, ctc_alt,
-                                              sizeof(ctc_alt), &alt_conf);
+      char ctc_alt[64] = {0};
+      float alt_conf = 0.0f;
+      int clen = nn_morse_ctc_decode_dual(
+          &st->nn, win_dot, alt_dot_cand, win_ctc_word, sizeof(win_ctc_word),
+          &win_ctc_conf, ctc_alt, sizeof(ctc_alt), &alt_conf);
+      int alen = (int)strlen(ctc_alt);
+      if (alt_dot_cand > 20.0 && alen >= 2) {
         int cur_known =
             (clen >= 2) &&
             (is_valid_cw_abbrev(win_ctc_word) ||
              (has_callsign_shape(win_ctc_word) && calldb_exists(win_ctc_word)));
         int alt_known =
-            (alen >= 2) &&
-            (is_valid_cw_abbrev(ctc_alt) ||
-             (has_callsign_shape(ctc_alt) && calldb_exists(ctc_alt)));
-        if ((alt_known && !cur_known) || (alt_known == cur_known && alen >= 2 &&
-                                          alt_conf > win_ctc_conf + 0.05f)) {
+            is_valid_cw_abbrev(ctc_alt) ||
+            (has_callsign_shape(ctc_alt) && calldb_exists(ctc_alt));
+        if ((alt_known && !cur_known) ||
+            (alt_known == cur_known && alt_conf > win_ctc_conf + 0.05f)) {
           snprintf(win_ctc_word, sizeof(win_ctc_word), "%s", ctc_alt);
           win_ctc_conf = alt_conf;
           clen = alen;
         }
       }
-      /* Strip up to 2 already-logged trailing words from rolling CTC output */
       for (int strip_pass = 0; strip_pass < 2 && clen >= 4; strip_pass++) {
         char prev_tok[16];
         extract_last_log_token(st, prev_tok, sizeof(prev_tok));
