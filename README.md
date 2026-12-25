@@ -45,8 +45,8 @@ hybrid neural network + Viterbi decoding pipeline.
   Watterson HF fading, QSB troughs, and overlapping multi-caller pileups) and
   model training are implemented in pure OpenMP-accelerated C, with centralized
   tuning constants in `nn_config.h`, validation `CER` early stopping,
-  `--finetune` checkpoint adaptation, and `--dump-ctc-data` real-capture
-  dataset export.
+  `--finetune` / `--mix` checkpoint adaptation, and `--dump-ctc-data`
+  real-capture dataset export.
 
 ## Dependencies
 - **Compiler & Build:** `gcc` (with `-std=c11` and `-fopenmp`), `make`,
@@ -81,9 +81,12 @@ make train
 # Retrain only the CTC CRNN (with validation CER plateau LR decay & early stopping)
 make train-ctc
 
-# Fine-tune existing nn_ctc_weights.h on synthetic or real captured CTC data
-./gen_ctc_data 96000 nn_ctc_data.bin Winrad*.wav
-./train_nn_ctc nn_ctc_data.bin 12 --finetune
+# Dump verified off-air CTC records and fine-tune existing nn_ctc_weights.h
+make real_iaru.bin
+make finetune-ctc
+
+# Or invoke train_nn_ctc directly with custom off-air mixing ratio
+./train_nn_ctc nn_ctc_data.bin 12 --finetune --mix real_iaru.bin --mix-pct 15
 make
 
 # Retrain only the 2D Acquisition CNN
@@ -97,7 +100,7 @@ make train-acq
 
 # Headless mode with IARU HF Championship or CQ WW CW contest profiles
 ./skimmer -q --nn --iq --lua scripts/iaru.lua Winrad_20090913_202519Z_7020kHz.wav
-./skimmer -q --nn --hybrid-spots --iq --lua scripts/iaru.lua Winrad_20090913_202519Z_7020kHz.wav
+./skimmer -q --nn --hybrid-spots --iq --iq-offset -24 --lua scripts/iaru.lua Winrad_20090913_202519Z_7020kHz.wav
 ./skimmer -q --nn --lua scripts/cqww.lua test_contest.wav
 
 # Headless mode with general band / ragchew profile or raw pass-through mode
@@ -122,7 +125,7 @@ make train-acq
 ./skimmer -q --nn audio_capture.wav
 
 # Export verified off-air CTC training sequences from a capture
-./skimmer -q --no-nb --nn --iq --lua scripts/iaru.lua --dump-ctc-data real_iaru.bin Winrad_20090913_202519Z_7020kHz.wav
+./skimmer -q --no-nb --nn --hybrid-spots --iq --iq-offset -24 --lua scripts/iaru.lua --dump-ctc-data real_iaru.bin Winrad_20090913_202519Z_7020kHz.wav
 
 # Customize or disable the broadband QRN impulse noise blanker at launch
 ./skimmer --nb --nb-level 4.0
@@ -159,7 +162,7 @@ CWSKIMMER_NO_ONLINE_VERIFY=1 ./skimmer -q --nn test_contest.wav
 # Run all 6 automated regression and contest capture suites
 make check-all
 
-# Run full-band 48 kHz IARU contest capture check (--iq-offset -20)
+# Run full-band 48 kHz IARU contest capture check (--iq-offset -24)
 make iaru-fullband-test
 
 # Run individual test suites
@@ -171,7 +174,7 @@ make tsan-test
 # Format C source and header files
 make format
 
-# Clean build artifacts (or distclean to also remove datasets and weights)
+# Clean build artifacts (preserves .bin datasets), or distclean to remove all datasets and weights
 make clean
 make distclean
 ```
