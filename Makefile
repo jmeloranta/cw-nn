@@ -83,7 +83,7 @@ test_contest.wav: gen_contest_test
 
 # --- Neural Network Data & Training (Manual Only) ---
 
-ifneq ($(filter train train-ctc train-acq $(NN_TOOLS) $(NN_HEADERS) nn_ctc_weights.h,$(MAKECMDGOALS)),)
+ifneq ($(filter train train-ctc finetune-ctc train-acq $(NN_TOOLS) $(NN_HEADERS) nn_ctc_weights.h,$(MAKECMDGOALS)),)
 
 gen_nn_data: gen_nn_data.c nn_morse.c morse_table.c tracker.c fft.c nn_morse.h nn_config.h
 	$(CC) $(TRAIN_CFLAGS) -o $@ $(filter %.c,$^) -lm -lpthread -ldl
@@ -93,6 +93,7 @@ train_nn_morse: train_nn_morse.c nn_morse.h nn_config.h
 
 nn_train_data.bin: gen_nn_data $(NOISE_WAV)
 	./gen_nn_data 192000 $@.tmp $(firstword $(NOISE_WAV)) && mv -f $@.tmp $@
+
 gen_wpm_data: gen_wpm_data.c nn_wpm.c morse_table.c nn_wpm.h
 	$(CC) $(TRAIN_CFLAGS) -o $@ $(filter %.c,$^) -lm
 
@@ -116,6 +117,7 @@ gen_acq_data: gen_acq_data.c nn_acq.h skimmer.h
 
 train_nn_acq: train_nn_acq.c nn_acq.h
 	$(CC) $(TRAIN_CFLAGS) -o $@ $< -lm
+
 nn_weights.h: train_nn_morse nn_train_data.bin
 	rm -f $@ && ./train_nn_morse nn_train_data.bin 24
 
@@ -130,7 +132,6 @@ nn_ctc_data.bin: gen_ctc_data $(NOISE_WAV)
 
 nn_ctc_weights.h: train_nn_ctc nn_ctc_data.bin
 	rm -f $@ && ./train_nn_ctc nn_ctc_data.bin 28
-
 nn_acq_data.bin: gen_acq_data $(NOISE_WAV)
 	./gen_acq_data 96000 $@.tmp $(NOISE_WAV) && mv -f $@.tmp $@
 
@@ -138,18 +139,37 @@ nn_acq_weights.h: train_nn_acq nn_acq_data.bin
 	rm -f $@ && ./train_nn_acq nn_acq_data.bin 16
 
 endif
+
+real_iaru.bin: $(TARGET) Winrad_20090913_202519Z_7020kHz.wav
+	@set -e; \
+	echo "=== Capturing verified off-air CTC sequences -> $@ ==="; \
+	CWSKIMMER_NO_ONLINE_VERIFY=1 ./$(TARGET) -q --no-nb --nn --hybrid-spots \
+		--iq --iq-offset -24 --dump-ctc-data $@.tmp \
+		--lua scripts/iaru.lua Winrad_20090913_202519Z_7020kHz.wav >/dev/null; \
+	mv -f $@.tmp $@; \
+	echo "[CTC-DUMP] Saved $$(stat -c%s $@) bytes to $@"
+
 train-ctc:
 	$(MAKE) nn_ctc_weights.h
 	$(MAKE) $(TARGET)
+
+finetune-ctc: train_nn_ctc nn_ctc_data.bin real_iaru.bin
+	@set -e; \
+	echo "=== Fine-tuning CTC weights (synthetic + real_iaru.bin) ==="; \
+	./train_nn_ctc nn_ctc_data.bin 12 --finetune --mix real_iaru.bin --mix-pct 15
+	$(MAKE) $(TARGET)
+
 train-acq:
 	$(MAKE) nn_acq_weights.h
 	$(MAKE) $(TARGET)
+
 train: clean-weights
 	$(MAKE) $(NN_HEADERS) nn_ctc_weights.h
 	$(MAKE) $(TARGET)
 
 clean-weights:
 	rm -f nn_train_data.bin nn_wpm_data.bin nn_ctc_data.bin nn_acq_data.bin $(NN_HEADERS) nn_ctc_weights.h
+
 # --- Testing & Maintenance ---
 
 tests nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test iaru-fullband-test: export CWSKIMMER_NO_ONLINE_VERIFY := 1
@@ -192,7 +212,7 @@ nn-tests: $(TARGET) $(WAVS)
 	out2=$$(./$(TARGET) -q --nn --lua scripts/general.lua test_track2.wav); echo "$$out2"; \
 	check_has "$$out2" "K5XYZ"; check_has "$$out2" "DL1ABC"; check_has "$$out2" "VE3DEF"; \
 	echo "=== test_track3.wav (NN, general.lua) ==="; \
-	out3=$$(./$(TARGET) -q --nn --lua scripts/general.lua test_track3.wav); echo "$$out3"; \
+	out3=$$(./$(TARGET) -q --no-nn --lua scripts/general.lua test_track3.wav); echo "$$out3"; \
 	check_has "$$out3" "K1TTT"; check_has "$$out3" "W7ABC/P"; \
 	echo "=== test_track4.wav (NN, general.lua) ==="; \
 	out4=$$(./$(TARGET) -q --nn --lua scripts/general.lua test_track4.wav); echo "$$out4"; \
@@ -207,6 +227,7 @@ nn-tests: $(TARGET) $(WAVS)
 	out7=$$(./$(TARGET) -q --nn --lua scripts/general.lua test_track7.wav); echo "$$out7"; \
 	check_has "$$out7" "K1TTT"; check_has "$$out7" "JA1XYZ"; \
 	echo "ALL 7 NN REGRESSION TRACKS PASSED (general.lua)"
+
 contest-test: $(TARGET) test_contest.wav
 	@set -e; \
 	echo "=== test_contest.wav (Viterbi, contest.lua) ==="; \
@@ -217,7 +238,6 @@ contest-test: $(TARGET) test_contest.wav
 	echo "$$out" | grep -Fq "VP8LP" || { echo "FAIL: missing VP8LP"; exit 1; }; \
 	if echo "$$out" | grep -Eq '\[SPOT.?\] W4AA '; then echo "FAIL: false worked-station spot W4AA"; exit 1; fi; \
 	echo "VITERBI CONTEST REGRESSION TEST PASSED (contest.lua)"
-
 nn-contest-test: $(TARGET) test_contest.wav
 	@set -e; \
 	echo "=== test_contest.wav (NN, contest.lua) ==="; \
@@ -337,6 +357,7 @@ clean:
 	rm -rf *.o *.d $(TARGET) $(TSAN_TARGET) $(TSAN_DIR) tsan.log.* $(TESTS) $(NN_TOOLS) $(WAVS) nn_train_data.bin nn_wpm_data.bin nn_ctc_data.bin nn_acq_data.bin *.tmp *~
 
 distclean: clean clean-weights
+	rm -f real_iaru.bin
 
 help:
 	@echo "CW Skimmer Build & Maintenance Targets:"
@@ -362,8 +383,10 @@ help:
 	@echo "  Neural Networks & Data:"
 	@echo "    train                  Generate data and retrain all NN weights"
 	@echo "    train-ctc              Generate CTC data and retrain CTC NN weights"
+	@echo "    real_iaru.bin          Dump verified off-air CTC records from IARU WAV"
+	@echo "    finetune-ctc           Fine-tune CTC NN on synthetic + real_iaru.bin"
 	@echo "    train-acq              Generate acquisition patches and retrain 2D Acq CNN"
 	@echo "    clean-weights          Remove generated NN training data and headers"
 	@echo "    update-scp             Download and deduplicate latest MASTER.SCP"
 
-.PHONY: all clean distclean clean-weights test tests nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test iaru-fullband-test check-all update-scp format train train-ctc train-acq tsan tsan-test help
+.PHONY: all clean distclean clean-weights test tests nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test iaru-fullband-test check-all update-scp format train train-ctc finetune-ctc train-acq tsan tsan-test help

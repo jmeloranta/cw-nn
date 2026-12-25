@@ -462,8 +462,34 @@ static int cmp_int_asc(const void *a, const void *b) {
 
 #define CHUNK_RECS 32768
 
-static void load_record_subset(FILE *fp, const int *indices, int count,
-                               CtcRec *buf) {
+typedef struct {
+  FILE *fp_a;
+  int n_a;
+  FILE *fp_b;
+  int n_b;
+  int n_b_virtual;
+} CtcDataset;
+
+static int open_ctc_bin(const char *path, FILE **out_fp) {
+  FILE *fp = fopen(path, "rb");
+  uint32_t hdr[3];
+  if (!fp || fread(hdr, sizeof(uint32_t), 3, fp) != 3) {
+    if (fp)
+      fclose(fp);
+    return -1;
+  }
+  if (hdr[1] != CTC_MAX_FRAMES || hdr[2] != NN_CTC_FEAT_DIM) {
+    fprintf(stderr, "[TRAIN-CTC] Header mismatch in %s: (%u, %u)\n", path,
+            hdr[1], hdr[2]);
+    fclose(fp);
+    return -1;
+  }
+  *out_fp = fp;
+  return (int)hdr[0];
+}
+
+static void load_record_subset(const CtcDataset *ds, const int *indices,
+                               int count, CtcRec *buf) {
   int *sorted = malloc((size_t)count * sizeof(int));
   if (sorted) {
     memcpy(sorted, indices, (size_t)count * sizeof(int));
@@ -471,8 +497,15 @@ static void load_record_subset(FILE *fp, const int *indices, int count,
   }
   const int *src = sorted ? sorted : indices;
   for (int i = 0; i < count; i++) {
+    int vidx = src[i];
+    FILE *fp = ds->fp_a;
+    int ridx = vidx;
+    if (vidx >= ds->n_a && ds->fp_b && ds->n_b > 0) {
+      fp = ds->fp_b;
+      ridx = (vidx - ds->n_a) % ds->n_b;
+    }
     int64_t off = (int64_t)sizeof(uint32_t) * 3 +
-                  (int64_t)src[i] * (int64_t)sizeof(CtcRec);
+                  (int64_t)ridx * (int64_t)sizeof(CtcRec);
     if (fseek(fp, (long)off, SEEK_SET) != 0 ||
         fread(&buf[i], sizeof(CtcRec), 1, fp) != 1) {
       memset(&buf[i], 0, sizeof(CtcRec));
@@ -482,12 +515,20 @@ static void load_record_subset(FILE *fp, const int *indices, int count,
 }
 
 int main(int argc, char **argv) {
-  const char *data_path = "nn_ctc_data.bin";
+  const char *data_path = "nn_ctc_data.bin", *mix_path = NULL;
   int epochs = 28, bs = NN_CFG_CTC_BATCH_SIZE, max_recs = 0, finetune = 0;
-  int pos_arg = 0;
+  int mix_pct = 15, pos_arg = 0;
   for (int a = 1; a < argc; a++) {
     if (strcmp(argv[a], "--finetune") == 0) {
       finetune = 1;
+    } else if (strcmp(argv[a], "--mix") == 0 && a + 1 < argc) {
+      mix_path = argv[++a];
+    } else if (strcmp(argv[a], "--mix-pct") == 0 && a + 1 < argc) {
+      mix_pct = atoi(argv[++a]);
+      if (mix_pct < 1)
+        mix_pct = 1;
+      if (mix_pct > 50)
+        mix_pct = 50;
     } else if (pos_arg == 0) {
       data_path = argv[a];
       pos_arg++;
@@ -499,49 +540,56 @@ int main(int argc, char **argv) {
       pos_arg++;
     }
   }
-  FILE *fp = fopen(data_path, "rb");
-  uint32_t hdr[3];
-  if (!fp || fread(hdr, sizeof(uint32_t), 3, fp) != 3)
+  CtcDataset ds = {0};
+  ds.n_a = open_ctc_bin(data_path, &ds.fp_a);
+  if (ds.n_a <= 0)
     return 1;
-  if (hdr[1] != CTC_MAX_FRAMES || hdr[2] != NN_CTC_FEAT_DIM) {
-    fprintf(stderr,
-            "[TRAIN-CTC] Header mismatch: got (%u, %u), expected (%d, %d)\n",
-            hdr[1], hdr[2], CTC_MAX_FRAMES, NN_CTC_FEAT_DIM);
-    fclose(fp);
-    return 1;
+  if (max_recs > 0 && max_recs < ds.n_a)
+    ds.n_a = max_recs;
+  if (mix_path) {
+    ds.n_b = open_ctc_bin(mix_path, &ds.fp_b);
+    if (ds.n_b <= 0) {
+      fclose(ds.fp_a);
+      return 1;
+    }
+    ds.n_b_virtual = (int)((int64_t)ds.n_a * mix_pct / (100 - mix_pct));
+    if (ds.n_b_virtual < ds.n_b)
+      ds.n_b_virtual = ds.n_b;
   }
-  int n_file = (int)hdr[0];
-  int n_tot = n_file;
-  if (max_recs > 0 && max_recs < n_tot)
-    n_tot = max_recs;
-  int *perm = malloc((size_t)n_file * sizeof(int));
+
+  int n_val = ds.n_a / 10;
+  if (n_val > CHUNK_RECS)
+    n_val = CHUNK_RECS;
+  int n_tr_a = ds.n_a - n_val;
+  int n_tot = ds.n_a + ds.n_b_virtual;
+  int n_tr = n_tr_a + ds.n_b_virtual;
+  int *perm = malloc((size_t)n_tot * sizeof(int));
   CtcRec *chunk_buf = malloc((size_t)CHUNK_RECS * sizeof(CtcRec));
   if (!perm || !chunk_buf)
     return 1;
 
   uint32_t rng = 0x20261212u;
-  for (int i = 0; i < n_file; i++)
+  for (int i = 0; i < ds.n_a; i++)
     perm[i] = i;
-  for (int i = n_file - 1; i > 0; i--) {
+  for (int i = ds.n_a - 1; i > 0; i--) {
     int j = (int)(rng_next(&rng) % (uint32_t)(i + 1));
     int t = perm[i];
     perm[i] = perm[j];
     perm[j] = t;
   }
+  for (int i = 0; i < ds.n_b_virtual; i++)
+    perm[ds.n_a + i] = ds.n_a + i;
 
   int use_ft = (finetune && TRAIN_HAS_EXISTING_CTC);
   if (finetune && !TRAIN_HAS_EXISTING_CTC)
     printf("[TRAIN-CTC] Warning: --finetune requested but no v9 weights "
            "found; training from scratch\n");
-  printf("[TRAIN-CTC] %s on %d/%d sequences (max %d epochs, "
-         "early-stop patience=%d)\n",
-         use_ft ? "Fine-tuning" : "Training", n_tot, n_file, epochs,
-         NN_CFG_CTC_STOP_PATIENCE);
+  printf("[TRAIN-CTC] %s on %d sequences (%d base + %d mix from %d real | max "
+         "%d epochs, patience=%d)\n",
+         use_ft ? "Fine-tuning" : "Training", n_tot, ds.n_a, ds.n_b_virtual,
+         ds.n_b, epochs, NN_CFG_CTC_STOP_PATIENCE);
 
-  int n_val = n_tot / 10;
-  if (n_val > CHUNK_RECS)
-    n_val = CHUNK_RECS;
-  int n_tr = n_tot - n_val, steps = epochs * (n_tr / bs);
+  int steps = epochs * (n_tr / bs);
   int warmup_steps = (n_tr / bs > 1)
                          ? (use_ft ? ((n_tr / bs) / 2) : ((n_tr / bs) * 3 / 2))
                          : 1;
@@ -568,7 +616,7 @@ int main(int argc, char **argv) {
   if (use_ft) {
     int w_ok = 0, n_valid = 0, clean_ok = 0, clean_tot = 0, pileup_ok = 0,
         pileup_tot = 0, char_edits = 0, char_tot = 0;
-    load_record_subset(fp, perm, n_val, chunk_buf);
+    load_record_subset(&ds, perm, n_val, chunk_buf);
 #pragma omp parallel reduction(+ : w_ok, n_valid, clean_ok, clean_tot,         \
                                    pileup_ok, pileup_tot, char_edits,          \
                                    char_tot)
@@ -632,7 +680,7 @@ int main(int argc, char **argv) {
       int c_len = n_tr - c_start;
       if (c_len > CHUNK_RECS)
         c_len = CHUNK_RECS;
-      load_record_subset(fp, perm + n_val + c_start, c_len, chunk_buf);
+      load_record_subset(&ds, perm + n_val + c_start, c_len, chunk_buf);
 
       for (int i = c_len - 1; i > 0; i--) {
         int j = (int)(rng_next(&rng) % (uint32_t)(i + 1));
@@ -771,8 +819,7 @@ int main(int argc, char **argv) {
         free(lg);
       }
     }
-
-    load_record_subset(fp, perm, n_val, chunk_buf);
+    load_record_subset(&ds, perm, n_val, chunk_buf);
 #pragma omp parallel reduction(+ : w_ok, n_valid, clean_ok, clean_tot,         \
                                    pileup_ok, pileup_tot, char_edits,          \
                                    char_tot)
@@ -858,7 +905,10 @@ int main(int argc, char **argv) {
   }
   export_ctc_header(best_net, "nn_ctc_weights.h", n_tot, epochs_ran,
                     best_wacc);
-  fclose(fp);
+  if (ds.fp_a)
+    fclose(ds.fp_a);
+  if (ds.fp_b)
+    fclose(ds.fp_b);
   free(m1);
   free(m2);
   free(grad);

@@ -29,7 +29,7 @@
 #define MAX_STATIONS                                                           \
   128 // Internal tracker pool (prevents slot starvation on wide sweeps)
 #define MAX_UI_ROWS 12 // Visible channel rows in the UI
-#define MAX_SPOTS 64   // Local ring buffer of deduplicated DX spots
+#define MAX_SPOTS 256   // Local ring buffer of deduplicated DX spots
 #define GUARD_BINS                                                             \
   11 // +/- 11 bins (+/- 128.9 Hz) Hann main-lobe + first-sidelobe exclusion
 #define TRACKER_TIMEOUT_MS                                                     \
