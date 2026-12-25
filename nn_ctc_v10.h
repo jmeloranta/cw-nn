@@ -5,7 +5,7 @@
 
 #define CTC10_VERSION 10
 #define CTC10_T_IN 256
-#define CTC10_T 128 /* Stride-2 stem pooling: 256 -> 128 frames */
+#define CTC10_T 256 /* Full 13ms temporal resolution for fast CW dits */
 #define CTC10_FEAT NN_CTC_FEAT_DIM /* 36 */
 #define CTC10_C1 64
 #define CTC10_D 128
@@ -14,7 +14,7 @@
 #define CTC10_FFN 256
 #define CTC10_BLOCKS 2
 #define CTC10_CLASSES NN_CTC_CLASSES /* 40 */
-#define CTC10_REL_MAX 32 /* Local attention window: +/- 32 frames (~1.6s) */
+#define CTC10_REL_MAX 48 /* Local attention window: +/- 48 frames (~1.25s) */
 
 typedef struct {
   float ln1_g[CTC10_D], ln1_b[CTC10_D];
