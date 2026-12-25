@@ -43,8 +43,9 @@ hybrid neural network + Viterbi decoding pipeline.
 - **Zero Python Dependencies:** Synthetic training data generation (including
   Watterson HF fading, QSB troughs, and overlapping multi-caller pileups) and
   model training are implemented in pure OpenMP-accelerated C, with centralized
-  tuning constants in `nn_config.h`, validation `CER` early stopping, and
-  `--finetune` checkpoint adaptation.
+  tuning constants in `nn_config.h`, validation `CER` early stopping,
+  `--finetune` checkpoint adaptation, and `--dump-ctc-data` real-capture
+  dataset export.
 
 ## Dependencies
 - **Compiler & Build:** `gcc` (with `-std=c11` and `-fopenmp`), `make`,
@@ -79,7 +80,7 @@ make train
 # Retrain only the CTC CRNN (with validation CER plateau LR decay & early stopping)
 make train-ctc
 
-# Fine-tune existing nn_ctc_weights.h on a newly generated dataset
+# Fine-tune existing nn_ctc_weights.h on synthetic or real captured CTC data
 ./gen_ctc_data 96000 nn_ctc_data.bin Winrad*.wav
 ./train_nn_ctc nn_ctc_data.bin 12 --finetune
 make
@@ -118,6 +119,9 @@ make train-acq
 ./skimmer -q --nn --iq cwcap_kiwisdr_iq_7020kHz_20261218_020000Z.wav
 ./skimmer -q --nn audio_capture.wav
 
+# Export verified off-air CTC training sequences from a capture
+./skimmer -q --no-nb --nn --iq --lua scripts/iaru.lua --dump-ctc-data real_iaru.bin Winrad_20090913_202519Z_7020kHz.wav
+
 # Customize or disable the broadband QRN impulse noise blanker at launch
 ./skimmer --nb --nb-level 4.0
 ./skimmer --no-nb
@@ -152,10 +156,13 @@ CWSKIMMER_NO_ONLINE_VERIFY=1 ./skimmer -q --nn test_contest.wav
 # Run all 6 automated regression and contest capture suites
 make check-all
 
+# Run full-band 48 kHz IARU contest capture check (--iq-offset -20)
+make iaru-fullband-test
+
 # Run individual test suites
 make test nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test
 
-# Build and run ThreadSanitizer data-race verification
+# Build and run ThreadSanitizer data-race verification (with OpenMP enabled)
 make tsan-test
 
 # Format C source and header files
