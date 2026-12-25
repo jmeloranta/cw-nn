@@ -37,7 +37,7 @@ static const float NN_CTC_BLOB[1] = {0.0f};
 
 typedef struct {
   float ln1_in[CTC_T][CTC10_D], ln1_n[CTC_T][CTC10_D], ln1_inv[CTC_T];
-  float c_pre[CTC_T][CTC10_D], c_act[CTC_T][CTC10_D];
+  float dw_act[CTC_T][CTC10_D], pw_act[CTC_T][CTC10_D];
   float ln2_in[CTC_T][CTC10_D], ln2_n[CTC_T][CTC10_D], ln2_inv[CTC_T];
   float q[CTC_T][CTC10_D], k[CTC_T][CTC10_D], v[CTC_T][CTC10_D];
   float att[CTC10_HEADS][CTC_T][CTC_T], av[CTC_T][CTC10_D];
@@ -84,13 +84,14 @@ static void init_ctc_net(CtcNetV10 *m, uint32_t *rng) {
   memset(m, 0, sizeof(*m));
   float *p = (float *)m;
   for (int i = 0; i < CTC10_N_PARAMS; i++)
-    p[i] = rand_n(rng) * 0.045f;
+    p[i] = rand_n(rng) * 0.05f;
   memset(m->bs1, 0, sizeof(m->bs1));
   memset(m->bs2, 0, sizeof(m->bs2));
   memset(m->bcls, 0, sizeof(m->bcls));
   for (int b = 0; b < CTC10_BLOCKS; b++) {
     CtcBlockV10 *bk = &m->blk[b];
-    memset(bk->bc, 0, sizeof(bk->bc));
+    memset(bk->bdw, 0, sizeof(bk->bdw));
+    memset(bk->bpw, 0, sizeof(bk->bpw));
     memset(bk->bq, 0, sizeof(bk->bq));
     memset(bk->bk, 0, sizeof(bk->bk));
     memset(bk->bv, 0, sizeof(bk->bv));
@@ -108,6 +109,7 @@ static void init_ctc_net(CtcNetV10 *m, uint32_t *rng) {
   for (int d = 0; d < CTC10_D; d++)
     m->lnf_g[d] = 1.0f;
 }
+
 static void ln_fwd(const float x[][CTC10_D], int T, const float g[CTC10_D],
                    const float b[CTC10_D], float xn[][CTC10_D],
                    float inv[CTC_T], float out[][CTC10_D]) {
@@ -169,17 +171,22 @@ static int ctc_fwd(const CtcNetV10 *m,
     memcpy(bc->ln1_in, x, (size_t)T * sizeof(x[0]));
     ln_fwd(bc->ln1_in, T, bk->ln1_g, bk->ln1_b, bc->ln1_n, bc->ln1_inv, h);
     for (int t = 0; t < T; t++)
-      for (int o = 0; o < CTC10_D; o++) {
-        float a = bk->bc[o];
+      for (int d = 0; d < CTC10_D; d++) {
+        float a = bk->bdw[d];
         for (int k = 0; k < 5; k++) {
           int ti = t + (k - 2) * dil;
           if ((unsigned)ti < (unsigned)T)
-            for (int c = 0; c < CTC10_D; c++)
-              a += bk->wc[o][k][c] * h[ti][c];
+            a += bk->wdw[d][k] * h[ti][d];
         }
-        bc->c_pre[t][o] = a;
+        bc->dw_act[t][d] = lrelu(a);
+      }
+    for (int t = 0; t < T; t++)
+      for (int o = 0; o < CTC10_D; o++) {
+        float a = bk->bpw[o];
+        for (int c = 0; c < CTC10_D; c++)
+          a += bk->wpw[o][c] * bc->dw_act[t][c];
         float act = lrelu(a);
-        bc->c_act[t][o] = act;
+        bc->pw_act[t][o] = act;
         x[t][o] += act;
       }
     memcpy(bc->ln2_in, x, (size_t)T * sizeof(x[0]));
@@ -192,9 +199,7 @@ static int ctc_fwd(const CtcNetV10 *m,
           ak += bk->wk[o][c] * h[t][c];
           av += bk->wv[o][c] * h[t][c];
         }
-        bc->q[t][o] = aq;
-        bc->k[t][o] = ak;
-        bc->v[t][o] = av;
+        bc->q[t][o] = aq; bc->k[t][o] = ak; bc->v[t][o] = av;
       }
     for (int hd = 0; hd < CTC10_HEADS; hd++) {
       int off = hd * CTC10_DH;
@@ -270,6 +275,7 @@ static int ctc_fwd(const CtcNetV10 *m,
   }
   return T;
 }
+
 static void ln_bwd(const float dy[][CTC10_D], const float xn[][CTC10_D],
                    const float inv[CTC_T], int T, const float g[CTC10_D],
                    float gg[CTC10_D], float gb[CTC10_D], float dx[][CTC10_D]) {
@@ -405,22 +411,29 @@ static void ctc_bwd(const CtcNetV10 *m, CtcNetV10 *g,
       for (int d = 0; d < CTC10_D; d++)
         dx[t][d] += dln[t][d];
 
+    float ddw[CTC_T][CTC10_D] = {{0}};
     memset(dh, 0, sizeof(dh));
-    for (int t = 0; t < T; t++) {
+    for (int t = 0; t < T; t++)
       for (int o = 0; o < CTC10_D; o++) {
-        float dc = dx[t][o] * dlrelu(bc->c_act[t][o]);
-        gb->bc[o] += dc;
-        for (int k = 0; k < 5; k++) {
-          int ti = t + (k - 2) * dil;
-          if ((unsigned)ti < (unsigned)T)
-            for (int c = 0; c < CTC10_D; c++) {
-              gb->wc[o][k][c] +=
-                  dc * (bc->ln1_n[ti][c] * bk->ln1_g[c] + bk->ln1_b[c]);
-              dh[ti][c] += dc * bk->wc[o][k][c];
-            }
+        float dp = dx[t][o] * dlrelu(bc->pw_act[t][o]);
+        gb->bpw[o] += dp;
+        for (int c = 0; c < CTC10_D; c++) {
+          gb->wpw[o][c] += dp * bc->dw_act[t][c];
+          ddw[t][c] += dp * bk->wpw[o][c];
         }
       }
-    }
+    for (int t = 0; t < T; t++)
+      for (int d = 0; d < CTC10_D; d++) {
+        float dw = ddw[t][d] * dlrelu(bc->dw_act[t][d]);
+        gb->bdw[d] += dw;
+        for (int k = 0; k < 5; k++) {
+          int ti = t + (k - 2) * dil;
+          if ((unsigned)ti < (unsigned)T) {
+            gb->wdw[d][k] += dw * (bc->ln1_n[ti][d] * bk->ln1_g[d] + bk->ln1_b[d]);
+            dh[ti][d] += dw * bk->wdw[d][k];
+          }
+        }
+      }
     ln_bwd(dh, bc->ln1_n, bc->ln1_inv, T, bk->ln1_g, gb->ln1_g, gb->ln1_b, dln);
     for (int t = 0; t < T; t++)
       for (int d = 0; d < CTC10_D; d++)
