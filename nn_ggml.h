@@ -20,9 +20,9 @@ int nn_ggml_available(void);
 const char *nn_ggml_device_name(void);
 int nn_ggml_upload_weights(const float *blob, size_t n_floats);
 
-int nn_ggml_ctc_eval_batch(int batch,
-                           const float frames_batch[][NN_GGML_T][NN_GGML_FEAT_DIM],
-                           float out_logp[][CTC10_T][NN_GGML_CLASSES]);
+int nn_ggml_ctc_eval_batch(
+    int batch, const float frames_batch[][NN_GGML_T][NN_GGML_FEAT_DIM],
+    float out_logp[][CTC10_T][NN_GGML_CLASSES]);
 
 #ifdef __cplusplus
 }

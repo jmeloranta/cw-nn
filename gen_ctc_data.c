@@ -584,7 +584,8 @@ static inline double eval_cw_interferer(uint32_t *rng, CwInterferer *q,
     /* Fast 5th-order Taylor/minimax sin on [0, 2*pi] */
     double x = q->phase - 3.141592653589793;
     double x2 = x * x;
-    double s = -x * (1.0 - x2 * (0.16666667 - x2 * (0.00833333 - x2 * 0.0001984)));
+    double s =
+        -x * (1.0 - x2 * (0.16666667 - x2 * (0.00833333 - x2 * 0.0001984)));
     out = q->amp * env * s;
   }
   q->rem_samp -= SIM_STRIDE;

@@ -14,7 +14,7 @@
 #define CTC10_FFN 192
 #define CTC10_BLOCKS 4
 #define CTC10_CLASSES NN_CTC_CLASSES /* 40 */
-#define CTC10_REL_MAX 96 /* +/- 96 frames (~2.5s window across 256 frames) */
+#define CTC10_REL_MAX 48 /* +/- 96 frames (~2.5s window across 256 frames) */
 
 typedef struct {
   float ln1_g[CTC10_D], ln1_b[CTC10_D];

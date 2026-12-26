@@ -231,9 +231,9 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
     char early_ctc[64] = {0}, fast_ctc[64] = {0};
     float early_conf = 0.0f, fast_conf = 0.0f;
     double fast_dot = (st->est_dot_ms >= 35.0) ? (st->est_dot_ms * 0.72) : 0.0;
-    int clen = nn_morse_ctc_decode_dual(&st->nn, st->est_dot_ms, fast_dot,
-                                        early_ctc, sizeof(early_ctc), &early_conf,
-                                        fast_ctc, sizeof(fast_ctc), &fast_conf);
+    int clen = nn_morse_ctc_decode_dual(
+        &st->nn, st->est_dot_ms, fast_dot, early_ctc, sizeof(early_ctc),
+        &early_conf, fast_ctc, sizeof(fast_ctc), &fast_conf);
     int flen = (int)strlen(fast_ctc);
     if (flen >= 4 && fast_conf > early_conf + 0.04f) {
       snprintf(early_ctc, sizeof(early_ctc), "%s", fast_ctc);
@@ -731,9 +731,8 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
             (clen >= 2) &&
             (is_valid_cw_abbrev(win_ctc_word) ||
              (has_callsign_shape(win_ctc_word) && calldb_exists(win_ctc_word)));
-        int alt_known =
-            is_valid_cw_abbrev(ctc_alt) ||
-            (has_callsign_shape(ctc_alt) && calldb_exists(ctc_alt));
+        int alt_known = is_valid_cw_abbrev(ctc_alt) ||
+                        (has_callsign_shape(ctc_alt) && calldb_exists(ctc_alt));
         if ((alt_known && !cur_known) ||
             (alt_known == cur_known && alt_conf > win_ctc_conf + 0.05f)) {
           snprintf(win_ctc_word, sizeof(win_ctc_word), "%s", ctc_alt);

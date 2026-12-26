@@ -1155,14 +1155,15 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
 
   int T = 0;
   if (T_in == CTC10_T_IN && nn_ggml_available() &&
-      nn_ggml_ctc_eval_batch(
-          1, (const float(*)[CTC10_T_IN][CTC10_FEAT])frames_in,
-          (float(*)[CTC10_T][CTC10_CLASSES])all_logp)) {
+      nn_ggml_ctc_eval_batch(1,
+                             (const float (*)[CTC10_T_IN][CTC10_FEAT])frames_in,
+                             (float (*)[CTC10_T][CTC10_CLASSES])all_logp)) {
     T = CTC10_T;
   } else {
     T = ctc10_eval_cpu(&m_cache, frames_in, T_in, all_logp);
   }
-  return ctc_beam_search_logp(all_logp, T, use_scp, out_word, out_cap, out_conf);
+  return ctc_beam_search_logp(all_logp, T, use_scp, out_word, out_cap,
+                              out_conf);
 }
 
 int nn_morse_ctc_decode_dual(const NNMorseState *nn, double dot_a, double dot_b,
