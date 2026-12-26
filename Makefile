@@ -11,7 +11,8 @@ endif
 
 CFLAGS = $(BASE_CFLAGS) $(shell pkg-config --cflags gtk4 $(LUA_PKG))
 LDFLAGS = -lm -lpthread -ldl -fopenmp $(shell pkg-config --libs gtk4 $(LUA_PKG))
-NOISE_WAV := $(wildcard Winrad*.wav)
+TEST_DIR = tests
+NOISE_WAV := $(wildcard $(TEST_DIR)/Winrad*.wav)
 
 ifeq ($(shell pkg-config --exists libcurl && echo 1),1)
     CFLAGS += -DHAVE_LIBCURL $(shell pkg-config --cflags libcurl)
@@ -50,11 +51,11 @@ APP_H = skimmer.h dsp.h dsp_internal.h correlator_internal.h morse.h morse_inter
 OBJS = $(APP_C:.c=.o)
 DEPS = $(OBJS:.o=.d)
 
-TESTS = gen_test1 gen_test2 gen_test3 gen_test4 gen_test5 gen_test6 gen_test7 gen_contest_test
-WAVS = test_track1.wav test_track2.wav test_track3.wav test_track4.wav test_track5.wav test_track6.wav test_track7.wav test_contest.wav
+TESTS = $(addprefix $(TEST_DIR)/,gen_test1 gen_test2 gen_test3 gen_test4 gen_test5 gen_test6 gen_test7 gen_contest_test)
+WAVS = $(addprefix $(TEST_DIR)/,test_track1.wav test_track2.wav test_track3.wav test_track4.wav test_track5.wav test_track6.wav test_track7.wav test_contest.wav)
 NN_TOOLS = gen_nn_data train_nn_morse gen_wpm_data train_nn_wpm train_nn_rerank gen_ctc_data train_nn_ctc gen_acq_data train_nn_acq
 NN_HEADERS = nn_weights.h nn_wpm_weights.h nn_rerank_weights.h nn_acq_weights.h
-TOOL_C = $(addsuffix .c,$(NN_TOOLS) $(TESTS))
+TOOL_C = $(addsuffix .c,$(NN_TOOLS)) $(addsuffix .c,$(TESTS))
 
 SCP_URL ?= https://supercheckpartial.com
 SCP_TEST_CALLS ?= YU0W OL9HQ IR3Z
@@ -73,19 +74,20 @@ $(TARGET): $(OBJS)
 
 -include $(DEPS)
 
-# --- Test Generators ---
+# --- Test Generators (in tests/) ---
 
-gen_test%: gen_test%.c
+$(TEST_DIR)/gen_test%: $(TEST_DIR)/gen_test%.c
 	$(CC) -O2 -Wall -Wextra -std=c11 -o $@ $< -lm
 
-test_track%.wav: gen_test%
-	./$<
+$(TEST_DIR)/test_track%.wav: $(TEST_DIR)/gen_test%
+	cd $(TEST_DIR) && ./$(notdir $<)
 
-gen_contest_test: gen_contest_test.c
+$(TEST_DIR)/gen_contest_test: $(TEST_DIR)/gen_contest_test.c
 	$(CC) -O2 -Wall -Wextra -std=c11 -o $@ $< -lm
 
-test_contest.wav: gen_contest_test
-	./$<
+$(TEST_DIR)/test_contest.wav: $(TEST_DIR)/gen_contest_test
+	cd $(TEST_DIR) && ./$(notdir $<)
+
 # --- CTC Dataset, Training & Off-Air Fine-Tuning (Manual Only) ---
 
 gen_ctc_data: gen_ctc_data.c nn_morse.c nn_ggml.c morse_table.c tracker.c fft.c nn_morse.h nn_ggml.h nn_config.h nn_ctc_v10.h
@@ -105,12 +107,12 @@ nn_ctc_weights.h: train_nn_ctc nn_ctc_data.bin
 	rm -f $@ && ./train_nn_ctc nn_ctc_data.bin 28
 endif
 
-real_iaru.bin: $(TARGET) Winrad_20090913_202519Z_7020kHz.wav
+real_iaru.bin: $(TARGET) $(TEST_DIR)/Winrad_20090913_202519Z_7020kHz.wav
 	@set -e; \
 	echo "=== Capturing verified off-air CTC sequences -> $@ ==="; \
 	CWSKIMMER_NO_ONLINE_VERIFY=1 ./$(TARGET) -q --no-nb --nn --hybrid-spots \
 		--iq --iq-offset -24 --dump-ctc-data $@.tmp \
-		--lua scripts/iaru.lua Winrad_20090913_202519Z_7020kHz.wav >/dev/null; \
+		--lua scripts/iaru.lua $(TEST_DIR)/Winrad_20090913_202519Z_7020kHz.wav >/dev/null; \
 	mv -f $@.tmp $@; \
 	echo "[CTC-DUMP] Saved $$(stat -c%s $@) bytes to $@"
 
@@ -123,7 +125,6 @@ finetune-ctc: train_nn_ctc real_iaru.bin | nn_ctc_data.bin
 	echo "=== Fine-tuning CTC weights (nn_ctc_data.bin + real_iaru.bin) ==="; \
 	./train_nn_ctc nn_ctc_data.bin 12 --finetune --mix real_iaru.bin --mix-pct 15
 	$(MAKE) $(TARGET)
-
 # --- Other Neural Network Data & Training (Manual Only) ---
 
 ifneq ($(filter train train-acq $(filter-out gen_ctc_data train_nn_ctc,$(NN_TOOLS)) $(NN_HEADERS),$(MAKECMDGOALS)),)
@@ -182,130 +183,19 @@ train: clean-weights
 
 clean-weights:
 	rm -f nn_train_data.bin nn_wpm_data.bin nn_ctc_data.bin nn_acq_data.bin $(NN_HEADERS) nn_ctc_weights.h
-# --- Testing & Maintenance ---
 
-tests nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test iaru-fullband-test: export CWSKIMMER_NO_ONLINE_VERIFY := 1
+# --- Testing & Maintenance (via tests/run_tests.sh) ---
 
 test: tests
 
-tests: $(TARGET) $(WAVS)
-	@set -e; \
-	check_has() { echo "$$1" | grep -Fq "$$2" || { echo "FAIL: expected '$$2'"; exit 1; }; }; \
-	echo "=== test_track1.wav (Viterbi, general.lua) ==="; \
-	out1=$$(./$(TARGET) -q --no-nn --lua scripts/general.lua test_track1.wav); echo "$$out1"; \
-	check_has "$$out1" "W1AW/4"; \
-	echo "=== test_track2.wav (Viterbi, general.lua) ==="; \
-	out2=$$(./$(TARGET) -q --no-nn --lua scripts/general.lua test_track2.wav); echo "$$out2"; \
-	check_has "$$out2" "K5XYZ"; check_has "$$out2" "DL1ABC"; check_has "$$out2" "VE3DEF"; \
-	echo "=== test_track3.wav (Viterbi, general.lua) ==="; \
-	out3=$$(./$(TARGET) -q --no-nn --lua scripts/general.lua test_track3.wav); echo "$$out3"; \
-	check_has "$$out3" "K1TTT"; check_has "$$out3" "W7ABC/P"; check_has "$$out3" "JA1XYZ"; \
-	echo "=== test_track4.wav (Viterbi, general.lua) ==="; \
-	out4=$$(./$(TARGET) -q --no-nn --lua scripts/general.lua test_track4.wav); echo "$$out4"; \
-	check_has "$$out4" "N2AA"; check_has "$$out4" "DL4MM"; check_has "$$out4" "VE7BC"; check_has "$$out4" "G3XYZ"; check_has "$$out4" "K0USA/P"; \
-	echo "=== test_track5.wav (Viterbi, general.lua) ==="; \
-	out5=$$(./$(TARGET) -q --no-nn --lua scripts/general.lua test_track5.wav); echo "$$out5"; \
-	check_has "$$out5" "K3LR"; check_has "$$out5" "W9XYZ"; check_has "$$out5" "OH2BH"; check_has "$$out5" "ZL1AA"; \
-	echo "=== test_track6.wav (Viterbi, general.lua) ==="; \
-	out6=$$(./$(TARGET) -q --no-nn --lua scripts/general.lua test_track6.wav); echo "$$out6"; \
-	check_has "$$out6" "VP8LP"; \
-	echo "=== test_track7.wav (Viterbi, general.lua) ==="; \
-	out7=$$(./$(TARGET) -q --no-nn --lua scripts/general.lua test_track7.wav); echo "$$out7"; \
-	check_has "$$out7" "K1TTT"; check_has "$$out7" "JA1XYZ"; \
-	echo "ALL 7 VITERBI REGRESSION TRACKS PASSED (general.lua)"
+tests nn-tests check-all: $(TARGET) $(WAVS)
+	@TEST_DIR=$(TEST_DIR) bash $(TEST_DIR)/run_tests.sh $@
 
-nn-tests: $(TARGET) $(WAVS)
-	@set -e; \
-	check_has() { echo "$$1" | grep -Fq "$$2" || { echo "FAIL: expected '$$2'"; exit 1; }; }; \
-	echo "=== test_track1.wav (NN, general.lua) ==="; \
-	out1=$$(./$(TARGET) -q --nn --lua scripts/general.lua test_track1.wav); echo "$$out1"; \
-	check_has "$$out1" "W1AW/4"; \
-	echo "=== test_track2.wav (NN, general.lua) ==="; \
-	out2=$$(./$(TARGET) -q --nn --lua scripts/general.lua test_track2.wav); echo "$$out2"; \
-	check_has "$$out2" "K5XYZ"; check_has "$$out2" "DL1ABC"; check_has "$$out2" "VE3DEF"; \
-	echo "=== test_track3.wav (NN, general.lua) ==="; \
-	out3=$$(./$(TARGET) -q --nn --lua scripts/general.lua test_track3.wav); echo "$$out3"; \
-	check_has "$$out3" "K1TTT"; check_has "$$out3" "W7ABC/P"; \
-	echo "=== test_track4.wav (NN, general.lua) ==="; \
-	out4=$$(./$(TARGET) -q --nn --lua scripts/general.lua test_track4.wav); echo "$$out4"; \
-	check_has "$$out4" "N2AA"; check_has "$$out4" "DL4MM"; check_has "$$out4" "VE7BC"; check_has "$$out4" "G3XYZ"; check_has "$$out4" "K0USA/P"; \
-	echo "=== test_track5.wav (NN, general.lua) ==="; \
-	out5=$$(./$(TARGET) -q --nn --lua scripts/general.lua test_track5.wav); echo "$$out5"; \
-	check_has "$$out5" "K3LR"; check_has "$$out5" "W9XYZ"; check_has "$$out5" "OH2BH"; check_has "$$out5" "ZL1AA"; \
-	echo "=== test_track6.wav (NN, general.lua) ==="; \
-	out6=$$(./$(TARGET) -q --nn --lua scripts/general.lua test_track6.wav); echo "$$out6"; \
-	check_has "$$out6" "VP8LP"; \
-	echo "=== test_track7.wav (NN, general.lua) ==="; \
-	out7=$$(./$(TARGET) -q --nn --lua scripts/general.lua test_track7.wav); echo "$$out7"; \
-	check_has "$$out7" "K1TTT"; check_has "$$out7" "JA1XYZ"; \
-	echo "ALL 7 NN REGRESSION TRACKS PASSED (general.lua)"
+contest-test nn-contest-test: $(TARGET) $(TEST_DIR)/test_contest.wav
+	@TEST_DIR=$(TEST_DIR) bash $(TEST_DIR)/run_tests.sh $@
 
-contest-test: $(TARGET) test_contest.wav
-	@set -e; \
-	echo "=== test_contest.wav (Viterbi, contest.lua) ==="; \
-	out=$$(./$(TARGET) -q --no-nn --lua scripts/contest.lua test_contest.wav); echo "$$out"; \
-	echo "$$out" | grep -Fq "K3LR" || { echo "FAIL: missing K3LR"; exit 1; }; \
-	echo "$$out" | grep -Fq "OH2BH" || { echo "FAIL: missing OH2BH"; exit 1; }; \
-	echo "$$out" | grep -Fq "G3XYZ" || { echo "FAIL: missing G3XYZ"; exit 1; }; \
-	echo "$$out" | grep -Fq "VP8LP" || { echo "FAIL: missing VP8LP"; exit 1; }; \
-	if echo "$$out" | grep -Eq '\[SPOT.?\] W4AA '; then echo "FAIL: false worked-station spot W4AA"; exit 1; fi; \
-	echo "VITERBI CONTEST REGRESSION TEST PASSED (contest.lua)"
-
-nn-contest-test: $(TARGET) test_contest.wav
-	@set -e; \
-	echo "=== test_contest.wav (NN, contest.lua) ==="; \
-	out=$$(./$(TARGET) -q --nn --lua scripts/contest.lua test_contest.wav); echo "$$out"; \
-	echo "$$out" | grep -Eq '\[SPOT\*\] K3LR .* (3[0-9]|4[0-9]) dB SNR' || { echo "FAIL: K3LR SNR < 30 dB or missing"; exit 1; }; \
-	echo "$$out" | grep -Fq "[SPOT*] OH2BH" || { echo "FAIL: missing OH2BH spot"; exit 1; }; \
-	echo "$$out" | grep -Fq "[SPOT*] G3XYZ" || { echo "FAIL: missing G3XYZ spot"; exit 1; }; \
-	echo "$$out" | grep -Fq "VP8LP" || { echo "FAIL: missing VP8LP spot"; exit 1; }; \
-	if echo "$$out" | grep -Eq '\[SPOT.?\] W4AA '; then echo "FAIL: false worked-station spot W4AA"; exit 1; fi; \
-	echo "CONTEST REGRESSION TEST PASSED (contest.lua)"
-iaru-contest-test: $(TARGET) Winrad_20090913_202519Z_7020kHz.wav
-	@set -e; \
-	echo "=== Winrad_20090913_202519Z_7020kHz.wav (Viterbi, iaru.lua) ==="; \
-	out=$$(./$(TARGET) -q --no-nb --no-nn --iq --lua scripts/iaru.lua Winrad_20090913_202519Z_7020kHz.wav); \
-	spots=$$(echo "$$out" | grep -E '\[SPOT.?\] ' | awk '{print $$3}' | sort -u | wc -l); \
-	scp_spots=$$(echo "$$out" | grep -E '\[SPOT\*\] ' | awk '{print $$3}' | sort -u | wc -l); \
-	sp_ver=$$(echo "$$out" | grep -E '\[S&P\*\] ' | awk '{print $$3}' | sort -u | wc -l); \
-	sp_all=$$(echo "$$out" | grep -E '\[S&P.?\] ' | awk '{print $$3}' | sort -u | wc -l); \
-	total_ver=$$(echo "$$out" | grep -E '\[(SPOT|S&P)\*\] ' | awk '{print $$3}' | sort -u | wc -l); \
-	hamdb_spots=$$(echo "$$out" | grep -E '^\[HAMDB\*\] ' | awk '{print $$2}' | sort -u | wc -l); \
-	echo "Unique spots: $$spots ($$scp_spots MASTER.SCP, $$sp_ver/$$sp_all S&P verified, $$total_ver total verified, $$hamdb_spots HamDB)"; \
-	test "$$spots" -ge 45 -a "$$spots" -le 120 || { echo "FAIL: expected 45..120 unique spots, got $$spots"; exit 1; }; \
-	test "$$scp_spots" -ge 45 || { echo "FAIL: expected >= 45 MASTER.SCP spots, got $$scp_spots"; exit 1; }; \
-	echo "VITERBI IARU CONTEST CAPTURE TEST PASSED ($$spots spots, $$sp_ver/$$sp_all S&P, $$total_ver verified)"
-
-nn-iaru-contest-test: $(TARGET) Winrad_20090913_202519Z_7020kHz.wav
-	@set -e; \
-	echo "=== Winrad_20090913_202519Z_7020kHz.wav (NN, iaru.lua) ==="; \
-	out=$$(./$(TARGET) -q --no-nb --nn --iq --lua scripts/iaru.lua Winrad_20090913_202519Z_7020kHz.wav); \
-	spots=$$(echo "$$out" | grep -E '\[SPOT.?\] ' | awk '{print $$3}' | sort -u | wc -l); \
-	scp_spots=$$(echo "$$out" | grep -E '\[SPOT\*\] ' | awk '{print $$3}' | sort -u | wc -l); \
-	sp_ver=$$(echo "$$out" | grep -E '\[S&P\*\] ' | awk '{print $$3}' | sort -u | wc -l); \
-	sp_all=$$(echo "$$out" | grep -E '\[S&P.?\] ' | awk '{print $$3}' | sort -u | wc -l); \
-	total_ver=$$(echo "$$out" | grep -E '\[(SPOT|S&P)\*\] ' | awk '{print $$3}' | sort -u | wc -l); \
-	hamdb_spots=$$(echo "$$out" | grep -E '^\[HAMDB\*\] ' | awk '{print $$2}' | sort -u | wc -l); \
-	echo "Unique spots: $$spots ($$scp_spots MASTER.SCP, $$sp_ver/$$sp_all S&P verified, $$total_ver total verified, $$hamdb_spots HamDB)"; \
-	test "$$spots" -ge 45 -a "$$spots" -le 110 || { echo "FAIL: expected 45..110 unique spots, got $$spots"; exit 1; }; \
-	test "$$scp_spots" -ge 48 || { echo "FAIL: expected >= 48 MASTER.SCP spots, got $$scp_spots"; exit 1; }; \
-	test "$$total_ver" -ge 75 || { echo "FAIL: expected >= 75 total verified spots, got $$total_ver"; exit 1; }; \
-	echo "NN IARU CONTEST CAPTURE TEST PASSED ($$spots spots, $$sp_ver/$$sp_all S&P, $$total_ver verified)"
-
-iaru-fullband-test: $(TARGET) Winrad_20090913_202519Z_7020kHz.wav
-	@set -e; \
-	echo "=== Winrad_20090913_202519Z_7020kHz.wav Full-Band 48 kHz (NN + hybrid-spots, --iq-offset -24, iaru.lua) ==="; \
-	out=$$(./$(TARGET) -q --no-nb --nn --hybrid-spots --iq --iq-offset -24 --lua scripts/iaru.lua Winrad_20090913_202519Z_7020kHz.wav); \
-	spots=$$(echo "$$out" | grep -E '\[SPOT.?\] ' | awk '{print $$3}' | sort -u | wc -l); \
-	scp_spots=$$(echo "$$out" | grep -E '\[SPOT\*\] ' | awk '{print $$3}' | sort -u | wc -l); \
-	sp_ver=$$(echo "$$out" | grep -E '\[S&P\*\] ' | awk '{print $$3}' | sort -u | wc -l); \
-	sp_all=$$(echo "$$out" | grep -E '\[S&P.?\] ' | awk '{print $$3}' | sort -u | wc -l); \
-	total_ver=$$(echo "$$out" | grep -E '\[(SPOT|S&P)\*\] ' | awk '{print $$3}' | sort -u | wc -l); \
-	echo "Full-band unique spots: $$spots ($$scp_spots MASTER.SCP, $$sp_ver/$$sp_all S&P verified, $$total_ver total verified)"; \
-	test "$$scp_spots" -ge 70 || { echo "FAIL: expected >= 70 MASTER.SCP spots across full 48 kHz span, got $$scp_spots"; exit 1; }; \
-	test "$$total_ver" -ge 105 || { echo "FAIL: expected >= 105 total verified spots across full 48 kHz span, got $$total_ver"; exit 1; }
-
-check-all: tests nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test
+iaru-contest-test nn-iaru-contest-test iaru-fullband-test: $(TARGET) $(TEST_DIR)/Winrad_20090913_202519Z_7020kHz.wav
+	@TEST_DIR=$(TEST_DIR) bash $(TEST_DIR)/run_tests.sh $@
 
 update-scp:
 	@set -e; \
@@ -353,17 +243,8 @@ $(TSAN_TARGET): $(TSAN_OBJS)
 
 tsan: $(TSAN_TARGET)
 
-tsan-test: $(TSAN_TARGET) test_contest.wav
-	@rm -f tsan.log.* /tmp/tsan_ctc.bin
-	TSAN_OPTIONS="halt_on_error=0 log_path=tsan.log" ./$(TSAN_TARGET) -q --nn --telnet 7399 --dump-ctc-data /tmp/tsan_ctc.bin --lua scripts/contest.lua test_contest.wav
-	@rm -f /tmp/tsan_ctc.bin
-	@if ls tsan.log.* >/dev/null 2>&1; then \
-		echo "=== ThreadSanitizer Warnings ==="; \
-		cat tsan.log.*; \
-		exit 1; \
-	else \
-		echo "TSAN TEST PASSED (0 data races detected)"; \
-	fi
+tsan-test: $(TSAN_TARGET) $(TEST_DIR)/test_contest.wav
+	@TEST_DIR=$(TEST_DIR) bash $(TEST_DIR)/run_tests.sh tsan-test
 
 clean:
 	rm -rf *.o *.d $(TARGET) $(TSAN_TARGET) $(TSAN_DIR) tsan.log.* $(TESTS) $(NN_TOOLS) $(WAVS) *.tmp *~
