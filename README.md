@@ -20,14 +20,14 @@ hybrid neural network + Viterbi decoding pipeline.
   time-frequency patches to detect weak DX stations while rejecting key clicks,
   unkeyed carriers, and window sidelobes before allocating tracker slots.
 - **Hybrid Neural Network & Viterbi Decoding:** Combines a spectro-temporal
-  element/gap CNN, a 36-feature `CTC v10` Dilated Depthwise-Separable Conv1D +
-  4-head Relative-Bias Multi-Head Self-Attention (MHSA) sequence decoder (with
-  dual-hypothesis speed batching, optional `ggml` Vulkan/GPU acceleration,
-  complex 5-probe and sub-hop I/Q features, Kalman AFC pull-in, and long-window
-  DX integration), `MASTER.SCP` / ITU callsign beam search, multi-hypothesis
-  speed locking, hand-key/Farnsworth timing tolerance, neural WPM estimation,
-  cross-word reranking, and optional shadow-Viterbi `MASTER.SCP` spot rescue
-  (`--hybrid-spots`).
+  element/gap CNN, a 36-feature `CTC v10` 4-block Dilated Depthwise-Separable
+  Conv1D (`{1, 2, 4, 8}`) + 4-head Relative-Bias Multi-Head Self-Attention
+  (MHSA) sequence decoder (with dual-hypothesis speed batching, optional `ggml`
+  Vulkan/GPU acceleration, complex 5-probe and sub-hop I/Q features, Kalman AFC
+  pull-in, and long-window DX integration), `MASTER.SCP` / ITU callsign beam
+  search, multi-hypothesis speed locking, hand-key/Farnsworth timing tolerance,
+  neural WPM estimation, cross-word reranking, and optional shadow-Viterbi
+  `MASTER.SCP` spot rescue (`--hybrid-spots`).
 - **Lua Post-Processing & Spot Extraction:** Isolates per-tracker Lua VMs with
   live hot-reload switching from the CLI (`--lua <script>`) or the GTK4
   `Settings` popover. Delegates token arbitration, spot-trigger extraction, and
@@ -79,8 +79,7 @@ make USE_GGML=1
 ### Training & Fine-Tuning from Scratch
 Training is isolated from regular `make` builds, reads shared feature,
 curriculum, and early-stopping hyperparameters from `nn_config.h`, and samples
-background noise from any `Winrad*.wav` I/Q recordings present in the project
-directory:
+background noise from any `tests/Winrad*.wav` I/Q recordings:
 ```bash
 # Full data generation and training from scratch
 make train
@@ -103,20 +102,23 @@ make train-acq
 ## Usage
 
 ```bash
+# Generate synthetic regression WAVs in tests/ (or run via make test targets)
+make tests
+
 # Headless mode with default contest profile (scripts/contest.lua)
-./skimmer -q --nn test_contest.wav
+./skimmer -q --nn tests/test_contest.wav
 
 # Headless mode with IARU HF Championship or CQ WW CW contest profiles
-./skimmer -q --nn --iq --lua scripts/iaru.lua Winrad_20090913_202519Z_7020kHz.wav
-./skimmer -q --nn --hybrid-spots --iq --iq-offset -24 --lua scripts/iaru.lua Winrad_20090913_202519Z_7020kHz.wav
-./skimmer -q --nn --lua scripts/cqww.lua test_contest.wav
+./skimmer -q --nn --iq --lua scripts/iaru.lua tests/Winrad_20090913_202519Z_7020kHz.wav
+./skimmer -q --nn --hybrid-spots --iq --iq-offset -24 --lua scripts/iaru.lua tests/Winrad_20090913_202519Z_7020kHz.wav
+./skimmer -q --nn --lua scripts/cqww.lua tests/test_contest.wav
 
 # Headless mode with general band / ragchew profile or raw pass-through mode
-./skimmer -q --nn --lua scripts/general.lua test_track1.wav
-./skimmer -q --lua scripts/raw.lua test_track1.wav
+./skimmer -q --nn --lua scripts/general.lua tests/test_track1.wav
+./skimmer -q --lua scripts/raw.lua tests/test_track1.wav
 
 # Headless mode using the classical Viterbi decoder (no neural network)
-./skimmer -q --no-nn --lua scripts/general.lua test_track1.wav
+./skimmer -q --no-nn --lua scripts/general.lua tests/test_track1.wav
 
 # Capture or record live I/Q from Airspy (SpyServer), KiwiSDR, rtl_tcp, or RTL-SDR
 ./skimmer -q --spyserver 127.0.0.1:5555 -f 7000 --nn --no-nb --record
@@ -133,14 +135,14 @@ make train-acq
 ./skimmer -q --nn audio_capture.wav
 
 # Export verified off-air CTC training sequences from a capture
-./skimmer -q --no-nb --nn --hybrid-spots --iq --iq-offset -24 --lua scripts/iaru.lua --dump-ctc-data real_iaru.bin Winrad_20090913_202519Z_7020kHz.wav
+./skimmer -q --no-nb --nn --hybrid-spots --iq --iq-offset -24 --lua scripts/iaru.lua --dump-ctc-data real_iaru.bin tests/Winrad_20090913_202519Z_7020kHz.wav
 
 # Customize or disable the broadband QRN impulse noise blanker at launch
 ./skimmer --nb --nb-level 4.0
 ./skimmer --no-nb
 
 # Disable background HamDB lookups at launch
-CWSKIMMER_NO_ONLINE_VERIFY=1 ./skimmer -q --nn test_contest.wav
+CWSKIMMER_NO_ONLINE_VERIFY=1 ./skimmer -q --nn tests/test_contest.wav
 
 # Launch the GTK4 graphical waterfall & channel monitor (optionally with --hybrid-spots)
 ./skimmer
@@ -165,12 +167,17 @@ CWSKIMMER_NO_ONLINE_VERIFY=1 ./skimmer -q --nn test_contest.wav
 
 ## Testing & Maintenance
 
+Regression tests and fixtures live in `tests/` (driven by `tests/run_tests.sh`):
+
 ```bash
-# Run all 6 automated regression and contest capture suites
+# Run all 6 standard regression and contest capture suites
 make check-all
 
 # Run full-band 48 kHz IARU contest capture check (--iq-offset -24)
 make iaru-fullband-test
+
+# Run every suite including full-band IARU in one pass
+bash tests/run_tests.sh all
 
 # Run individual test suites
 make test nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test
@@ -188,7 +195,7 @@ make distclean
 ```
 
 ## Acknowledgments
-- `Winrad_20090913_202519Z_7020kHz.wav` (48 kHz I/Q recording centered on
-  7020 kHz, recorded 2009-09-13 at 20:25:19Z during a 2009 IARU Region 1 CW
+- `tests/Winrad_20090913_202519Z_7020kHz.wav` (48 kHz I/Q recording centered
+  on 7020 kHz, recorded 2009-09-13 at 20:25:19Z during a 2009 IARU Region 1 CW
   contest using a crystal-controlled SDR and an 80/40/30 m trap inverted-V
   dipole at 9 m) courtesy of Klaus, DK3QN (DK3QN SDR .wav files).
