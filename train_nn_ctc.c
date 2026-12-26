@@ -545,17 +545,17 @@ static void export_ctc_header(const CtcNetV10 *m, const char *path, int n_tot,
   FILE *fp = fopen(path, "w");
   if (!fp)
     return;
-  fprintf(
-      fp,
-      "// CTC v10 Dilated-Conv1D+MHSA trained on %d phrases (%d epochs) | val phrase_acc=%.2f%%\n"
-      "#ifndef NN_CTC_WEIGHTS_H\n#define NN_CTC_WEIGHTS_H\n"
-      "#define NN_CTC_WEIGHTS_VERSION 10\n"
-      "#define NN_CTC_MAX_FRAMES %d\n#define NN_CTC_T %d\n"
-      "#define NN_CTC_CLASSES %d\n"
-      "#pragma GCC diagnostic push\n"
-      "#pragma GCC diagnostic ignored \x22-Wmissing-braces\x22\n\n"
-      "static const int NN_CTC_HAS_WEIGHTS = 1;\n",
-      n_tot, epochs, phrase_acc, CTC_MAX_FRAMES, CTC_T, CTC_CLASSES);
+  fprintf(fp,
+          "// CTC v10 Dilated-Conv1D+MHSA trained on %d phrases (%d epochs) | "
+          "val phrase_acc=%.2f%%\n"
+          "#ifndef NN_CTC_WEIGHTS_H\n#define NN_CTC_WEIGHTS_H\n"
+          "#define NN_CTC_WEIGHTS_VERSION 10\n"
+          "#define NN_CTC_MAX_FRAMES %d\n#define NN_CTC_T %d\n"
+          "#define NN_CTC_CLASSES %d\n"
+          "#pragma GCC diagnostic push\n"
+          "#pragma GCC diagnostic ignored \x22-Wmissing-braces\x22\n\n"
+          "static const int NN_CTC_HAS_WEIGHTS = 1;\n",
+          n_tot, epochs, phrase_acc, CTC_MAX_FRAMES, CTC_T, CTC_CLASSES);
   const float *p = (const float *)m;
   fprintf(fp, "static const float NN_CTC_BLOB[%d] = {", CTC10_N_PARAMS);
   for (int i = 0; i < CTC10_N_PARAMS; i++)

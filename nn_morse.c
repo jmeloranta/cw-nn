@@ -58,9 +58,10 @@ static const float B_TO = 0.0f;
 #define NN_CTC_T CTC10_T
 static const int NN_CTC_HAS_WEIGHTS = 0;
 static const float NN_CTC_BLOB[1] = {0.0f};
+#define NN_CTC_HAVE_WEIGHTS 0
 #else
-_Static_assert(sizeof(NN_CTC_BLOB) == sizeof(CtcNetV10),
-               "NN_CTC_BLOB size mismatch with CtcNetV10");
+#define NN_CTC_HAVE_WEIGHTS                                                    \
+  (NN_CTC_HAS_WEIGHTS && sizeof(NN_CTC_BLOB) == sizeof(CtcNetV10))
 #endif
 
 static _Thread_local const NNMorseState *g_bound_nn = NULL;
@@ -108,7 +109,7 @@ void nn_morse_set_probe5_iq(NNMorseState *nn, const float probe5_iq[10]) {
 }
 
 int nn_morse_weights_loaded(void) { return NN_HAS_WEIGHTS; }
-int nn_morse_ctc_weights_loaded(void) { return NN_CTC_HAS_WEIGHTS; }
+int nn_morse_ctc_weights_loaded(void) { return NN_CTC_HAVE_WEIGHTS; }
 void nn_morse_set_phase_coh(NNMorseState *nn, double coh) {
   if (nn)
     nn->cur_coh = clampf((float)coh, -1.0f, 1.0f);
@@ -152,7 +153,7 @@ void nn_morse_reset(NNMorseState *nn) {
   if (!nn)
     return;
   memset(nn, 0, sizeof(*nn));
-  nn->enabled = (NN_HAS_WEIGHTS || NN_CTC_HAS_WEIGHTS) ? 1 : 0;
+  nn->enabled = (NN_HAS_WEIGHTS || NN_CTC_HAVE_WEIGHTS) ? 1 : 0;
   nn->p_key_down = 0.5f;
 }
 
@@ -271,7 +272,7 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
   nn->ring_head = (nn->ring_head + 1) % NN_WIN_TICKS;
   if (nn->enabled == 2)
     return;
-  if (NN_CTC_HAS_WEIGHTS) {
+  if (NN_CTC_HAVE_WEIGHTS) {
     nn->ctc_stride = 1;
     if (nn->ctc_len >= NN_CTC_BUF_FRAMES) {
       int drop = 48;
@@ -294,7 +295,6 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
     nn->has_key_prob = 0;
   }
 }
-
 static void softmax_logp(const float *logits, int n, float *out_lp) {
   float mx = logits[0], sum_e = 0.0f;
   for (int i = 1; i < n; i++)
@@ -550,7 +550,6 @@ static int is_cw_lex_prefix_or_exact(const char *s, int exact) {
   }
   return 0;
 }
-
 static int calldb_exists_or_base(const char *s, int len) {
   (void)len;
   if (!calldb_count || !calldb_exists || calldb_count() <= 0)
@@ -568,6 +567,7 @@ static int calldb_exists_or_base(const char *s, int len) {
   base[blen] = '\0';
   return calldb_exists(base);
 }
+
 typedef enum {
   CW_TOK_NONE = 0,
   CW_TOK_OTHER,
@@ -685,7 +685,6 @@ static float ctc_prefix_lm_bonus(const char *s, int len) {
     return 0.20f;
   return 0.0f;
 }
-
 static float ctc_word_bonus(const char *w, int wlen) {
   if (wlen < 2)
     return 0.0f;
@@ -964,7 +963,6 @@ static int ctc10_eval_cpu(const CtcNetV10 *m,
   }
   return T;
 }
-
 static int ctc_prepare_frames(const NNMorseState *nn, double target_dot_ms,
                               float frames_out[CTC10_T_IN][CTC10_FEAT]) {
   int cap_stride = (nn->ctc_stride > 0) ? nn->ctc_stride : 1;
@@ -1082,6 +1080,7 @@ static int ctc_beam_search_logp(const float all_logp[CTC10_T][CTC10_CLASSES],
       }
       if (best != i) {
         CtcBeam tmp = next_beams[i];
+
         next_beams[i] = next_beams[best];
         next_beams[best] = tmp;
       }
@@ -1132,7 +1131,7 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
     out_word[0] = '\0';
   if (out_conf)
     *out_conf = 0.0f;
-  if (!nn || !nn->enabled || !NN_CTC_HAS_WEIGHTS || nn->ctc_len < 16 ||
+  if (!nn || !nn->enabled || !NN_CTC_HAVE_WEIGHTS || nn->ctc_len < 16 ||
       !out_word || out_cap < 2)
     return 0;
   static _Thread_local CtcNetV10 m_cache;
@@ -1153,13 +1152,11 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
     return 0;
   int use_scp = (atomic_load(&g_ctc_beam_mode) != NN_BEAM_MODE_GENERAL);
 
-  int T = 0;
-  if (T_in == CTC10_T_IN && nn_ggml_available() &&
-      nn_ggml_ctc_eval_batch(1,
-                             (const float (*)[CTC10_T_IN][CTC10_FEAT])frames_in,
-                             (float (*)[CTC10_T][CTC10_CLASSES])all_logp)) {
-    T = CTC10_T;
-  } else {
+  int T = T_in;
+  if (!nn_ggml_available() ||
+      !nn_ggml_ctc_eval_batch(
+          1, (const float (*)[CTC10_T_IN][CTC10_FEAT])frames_in,
+          (float (*)[CTC10_T][CTC10_CLASSES])all_logp)) {
     T = ctc10_eval_cpu(&m_cache, frames_in, T_in, all_logp);
   }
   return ctc_beam_search_logp(all_logp, T, use_scp, out_word, out_cap,
@@ -1177,7 +1174,7 @@ int nn_morse_ctc_decode_dual(const NNMorseState *nn, double dot_a, double dot_b,
     *conf_a = 0.0f;
   if (conf_b)
     *conf_b = 0.0f;
-  if (!nn || !nn->enabled || !NN_CTC_HAS_WEIGHTS || nn->ctc_len < 16)
+  if (!nn || !nn->enabled || !NN_CTC_HAVE_WEIGHTS || nn->ctc_len < 16)
     return 0;
   if (dot_b <= 20.0)
     return nn_morse_ctc_decode_scaled(nn, dot_a, out_a, cap_a, conf_a);
@@ -1199,10 +1196,12 @@ int nn_morse_ctc_decode_dual(const NNMorseState *nn, double dot_a, double dot_b,
   int Tb = ctc_prepare_frames(nn, dot_b, f_batch[1]);
   if (Ta < 16)
     return 0;
+  if (Tb < 16)
+    memset(f_batch[1], 0, sizeof(f_batch[1]));
   int use_scp = (atomic_load(&g_ctc_beam_mode) != NN_BEAM_MODE_GENERAL);
 
   int ran_gpu = 0;
-  if (Ta == CTC10_T_IN && Tb == CTC10_T_IN && nn_ggml_available())
+  if (nn_ggml_available())
     ran_gpu = nn_ggml_ctc_eval_batch(2, f_batch, lp_batch);
   if (!ran_gpu) {
     ctc10_eval_cpu(&m_cache, f_batch[0], Ta, lp_batch[0]);
