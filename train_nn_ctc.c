@@ -659,6 +659,9 @@ static void eval_val_set(const CtcNetV10 *net, const CtcRec *buf, int n_val,
                          double *out_cer) {
   int w_ok = 0, n_valid = 0, clean_ok = 0, clean_tot = 0, pileup_ok = 0,
       pileup_tot = 0, char_edits = 0, char_tot = 0;
+#ifdef USE_GGML
+  int checked_parity = 0;
+#endif
   for (int base = 0; base < n_val; base += NN_GGML_MAX_BATCH) {
     int bsz =
         (n_val - base > NN_GGML_MAX_BATCH) ? NN_GGML_MAX_BATCH : (n_val - base);
