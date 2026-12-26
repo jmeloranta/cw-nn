@@ -46,6 +46,30 @@ static inline uint32_t rng_next(uint32_t *s) {
   return (*s = x);
 }
 
+static void pick_random_soup(uint32_t *rng, char out[CTC_MAX_LABEL + 1]) {
+  static const char SYMS[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/?";
+  const uint32_t n_syms = (uint32_t)(sizeof(SYMS) - 1);
+  int len = 3 + (int)(rng_next(rng) % 9u);
+  int pos = 0;
+  for (int i = 0; i < len && pos < CTC_MAX_LABEL; i++) {
+    if (i > 1 && i + 1 < len && pos > 0 && out[pos - 1] != ' ' &&
+        (rng_next(rng) % 7u) == 0u) {
+      out[pos++] = ' ';
+      continue;
+    }
+    char ch = SYMS[rng_next(rng) % n_syms];
+    if ((ch == '/' || ch == '?') && (pos == 0 || out[pos - 1] == ' ' ||
+                                     out[pos - 1] == '/' || out[pos - 1] == '?'))
+      ch = SYMS[rng_next(rng) % 36u];
+    out[pos++] = ch;
+  }
+  while (pos > 0 && out[pos - 1] == ' ')
+    pos--;
+  if (pos == 0)
+    out[pos++] = 'K';
+  out[pos] = '\0';
+}
+
 static inline double rand_u(uint32_t *s) {
   return (double)(rng_next(s) & 0xFFFFFFu) * (1.0 / 16777216.0);
 }
@@ -904,11 +928,14 @@ int main(int argc, char **argv) {
       for (int attempt = 0; attempt < 6; attempt++) {
         memset(&recs[n], 0, sizeof(CtcRec));
         char phrase[CTC_MAX_LABEL + 1];
-        if (attempt >= 3 || (rng_next(&rng) % 10u) < 3u)
+        uint32_t mode_r = rng_next(&rng) % 10u;
+        if (attempt >= 3 || mode_r < 4u)
+          pick_random_soup(&rng, phrase);
+        else if (mode_r < 6u)
           pick_word(&rng, phrase);
         else
           pick_phrase(&rng, phrase);
-        int plen = (int)strlen(phrase);
+	int plen = (int)strlen(phrase);
         int is_multi = (memchr(phrase, ' ', (size_t)plen) != NULL);
         int hard = (rand_u(&rng) < NN_CFG_HARD_BUG_PROB);
         double wpm = is_multi
