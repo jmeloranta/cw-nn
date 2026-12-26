@@ -73,7 +73,7 @@
 #endif
 
 #ifndef NN_CFG_CTC_PEAK_LR
-#define NN_CFG_CTC_PEAK_LR 1.8e-3f
+#define NN_CFG_CTC_PEAK_LR 1.0e-3f
 #endif
 
 #ifndef NN_CFG_CTC_MIN_LR
@@ -89,7 +89,7 @@
 #endif
 
 #ifndef NN_CFG_CTC_LR_PATIENCE
-#define NN_CFG_CTC_LR_PATIENCE 2
+#define NN_CFG_CTC_LR_PATIENCE 3
 #endif
 
 #ifndef NN_CFG_CTC_STOP_PATIENCE
