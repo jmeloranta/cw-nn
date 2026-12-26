@@ -171,7 +171,7 @@ static int ctc_fwd(const CtcNetV10 *m,
     }
   float x[CTC_T][CTC10_D], h[CTC_T][CTC10_D];
   memcpy(x, ca->s2, (size_t)T * sizeof(x[0]));
-  const int dils[CTC10_BLOCKS] = {1, 2, 4, 8};
+  const int dils[CTC10_BLOCKS] = {1, 3};
   const float scale = 1.0f / sqrtf((float)CTC10_DH);
   for (int b = 0; b < CTC10_BLOCKS; b++) {
     const CtcBlockV10 *bk = &m->blk[b];
@@ -338,7 +338,7 @@ static void ctc_bwd(const CtcNetV10 *m, CtcNetV10 *g,
       }
     }
   ln_bwd(dx_lnf, ca->lnf_n, ca->lnf_inv, T, m->lnf_g, g->lnf_g, g->lnf_b, dx);
-  const int dils[CTC10_BLOCKS] = {1, 2, 4, 8};
+  const int dils[CTC10_BLOCKS] = {1, 3};
   const float ascale = 1.0f / sqrtf((float)CTC10_DH);
   for (int b = CTC10_BLOCKS - 1; b >= 0; b--) {
     const CtcBlockV10 *bk = &m->blk[b];

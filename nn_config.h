@@ -73,7 +73,7 @@
 #endif
 
 #ifndef NN_CFG_CTC_PEAK_LR
-#define NN_CFG_CTC_PEAK_LR 1.0e-3f
+#define NN_CFG_CTC_PEAK_LR 1.4e-3f
 #endif
 
 #ifndef NN_CFG_CTC_MIN_LR

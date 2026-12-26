@@ -12,7 +12,7 @@
 #define CTC10_HEADS 4
 #define CTC10_DH (CTC10_D / CTC10_HEADS) /* 32 */
 #define CTC10_FFN 192
-#define CTC10_BLOCKS 4
+#define CTC10_BLOCKS 2
 #define CTC10_CLASSES NN_CTC_CLASSES /* 40 */
 #define CTC10_REL_MAX 48 /* +/- 96 frames (~2.5s window across 256 frames) */
 
