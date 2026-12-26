@@ -56,7 +56,6 @@ static const float B_TO = 0.0f;
 #ifdef NN_DISABLE_STALE_CTC
 #define NN_CTC_MAX_FRAMES CTC10_T
 #define NN_CTC_T CTC10_T
-static const int NN_CTC_HAS_WEIGHTS = 0;
 static const float NN_CTC_BLOB[1] = {0.0f};
 #define NN_CTC_HAVE_WEIGHTS 0
 #else
