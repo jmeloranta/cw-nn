@@ -585,7 +585,7 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
   double word_dah = (st->est_dah_ms > st->est_dot_ms * 2.0)
                         ? st->est_dah_ms
                         : (st->est_dot_ms * 3.0);
-  if (st->viterbi_len >= 6 || is_turnover || is_word_burst) {
+  if (!st->verified || st->viterbi_len >= 6 || is_turnover || is_word_burst) {
     double cand_dah = word_dah;
     double min_d = (!st->verified || is_turnover || soft_lock)
                        ? 24.0
