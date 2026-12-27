@@ -126,7 +126,7 @@ train-ctc:
 finetune-ctc: train_nn_ctc real_iaru.bin | nn_ctc_data.bin
 	@set -e; \
 	echo "=== Fine-tuning CTC weights (nn_ctc_data.bin + real_iaru.bin) ==="; \
-	./train_nn_ctc nn_ctc_data.bin 12 --finetune --mix real_iaru.bin --mix-pct 15
+	cp -f nn_ctc_weights.h nn_ctc_weights_pre_ft.h && ./train_nn_ctc nn_ctc_data.bin 12 --finetune --mix real_iaru.bin --mix-pct 15
 	$(MAKE) $(TARGET)
 # --- Other Neural Network Data & Training (Manual Only) ---
 
