@@ -20,9 +20,9 @@ hybrid neural network + Viterbi decoding pipeline.
   time-frequency patches to detect weak DX stations while rejecting key clicks,
   unkeyed carriers, and window sidelobes before allocating tracker slots.
 - **Hybrid Neural Network & Viterbi Decoding:** Combines a spectro-temporal
-  element/gap CNN, a 36-feature `CTC v10` 4-block Dilated Depthwise-Separable
-  Conv1D (`{1, 2, 4, 8}`) + 4-head Relative-Bias Multi-Head Self-Attention
-  (MHSA) sequence decoder (with dual-hypothesis speed batching, optional `ggml`
+  element/gap CNN, a 36-feature `CTC v10` 2-block Dilated Depthwise-Separable
+  Conv1D (`{1, 3}`) + 4-head Relative-Bias Multi-Head Self-Attention (MHSA)
+  sequence decoder (with dual-hypothesis speed batching, optional `ggml`
   Vulkan/GPU acceleration, complex 5-probe and sub-hop I/Q features, Kalman AFC
   pull-in, and long-window DX integration), `MASTER.SCP` / ITU callsign beam
   search, multi-hypothesis speed locking, hand-key/Farnsworth timing tolerance,
@@ -50,6 +50,72 @@ hybrid neural network + Viterbi decoding pipeline.
   `--finetune` / `--mix` checkpoint adaptation, and `--dump-ctc-data`
   real-capture dataset export.
 
+## CTC v10 Neural Architecture (`CtcNetV10`, 309,616 Parameters)
+
+```text
+                         INPUT FEATURES (Speed-Normalized)
+                        [ T = 256 frames x 36 features ]
+                 (envelope, 5 FFT bins, +/-9/+/-18 Hz I/Q, sub-hop beat)
+                                        |
+                                        v
++-------------------------------------------------------------------------------+
+
+|  STEM STAGE 1: Conv1D (k=5, stride=1, pad=2) + LeakyReLU (alpha=0.05)         |
+|  [ 256 x 36 ] --> [ 256 x 64 ]                                                |
++---------------------------------------+---------------------------------------+
+                                        |
+                                        v
++-------------------------------------------------------------------------------+
+
+|  STEM STAGE 2: Conv1D (k=3, stride=1, pad=1) + LeakyReLU (alpha=0.05)         |
+|  [ 256 x 64 ] --> [ 256 x 128 ]  (d_model = 128)                              |
++---------------------------------------+---------------------------------------+
+                                        |
+                                        v
++===============================================================================+
+
+|  CONFORMER-STYLE BLOCK  b in { 0, 1 }   |   CTC10_DILS_INIT = { 1, 3 }        |
+|  (Block 0: dil=1 [5-frame span]  -->  Block 1: dil=3 [13-frame span])         |
+|                                                                               |
+|    +---------------------------------------------------------------------+    |
+|    | 1. Depthwise-Separable Conv1D Sub-layer                             |    |
+|    |    x --> LayerNorm --> DWConv1D (k=5, dil=dils[b]) --> LeakyReLU    |    |
+|    |      --> PWConv1D (128->128) --> LeakyReLU --> (+) x                |    |
+|    +---------------------------------------------------------------------+    |
+|                                       |                                       |
+|                                       v                                       |
+|    +---------------------------------------------------------------------+    |
+|    | 2. Relative-Bias Multi-Head Self-Attention (4 Heads x 32 Dim)       |    |
+|    |    x --> LayerNorm --> Q, K, V projections (128->128)                |    |
+|    |      --> Scaled Dot-Product + rel_bias[4][+/-48 frames] --> Softmax |    |
+|    |      --> Dropout (12% train) --> Out Proj (128->128) --> (+) x      |    |
+|    +---------------------------------------------------------------------+    |
+|                                       |                                       |
+|                                       v                                       |
+|    +---------------------------------------------------------------------+    |
+|    | 3. Position-Wise Feed-Forward Network (FFN)                         |    |
+|    |    x --> LayerNorm --> Linear (128->192) --> LeakyReLU               |    |
+|    |      --> Dropout (12% train) --> Linear (192->128) --> (+) x        |    |
+|    +---------------------------------------------------------------------+    |
++=======================================+=======================================+
+                                        |  (Repeated 2x: Block 0 -> Block 1)
+                                        v
++-------------------------------------------------------------------------------+
+
+|  OUTPUT HEAD: Final LayerNorm --> Linear Classifier (128 -> 40) --> LogSoftmax|
+|  [ 256 x 128 ] --> [ 256 x 40 log-probabilities ]                             |
+|  Classes: 0..25 (A-Z), 26..35 (0-9), 36 (/), 37 (?), 38 (space), 39 (blank)   |
++---------------------------------------+---------------------------------------+
+                                        |
+                    +-------------------+-------------------+
+                    v                                       v
+      +--------------------------+            +---------------------------+
+
+      |     TRAINING (C11/OMP)   |            |   INFERENCE (Vulkan/CPU)  |
+      |  Forward-Backward CTC    |            |  Prefix Beam Search (W=16)|
+      |  Loss + AdamW + Cosine   |            |  + MASTER.SCP & CW Bigram |
+      +--------------------------+            +---------------------------+
+```
 ## Dependencies
 - **Compiler & Build:** `gcc` (with `-std=c11` and `-fopenmp`), `make`,
   `pkg-config`
@@ -63,6 +129,7 @@ hybrid neural network + Viterbi decoding pipeline.
 - **Optional Hardware Support:** Airspy / Airspy HF+ via `spyserver` (built-in
   TCP/IP client); `librtlsdr` (`librtlsdr-dev`) for direct RTL-SDR USB capture
 - **Optional Formatting:** `clang-format` (`sudo apt install clang-format`)
+
 ## Building
 
 ### Standard Build (Using Pre-Trained Weights)
