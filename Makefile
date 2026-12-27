@@ -100,7 +100,7 @@ train_nn_ctc: train_nn_ctc.c $(TRAIN_GGML_C) nn_morse.h nn_ggml.h nn_config.h nn
 	$(CC) $(TRAIN_CFLAGS) $(if $(filter 1,$(USE_GGML)),-DUSE_GGML,) -o $@ $(filter %.c,$^) $(TRAIN_GGML_LIBS) -lm
 
 ifneq ($(filter train train-ctc finetune-ctc nn_ctc_data.bin nn_ctc_weights.h,$(MAKECMDGOALS)),)
-nn_ctc_data.bin: gen_ctc_data $(NOISE_WAV)
+nn_ctc_data.bin: | gen_ctc_data $(NOISE_WAV)
 	./gen_ctc_data 180000 $@.tmp $(NOISE_WAV) && mv -f $@.tmp $@
 
 nn_ctc_weights.h: train_nn_ctc nn_ctc_data.bin
