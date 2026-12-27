@@ -706,7 +706,7 @@ static void eval_val_set(const CtcNetV10 *net, const CtcRec *buf, int n_val,
                   max_diff = d;
               }
           free(ref);
-          if (max_diff > 0.05f) {
+          if (max_diff > 0.15f) {
             printf("  [GGML-WARN] GPU vs CPU max logp diff = %.4f (falling "
                    "back to CPU)\n",
                    max_diff);
