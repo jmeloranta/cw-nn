@@ -270,7 +270,6 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
     st->rolling_text[0] = '\0';
     st->log_idx = 0;
     st->log_buf[0] = '\0';
-    st->valid_elements = 0;
   }
   if (wlen == 0) {
     nn_morse_ctc_reset(&st->nn);

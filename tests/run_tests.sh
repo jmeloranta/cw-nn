@@ -69,13 +69,13 @@ run_contest() {
 run_iaru() {
   local name="$1" flags="$2" min_spots="$3" max_spots="$4" min_scp="$5" min_ver="$6"
   local t0=$SECONDS out spots scp_spots sp_ver sp_all total_ver hamdb
-  out=$("$SKIMMER" -q $flags --lua scripts/iaru.lua "$IARU_WAV" 2>&1)
-  spots=$(grep -E '\[SPOT.?\] ' <<<"$out" | awk '{print $3}' | sort -u | wc -l)
-  scp_spots=$(grep -E '\[SPOT\*\] ' <<<"$out" | awk '{print $3}' | sort -u | wc -l)
-  sp_ver=$(grep -E '\[S&P\*\] ' <<<"$out" | awk '{print $3}' | sort -u | wc -l)
-  sp_all=$(grep -E '\[S&P.?\] ' <<<"$out" | awk '{print $3}' | sort -u | wc -l)
-  total_ver=$(grep -E '\[(SPOT|S&P)\*\] ' <<<"$out" | awk '{print $3}' | sort -u | wc -l)
-  hamdb=$(grep -E '^\[HAMDB\*\] ' <<<"$out" | awk '{print $2}' | sort -u | wc -l)
+  out=$("$SKIMMER" -q $flags --lua scripts/iaru.lua "$IARU_WAV" 2>&1) || true
+  spots=$(grep -E '\[SPOT.?\] ' <<<"$out" | awk '{print $3}' | sort -u | wc -l || true)
+  scp_spots=$(grep -E '\[SPOT\*\] ' <<<"$out" | awk '{print $3}' | sort -u | wc -l || true)
+  sp_ver=$(grep -E '\[S&P\*\] ' <<<"$out" | awk '{print $3}' | sort -u | wc -l || true)
+  sp_all=$(grep -E '\[S&P.?\] ' <<<"$out" | awk '{print $3}' | sort -u | wc -l || true)
+  total_ver=$(grep -E '\[(SPOT|S&P)\*\] ' <<<"$out" | awk '{print $3}' | sort -u | wc -l || true)
+  hamdb=$(grep -E '^\[HAMDB\*\] ' <<<"$out" | awk '{print $2}' | sort -u | wc -l || true)
   printf "  %s: %d unique (%d MASTER.SCP, %d/%d S&P, %d verified, %d HamDB)\n" \
          "$name" "$spots" "$scp_spots" "$sp_ver" "$sp_all" "$total_ver" "$hamdb"
   if (( spots < min_spots || spots > max_spots )); then
@@ -86,6 +86,7 @@ run_iaru() {
   fi
   pass "$name ($scp_spots SCP, $total_ver verified)" "$((SECONDS - t0))"
 }
+
 run_tsan() {
   local t0=$SECONDS
   rm -f tsan.log.* /tmp/tsan_ctc.bin

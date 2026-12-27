@@ -73,13 +73,13 @@ void mix_iq_to_if(const float *iq_in, float *mono_out, uint32_t frames,
     z2_i += alpha * (z1_i - z2_i);
     double y = z2_r * rot_r - z2_i * rot_i;
 
-    /* Quiet-band AGC threshold (peak >= 0.0035, max gain 80x) keeps 10m/15m
-     * in linear fixed gain unless a genuinely strong signal arrives */
+    /* Slow wideband AGC (~350 ms attack) so individual CW dits/dahs across
+     * a 48 kHz span do not pump the amplitude of weaker stations */
     double ay = fabs(y);
     if (ay > peak)
-      peak = 0.99985 * peak + 0.00015 * ay;
+      peak = 0.999985 * peak + 0.000015 * ay;
     else
-      peak *= 0.9999992;
+      peak *= 0.9999995;
     if (peak < 0.0035)
       peak = 0.0035;
 

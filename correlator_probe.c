@@ -253,7 +253,7 @@ double correlator_eval_3probe(const DecoderState *state,
   double subhop_par = 0.0;
   if (out_sub_iq)
     memset(out_sub_iq, 0, sizeof(float) * 8);
-  if (st->verified && st->nn.enabled) {
+  if (st->nn.enabled) {
     double dphi = (2.0 * M_PI * st->kf_freq_hz) / SAMPLE_RATE;
     double max_m = 0.0, sum_m = 0.0, si_arr[4], sq_arr[4], tot_i = 0.0,
            tot_q = 0.0;
@@ -297,14 +297,15 @@ double correlator_eval_3probe(const DecoderState *state,
   double mag = mag_c, mag_l = 0.0, mag_r = 0.0;
   st->sub_edge_frac = 0.5;
 
-  if (st->verified) {
+  if (st->verified || st->nn.enabled) {
     mag_l = eval_probe_mag_buf(state, snap, st_idx, st, win_buf, use_long_win,
                                close_qrm, st->kf_freq_hz - PROBE_DF_HZ,
                                st->iq_phase, NULL, NULL);
     mag_r = eval_probe_mag_buf(state, snap, st_idx, st, win_buf, use_long_win,
                                close_qrm, st->kf_freq_hz + PROBE_DF_HZ,
                                st->iq_phase, NULL, NULL);
-
+  }
+  if (st->verified) {
     if (!close_qrm && mag_c > mag_l && mag_c > mag_r) {
       double denom = mag_l - 2.0 * mag_c + mag_r;
       if (denom < -1e-6) {
