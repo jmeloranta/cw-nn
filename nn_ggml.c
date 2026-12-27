@@ -159,7 +159,7 @@ static int build_eval_slot(GgmlEvalSlot *s, int batch) {
                       conv1d_3d(s->ctx, x, w_ws2, w_bs2, 1, 1, 1, CTC10_D),
                       0.05f, true);
 
-  const int dils[CTC10_BLOCKS] = {1, 3};
+  const int dils[CTC10_BLOCKS] = CTC10_DILS_INIT;
   const float ascale = 1.0f / sqrtf((float)CTC10_DH);
   for (int b = 0; b < CTC10_BLOCKS; b++) {
     GgmlBlockV10 *gb = &w_blk[b];
