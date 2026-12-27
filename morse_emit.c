@@ -212,11 +212,11 @@ static int rejoin_split_tokens(StationTracker *st, const char *corrected,
       memcpy(prev2, st->log_buf + p2, (size_t)len2);
       prev2[len2] = '\0';
     }
-    if (strlen(prev2) >= 1 && strlen(prev2) <= 3 && !calldb_exists(prev2)) {
+    if (strlen(prev2) >= 2 && strlen(prev2) <= 3 && !calldb_exists(prev2)) {
       char joined3[24];
       snprintf(joined3, sizeof(joined3), "%.15s%.3s%.3s", prev2, prev,
                corrected);
-      if (has_callsign_shape(joined3) && (calldb_exists(joined3) || calldb_has_prefix(joined3))) {
+      if (has_callsign_shape(joined3) && calldb_exists(joined3)) {
         st->log_buf[p - 1] = prev[0];
         st->log_buf[p] = '\0';
         st->log_idx = p;

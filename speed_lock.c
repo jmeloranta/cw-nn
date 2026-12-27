@@ -35,7 +35,7 @@ static int estimate_bimodal_dot_speed(const DecoderState *state,
   if (count < 4)
     return 0;
   double dah_est = 0.0;
-  double max_d = 0.0; for (int i = 0; i < count; i++) if (durs[i] > max_d) max_d = durs[i]; double min_d = (max_d > 165.0) ? (max_d / 4.5) : 24.0; double best = find_bimodal_timing(durs, count, min_d, 130.0, -1.0, &dah_est);
+  double best = find_bimodal_timing(durs, count, 24.0, 130.0, -1.0, &dah_est);
   if (best > 0.0) {
     st->est_dot_ms = best;
     st->est_dah_ms = dah_est;
@@ -585,13 +585,13 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
   double word_dah = (st->est_dah_ms > st->est_dot_ms * 2.0)
                         ? st->est_dah_ms
                         : (st->est_dot_ms * 3.0);
-  if (!st->verified || st->viterbi_len >= 6 || is_turnover || is_word_burst) {
+  if (st->viterbi_len >= 6 || is_turnover || is_word_burst) {
     double cand_dah = word_dah;
-    double min_d = (!st->verified || is_turnover || soft_lock)
+    double min_d = (is_turnover || soft_lock)
                        ? 24.0
                        : (is_word_burst ? fmax(24.0, st->est_dot_ms * 0.50)
                                         : (st->est_dot_ms * 0.80));
-    double max_d = (!st->verified || is_turnover || soft_lock)
+    double max_d = (is_turnover || soft_lock)
                        ? 120.0
                        : (is_word_burst ? fmin(125.0, st->est_dot_ms * 1.80)
                                         : (st->est_dot_ms * 1.18));
@@ -707,8 +707,7 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
     }
   }
   if (state->use_nn_decoder && nn_morse_ctc_weights_loaded() &&
-      (st->verified || heavy_bug_w || st->nn.ctc_len >= 96) &&
-      st->viterbi_len >= 1) {
+      (st->verified || heavy_bug_w) && st->viterbi_len >= 1) {
     int has_sp = (strchr(decoded_word, ' ') != NULL);
     int vit_is_short_abbrev = !has_sp && is_valid_cw_abbrev(decoded_word) &&
                               strlen(decoded_word) >= 2 &&
@@ -716,11 +715,9 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
                               strpbrk(decoded_word, "0123456789") == NULL;
     if (!vit_is_short_abbrev) {
       double alt_dot_cand =
-          (!st->verified && win_dot < 36.0)
-              ? (win_dot * 1.85)
-              : ((fabs(win_dot - st->est_dot_ms) > st->est_dot_ms * 0.16)
-                     ? st->est_dot_ms
-                     : ((win_dot >= 35.0) ? (win_dot * 0.72) : 0.0));
+          (fabs(win_dot - st->est_dot_ms) > st->est_dot_ms * 0.16)
+              ? st->est_dot_ms
+              : ((win_dot >= 35.0) ? (win_dot * 0.72) : 0.0);
       char ctc_alt[64] = {0};
       float alt_conf = 0.0f;
       int clen = nn_morse_ctc_decode_dual(
@@ -789,7 +786,6 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
   }
   int keep_ctc_sliding =
       (!add_word_space || (!st->verified && heavy_bug_w) ||
-       (!st->verified && st->nn.ctc_len < 320) ||
        (strlen(decoded_word) <= 4 && !is_known_token(decoded_word) &&
         !is_valid_cw_abbrev(decoded_word)));
   if (!keep_ctc_sliding) {
