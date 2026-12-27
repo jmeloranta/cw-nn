@@ -707,7 +707,8 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
     }
   }
   if (state->use_nn_decoder && nn_morse_ctc_weights_loaded() &&
-      (st->verified || heavy_bug_w) && st->viterbi_len >= 1) {
+      (st->verified || heavy_bug_w || st->nn.ctc_len >= 96) &&
+      st->viterbi_len >= 1) {
     int has_sp = (strchr(decoded_word, ' ') != NULL);
     int vit_is_short_abbrev = !has_sp && is_valid_cw_abbrev(decoded_word) &&
                               strlen(decoded_word) >= 2 &&
@@ -715,9 +716,11 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
                               strpbrk(decoded_word, "0123456789") == NULL;
     if (!vit_is_short_abbrev) {
       double alt_dot_cand =
-          (fabs(win_dot - st->est_dot_ms) > st->est_dot_ms * 0.16)
-              ? st->est_dot_ms
-              : ((win_dot >= 35.0) ? (win_dot * 0.72) : 0.0);
+          (!st->verified && win_dot < 36.0)
+              ? (win_dot * 1.85)
+              : ((fabs(win_dot - st->est_dot_ms) > st->est_dot_ms * 0.16)
+                     ? st->est_dot_ms
+                     : ((win_dot >= 35.0) ? (win_dot * 0.72) : 0.0));
       char ctc_alt[64] = {0};
       float alt_conf = 0.0f;
       int clen = nn_morse_ctc_decode_dual(
@@ -786,6 +789,7 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
   }
   int keep_ctc_sliding =
       (!add_word_space || (!st->verified && heavy_bug_w) ||
+       (!st->verified && st->nn.ctc_len < 320) ||
        (strlen(decoded_word) <= 4 && !is_known_token(decoded_word) &&
         !is_valid_cw_abbrev(decoded_word)));
   if (!keep_ctc_sliding) {
