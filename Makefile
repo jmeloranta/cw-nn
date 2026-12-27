@@ -69,7 +69,10 @@ all: $(TARGET)
 $(TARGET): $(OBJS)
 	$(CC) -o $@ $(OBJS) $(LDFLAGS)
 
-%.o: %.c
+GGML_STAMP := .build_ggml
+$(shell printf "%s" "$(USE_GGML)" > $(GGML_STAMP).tmp && cmp -s $(GGML_STAMP).tmp $(GGML_STAMP) || mv -f $(GGML_STAMP).tmp $(GGML_STAMP); rm -f $(GGML_STAMP).tmp)
+
+%.o: %.c $(GGML_STAMP)
 	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
 -include $(DEPS)
