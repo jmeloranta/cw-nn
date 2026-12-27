@@ -35,7 +35,7 @@ static int estimate_bimodal_dot_speed(const DecoderState *state,
   if (count < 4)
     return 0;
   double dah_est = 0.0;
-  double best = find_bimodal_timing(durs, count, 24.0, 130.0, -1.0, &dah_est);
+  double max_d = 0.0; for (int i = 0; i < count; i++) if (durs[i] > max_d) max_d = durs[i]; double min_d = (max_d > 165.0) ? (max_d / 4.5) : 24.0; double best = find_bimodal_timing(durs, count, min_d, 130.0, -1.0, &dah_est);
   if (best > 0.0) {
     st->est_dot_ms = best;
     st->est_dah_ms = dah_est;
