@@ -707,7 +707,7 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
       used_caller_hyp = 1;
     }
   }
-  if (state->use_nn_decoder && nn_morse_ctc_weights_loaded() && st->verified &&
+  if (state->use_nn_decoder && nn_morse_ctc_weights_loaded() && (st->verified || heavy_bug_w) &&
       st->viterbi_len >= 1) {
     int has_sp = (strchr(decoded_word, ' ') != NULL);
     int vit_is_short_abbrev = !has_sp && is_valid_cw_abbrev(decoded_word) &&
