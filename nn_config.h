@@ -80,6 +80,10 @@
 #define NN_CFG_CTC_MIN_LR 8.0e-5f
 #endif
 
+#ifndef NN_CFG_CTC_FINETUNE_LR_MULT
+#define NN_CFG_CTC_FINETUNE_LR_MULT 0.25f
+#endif
+
 #ifndef NN_CFG_CTC_GRAD_CLIP
 #define NN_CFG_CTC_GRAD_CLIP 5.0f
 #endif

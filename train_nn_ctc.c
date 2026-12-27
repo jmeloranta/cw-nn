@@ -919,7 +919,7 @@ int main(int argc, char **argv) {
 #endif
   float *w = (float *)net, *g = (float *)grad;
   double best_wacc = -1.0, best_cer = 100.0;
-  float lr_mult = use_ft ? 0.25f : 1.0f;
+  float lr_mult = use_ft ? NN_CFG_CTC_FINETUNE_LR_MULT : 1.0f;
   int no_improve_lr = 0, no_improve_stop = 0, epochs_ran = 0;
   if (use_ft) {
     double cacc = 0.0, pacc = 0.0;
