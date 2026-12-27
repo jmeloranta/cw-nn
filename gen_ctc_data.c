@@ -47,24 +47,32 @@ static inline uint32_t rng_next(uint32_t *s) {
 }
 
 static void pick_random_soup(uint32_t *rng, char out[CTC_MAX_LABEL + 1]) {
-  static const char SYMS[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/?";
-  const uint32_t n_syms = (uint32_t)(sizeof(SYMS) - 1);
-  int len = 3 + (int)(rng_next(rng) % 9u);
+  static const char KOCH[38] = {
+      'K', 'M', 'R', 'S', 'U', 'A', 'P', 'T', 'L', 'O', 'W', 'I', 'N',
+      'J', 'E', 'F', '0', 'Y', 'V', 'G', '5', 'Q', '9', 'Z', 'H', '3',
+      '8', 'B', '?', '4', '2', '7', 'C', '1', 'D', '6', 'X', '/'};
+  uint32_t lesson = 1u + (rng_next(rng) % 13u);
+  uint32_t n_syms = lesson * 3u;
+  if (n_syms > 38u)
+    n_syms = 38u;
+  uint32_t new_start = (n_syms > 3u) ? (n_syms - 3u) : 0u;
+  int n_groups = ((rng_next(rng) % 3u) == 0u) ? 2 : 1;
   int pos = 0;
-  for (int i = 0; i < len && pos < CTC_MAX_LABEL; i++) {
-    if (i > 1 && i + 1 < len && pos > 0 && out[pos - 1] != ' ' &&
-        (rng_next(rng) % 7u) == 0u) {
+  for (int g = 0; g < n_groups && pos + 6 <= CTC_MAX_LABEL; g++) {
+    if (g > 0 && pos < CTC_MAX_LABEL)
       out[pos++] = ' ';
-      continue;
+    for (int i = 0; i < 6 && pos < CTC_MAX_LABEL; i++) {
+      uint32_t idx = (new_start > 0u && (rng_next(rng) & 1u) == 0u)
+                         ? (new_start + (rng_next(rng) % (n_syms - new_start)))
+                         : (rng_next(rng) % n_syms);
+      char ch = KOCH[idx];
+      if ((ch == '/' || ch == '?') &&
+          (pos == 0 || out[pos - 1] == ' ' || out[pos - 1] == '/' ||
+           out[pos - 1] == '?'))
+        ch = KOCH[rng_next(rng) % 12u];
+      out[pos++] = ch;
     }
-    char ch = SYMS[rng_next(rng) % n_syms];
-    if ((ch == '/' || ch == '?') && (pos == 0 || out[pos - 1] == ' ' ||
-                                     out[pos - 1] == '/' || out[pos - 1] == '?'))
-      ch = SYMS[rng_next(rng) % 36u];
-    out[pos++] = ch;
   }
-  while (pos > 0 && out[pos - 1] == ' ')
-    pos--;
   if (pos == 0)
     out[pos++] = 'K';
   out[pos] = '\0';

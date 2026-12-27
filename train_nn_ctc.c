@@ -761,6 +761,40 @@ static void eval_val_set(const CtcNetV10 *net, const CtcRec *buf, int n_val,
   *out_cer = (char_tot > 0) ? (100.0 * char_edits / char_tot) : 100.0;
 }
 
+static int rec_koch_stage(const CtcRec *r) {
+  static const char KOCH[38] = {
+      'K', 'M', 'R', 'S', 'U', 'A', 'P', 'T', 'L', 'O', 'W', 'I', 'N',
+      'J', 'E', 'F', '0', 'Y', 'V', 'G', '5', 'Q', '9', 'Z', 'H', '3',
+      '8', 'B', '?', '4', '2', '7', 'C', '1', 'D', '6', 'X', '/'};
+  static int rank_tbl[CTC_CLASSES];
+  static int init_done = 0;
+  if (!init_done) {
+    for (int c = 0; c < CTC_CLASSES; c++)
+      rank_tbl[c] = 13;
+    for (int i = 0; i < 38; i++) {
+      char ch = KOCH[i];
+      int id = (ch >= 'A' && ch <= 'Z')
+                   ? (ch - 'A')
+                   : ((ch >= '0' && ch <= '9')
+                          ? (26 + ch - '0')
+                          : ((ch == '/') ? 36 : ((ch == '?') ? 37 : -1)));
+      if (id >= 0 && id < CTC_CLASSES)
+        rank_tbl[id] = i / 3;
+    }
+    init_done = 1;
+  }
+  int max_r = 0;
+  for (int i = 0; i < r->label_len; i++) {
+    int id = r->labels[i];
+    if (id == NN_CTC_SPACE_ID && r->label_len > 13)
+      return 13;
+    if (id >= 0 && id < CTC_CLASSES && id != NN_CTC_SPACE_ID &&
+        rank_tbl[id] > max_r)
+      max_r = rank_tbl[id];
+  }
+  return max_r;
+}
+
 int main(int argc, char **argv) {
   const char *data_path = "nn_ctc_data.bin", *mix_path = NULL;
   int epochs = 28, bs = NN_CFG_CTC_BATCH_SIZE, max_recs = 0, finetune = 0;
@@ -938,6 +972,8 @@ int main(int argc, char **argv) {
             const CtcRec *r = &chunk_buf[s + i];
             if (r->label_len <= 0 || r->label_len > CTC_MAX_LABEL ||
                 r->n_frames < 4 * r->label_len + 2)
+              continue;
+            if (!use_ft && ep <= 7 && rec_koch_stage(r) > (ep * 2))
               continue;
             int nf =
                 (r->n_frames > CTC_MAX_FRAMES) ? CTC_MAX_FRAMES : r->n_frames;
