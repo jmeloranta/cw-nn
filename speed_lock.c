@@ -224,7 +224,6 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
     }
   }
   nn_morse_bind_viterbi(NULL);
-
   int early_ctc_verified = 0;
   if (state->use_nn_decoder && nn_morse_ctc_weights_loaded() &&
       st->nn.ctc_len >= 24) {
@@ -271,7 +270,7 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
     st->log_idx = 0;
     st->log_buf[0] = '\0';
   }
-  if (wlen == 0) {
+  if (wlen == 0 && !heavy_bug_early) {
     nn_morse_ctc_reset(&st->nn);
   } else if (wstart > 0) {
     int est_hops =
@@ -707,8 +706,8 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
       used_caller_hyp = 1;
     }
   }
-  if (state->use_nn_decoder && nn_morse_ctc_weights_loaded() && (st->verified || heavy_bug_w) &&
-      st->viterbi_len >= 1) {
+  if (state->use_nn_decoder && nn_morse_ctc_weights_loaded() &&
+      (st->verified || heavy_bug_w) && st->viterbi_len >= 1) {
     int has_sp = (strchr(decoded_word, ' ') != NULL);
     int vit_is_short_abbrev = !has_sp && is_valid_cw_abbrev(decoded_word) &&
                               strlen(decoded_word) >= 2 &&
@@ -786,7 +785,7 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
     snprintf(decoded_word, sizeof(decoded_word), "%s", lua_word);
   }
   int keep_ctc_sliding =
-      (!add_word_space ||
+      (!add_word_space || (!st->verified && heavy_bug_w) ||
        (strlen(decoded_word) <= 4 && !is_known_token(decoded_word) &&
         !is_valid_cw_abbrev(decoded_word)));
   if (!keep_ctc_sliding) {
