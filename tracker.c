@@ -1,6 +1,7 @@
 #include "dsp.h"
 #include "nn_morse.h"
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 void init_tracker(StationTracker *st, int track_id, int bin_idx,
