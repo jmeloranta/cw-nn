@@ -25,7 +25,7 @@ hybrid neural network + Viterbi decoding pipeline.
   sequence decoder (with dual-hypothesis speed batching, optional `ggml`
   Vulkan/GPU acceleration, complex 5-probe and sub-hop I/Q features, Kalman AFC
   pull-in, and long-window DX integration), `MASTER.SCP` / ITU callsign beam
-  search, multi-hypothesis speed locking, hand-key/Farnsworth timing tolerance,
+  search, multi-hypothesis speed locking, 8–42 WPM slow-CW & hand-key/Farnsworth timing tolerance,
   neural WPM estimation, cross-word reranking, and optional shadow-Viterbi
   `MASTER.SCP` spot rescue (`--hybrid-spots`).
 - **Lua Post-Processing & Spot Extraction:** Isolates per-tracker Lua VMs with
@@ -169,7 +169,7 @@ make train-acq
 ## Usage
 
 ```bash
-# Generate synthetic regression WAVs in tests/ (or run via make test targets)
+# Generate all 8 synthetic regression WAVs in tests/ (including 9–11 WPM & Farnsworth track 8)
 make tests
 
 # Headless mode with default contest profile (scripts/contest.lua)
