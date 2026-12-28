@@ -173,7 +173,7 @@ static int rejoin_split_tokens(StationTracker *st, const char *corrected,
            strcmp(corrected, "TA") == 0)
     should_join = 1;
   else if (wlen >= 1 && wlen <= 3 && prev_len >= 3 && prev_len <= 5 &&
-           !is_valid_cw_abbrev(prev) && !is_valid_cw_abbrev(corrected)) {
+           !is_valid_cw_abbrev(prev) && strcmp(corrected, "TEST") != 0 && strcmp(corrected, "RST") != 0) {
     char joined[24];
     snprintf(joined, sizeof(joined), "%.15s%.7s", prev, corrected);
     int scp_hit = (use_scp && calldb_exists(joined));
@@ -253,7 +253,7 @@ static void emit_single_token(DecoderState *state, StationTracker *st,
         ch == 'T' || ch == '?')
       noise_chars++;
   }
-  int is_noise = (wlen >= 1 && strcmp(corrected, "TEST") != 0 &&
+  int is_noise = (wlen >= 1 && strcmp(corrected, "TEST") != 0 && strcmp(corrected, "RST") != 0 &&
                   (noise_chars * 100 >= wlen * 65));
   int is_call = has_callsign_shape(corrected),
       is_abbrev = is_valid_cw_abbrev(corrected);
@@ -286,7 +286,7 @@ static void emit_single_token(DecoderState *state, StationTracker *st,
   if (st->verified && is_call && trailing_token_repeats(st, corrected) >= 3)
     return;
 
-  int realistic_speed = (st->est_dot_ms >= 26.0 && st->est_dot_ms <= 115.0);
+  int realistic_speed = (st->est_dot_ms >= 26.0 && st->est_dot_ms <= 165.0);
   if (rejoined_call && realistic_speed && !is_noise && !has_qmark)
     st->verified = 1;
 

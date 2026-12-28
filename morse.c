@@ -31,8 +31,10 @@ static double interpolate_edge_fraction(const StationTracker *st, int rising) {
 static void update_farnsworth_char_gap(StationTracker *st, double gap_ms) {
   if (!st || st->est_dot_ms <= 1.0)
     return;
-  double max_gate = (st->est_dot_ms >= 42.0) ? 4.85 : 4.65;
-  double max_med = (st->est_dot_ms >= 42.0) ? 4.55 : 4.35;
+  int slow_or_farn = (st->est_dot_ms >= 54.0);
+  double max_gate = slow_or_farn ? 7.20 : 4.65;
+  double max_med = slow_or_farn ? 6.60 : 4.35;
+  int min_samples = slow_or_farn ? 1 : 3;
   if (gap_ms < st->est_dot_ms * 2.2 || gap_ms > st->est_dot_ms * max_gate)
     return;
 
@@ -41,7 +43,7 @@ static void update_farnsworth_char_gap(StationTracker *st, double gap_ms) {
   if (st->gap_hist_count < ELEM_HIST_LEN)
     st->gap_hist_count++;
 
-  if (st->gap_hist_count >= 3) {
+  if (st->gap_hist_count >= min_samples) {
     double sorted[ELEM_HIST_LEN];
     for (int k = 0; k < st->gap_hist_count; k++)
       sorted[k] = st->gap_hist[k];
@@ -58,13 +60,14 @@ static void update_farnsworth_char_gap(StationTracker *st, double gap_ms) {
 static double get_word_gap_threshold(const StationTracker *st) {
   double contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 10.0;
   double base_mult =
-      (st->est_dot_ms >= 68.0) ? 3.45 : ((contrast < 5.2) ? 5.15 : 4.85);
+      (st->est_dot_ms >= 68.0) ? 3.55 : ((contrast < 5.2) ? 5.15 : 4.85);
   double std_thresh = st->est_dot_ms * base_mult;
   double farn_thresh =
-      st->est_char_gap_ms * ((st->est_dot_ms >= 68.0) ? 1.18 : 1.45);
+      st->est_char_gap_ms * ((st->est_dot_ms >= 68.0) ? 1.24 : 1.45);
   double thresh = (farn_thresh > std_thresh) ? farn_thresh : std_thresh;
-  if (st->est_dot_ms >= 68.0 && thresh > 285.0)
-    thresh = 285.0;
+  if (st->est_dot_ms >= 68.0 && st->est_char_gap_ms <= st->est_dot_ms * 3.6 &&
+      thresh > ((st->est_dot_ms * 3.65 > 285.0) ? (st->est_dot_ms * 3.65) : 285.0))
+    thresh = (st->est_dot_ms * 3.65 > 285.0) ? (st->est_dot_ms * 3.65) : 285.0;
   return thresh;
 }
 
@@ -257,7 +260,7 @@ void process_station_morse(DecoderState *state, StationTracker *st,
     double w_thresh = get_word_gap_threshold(st);
     int is_farn_sil = (st->est_char_gap_ms > st->est_dot_ms * 3.55);
     double silence_flush_thresh =
-        (st->verified && st->viterbi_len <= (is_farn_sil ? 22 : 15))
+        (st->verified && st->viterbi_len <= (is_farn_sil ? 40 : 15))
             ? (w_thresh * 1.35)
             : (w_thresh + st->est_dot_ms * 0.25);
     if (st->viterbi_len > 0 && st->silence_ms >= silence_flush_thresh) {
@@ -289,10 +292,10 @@ void process_station_morse(DecoderState *state, StationTracker *st,
   }
 
   double verified_to =
-      (TRACKER_TIMEOUT_MS > 9000.0) ? TRACKER_TIMEOUT_MS : 9000.0;
+      (TRACKER_TIMEOUT_MS > 9000.0) ? 2400.0 : 9000.0;
   double timeout_ms = st->verified
                           ? verified_to
-                          : ((st->early_redecoded && st->valid_elements >= 3)
+                          : ((st->early_redecoded && st->valid_elements >= 2)
                                  ? 2400.0
                                  : CANDIDATE_TIMEOUT_MS);
   if (st->time_since_last_tone >= timeout_ms) {

@@ -23,7 +23,7 @@
 #endif
 
 #ifndef NN_CFG_CTC_MAX_STRIDE
-#define NN_CFG_CTC_MAX_STRIDE 12
+#define NN_CFG_CTC_MAX_STRIDE 8
 #endif
 
 #ifndef NN_CFG_CTC_MIN_CONF_LOGP
