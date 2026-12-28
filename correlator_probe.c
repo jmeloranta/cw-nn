@@ -334,6 +334,7 @@ double correlator_eval_3probe(const DecoderState *state,
 }
 
 void correlator_eval_5probe_iq(const DecoderState *state,
+                               const StationSnap *snap,
                                const StationTracker *st, int use_long_win,
                                float out_probe5_iq[10]) {
   static const double offsets[5] = {-2.0 * PROBE_DF_HZ, -PROBE_DF_HZ, 0.0,
@@ -341,25 +342,12 @@ void correlator_eval_5probe_iq(const DecoderState *state,
   int st_idx = (int)(st - state->stations);
   if (st_idx < 0 || st_idx >= MAX_STATIONS)
     st_idx = -1;
-  int close_qrm = (st->qrm_collision && st_idx >= 0);
-
-  StationSnap snap_buf[MAX_STATIONS];
-  if (close_qrm) {
-    memset(snap_buf, 0, sizeof(snap_buf));
-    for (int j = 0; j < MAX_STATIONS; j++) {
-      snap_buf[j].active = state->stations[j].active;
-      snap_buf[j].verified = state->stations[j].verified;
-      snap_buf[j].freq_hz = state->stations[j].kf_freq_hz;
-      snap_buf[j].iq_phase = state->stations[j].iq_phase;
-      snap_buf[j].env_low = state->stations[j].env_low;
-      snap_buf[j].env_high = state->stations[j].env_high;
-    }
-  }
+  int close_qrm = (st->qrm_collision && snap && st_idx >= 0);
 
   float clean_buf[WIN_SIZE];
   const float *short_buf = state->sample_ring;
   if (close_qrm && !use_long_win) {
-    build_clean_waveform(state, snap_buf, st_idx, st, clean_buf);
+    build_clean_waveform(state, snap, st_idx, st, clean_buf);
     short_buf = clean_buf;
   }
 
@@ -384,7 +372,7 @@ void correlator_eval_5probe_iq(const DecoderState *state,
                         CORR_WIN_SIZE, start_idx, PRETRIG_RING_SIZE,
                         start_phase, dphi, &si, &sq);
       if (close_qrm)
-        subtract_long_win_qrm(state, snap_buf, st_idx, st, start_idx, dphi,
+        subtract_long_win_qrm(state, snap, st_idx, st, start_idx, dphi,
                               start_phase, &si, &sq);
       double scale = (double)WIN_SIZE / (double)CORR_WIN_SIZE;
       si *= scale;

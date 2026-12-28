@@ -11,6 +11,7 @@ double correlator_eval_3probe(const DecoderState *state,
                               double *out_mag_r, double *out_subhop_par,
                               float out_sub_iq[8]);
 void correlator_eval_5probe_iq(const DecoderState *state,
+                               const StationSnap *snap,
                                const StationTracker *st, int use_long_win,
                                float out_probe5_iq[10]);
 void correlator_pull_afc(StationTracker *st, int close_qrm, double mag_l,
