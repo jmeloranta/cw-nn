@@ -73,15 +73,15 @@
 #endif
 
 #ifndef NN_CFG_CTC_PEAK_LR
-#define NN_CFG_CTC_PEAK_LR 1.4e-3f
+#define NN_CFG_CTC_PEAK_LR 8.0e-4f
 #endif
 
 #ifndef NN_CFG_CTC_MIN_LR
-#define NN_CFG_CTC_MIN_LR 8.0e-5f
+#define NN_CFG_CTC_MIN_LR 4.0e-5f
 #endif
 
 #ifndef NN_CFG_CTC_FINETUNE_LR_MULT
-#define NN_CFG_CTC_FINETUNE_LR_MULT 0.25f
+#define NN_CFG_CTC_FINETUNE_LR_MULT 0.30f
 #endif
 
 #ifndef NN_CFG_CTC_GRAD_CLIP
@@ -93,15 +93,15 @@
 #endif
 
 #ifndef NN_CFG_CTC_LR_PATIENCE
-#define NN_CFG_CTC_LR_PATIENCE 3
+#define NN_CFG_CTC_LR_PATIENCE 4
 #endif
 
 #ifndef NN_CFG_CTC_STOP_PATIENCE
-#define NN_CFG_CTC_STOP_PATIENCE 4
+#define NN_CFG_CTC_STOP_PATIENCE 6
 #endif
 
 #ifndef NN_CFG_CTC_MIN_EPOCHS
-#define NN_CFG_CTC_MIN_EPOCHS 8
+#define NN_CFG_CTC_MIN_EPOCHS 12
 #endif
 
 #endif /* NN_CONFIG_H */

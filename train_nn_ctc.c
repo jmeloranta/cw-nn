@@ -958,9 +958,7 @@ int main(int argc, char **argv) {
         float jframes[CTC_MAX_FRAMES][NN_CTC_FEAT_DIM];
         for (int s = 0; s + bs <= c_len; s += bs) {
 #pragma omp single
-          {
-            memset(grad, 0, sizeof(CtcNetV10));
-          }
+          { memset(grad, 0, sizeof(CtcNetV10)); }
           if (lg)
             memset(lg, 0, sizeof(CtcNetV10));
           uint32_t lrng = 0x9E3779B9u ^ (uint32_t)((step + 1) * 747796405u + s);
@@ -982,40 +980,13 @@ int main(int argc, char **argv) {
             float phi_c = ((float)(rng_next(&lrng) & 0xFFFFFFu) / 16777216.0f) *
                           6.2831853f;
             float cc = cosf(phi_c), sc_p = sinf(phi_c);
-            for (int t = 0; t < nf; t++) {
+            for (int t = 0; t < nf; t++)
               for (int k = 0; k < 5; k++) {
                 float iv = jframes[t][16 + 2 * k],
                       qv = jframes[t][16 + 2 * k + 1];
                 jframes[t][16 + 2 * k] = iv * cc - qv * sc_p;
                 jframes[t][16 + 2 * k + 1] = iv * sc_p + qv * cc;
               }
-            }
-            if (nf > 24 && (rng_next(&lrng) % 10u) < 3u) {
-              int n_masks = 1 + (int)(rng_next(&lrng) & 1u);
-              for (int mk = 0; mk < n_masks; mk++) {
-                int mw = 1 + (int)(rng_next(&lrng) % 3u);
-                int mt = 2 + (int)(rng_next(&lrng) % (uint32_t)(nf - mw - 4));
-                float att =
-                    0.25f + 0.25f * ((float)(rng_next(&lrng) & 0xFFu) / 255.0f);
-                for (int dt = 0; dt < mw; dt++) {
-                  jframes[mt + dt][0] *= att;
-                  for (int b = 4; b < 9; b++)
-                    jframes[mt + dt][b] *= att;
-                  jframes[mt + dt][15] *= att;
-                }
-              }
-            }
-            if ((rng_next(&lrng) % 10u) < 4u) {
-              int side = (rng_next(&lrng) & 1u) ? 4 : 8;
-              float boost =
-                  0.75f + 0.55f * ((float)(rng_next(&lrng) & 0xFFu) / 255.0f);
-              float p_shift = rand_n(&lrng) * 0.06f;
-              for (int t = 0; t < nf; t++) {
-                jframes[t][side] *= boost;
-                jframes[t][9] += p_shift;
-                jframes[t][10] -= p_shift;
-              }
-            }
             int T = ctc_fwd(net, jframes, nf, ca, &lrng);
             float l =
                 ctc_loss_and_grad(ca, T, r->labels, r->label_len, dlogits);
@@ -1085,26 +1056,36 @@ int main(int argc, char **argv) {
     double wacc = 0.0, cacc = 0.0, pacc = 0.0, cer = 0.0;
     load_record_subset(&ds, perm, n_val, chunk_buf);
     eval_val_set(net, chunk_buf, n_val, &wacc, &cacc, &pacc, &cer);
+    int full_alpha = (use_ft || ep >= 7);
     int improved_wacc = (wacc > best_wacc + 0.12),
         improved_cer = (cer + 0.08 < best_cer);
-    if (wacc > best_wacc || (wacc >= best_wacc - 0.05 && cer < best_cer)) {
-      best_wacc = wacc;
+    if (full_alpha &&
+        (cer < best_cer || (cer <= best_cer + 0.05 && wacc > best_wacc))) {
+      best_cer = cer;
+      if (wacc > best_wacc)
+        best_wacc = wacc;
+      *best_net = *net;
+    } else if (!full_alpha && (wacc > best_wacc || cer < best_cer)) {
+      if (wacc > best_wacc)
+        best_wacc = wacc;
+      if (cer < best_cer)
+        best_cer = cer;
       *best_net = *net;
     }
-    if (cer < best_cer)
-      best_cer = cer;
-    if (improved_cer) {
+    if (!full_alpha || improved_cer) {
       no_improve_lr = 0;
-    } else if (ep > 2 && ++no_improve_lr >= NN_CFG_CTC_LR_PATIENCE &&
+    } else if (++no_improve_lr >= NN_CFG_CTC_LR_PATIENCE &&
                lr_mult > 0.0625f) {
       lr_mult *= 0.5f;
       no_improve_lr = 0;
       *net = *best_net;
+      memset(m1, 0, CTC10_N_PARAMS * sizeof(float));
+      memset(m2, 0, CTC10_N_PARAMS * sizeof(float));
       printf("  [TRAIN-CTC] CER plateau -> halving LR mult to %.3f "
              "(val_acc=%.2f%%, best_cer=%.2f%%)\n",
              lr_mult, best_wacc, best_cer);
     }
-    if (improved_wacc || improved_cer)
+    if (!full_alpha || improved_wacc || improved_cer)
       no_improve_stop = 0;
     else if (use_ft || ep >= NN_CFG_CTC_MIN_EPOCHS)
       no_improve_stop++;
