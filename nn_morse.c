@@ -962,6 +962,7 @@ static int ctc10_eval_cpu(const CtcNetV10 *m,
   }
   return T;
 }
+
 static int ctc_prepare_frames(const NNMorseState *nn, double target_dot_ms,
                               float frames_out[CTC10_T_IN][CTC10_FEAT]) {
   int cap_stride = (nn->ctc_stride > 0) ? nn->ctc_stride : 1;
@@ -981,6 +982,12 @@ static int ctc_prepare_frames(const NNMorseState *nn, double target_dot_ms,
   int T_in = 0;
   for (int i = start_i; i < nn->ctc_len && T_in < CTC10_T_IN; i += decimate)
     memcpy(frames_out[T_in++], nn->ctc_frames[i], sizeof(float) * CTC10_FEAT);
+  if (T_in > 0 && target_dot_ms > 10.0) {
+    float tpd = (float)(target_dot_ms / 5.0);
+    float f11 = clampf((logf(tpd) - 2.1f) * 0.8f, -1.2f, 1.5f);
+    for (int t = 0; t < T_in; t++)
+      frames_out[t][11] = f11;
+  }
   if (T_in > 0 && T_in < CTC10_T_IN)
     memset(frames_out[T_in], 0,
            (size_t)(CTC10_T_IN - T_in) * sizeof(float) * CTC10_FEAT);
