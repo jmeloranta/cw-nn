@@ -99,7 +99,7 @@ gen_ctc_data: gen_ctc_data.c nn_morse.c nn_ggml.c morse_table.c tracker.c fft.c 
 TRAIN_GGML_C := $(if $(filter 1,$(USE_GGML)),nn_ggml.c,)
 TRAIN_GGML_LIBS := $(if $(filter 1,$(USE_GGML)),-lggml -lggml-base,)
 
-train_nn_ctc: train_nn_ctc.c $(TRAIN_GGML_C) nn_morse.h nn_ggml.h nn_config.h nn_ctc_v10.h
+train_nn_ctc: train_nn_ctc.c $(TRAIN_GGML_C) nn_morse.h nn_ggml.h nn_config.h nn_ctc_v10.h $(GGML_STAMP)
 	$(CC) $(TRAIN_CFLAGS) $(if $(filter 1,$(USE_GGML)),-DUSE_GGML,) -o $@ $(filter %.c,$^) $(TRAIN_GGML_LIBS) -lm
 
 ifneq ($(filter train train-ctc finetune-ctc nn_ctc_data.bin nn_ctc_weights.h,$(MAKECMDGOALS)),)
