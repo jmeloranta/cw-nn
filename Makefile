@@ -119,8 +119,8 @@ real_iaru.bin: $(TARGET) $(TEST_DIR)/Winrad_20090913_202519Z_7020kHz.wav
 	mv -f $@.tmp $@; \
 	echo "[CTC-DUMP] Saved $$(stat -c%s $@) bytes to $@"
 
-train-ctc:
-	$(MAKE) nn_ctc_weights.h
+train-ctc: train_nn_ctc | nn_ctc_data.bin
+	./train_nn_ctc nn_ctc_data.bin 28
 	$(MAKE) $(TARGET)
 
 finetune-ctc: train_nn_ctc real_iaru.bin | nn_ctc_data.bin
