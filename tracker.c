@@ -139,8 +139,8 @@ void update_station_frequency(StationTracker *st, const double *mags,
     if (fabs(z_hz - anchor_hz) <= max_hz_leash) {
       kalman_update_freq(st, z_hz, dt_s);
       if (!st->verified) {
-        if (best_bin != st->anchor_bin &&
-            fabs(st->kf_freq_hz - anchor_hz) > 16.0) {
+        if (abs(best_bin - st->anchor_bin) >= 2 &&
+            fabs(st->kf_freq_hz - anchor_hz) > 24.0) {
           st->early_redecoded = 0;
           st->early_buf_len = 0;
           st->viterbi_len = 0;
