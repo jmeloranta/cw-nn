@@ -263,11 +263,10 @@ static int ctc_fwd(const CtcNetV10 *m,
         float af = bk->bf1[f];
         for (int c = 0; c < CTC10_D; c++)
           af += bk->wf1[f][c] * h[t][c];
-        float mk = drop_rng
-                       ? (((rng_next(drop_rng) & 0xFFFFFFu) < drop_thresh)
-                              ? 0.0f
-                              : keep_scale)
-                       : 1.0f;
+        float mk = drop_rng ? (((rng_next(drop_rng) & 0xFFFFFFu) < drop_thresh)
+                                   ? 0.0f
+                                   : keep_scale)
+                            : 1.0f;
         bc->f1_mask[t][f] = mk;
         bc->f1[t][f] = lrelu(af) * mk;
       }

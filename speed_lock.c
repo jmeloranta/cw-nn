@@ -817,6 +817,17 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
       win_dah = pure_dah;
     }
   }
+  if (!st->verified && st->est_dot_ms < 36.0 && st->viterbi_len >= 3) {
+    double alt_dah = 0.0;
+    double alt_dot = find_bimodal_timing(st->viterbi_durs, st->viterbi_len,
+                                         42.0, 120.0, -1.0, &alt_dah);
+    if (alt_dot > st->est_dot_ms * 1.65) {
+      st->est_dot_ms = alt_dot;
+      st->est_dah_ms = alt_dah;
+      st->locked_dot_ms = 0.0;
+      st->est_char_gap_ms = alt_dot * 3.0;
+    }
+  }
   if (!used_caller_hyp && st->viterbi_len >= 4) {
     double ref_dot =
         (st->locked_dot_ms > 1.0) ? st->locked_dot_ms : st->est_dot_ms;

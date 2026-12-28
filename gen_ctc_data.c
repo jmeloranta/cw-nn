@@ -943,7 +943,7 @@ int main(int argc, char **argv) {
           pick_word(&rng, phrase);
         else
           pick_phrase(&rng, phrase);
-	int plen = (int)strlen(phrase);
+        int plen = (int)strlen(phrase);
         int is_multi = (memchr(phrase, ' ', (size_t)plen) != NULL);
         int hard = (rand_u(&rng) < NN_CFG_HARD_BUG_PROB);
         double wpm = is_multi
