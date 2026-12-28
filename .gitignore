@@ -32,3 +32,13 @@ nn_ctc_data.bin
 /train_nn_morse
 /train_nn_wpm
 real_iaru.bin
+*.log
+/tests/gen_contest_test
+/tests/gen_test1
+/tests/gen_test2
+/tests/gen_test3
+/tests/gen_test4
+/tests/gen_test5
+/tests/gen_test6
+/tests/gen_test7
+
