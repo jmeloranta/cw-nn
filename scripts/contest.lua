@@ -216,7 +216,7 @@ function pick_token(ctx)
           or (c_call and conf >= 0.65))
           and fd <= 2
     elseif cands[1].in_scp then
-      allowed = (c_scp and conf >= 0.68 and #c_base >= #v_base)
+      allowed = (c_scp and conf >= 0.78 and #c_base >= #v_base and fd <= 1 and ref > 0.45)
     else
       local scp_min = defer_short_de and 0.85 or 0.55
       allowed = (

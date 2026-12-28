@@ -97,7 +97,7 @@ function pick_token(ctx)
 
   -- Preserve valid 4..6 char *HQ calls verbatim even if absent from MASTER.SCP
   if is_hq_call(v_base) then
-    return nil
+    return vit
   end
 
   -- Promote confident CTC *HQ candidates (single token or inside a multi-word CTC phrase)
