@@ -51,8 +51,8 @@ APP_H = skimmer.h dsp.h dsp_internal.h correlator_internal.h morse.h morse_inter
 OBJS = $(APP_C:.c=.o)
 DEPS = $(OBJS:.o=.d)
 
-TESTS = $(addprefix $(TEST_DIR)/,gen_test1 gen_test2 gen_test3 gen_test4 gen_test5 gen_test6 gen_test7 gen_contest_test)
-WAVS = $(addprefix $(TEST_DIR)/,test_track1.wav test_track2.wav test_track3.wav test_track4.wav test_track5.wav test_track6.wav test_track7.wav test_contest.wav)
+TESTS = $(addprefix $(TEST_DIR)/,gen_test1 gen_test2 gen_test3 gen_test4 gen_test5 gen_test6 gen_test7 gen_test8 gen_contest_test)
+WAVS = $(addprefix $(TEST_DIR)/,test_track1.wav test_track2.wav test_track3.wav test_track4.wav test_track5.wav test_track6.wav test_track7.wav test_track8.wav test_contest.wav)
 NN_TOOLS = gen_nn_data train_nn_morse gen_wpm_data train_nn_wpm train_nn_rerank gen_ctc_data train_nn_ctc gen_acq_data train_nn_acq
 NN_HEADERS = nn_weights.h nn_wpm_weights.h nn_rerank_weights.h nn_acq_weights.h
 TOOL_C = $(addsuffix .c,$(NN_TOOLS)) $(addsuffix .c,$(TESTS))

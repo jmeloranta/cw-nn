@@ -34,6 +34,7 @@ run_tracks() {
     "test_track5.wav:K3LR W9XYZ OH2BH ZL1AA"
     "test_track6.wav:VP8LP"
     "test_track7.wav:K1TTT JA1XYZ"
+    "test_track8.wav:K7QRS VE3FNS VK6QRS/P"
   )
   for entry in "${tracks[@]}"; do
     local wav="${entry%%:*}" calls="${entry#*:}"
@@ -42,8 +43,9 @@ run_tracks() {
       fail "$mode-tracks ($wav)" "$msg"; return 0
     fi
   done
-  pass "ALL 7 ${mode^^} REGRESSION TRACKS (general.lua)" "$((SECONDS - t0))"
+  pass "ALL 8 ${mode^^} REGRESSION TRACKS (general.lua)" "$((SECONDS - t0))"
 }
+
 run_contest() {
   local mode="$1" flag="$2" t0=$SECONDS out msg
   out=$("$SKIMMER" -q $flag --lua scripts/contest.lua "$CONTEST_WAV" 2>&1)
