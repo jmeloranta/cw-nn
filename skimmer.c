@@ -506,16 +506,18 @@ int main(int argc, char **argv) {
     autodetect_iq_wav_filename(state, wav_path, freq_explicit, offset_explicit);
 
 #ifdef _OPENMP
-  int nprocs = omp_get_num_procs();
-  int headless_wav = (state->quiet_mode && wav_path != NULL);
-  int max_threads;
-  if (headless_wav) {
-    max_threads = (nprocs > 8) ? 8 : ((nprocs > 1) ? nprocs : 1);
-  } else {
-    max_threads = (nprocs > 2) ? (nprocs - 1) : 1;
-    if (max_threads > 2)
-      max_threads = 2;
-  }
+  int max_threads = 1;
+  if (getenv("OMP_NUM_THREADS") == NULL) {
+    int nprocs = omp_get_num_procs();
+    int headless_wav = (state->quiet_mode && wav_path != NULL);
+    if (headless_wav) {
+      max_threads = (nprocs > 8) ? 8 : ((nprocs > 1) ? nprocs : 1);
+    } else {
+      max_threads = (nprocs > 2) ? (nprocs - 1) : 1;
+      if (max_threads > 2)
+	max_threads = 2;
+    }
+  } else max_threads = omp_get_max_threads();
   omp_set_dynamic(0);
   omp_set_num_threads(max_threads);
 #endif

@@ -131,9 +131,16 @@ static int call_in_db_or_base(const char *call) {
   }
   return 0;
 }
+
+static time_t spotter_now(const DecoderState *state) {
+  if (state && state->is_wav_mode)
+    return (time_t)(1000000 + (state->frame_count / 200));
+  return time(NULL);
+}
+
 static int has_nearby_spot(const DecoderState *state, double freq_hz,
                            double tol_hz, int cand_in_db, const char *call) {
-  time_t now = time(NULL);
+  time_t now = spotter_now(state);
   int limit = (state->spot_count < MAX_SPOTS) ? state->spot_count : MAX_SPOTS;
   for (int i = 0; i < limit; i++) {
     if (spot_times[i] > 0 && (now - spot_times[i]) > SPOT_EXPIRY_SEC)
@@ -200,11 +207,10 @@ static void record_spot(DecoderState *state, const StationTracker *st,
   if (snr_db > 60)
     snr_db = 60;
 
-  time_t now = time(NULL);
+  time_t now = spotter_now(state);
   struct tm tm_buf;
   char ts[16];
   strftime(ts, sizeof(ts), "%H:%M:%S", localtime_r(&now, &tm_buf));
-
   int is_general_profile = (strstr(state->lua_path, "general") != NULL);
   int limit = (state->spot_count < MAX_SPOTS) ? state->spot_count : MAX_SPOTS;
   int upgrade_slot = -1;
