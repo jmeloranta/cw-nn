@@ -67,6 +67,10 @@
 #define NN_CFG_FARNSWORTH_GAP_MAX 2.40
 #endif
 
+#ifndef NN_CFG_COLD_START_PROB
+#define NN_CFG_COLD_START_PROB 0.50
+#endif
+
 #ifndef NN_CFG_CLOSE_PILEUP_PROB
 #define NN_CFG_CLOSE_PILEUP_PROB 0.35
 #endif

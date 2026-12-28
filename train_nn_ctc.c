@@ -952,7 +952,7 @@ int main(int argc, char **argv) {
       perm[n_val + j] = t;
     }
     double tr_loss = 0.0, live_loss_sum = 0.0;
-    int tr_valid = 0, live_loss_cnt = 0;
+    int tr_valid = 0, live_loss_cnt = 0, active_in_batch = 0;
     for (int c_start = 0; c_start < n_tr; c_start += CHUNK_RECS) {
       int c_len = n_tr - c_start;
       if (c_len > CHUNK_RECS)
@@ -974,7 +974,24 @@ int main(int argc, char **argv) {
           float th_loss = 0.0f;
           int th_valid = 0;
 #pragma omp single
-          { memset(grad, 0, sizeof(CtcNetV10)); }
+          {
+            memset(grad, 0, sizeof(CtcNetV10));
+            active_in_batch = 0;
+            for (int k = 0; k < bs; k++) {
+              const CtcRec *rk = &chunk_buf[s + k];
+              if (rk->label_len <= 0 || rk->label_len > CTC_MAX_LABEL ||
+                  rk->n_frames < 4 * rk->label_len + 2)
+                continue;
+              if (!use_ft && ep <= 7 && rec_koch_stage(rk) > (ep * 2))
+                continue;
+              if (!use_ft && ep <= NN_CFG_CURRIC_CLEAN_EPOCHS &&
+                  rec_is_hard_or_noisy(rk))
+                continue;
+              active_in_batch++;
+            }
+            if (active_in_batch < 1)
+              active_in_batch = 1;
+          }
           if (lg)
             memset(lg, 0, sizeof(CtcNetV10));
           uint32_t lrng = 0x9E3779B9u ^ (uint32_t)((step + 1) * 747796405u + s);
@@ -1014,7 +1031,8 @@ int main(int argc, char **argv) {
               tr_valid++;
               th_loss += l;
               th_valid++;
-              ctc_bwd(net, lg, jframes, nf, T, ca, dlogits, 1.0f / (float)bs);
+              ctc_bwd(net, lg, jframes, nf, T, ca, dlogits,
+                      1.0f / (float)active_in_batch);
             }
           }
 #pragma omp critical
