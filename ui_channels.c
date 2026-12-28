@@ -59,7 +59,7 @@ static void on_spot_row_activated(GtkListBox *box, GtkListBoxRow *row,
   ma_mutex_lock(&ch->state->state_mutex);
   double hz = ch->state->spots[idx].freq_hz;
   if (ch->state->spots[idx].callsign[0] != '\0' && hz >= 150.0 &&
-      hz <= 85000.0) {
+      hz <= 96000.0) {
     ch->state->monitor_hz = hz;
     if (ch->state->dial_khz > 0.0) {
       snprintf(ch->state->last_spot_banner, sizeof(ch->state->last_spot_banner),

@@ -110,7 +110,7 @@ typedef struct SpyDialog {
   SpyServerSelectCb on_select;
   void *user_data;
   int busy;
-  int destroyed;
+  atomic_int destroyed;
   int auto_pick_pending;
   atomic_int probe_gen;
   atomic_int active_probes;
@@ -816,7 +816,7 @@ static void maybe_free_dialog(SpyDialog *dlg) {
 static gboolean on_probe_item_done(gpointer data) {
   ProbeUpdate *u = (ProbeUpdate *)data;
   SpyDialog *dlg = u->dlg;
-  if (dlg->destroyed || atomic_load(&dlg->probe_gen) != u->gen) {
+  if (atomic_load(&dlg->destroyed) || atomic_load(&dlg->probe_gen) != u->gen) {
     free(u);
     return G_SOURCE_REMOVE;
   }
@@ -858,7 +858,7 @@ static gboolean on_probe_batch_done(gpointer data) {
   ProbeBatch *b = (ProbeBatch *)data;
   SpyDialog *dlg = b->dlg;
   atomic_fetch_sub(&dlg->active_probes, 1);
-  if (!dlg->destroyed) {
+  if (!atomic_load(&dlg->destroyed)) {
     gtk_filter_changed(dlg->filter, GTK_FILTER_CHANGE_DIFFERENT);
     if (dlg->auto_pick_pending) {
       dlg->auto_pick_pending = 0;
@@ -882,7 +882,7 @@ static void *probe_worker(void *arg) {
   ProbeBatch *b = (ProbeBatch *)arg;
   SpyDialog *dlg = b->dlg;
   for (;;) {
-    if (dlg->destroyed || atomic_load(&dlg->probe_gen) != b->gen)
+    if (atomic_load(&dlg->destroyed) || atomic_load(&dlg->probe_gen) != b->gen)
       break;
     size_t idx = atomic_fetch_add(&b->next_idx, 1);
     if (idx >= b->count)
@@ -892,7 +892,7 @@ static void *probe_worker(void *arg) {
     int can_ctrl = -1;
     int ok = probe_spyserver_tcp(t->host, t->port, &max_rate, &min_freq,
                                  &can_ctrl, &iq_hz);
-    if (dlg->destroyed || atomic_load(&dlg->probe_gen) != b->gen)
+    if (atomic_load(&dlg->destroyed) || atomic_load(&dlg->probe_gen) != b->gen)
       break;
     ProbeUpdate *u = (ProbeUpdate *)calloc(1, sizeof(*u));
     if (u) {
@@ -981,7 +981,7 @@ static gboolean on_fetch_done(gpointer data) {
   FetchResult *res = (FetchResult *)data;
   SpyDialog *dlg = res->dlg;
   dlg->busy = 0;
-  if (dlg->destroyed) {
+  if (atomic_load(&dlg->destroyed)) {
     spy_list_free(&res->list);
     free(res);
     maybe_free_dialog(dlg);
@@ -1321,7 +1321,7 @@ static GtkColumnViewColumn *make_col(const char *title, int id, int width,
 static gboolean on_window_close(GtkWindow *win, gpointer ud) {
   (void)win;
   SpyDialog *dlg = (SpyDialog *)ud;
-  dlg->destroyed = 1;
+  atomic_store(&dlg->destroyed, 1);
   atomic_fetch_add(&dlg->probe_gen, 1);
   maybe_free_dialog(dlg);
   return FALSE;
