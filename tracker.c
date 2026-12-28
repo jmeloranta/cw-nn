@@ -1,7 +1,5 @@
 #include "dsp.h"
-#include "nn_morse.h"
 #include <math.h>
-#include <stdlib.h>
 #include <string.h>
 
 void init_tracker(StationTracker *st, int track_id, int bin_idx,
@@ -140,18 +138,6 @@ void update_station_frequency(StationTracker *st, const double *mags,
     if (fabs(z_hz - anchor_hz) <= max_hz_leash) {
       kalman_update_freq(st, z_hz, dt_s);
       if (!st->verified) {
-        if (abs(best_bin - st->anchor_bin) >= 2 &&
-            fabs(st->kf_freq_hz - anchor_hz) > 24.0) {
-          st->early_redecoded = 0;
-          st->early_buf_len = 0;
-          st->viterbi_len = 0;
-          st->est_dot_ms = 60.0;
-          st->est_dah_ms = 180.0;
-          st->locked_dot_ms = 0.0;
-          st->est_char_gap_ms = 180.0;
-          st->valid_elements = 0;
-          nn_morse_ctc_reset(&st->nn);
-        }
         st->anchor_bin = best_bin;
       } else {
         double creep = run_locked ? 0.0015 : 0.008;
