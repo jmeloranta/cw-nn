@@ -951,8 +951,8 @@ int main(int argc, char **argv) {
       perm[n_val + i] = perm[n_val + j];
       perm[n_val + j] = t;
     }
-    double tr_loss = 0.0;
-    int tr_valid = 0;
+    double tr_loss = 0.0, live_loss_sum = 0.0;
+    int tr_valid = 0, live_loss_cnt = 0;
     for (int c_start = 0; c_start < n_tr; c_start += CHUNK_RECS) {
       int c_len = n_tr - c_start;
       if (c_len > CHUNK_RECS)
@@ -971,6 +971,8 @@ int main(int argc, char **argv) {
         float dlogits[CTC_T][CTC_CLASSES];
         float jframes[CTC_MAX_FRAMES][NN_CTC_FEAT_DIM];
         for (int s = 0; s + bs <= c_len; s += bs) {
+          float th_loss = 0.0f;
+          int th_valid = 0;
 #pragma omp single
           { memset(grad, 0, sizeof(CtcNetV10)); }
           if (lg)
@@ -1010,20 +1012,28 @@ int main(int argc, char **argv) {
             if (l > 0.0f) {
               tr_loss += l;
               tr_valid++;
+              th_loss += l;
+              th_valid++;
               ctc_bwd(net, lg, jframes, nf, T, ca, dlogits, 1.0f / (float)bs);
             }
           }
 #pragma omp critical
-          if (lg)
-            for (int p = 0; p < CTC10_N_PARAMS; p++)
-              g[p] += ((float *)lg)[p];
+          {
+            if (lg)
+              for (int p = 0; p < CTC10_N_PARAMS; p++)
+                g[p] += ((float *)lg)[p];
+            live_loss_sum += (double)th_loss;
+            live_loss_cnt += th_valid;
+          }
 #pragma omp barrier
 #pragma omp single
           {
             step++;
             if ((step % 16) == 0) {
               printf("  [ep %d/%d | step %d/%d | loss=%.3f]\r", ep, epochs,
-                     step, steps, (tr_valid > 0) ? (tr_loss / tr_valid) : 0.0);
+                     step, steps,
+                     (live_loss_cnt > 0) ? (live_loss_sum / live_loss_cnt)
+                                         : 0.0);
               fflush(stdout);
             }
             float peak_lr = NN_CFG_CTC_PEAK_LR * lr_mult,
