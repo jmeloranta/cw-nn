@@ -946,14 +946,23 @@ int main(int argc, char **argv) {
         int plen = (int)strlen(phrase);
         int is_multi = (memchr(phrase, ' ', (size_t)plen) != NULL);
         int hard = (rand_u(&rng) < NN_CFG_HARD_BUG_PROB);
-        double wpm = is_multi
-                         ? rand_range(&rng, 22.0, 42.0)
-                         : rand_range(&rng, (attempt >= 2) ? 20.0 : 14.0, 42.0);
+        double min_wpm =
+            is_multi ? NN_CFG_CTC_PHRASE_MIN_WPM
+                     : ((attempt >= 2) ? 18.0 : NN_CFG_CTC_MIN_WPM);
+        double wpm = rand_range(&rng, min_wpm, NN_CFG_CTC_MAX_WPM);
         double dot = 1200.0 / wpm, est_dot = dot * rand_range(&rng, 0.88, 1.15);
         int fstride = (est_dot > 10.0)
                           ? (int)llround(est_dot / NN_CFG_CTC_STRIDE_DIVISOR)
                           : 2;
-        fstride = (fstride < 1) ? 1 : ((fstride > 8) ? 8 : fstride);
+        fstride = (fstride < 1)
+                      ? 1
+                      : ((fstride > NN_CFG_CTC_MAX_STRIDE)
+                             ? NN_CFG_CTC_MAX_STRIDE
+                             : fstride);
+        double farn_mult = (wpm <= 24.0 && rand_u(&rng) < NN_CFG_FARNSWORTH_PROB)
+                               ? rand_range(&rng, NN_CFG_FARNSWORTH_GAP_MIN,
+                                            NN_CFG_FARNSWORTH_GAP_MAX)
+                               : 1.0;
         double dah_ratio = hard ? rand_range(&rng, 2.75, NN_CFG_DAH_RATIO_MAX)
                                 : rand_range(&rng, 2.85, 3.20);
         double jit = rand_range(&rng, 0.0, hard ? 0.15 : 0.07);
@@ -1084,11 +1093,12 @@ int main(int argc, char **argv) {
           }
           double cur_dot = dot * burst_scale * (1.0 + wpm_slope * (c % 10));
           cur_dot =
-              (cur_dot < 20.0) ? 20.0 : ((cur_dot > 110.0) ? 110.0 : cur_dot);
+              (cur_dot < 20.0) ? 20.0 : ((cur_dot > 165.0) ? 165.0 : cur_dot);
           if (phrase[c] == ' ') {
-            double wg = (rand_u(&rng) < 0.35)
-                            ? (dot * rand_range(&rng, 2.00, 3.55))
-                            : (dot * rand_range(&rng, 3.55, 7.20));
+            double wg = ((rand_u(&rng) < 0.35)
+                             ? (dot * rand_range(&rng, 2.00, 3.55))
+                             : (dot * rand_range(&rng, 3.55, 7.20))) *
+                        farn_mult;
             feed_seg(dec, &st, &rng, ntbl, &sc, 0,
                      ((int)((wg / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
             if (recs[n].n_frames >= CTC_MAX_FRAMES) {
@@ -1129,9 +1139,10 @@ int main(int argc, char **argv) {
           }
           recs[n].labels[lcnt++] = cid;
           if (c + 1 < plen && phrase[c + 1] != ' ') {
-            double cgap = (c == qsb_split_pos)
-                              ? (cur_dot * rand_range(&rng, 3.80, 5.40))
-                              : (cur_dot * rand_range(&rng, 2.40, 3.60));
+            double cgap = ((c == qsb_split_pos)
+                               ? (cur_dot * rand_range(&rng, 3.80, 5.40))
+                               : (cur_dot * rand_range(&rng, 2.40, 3.60))) *
+                          farn_mult;
             feed_seg(dec, &st, &rng, ntbl, &sc, 0,
                      ((int)((cgap / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
           } else if (c + 1 == plen) {

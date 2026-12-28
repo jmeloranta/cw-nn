@@ -972,8 +972,8 @@ static int ctc_prepare_frames(const NNMorseState *nn, double target_dot_ms,
           : cap_stride;
   if (desired_stride < 1)
     desired_stride = 1;
-  if (desired_stride > 8)
-    desired_stride = 8;
+  if (desired_stride > NN_CFG_CTC_MAX_STRIDE)
+    desired_stride = NN_CFG_CTC_MAX_STRIDE;
   int decimate = (desired_stride + cap_stride / 2) / cap_stride;
   if (decimate < 1)
     decimate = 1;
