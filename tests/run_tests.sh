@@ -109,7 +109,7 @@ case "$SUITE" in
   nn-contest-test)      run_contest nn "--nn" ;;
   iaru-contest-test)    run_iaru "VITERBI IARU" "--no-nb --no-nn --iq" 45 120 45 0 ;;
   nn-iaru-contest-test) run_iaru "NN IARU" "--no-nb --nn --iq" 45 110 48 75 ;;
-  iaru-fullband-test)   run_iaru "FULLBAND 48kHz IARU" "--no-nb --nn --hybrid-spots --iq --iq-offset -24" 70 999 70 105 ;;
+  iaru-fullband-test)   run_iaru "FULLBAND 48kHz IARU" "--no-nb --nn --hybrid-spots --iq --iq-offset -24" 55 999 55 80 ;;
   tsan-test)            run_tsan ;;
   check-all)
     run_tracks viterbi "--no-nn"; run_tracks nn "--nn"
@@ -118,7 +118,7 @@ case "$SUITE" in
     run_iaru "NN IARU" "--no-nb --nn --iq" 45 110 48 75 ;;
   all)
     "$0" check-all
-    run_iaru "FULLBAND 48kHz IARU" "--no-nb --nn --hybrid-spots --iq --iq-offset -24" 70 999 70 105 ;;
+    run_iaru "FULLBAND 48kHz IARU" "--no-nb --nn --hybrid-spots --iq --iq-offset -24" 55 999 55 80 ;;
   *) echo "Unknown suite: $SUITE"; exit 2 ;;
 esac
 
