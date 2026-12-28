@@ -94,7 +94,6 @@ static void estimate_early_char_gap(StationTracker *st) {
       st->est_char_gap_ms = med;
   }
 }
-
 static double score_early_dot_hypothesis(const StationTracker *st,
                                          double cand_dot, int *out_known_hits) {
   *out_known_hits = 0;
@@ -341,7 +340,6 @@ static int try_split_two_word_viterbi(const StationTracker *st, double win_dot,
   }
   if (best_k < 4)
     return 0;
-
   char w1[64] = {0}, w2[64] = {0};
   double d1 = win_dot, dah1 = win_dah;
   if (best_k >= 6) {
@@ -457,7 +455,6 @@ static int ctc_dump_char_id(char c) {
     return 37;
   return -1;
 }
-
 static void dump_verified_ctc_record(DecoderState *state,
                                      const StationTracker *st,
                                      const char *final_word,
@@ -522,10 +519,9 @@ static void dump_verified_ctc_record(DecoderState *state,
     state->ctc_dump_count++;
   ma_mutex_unlock(&state->ctc_dump_mutex);
 }
-
 static void append_shadow_viterbi_word(DecoderState *state, StationTracker *st,
                                        const char *vit_word, int add_space) {
-  if (!state || !state->hybrid_spots || !st || !st->verified || !vit_word ||
+  if (!state || !state->hybrid_spots || !st || !vit_word ||
       vit_word[0] == '\0' || has_bad_qmark(vit_word) ||
       is_sidelobe_dit_chatter(vit_word))
     return;
@@ -859,18 +855,20 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
     return;
   }
   emit_word_and_space(state, st, decoded_word, add_word_space);
-  if (state->hybrid_spots) {
+  if (state->hybrid_spots && st->viterbi_len >= 2) {
     char shadow_word[64];
-    snprintf(shadow_word, sizeof(shadow_word), "%s", orig_vit_word);
-    if (use_nn && st->viterbi_len >= 4) {
-      double s_dot = word_dot, s_dah = word_dah;
-      nn_morse_bind_viterbi(NULL);
-      decode_with_speed_hypotheses(st->viterbi_durs, st->viterbi_gaps,
-                                   st->viterbi_len, word_dot, word_dah,
-                                   word_cgap, st->viterbi_lead_gap_ms,
-                                   shadow_word, sizeof(shadow_word), &s_dot,
-                                   &s_dah);
-    }
+    double s_dot = st->est_dot_ms;
+    double s_dah = (st->est_dah_ms > st->est_dot_ms * 2.0)
+                       ? st->est_dah_ms
+                       : (st->est_dot_ms * 3.0);
+    double s_cg = (st->est_char_gap_ms > s_dot * 3.4)
+                      ? st->est_char_gap_ms
+                      : (s_dot * 3.0);
+    nn_morse_bind_viterbi(NULL);
+    decode_with_speed_hypotheses(st->viterbi_durs, st->viterbi_gaps,
+                                 st->viterbi_len, s_dot, s_dah, s_cg,
+                                 st->viterbi_lead_gap_ms, shadow_word,
+                                 sizeof(shadow_word), &s_dot, &s_dah);
     append_shadow_viterbi_word(state, st, shadow_word, add_word_space);
   }
   st->viterbi_len = 0;

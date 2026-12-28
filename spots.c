@@ -411,8 +411,7 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st) {
 }
 
 void spotter_process_shadow_viterbi(DecoderState *state, StationTracker *st) {
-  if (!state || !state->hybrid_spots || !st || !st->verified ||
-      st->vit_log_len < 6)
+  if (!state || !state->hybrid_spots || !st || st->vit_log_len < 6)
     return;
   int tlen_raw =
       (st->vit_log_len > TEXT_VIEW_LEN) ? TEXT_VIEW_LEN : st->vit_log_len;
@@ -435,11 +434,6 @@ void spotter_process_shadow_viterbi(DecoderState *state, StationTracker *st) {
     int in_db = call_in_db_or_base(hits[i].callsign);
     /* Only rescue MASTER.SCP-verified callsigns in hybrid shadow mode */
     if (!in_db)
-      continue;
-    int is_runner_upgrade =
-        (strcmp(st->runner_callsign, hits[i].callsign) == 0);
-    if (hits[i].near_check && !is_runner_upgrade &&
-        has_nearby_spot(state, st->kf_freq_hz, 4.5, 1, hits[i].callsign))
       continue;
     record_spot(state, st, hits[i].callsign, hits[i].mode_tag,
                 hits[i].strong_ctx, hits[i].near_check);
