@@ -859,9 +859,19 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
     return;
   }
   emit_word_and_space(state, st, decoded_word, add_word_space);
-  if (state->hybrid_spots && strcmp(orig_vit_word, decoded_word) != 0)
-    append_shadow_viterbi_word(state, st, orig_vit_word, add_word_space);
-  else if (state->hybrid_spots)
-    append_shadow_viterbi_word(state, st, decoded_word, add_word_space);
+  if (state->hybrid_spots) {
+    char shadow_word[64];
+    snprintf(shadow_word, sizeof(shadow_word), "%s", orig_vit_word);
+    if (use_nn && st->viterbi_len >= 4) {
+      double s_dot = word_dot, s_dah = word_dah;
+      nn_morse_bind_viterbi(NULL);
+      decode_with_speed_hypotheses(st->viterbi_durs, st->viterbi_gaps,
+                                   st->viterbi_len, word_dot, word_dah,
+                                   word_cgap, st->viterbi_lead_gap_ms,
+                                   shadow_word, sizeof(shadow_word), &s_dot,
+                                   &s_dah);
+    }
+    append_shadow_viterbi_word(state, st, shadow_word, add_word_space);
+  }
   st->viterbi_len = 0;
 }
