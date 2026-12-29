@@ -55,8 +55,10 @@ static double g_lpf1_i = 0.0, g_lpf1_q = 0.0;
 static double g_lpf2_i = 0.0, g_lpf2_q = 0.0;
 static double g_lpf3_i = 0.0, g_lpf3_q = 0.0;
 static double g_lpf4_i = 0.0, g_lpf4_q = 0.0;
+static double g_lpf5_i = 0.0, g_lpf5_q = 0.0;
+static double g_lpf6_i = 0.0, g_lpf6_q = 0.0;
 static double g_acc_i = 0.0, g_acc_q = 0.0;
-static double g_agc = 0.003;
+static double g_agc = 0.024;
 static double g_nb_env = 0.0;
 static int g_nb_hold = 0;
 static int g_cnt = 0;
@@ -135,6 +137,8 @@ static void mon_process_block(const float *samples, unsigned int frame_count) {
     g_lpf2_i = g_lpf2_q = 0.0;
     g_lpf3_i = g_lpf3_q = 0.0;
     g_lpf4_i = g_lpf4_q = 0.0;
+    g_lpf5_i = g_lpf5_q = 0.0;
+    g_lpf6_i = g_lpf6_q = 0.0;
     g_acc_i = g_acc_q = 0.0;
     g_cnt = 0;
   }
@@ -154,7 +158,7 @@ static void mon_process_block(const float *samples, unsigned int frame_count) {
   if (bw_hz < 40.0 || bw_hz > 1000.0)
     bw_hz = 150.0;
 
-  double fc = (bw_hz * 0.5) / 0.4349;
+  double fc = (bw_hz * 0.5) / 0.3498;
   double alpha = (2.0 * M_PI * fc) / SAMPLE_RATE;
   if (alpha < 0.0008)
     alpha = 0.0008;
@@ -227,9 +231,13 @@ static void mon_process_block(const float *samples, unsigned int frame_count) {
     g_lpf3_q += alpha * (g_lpf2_q - g_lpf3_q);
     g_lpf4_i += alpha * (g_lpf3_i - g_lpf4_i);
     g_lpf4_q += alpha * (g_lpf3_q - g_lpf4_q);
+    g_lpf5_i += alpha * (g_lpf4_i - g_lpf5_i);
+    g_lpf5_q += alpha * (g_lpf4_q - g_lpf5_q);
+    g_lpf6_i += alpha * (g_lpf5_i - g_lpf6_i);
+    g_lpf6_q += alpha * (g_lpf5_q - g_lpf6_q);
 
-    g_acc_i += g_lpf4_i;
-    g_acc_q += g_lpf4_q;
+    g_acc_i += g_lpf6_i;
+    g_acc_q += g_lpf6_q;
     if (++g_cnt == MON_DECIM) {
       double fi = g_acc_i * (1.0 / MON_DECIM);
       double fq = g_acc_q * (1.0 / MON_DECIM);
@@ -250,8 +258,8 @@ static void mon_process_block(const float *samples, unsigned int frame_count) {
           g_agc = 0.992 * g_agc + 0.008 * aa;
         else
           g_agc *= 0.9995;
-        if (g_agc < 0.004)
-          g_agc = 0.004;
+        if (g_agc < 0.024)
+          g_agc = 0.024;
       }
       blanked_in_decim = 0;
 
