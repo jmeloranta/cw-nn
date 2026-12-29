@@ -115,6 +115,7 @@ function M.extract_spots(ctx, opts)
   local rst_set = opts.rst_tokens or DEFAULT_RST
   local cq_start = opts.cq_start or DEFAULT_CQ_START
   local allow_qso = opts.allow_qso_spots == true
+  local allow_hq = opts.allow_hq_calls == true
   local ex_fallback = allow_qso and (opts.exchange_fallback == true)
   local parse_ex = opts.parse_exchange or function(toks, idx)
     return default_parse_exchange(toks, idx, rst_set)
@@ -143,10 +144,9 @@ function M.extract_spots(ctx, opts)
     return c
   end
 
-  if n == s and ended_space and is_spot_call(tokens[s])
-      and in_scp_or_base(tokens[s])
-      and #tokens[s] >= 5 and #tokens[s] <= 6 and tokens[s]:sub(-2) == "HQ" then
-    emit(tokens[s], "TEST", true, true)
+  if allow_hq and n == s and ended_space and is_spot_call(tokens[s])
+      and #tokens[s] >= 4 and #tokens[s] <= 6 and tokens[s]:sub(-2) == "HQ" then
+    emit(tokens[s], "TEST", true, false)
   end
 
   for i = s, n - 1 do
@@ -157,15 +157,15 @@ function M.extract_spots(ctx, opts)
     if is_spot_call(tok) then
       local in_db = in_scp_or_base(tok)
       local hits = count_hits(tok)
-      local is_hq = (#tok >= 5 and #tok <= 6 and tok:sub(-2) == "HQ")
+      local is_hq = allow_hq and (#tok >= 4 and #tok <= 6 and tok:sub(-2) == "HQ")
       if (nxt == "TEST" or nxt == "QRZ?")
-          and ((in_db and (#tok >= 4 or hits >= 2))
-               or (not in_db and (hits >= 3 or (is_hq and hits >= 2)))) then
+          and (((in_db or is_hq) and (#tok >= 4 or hits >= 2))
+               or (not in_db and not is_hq and hits >= 3)) then
         emit(tok, "TEST", true, false)
-      elseif in_db and next_done and nxt == tok
+      elseif (in_db or is_hq) and next_done and nxt == tok
           and (i == s or tokens[i - 1] ~= "DE") then
         local rep_tag = (allow_qso or is_hq) and "TEST" or "S&P"
-        emit(tok, rep_tag, true, true)
+        emit(tok, rep_tag, true, not is_hq)
       elseif allow_qso and in_db and hits >= 2
           and (i == s or tokens[i - 1] ~= "DE") then
         emit(tok, "QSO", true, true)
@@ -238,7 +238,8 @@ function M.extract_spots(ctx, opts)
           confirmed = true
         end
         if prog and at_end then confirmed, has_end = true, true end
-        if not confirmed and in_scp_or_base(cand) then
+        local cand_is_hq = allow_hq and (#cand >= 4 and #cand <= 6 and cand:sub(-2) == "HQ")
+        if not confirmed and (in_scp_or_base(cand) or cand_is_hq) then
           if count_hits(cand) >= 2 or (cand_idx == n and at_end)
               or (i > s and (tokens[i - 1] == "TU"
                              or tokens[i - 1] == "R")) then
@@ -247,7 +248,7 @@ function M.extract_spots(ctx, opts)
         end
         local sub_near = (tok == "TEST" and i > s and tokens[i - 1] ~= "CQ")
         if confirmed then
-          emit(cand, tag, (has_de and has_end) or (prog and at_end), sub_near)
+          emit(cand, tag, (has_de and has_end) or (prog and at_end) or cand_is_hq, sub_near)
         elseif cand_idx + 2 <= n
             and is_spot_call(tokens[cand_idx + 1])
             and (cq_end[tokens[cand_idx + 2]]

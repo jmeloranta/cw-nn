@@ -17,6 +17,7 @@
 typedef struct {
   char callsign[16];
   double rf_khz;
+  int snr_db;
   time_t ts;
 } RecentSpotEntry;
 
@@ -63,12 +64,41 @@ static void remember_recent_in(RecentSpotEntry *arr, int *head,
   *head = (*head + 1) % RECENT_SPOT_HIST;
 }
 
-static int was_recently_spotted(const char *call, double rf_khz, time_t now) {
-  return was_recently_in(recent_hist, call, rf_khz, now);
+static int was_recently_spotted(const char *call, double rf_khz, int snr_db,
+                                time_t now) {
+  for (int i = 0; i < RECENT_SPOT_HIST; i++) {
+    if (recent_hist[i].callsign[0] == '\0')
+      continue;
+    if ((now - recent_hist[i].ts) > SPOT_EXPIRY_SEC)
+      continue;
+    if (strcmp(recent_hist[i].callsign, call) == 0) {
+      if (fabs(recent_hist[i].rf_khz - rf_khz) < 0.26)
+        return 1;
+      if (recent_hist[i].snr_db >= snr_db)
+        return 1;
+    }
+  }
+  return 0;
 }
 
-static void remember_recent_spot(const char *call, double rf_khz, time_t now) {
-  remember_recent_in(recent_hist, &recent_hist_head, call, rf_khz, now);
+static void remember_recent_spot(const char *call, double rf_khz, int snr_db,
+                                 time_t now) {
+  for (int i = 0; i < RECENT_SPOT_HIST; i++) {
+    if (recent_hist[i].callsign[0] != '\0' &&
+        strcmp(recent_hist[i].callsign, call) == 0 &&
+        fabs(recent_hist[i].rf_khz - rf_khz) < 0.26) {
+      recent_hist[i].ts = now;
+      if (snr_db > recent_hist[i].snr_db)
+        recent_hist[i].snr_db = snr_db;
+      return;
+    }
+  }
+  snprintf(recent_hist[recent_hist_head].callsign,
+           sizeof(recent_hist[recent_hist_head].callsign), "%s", call);
+  recent_hist[recent_hist_head].rf_khz = rf_khz;
+  recent_hist[recent_hist_head].snr_db = snr_db;
+  recent_hist[recent_hist_head].ts = now;
+  recent_hist_head = (recent_hist_head + 1) % RECENT_SPOT_HIST;
 }
 
 static int was_recently_sp(const char *call, double rf_khz, time_t now) {
@@ -179,7 +209,7 @@ static int call_char_dist(const char *a, const char *b) {
 static void log_sp_spot(DecoderState *state, const char *call, double freq_hz,
                         double rf_khz, int wpm, int snr_db, int in_db,
                         const char *mode_tag, const char *ts, time_t now) {
-  if (was_recently_spotted(call, rf_khz, now) ||
+  if (was_recently_spotted(call, rf_khz, snr_db, now) ||
       was_recently_sp(call, rf_khz, now))
     return;
   remember_recent_sp(call, rf_khz, now);
@@ -270,14 +300,17 @@ static void record_spot(DecoderState *state, const StationTracker *st,
       snprintf(state->spots[i].time_str, sizeof(state->spots[i].time_str), "%s",
                ts);
       spot_times[i] = now;
-      remember_recent_spot(call, rf_khz, now);
+      remember_recent_spot(call, rf_khz, snr_db, now);
       if (strchr(mode_tag, ' ') != NULL)
         snprintf(state->spots[i].mode_tag, sizeof(state->spots[i].mode_tag),
                  "%s", mode_tag);
       return;
     }
-    if (strcmp(state->spots[i].callsign, call) == 0 && df >= 260.0 &&
-        state->spots[i].snr_db >= 25 && snr_db <= 10) {
+    if (strcmp(state->spots[i].callsign, call) == 0 && df >= 260.0) {
+      if (snr_db > state->spots[i].snr_db) {
+        upgrade_slot = i;
+        break;
+      }
       return;
     }
     size_t old_l = strlen(state->spots[i].callsign), new_l = strlen(call);
@@ -307,7 +340,7 @@ static void record_spot(DecoderState *state, const StationTracker *st,
         strcmp(state->spots[i].callsign, call) != 0 &&
         (now - spot_times[i]) <= 180) {
       if (in_db && df < 18.0 &&
-          ((!is_sp_caller && !near_dup &&
+          ((!is_sp_caller && !near_dup && state->spots[i].snr_db < 22 &&
             (strcmp(st->runner_callsign, call) == 0 ||
              (now - spot_times[i]) > 60)) ||
            (near_dup && call_char_dist(state->spots[i].callsign, call) == 1 &&
@@ -334,8 +367,7 @@ static void record_spot(DecoderState *state, const StationTracker *st,
     if (df < 45.0 && !in_db && state->spots[i].in_db)
       return;
   }
-  if (upgrade_slot < 0 && was_recently_spotted(call, rf_khz, now)) {
-    remember_recent_spot(call, rf_khz, now);
+  if (upgrade_slot < 0 && was_recently_spotted(call, rf_khz, snr_db, now)) {
     return;
   }
 
@@ -357,7 +389,7 @@ static void record_spot(DecoderState *state, const StationTracker *st,
   sp->snr_db = snr_db;
   sp->in_db = in_db;
   spot_times[slot] = now;
-  remember_recent_spot(call, rf_khz, now);
+  remember_recent_spot(call, rf_khz, snr_db, now);
   if (in_db) {
     telnet_spot_broadcast(state, sp);
   } else {

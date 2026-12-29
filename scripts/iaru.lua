@@ -101,7 +101,7 @@ function pick_token(ctx)
   end
 
   -- Promote confident CTC *HQ candidates (single token or inside a multi-word CTC phrase)
-  if ctc ~= "" and conf >= 0.50 then
+  if ctc ~= "" and conf >= 0.30 then
     if not ctc:find(" ", 1, true) and not common.is_dit_noise(c_base)
         and is_hq_call(c_base)
         and (v_base == "" or cw.morse_dist(v_base, c_base) <= 2) then
@@ -171,6 +171,7 @@ end
 function extract_spots(ctx)
   return common.extract_spots(ctx, {
     rst_tokens = RST_TOK,
+    allow_hq_calls = true,
     parse_exchange = parse_iaru_exchange,
   })
 end
