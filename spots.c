@@ -176,6 +176,45 @@ static int call_char_dist(const char *a, const char *b) {
   return d;
 }
 
+static void log_sp_spot(DecoderState *state, const char *call, double freq_hz,
+                        double rf_khz, int wpm, int snr_db, int in_db,
+                        const char *mode_tag, const char *ts, time_t now) {
+  if (was_recently_spotted(call, rf_khz, now) ||
+      was_recently_sp(call, rf_khz, now))
+    return;
+  remember_recent_sp(call, rf_khz, now);
+  const char *sp_tag = in_db ? "[S&P*] " : "[S&P ] ";
+  char line[160];
+  if (state->dial_khz > 0.0) {
+    snprintf(line, sizeof(line),
+             "[%s] %s %-10s @ %8.2f kHz | %2d WPM | %2d dB SNR | %s", ts,
+             sp_tag, call, state->dial_khz + (freq_hz / 1000.0), wpm, snr_db,
+             mode_tag);
+  } else {
+    snprintf(line, sizeof(line),
+             "[%s] %s %-10s @ %6.1f Hz | %2d WPM | %2d dB SNR | %s", ts,
+             sp_tag, call, freq_hz, wpm, snr_db, mode_tag);
+  }
+  if (state->quiet_mode) {
+    printf("%s\n", line);
+    fflush(stdout);
+  }
+  if (state->log_file) {
+    fprintf(state->log_file, "%s\n", line);
+    fflush(state->log_file);
+  }
+  if (!in_db) {
+    DxSpot sp_job = {0};
+    snprintf(sp_job.callsign, sizeof(sp_job.callsign), "%s", call);
+    snprintf(sp_job.mode_tag, sizeof(sp_job.mode_tag), "S&P");
+    snprintf(sp_job.time_str, sizeof(sp_job.time_str), "%s", ts);
+    sp_job.freq_hz = freq_hz;
+    sp_job.wpm = wpm;
+    sp_job.snr_db = snr_db;
+    online_verify_enqueue(state, &sp_job, 2);
+  }
+}
+
 static void record_spot(DecoderState *state, const StationTracker *st,
                         const char *call, const char *mode_tag, int strong_ctx,
                         int near_check) {
@@ -276,41 +315,9 @@ static void record_spot(DecoderState *state, const StationTracker *st,
         upgrade_slot = i;
         break;
       }
-      if (!near_dup && !(same_pfx && old_l == new_l) &&
-          !was_recently_spotted(call, rf_khz, now) &&
-          !was_recently_sp(call, rf_khz, now)) {
-        remember_recent_sp(call, rf_khz, now);
-        const char *sp_tag = in_db ? "[S&P*] " : "[S&P ] ";
-        char line[160];
-        if (state->dial_khz > 0.0) {
-          snprintf(line, sizeof(line),
-                   "[%s] %s %-10s @ %8.2f kHz | %2d WPM | %2d dB SNR | %s", ts,
-                   sp_tag, call, state->dial_khz + (freq_hz / 1000.0), wpm,
-                   snr_db, mode_tag);
-        } else {
-          snprintf(line, sizeof(line),
-                   "[%s] %s %-10s @ %6.1f Hz | %2d WPM | %2d dB SNR | %s", ts,
-                   sp_tag, call, freq_hz, wpm, snr_db, mode_tag);
-        }
-        if (state->quiet_mode) {
-          printf("%s\n", line);
-          fflush(stdout);
-        }
-        if (state->log_file) {
-          fprintf(state->log_file, "%s\n", line);
-          fflush(state->log_file);
-        }
-        if (!in_db) {
-          DxSpot sp_job = {0};
-          snprintf(sp_job.callsign, sizeof(sp_job.callsign), "%s", call);
-          snprintf(sp_job.mode_tag, sizeof(sp_job.mode_tag), "S&P");
-          snprintf(sp_job.time_str, sizeof(sp_job.time_str), "%s", ts);
-          sp_job.freq_hz = freq_hz;
-          sp_job.wpm = wpm;
-          sp_job.snr_db = snr_db;
-          online_verify_enqueue(state, &sp_job, 2);
-        }
-      }
+      if (!near_dup && !(same_pfx && old_l == new_l))
+        log_sp_spot(state, call, freq_hz, rf_khz, wpm, snr_db, in_db, mode_tag,
+                    ts, now);
       return;
     }
     int both_distinct_db = (in_db && state->spots[i].in_db &&
@@ -332,8 +339,11 @@ static void record_spot(DecoderState *state, const StationTracker *st,
     return;
   }
 
-  if (!is_general_profile && strcmp(mode_tag, "S&P") == 0)
+  if (!is_general_profile && strcmp(mode_tag, "S&P") == 0) {
+    log_sp_spot(state, call, freq_hz, rf_khz, wpm, snr_db, in_db, mode_tag, ts,
+                now);
     return;
+  }
   const char *final_tag = mode_tag;
 
   int slot =
