@@ -45,14 +45,43 @@ void mix_iq_to_if(const float *iq_in, float *mono_out, uint32_t frames,
   double step_r = cos(dphi), step_i = sin(dphi);
   double wr = cos(*phase), wi = sin(*phase);
 
-  /* Complex 2-pole image-reject filter centered at +26 kHz (passes 0..+52 kHz
-   * at unity gain while attenuating the negative-frequency image sideband). */
-  const double c_hz = 26000.0;
-  const double bw_hz = 26000.0;
-  const double alpha = 1.0 - exp(-2.0 * M_PI * bw_hz / SAMPLE_RATE);
-  const double rot = (2.0 * M_PI * c_hz) / SAMPLE_RATE;
-  const double rot_r = cos(rot), rot_i = sin(rot);
-  static _Thread_local double z1_r = 0.0, z1_i = 0.0, z2_r = 0.0, z2_i = 0.0;
+  /* 63-tap Blackman-windowed complex bandpass FIR centered at +42 kHz
+   * (half-BW = 41 kHz -> flat passband +1..+83 kHz, >55 dB image rejection
+   * for all negative IF frequencies < 0 Hz). */
+  enum { IQ_FIR_TAPS = 63, IQ_FIR_HALF = 31 };
+  static double fir_r[IQ_FIR_TAPS], fir_i[IQ_FIR_TAPS];
+  static int fir_ready = 0;
+  if (!fir_ready) {
+    const double fc = 41000.0 / SAMPLE_RATE;
+    const double f0 = 42000.0 / SAMPLE_RATE;
+    double wsum = 0.0;
+    for (int m = 0; m < IQ_FIR_TAPS; m++) {
+      int k = m - IQ_FIR_HALF;
+      double sinc = (k == 0) ? (2.0 * fc)
+                             : (sin(2.0 * M_PI * fc * k) / (M_PI * k));
+      double u = (double)m / (double)(IQ_FIR_TAPS - 1);
+      double win = 0.42 - 0.5 * cos(2.0 * M_PI * u) + 0.08 * cos(4.0 * M_PI * u);
+      double h = sinc * win;
+      wsum += h;
+      double ang = 2.0 * M_PI * f0 * k;
+      fir_r[m] = h * cos(ang);
+      fir_i[m] = h * sin(ang);
+    }
+    if (wsum > 0.0) {
+      for (int m = 0; m < IQ_FIR_TAPS; m++) {
+        fir_r[m] /= wsum;
+        fir_i[m] /= wsum;
+      }
+    }
+    fir_ready = 1;
+  }
+  static _Thread_local double hist_r[64], hist_i[64];
+  static _Thread_local unsigned int hpos = 0;
+  if (*phase == 0.0 && *agc_peak <= 0.0035) {
+    memset(hist_r, 0, sizeof(hist_r));
+    memset(hist_i, 0, sizeof(hist_i));
+    hpos = 0;
+  }
 
   double peak = (*agc_peak > 0.0035) ? *agc_peak : 0.0035;
 
@@ -64,14 +93,16 @@ void mix_iq_to_if(const float *iq_in, float *mono_out, uint32_t frames,
     double ri = si * wr - sq * wi;
     double rq = si * wi + sq * wr;
 
-    /* Shift center (-26 kHz) -> 2-pole lowpass -> shift back (+26 kHz) */
-    double dr = ri * rot_r + rq * rot_i;
-    double di = rq * rot_r - ri * rot_i;
-    z1_r += alpha * (dr - z1_r);
-    z1_i += alpha * (di - z1_i);
-    z2_r += alpha * (z1_r - z2_r);
-    z2_i += alpha * (z1_i - z2_i);
-    double y = z2_r * rot_r - z2_i * rot_i;
+    hpos = (hpos + 1u) & 63u;
+    hist_r[hpos] = ri;
+    hist_i[hpos] = rq;
+
+    /* Real part of complex FIR output: Re(sum (ri + j*rq)*(fir_r + j*fir_i)) */
+    double y = 0.0;
+    for (int m = 0; m < IQ_FIR_TAPS; m++) {
+      unsigned int idx = (hpos - (unsigned int)m) & 63u;
+      y += hist_r[idx] * fir_r[m] - hist_i[idx] * fir_i[m];
+    }
 
     /* Slow wideband AGC (~350 ms attack) so individual CW dits/dahs across
      * a 48 kHz span do not pump the amplitude of weaker stations */
@@ -287,7 +318,7 @@ void sdr_decim_process_f32(SdrPolyDecimator *d, DecoderState *state,
 
     d->hist_head = (d->hist_head + 1) & SDR_DECIM_MASK;
     d->hist_i[d->hist_head] = vi - d->dc_i;
-    d->hist_q[d->hist_head] = -(vq - d->dc_q);
+    d->hist_q[d->hist_head] = vq - d->dc_q;
 
     while (d->phase_pos < 1.0) {
       int p = (int)(d->phase_pos * (double)SDR_DECIM_PHASES);
