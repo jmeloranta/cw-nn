@@ -273,8 +273,9 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
   if (wlen == 0 && !heavy_bug_early) {
     nn_morse_ctc_reset(&st->nn);
   } else if (wstart > 0) {
+    double hop_ms = (HOP_SIZE * 1000.0) / SAMPLE_RATE;
     int est_hops =
-        (int)llround((double)wlen * (st->est_dot_ms / 5.0) * 3.0) + 20;
+        (int)llround((double)wlen * (st->est_dot_ms / hop_ms) * 3.0) + 20;
     if (est_hops < 32)
       est_hops = 32;
     if (st->nn.ctc_len > est_hops) {
@@ -493,13 +494,22 @@ static void dump_verified_ctc_record(DecoderState *state,
   struct {
     int32_t n_frames;
     int32_t label_len;
-  int32_t is_qrm;
-  int32_t is_hard;
-  float snr_db;
+    int32_t is_qrm;
+    int32_t is_hard;
+    float snr_db;
     int32_t labels[24];
     float frames[256][NN_CTC_FEAT_DIM];
   } rec;
   memset(&rec, 0, sizeof(rec));
+  rec.is_qrm = st->qrm_collision ? 1 : 0;
+  rec.is_hard =
+      ((st->est_dot_ms > 1.0 && st->est_dah_ms > st->est_dot_ms * 3.45) ||
+       st->est_dot_ms >= 85.0)
+          ? 1
+          : 0;
+  double contrast =
+      (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
+  rec.snr_db = (float)(20.0 * log10((contrast > 1.0) ? contrast : 1.0));
 
   for (int i = 0; i < wlen && rec.label_len < 24; i++) {
     int id = ctc_dump_char_id(final_word[i]);
@@ -515,7 +525,18 @@ static void dump_verified_ctc_record(DecoderState *state,
     memcpy(rec.frames[rec.n_frames++], st->nn.ctc_frames[i],
            sizeof(float) * NN_CTC_FEAT_DIM);
   }
-  if (rec.label_len <= 0 || rec.n_frames < 2 * rec.label_len + 1)
+  if (rec.n_frames > 0 && dot_ms > 10.0) {
+    double hop_ms = (HOP_SIZE * 1000.0) / SAMPLE_RATE;
+    float tpd = (float)(dot_ms / hop_ms);
+    float f11 = (logf(tpd) - 2.1f) * 0.8f;
+    if (f11 < -1.2f)
+      f11 = -1.2f;
+    if (f11 > 1.5f)
+      f11 = 1.5f;
+    for (int t = 0; t < rec.n_frames; t++)
+      rec.frames[t][11] = f11;
+  }
+  if (rec.label_len <= 0 || rec.n_frames < 4 * rec.label_len + 2)
     return;
 
   ma_mutex_lock(&state->ctc_dump_mutex);
@@ -613,7 +634,7 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
   double win_vit_cost = 0.0;
   char win_ctc_word[64] = {0};
   float win_ctc_conf = 0.0f;
-  int win_ctc_ok = 0;
+  int win_ctc_ok = 0, ctc_was_stripped = 0;
   int heavy_bug_w =
       (st->est_dot_ms > 1.0 && st->est_dah_ms > st->est_dot_ms * 3.55);
   int speed_shifted = (fabs(word_dot - st->est_dot_ms) > st->est_dot_ms * 0.12);
@@ -641,17 +662,16 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
                         &nn_dot, &nn_dah) &&
         nn_dot >= lo_lim && nn_dot <= hi_lim &&
         fabs(nn_dot - win_dot) > win_dot * 0.06) {
-      char nn_word[64];
+      char base_word[64], nn_word[64];
       double nn_cg = (st->est_char_gap_ms > nn_dot * 3.4) ? st->est_char_gap_ms
                                                           : (nn_dot * 3.0);
       double base_c = viterbi_segment_elements(
           st->viterbi_durs, st->viterbi_gaps, st->viterbi_len, win_dot, win_dah,
-          word_cgap, st->viterbi_lead_gap_ms, decoded_word,
-          sizeof(decoded_word));
+          word_cgap, st->viterbi_lead_gap_ms, base_word, sizeof(base_word));
       double nn_c = viterbi_segment_elements(
           st->viterbi_durs, st->viterbi_gaps, st->viterbi_len, nn_dot, nn_dah,
           nn_cg, st->viterbi_lead_gap_ms, nn_word, sizeof(nn_word));
-      int base_known = is_known_token(decoded_word);
+      int base_known = is_known_token(base_word);
       int nn_known = is_known_token(nn_word);
       if (nn_c + 0.15 < base_c && nn_word[0] != '\0' &&
           (!base_known || nn_known)) {
@@ -747,6 +767,7 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
           memmove(win_ctc_word, win_ctc_word + plen + 1,
                   strlen(win_ctc_word + plen + 1) + 1);
           clen = (int)strlen(win_ctc_word);
+          ctc_was_stripped = 1;
         } else {
           break;
         }
@@ -789,9 +810,10 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
        (strlen(decoded_word) <= 4 && !is_known_token(decoded_word) &&
         !is_valid_cw_abbrev(decoded_word)));
   if (!keep_ctc_sliding) {
-    dump_verified_ctc_record(state, st, decoded_word, orig_vit_word,
-                             win_ctc_ok ? win_ctc_word : NULL, win_ctc_conf,
-                             win_dot);
+    if (!ctc_was_stripped)
+      dump_verified_ctc_record(state, st, decoded_word, orig_vit_word,
+                               win_ctc_ok ? win_ctc_word : NULL, win_ctc_conf,
+                               win_dot);
     nn_morse_ctc_reset(&st->nn);
   }
   if (state->use_nn_decoder && !is_valid_cw_abbrev(decoded_word) &&
