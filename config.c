@@ -274,5 +274,6 @@ int config_save(const DecoderState *state) {
     remove(tmp);
     return -1;
   }
+  (void)chmod(tmp, 0600);
   return rename(tmp, state->config_path);
 }

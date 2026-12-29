@@ -42,7 +42,7 @@ struct KiwiSdrSession {
   DecoderState *state;
   char host[128], port[16];
   const char *ws_pfx;
-  int sock_fd, wf_fd, rx_running, tx_running, has_seq, has_user_khz;
+  int sock_fd, wf_fd, rx_running, tx_running, has_seq, has_user_khz, gain_idx;
   atomic_int stop_flag, flush_req, skip_pkts, fade_rem, reset_dsp;
   pthread_t rx_thread, tx_thread;
   pthread_mutex_t tx_lock;
@@ -198,8 +198,7 @@ const char *kiwisdr_in_get_gain_label(KiwiSdrSession *kiwi, int index,
                                       char *buf, size_t sz, int *is_selected) {
   if (is_selected)
     *is_selected = 0;
-  int cur_gain = (kiwi && kiwi->state) ? kiwi->state->rtlsdr_gain_tenths : -1;
-  int sel = (!kiwi || cur_gain < 0) ? 3 : ((cur_gain / 10 - 50) / 5);
+  int sel = kiwi ? kiwi->gain_idx : 3;
   if (sel < 0)
     sel = 0;
   else if (sel > 10)
@@ -218,7 +217,7 @@ void kiwisdr_in_set_gain_index(KiwiSdrSession *kiwi, int index) {
   else if (index > 10)
     index = 10;
   int db = 50 + index * 5;
-  kiwi->state->rtlsdr_gain_tenths = db * 10;
+  kiwi->gain_idx = index;
   char cmd[96];
   snprintf(cmd, sizeof(cmd),
            "SET agc=0 hang=0 thresh=-100 slope=6 decay=1000 manGain=%d", db);
@@ -258,7 +257,6 @@ void kiwisdr_in_set_freq_khz(KiwiSdrSession *kiwi, double user_khz) {
   double new_dial = user_khz + kiwi->state->iq_offset_khz - KIWI_AUDIO_IF_KHZ;
   int changed = fabs(new_dial - kiwi->state->dial_khz) > 0.01;
   double rf_khz = center_khz + kiwi->state->upconverter_khz;
-  int gain_tenths = kiwi->state->rtlsdr_gain_tenths;
   if (changed) {
     for (int i = 0; i < MAX_STATIONS; i++)
       if (kiwi->state->stations[i].active) {
@@ -293,8 +291,7 @@ void kiwisdr_in_set_freq_khz(KiwiSdrSession *kiwi, double user_khz) {
     snprintf(cmd, sizeof(cmd), "SET zoom=8 cf=%.3f", rf_khz);
     ws_send_text(kiwi, &kiwi->wf_fd, cmd);
   }
-  int idx = (gain_tenths >= 0) ? ((gain_tenths / 10 - 50) / 5) : 3;
-  kiwisdr_in_set_gain_index(kiwi, idx);
+  kiwisdr_in_set_gain_index(kiwi, kiwi->gain_idx);
 }
 
 static void kiwi_send_init(KiwiSdrSession *k, double user_khz) {
@@ -933,7 +930,8 @@ KiwiSdrSession *kiwisdr_in_start(DecoderState *state) {
   if (slash)
     *slash = '\0';
   char *colon = strrchr(k->host, ':');
-  if (colon && !strchr(colon, ']')) {
+  char *first_colon = strchr(k->host, ':');
+  if (colon && (colon == first_colon || k->host[0] == '[') && !strchr(colon, ']')) {
     *colon = '\0';
     snprintf(k->port, sizeof(k->port), "%s", colon + 1);
   }
@@ -947,6 +945,7 @@ KiwiSdrSession *kiwisdr_in_start(DecoderState *state) {
   k->wf_fd = -1;
   k->fs_hz = 12000.0;
   k->agc_peak = 0.05;
+  k->gain_idx = 3;
   int max_kiwi_bins = (int)llround(10000.0 / BIN_HZ);
   ma_mutex_lock(&state->state_mutex);
   if (state->active_bins > max_kiwi_bins || state->active_bins <= 0)

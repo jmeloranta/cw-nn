@@ -462,7 +462,8 @@ static int connect_host_port(const char *spec, const char *default_port,
   snprintf(host, sizeof(host), "%s", spec);
   snprintf(port, sizeof(port), "%s", default_port);
   char *colon = strrchr(host, ':');
-  if (colon && !strchr(colon, ']')) {
+  char *first_colon = strchr(host, ':');
+  if (colon && (colon == first_colon || host[0] == '[') && !strchr(colon, ']')) {
     *colon = '\0';
     snprintf(port, sizeof(port), "%s", colon + 1);
   }
