@@ -17,6 +17,7 @@
 typedef struct {
   int32_t n_frames;
   int32_t label_len;
+  int32_t is_qrm;
   int32_t labels[CTC_MAX_LABEL];
   float frames[CTC_MAX_FRAMES][NN_CTC_FEAT_DIM];
 } CtcRec;
@@ -602,12 +603,7 @@ static int edit_distance(const int *a, int la, const int *b, int lb) {
   return dp[lb];
 }
 static int is_pileup_rec(const CtcRec *r) {
-  int nf = (r->n_frames > CTC_MAX_FRAMES) ? CTC_MAX_FRAMES : r->n_frames;
-  int qrm_frames = 0;
-  for (int t = 0; t < nf; t++)
-    if (r->frames[t][13] > 0.5f)
-      qrm_frames++;
-  return (qrm_frames > nf / 4);
+  return (r->is_qrm != 0);
 }
 static int cmp_int_asc(const void *a, const void *b) {
   int ia = *(const int *)a, ib = *(const int *)b;
