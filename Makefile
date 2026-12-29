@@ -255,10 +255,15 @@ clean:
 distclean: clean clean-weights
 	rm -f real_iaru.bin
 
+zip:
+	rm -f cw-nn.zip
+	zip -q cw-nn.zip *.c *.h Makefile
+	@echo "Created cw-nn.zip ($$(du -h cw-nn.zip | cut -f1))"
+
 help:
 	@echo "CW Skimmer Build & Maintenance Targets:"
-	@echo "  Build:   all (USE_GGML=1 for Vulkan/GPU) | tsan | clean | distclean | format"
+	@echo "  Build:   all (USE_GGML=1 for Vulkan/GPU) | tsan | clean | distclean | format | zip"
 	@echo "  Testing: tests | nn-tests | contest-test | nn-contest-test | iaru-contest-test | nn-iaru-contest-test | iaru-fullband-test | check-all | tsan-test"
 	@echo "  NN/Data: train | train-ctc | real_iaru.bin | finetune-ctc | train-acq | clean-weights | update-scp"
 
-.PHONY: all clean distclean clean-weights test tests nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test iaru-fullband-test check-all update-scp format train train-ctc finetune-ctc train-acq tsan tsan-test help
+.PHONY: all clean distclean clean-weights test tests nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test iaru-fullband-test check-all update-scp format zip train train-ctc finetune-ctc train-acq tsan tsan-test help
