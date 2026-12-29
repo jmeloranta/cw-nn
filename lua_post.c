@@ -14,8 +14,14 @@
 
 extern int flat_morse_dist(const char *a, const char *b);
 
+static pthread_mutex_t g_lua_path_lock = PTHREAD_MUTEX_INITIALIZER;
 static char g_lua_script_path[512];
 static _Atomic unsigned int g_lua_gen = 1;
+
+static void lua_watchdog_hook(lua_State *L, lua_Debug *ar) {
+  (void)ar;
+  luaL_error(L, "Lua script instruction limit exceeded");
+}
 
 static int is_helper_module_path(const char *path) {
   if (!path)
@@ -28,7 +34,9 @@ static int is_helper_module_path(const char *path) {
 int cw_lua_set_script(const char *path) {
   nn_morse_set_beam_mode(NN_BEAM_MODE_CONTEST);
   if (!path || !path[0]) {
+    pthread_mutex_lock(&g_lua_path_lock);
     g_lua_script_path[0] = '\0';
+    pthread_mutex_unlock(&g_lua_path_lock);
     atomic_fetch_add(&g_lua_gen, 1);
     return 0;
   }
@@ -40,13 +48,23 @@ int cw_lua_set_script(const char *path) {
   size_t n = strlen(path);
   if (n >= sizeof(g_lua_script_path))
     return -1;
+  pthread_mutex_lock(&g_lua_path_lock);
   memcpy(g_lua_script_path, path, n + 1);
+  pthread_mutex_unlock(&g_lua_path_lock);
   atomic_fetch_add(&g_lua_gen, 1);
   return 0;
 }
 
 const char *cw_lua_get_script(void) {
-  return g_lua_script_path[0] ? g_lua_script_path : NULL;
+  static _Thread_local char tls_path[512];
+  pthread_mutex_lock(&g_lua_path_lock);
+  if (g_lua_script_path[0] == '\0') {
+    pthread_mutex_unlock(&g_lua_path_lock);
+    return NULL;
+  }
+  snprintf(tls_path, sizeof(tls_path), "%s", g_lua_script_path);
+  pthread_mutex_unlock(&g_lua_path_lock);
+  return tls_path;
 }
 
 static int l_morse_dist(lua_State *L) {
@@ -109,6 +127,19 @@ static void open_minimal_lua_libs(lua_State *L) {
     luaL_requiref(L, lib->name, lib->func, 1);
     lua_pop(L, 1);
   }
+  const char *blocked[] = {"load", "loadfile", "dofile", NULL};
+  for (int i = 0; blocked[i]; i++) {
+    lua_pushnil(L);
+    lua_setglobal(L, blocked[i]);
+  }
+  lua_getglobal(L, "package");
+  if (lua_istable(L, -1)) {
+    lua_pushnil(L);
+    lua_setfield(L, -2, "loadlib");
+    lua_pushstring(L, "");
+    lua_setfield(L, -2, "cpath");
+  }
+  lua_pop(L, 1);
 }
 
 static int l_set_beam_mode(lua_State *L) {
@@ -156,11 +187,8 @@ static void prepend_lua_package_path(lua_State *L, const char *script_path) {
   }
   lua_getglobal(L, "package");
   if (lua_istable(L, -1)) {
-    lua_getfield(L, -1, "path");
-    const char *cur = lua_tostring(L, -1);
-    lua_pushfstring(L, "%s/?.lua;scripts/?.lua;%s", dir, cur ? cur : "");
-    lua_setfield(L, -3, "path");
-    lua_pop(L, 1);
+    lua_pushfstring(L, "%s/?.lua;scripts/?.lua", dir);
+    lua_setfield(L, -2, "path");
   }
   lua_pop(L, 1);
 }
@@ -297,7 +325,10 @@ int cw_lua_pick_token(lua_State **slot, const void *st_ptr, const char *vit_tok,
   lua_setfield(L, -2, "log_buf");
   lua_pushboolean(L, st ? st->qrm_collision : 0);
   lua_setfield(L, -2, "qrm_collision");
-  if (lua_pcall(L, 1, 1, 0) != LUA_OK) {
+  lua_sethook(L, lua_watchdog_hook, LUA_MASKCOUNT, 500000);
+  int p_rc = lua_pcall(L, 1, 1, 0);
+  lua_sethook(L, NULL, 0, 0);
+  if (p_rc != LUA_OK) {
     fprintf(stderr, "[LUA] pick_token error: %s\n", lua_tostring(L, -1));
     lua_pop(L, 1);
     return 0;
@@ -351,7 +382,10 @@ int cw_lua_extract_spots(lua_State **slot, const void *state_ptr,
   lua_pushnumber(L, st ? st->kf_freq_hz : 0.0);
   lua_setfield(L, -2, "freq_hz");
 
-  if (lua_pcall(L, 1, 1, 0) != LUA_OK) {
+  lua_sethook(L, lua_watchdog_hook, LUA_MASKCOUNT, 500000);
+  int e_rc = lua_pcall(L, 1, 1, 0);
+  lua_sethook(L, NULL, 0, 0);
+  if (e_rc != LUA_OK) {
     fprintf(stderr, "[LUA] extract_spots error: %s\n", lua_tostring(L, -1));
     lua_pop(L, 1);
     return 0;

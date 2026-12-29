@@ -3,7 +3,26 @@
 #include "morse.h"
 #include <math.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
+
+typedef struct {
+  double snap_mags[NUM_BINS];
+  double real[FFT_SIZE];
+  double imag[FFT_SIZE];
+  double disp_mags[NUM_BINS];
+  double mags[NUM_BINS];
+  double residual_mags[NUM_BINS];
+  double sub_res[NUM_BINS];
+  double prefix[NUM_BINS + 1];
+} DspScratch;
+
+static DspScratch *get_dsp_scratch(void) {
+  static _Thread_local DspScratch *tls_scratch = NULL;
+  if (!tls_scratch)
+    tls_scratch = calloc(1, sizeof(DspScratch));
+  return tls_scratch;
+}
 
 void mask_guard_band(double *mags, int center_bin) {
   for (int g = -GUARD_BINS; g <= GUARD_BINS; g++) {
@@ -57,6 +76,8 @@ static void prune_duplicate_stations(DecoderState *state, int *bin_cooldown) {
           flush_station_log(state, &state->stations[i]);
           cooldown_pruned_track(state, &state->stations[i], bin_cooldown);
         }
+        if (!state->stations[i].active)
+          break;
         continue;
       }
       if (!state->iq_mode) {
@@ -107,9 +128,12 @@ static void step_station_group(DecoderState *state, const double *raw_mags,
 
   int nn_active = (state->use_nn_decoder && (nn_morse_weights_loaded() ||
                                              nn_morse_ctc_weights_loaded()));
+  DspScratch *sc = get_dsp_scratch();
+  if (!sc)
+    return;
   int tone_det[MAX_STATIONS] = {0};
-  double snap_mags[NUM_BINS];
-  memcpy(snap_mags, residual_mags, sizeof(snap_mags));
+  double *snap_mags = sc->snap_mags;
+  memcpy(snap_mags, residual_mags, sizeof(sc->snap_mags));
 
 #pragma omp parallel for schedule(static) if (active_cnt >= 48)
   for (int k = 0; k < active_cnt; k++) {
@@ -228,7 +252,10 @@ static void subtract_spectral_background(double *mags, int nbins) {
     sliding_minmax_1d(mags, temp_min, nbins, r_morph, 0);
     sliding_minmax_1d(temp_min, temp_max, nbins, r_morph, 1);
 
-    double prefix[NUM_BINS + 1];
+    DspScratch *sc = get_dsp_scratch();
+    if (!sc)
+      return;
+    double *prefix = sc->prefix;
     prefix[0] = 0.0;
     for (int b = 0; b < nbins; b++)
       prefix[b + 1] = prefix[b] + temp_max[b];
@@ -280,19 +307,22 @@ void process_fft_frame(DecoderState *state, double step_ms) {
   /* Decimate FFT rate to 100 Hz on ultra-wide (> 24 kHz) spans */
   int run_fft = (span_hz <= 48000.0 || (state->frame_count & 1u) == 0);
 
+  DspScratch *sc = get_dsp_scratch();
+  if (!sc)
+    return;
   static double cached_mags[NUM_BINS];
   static double cached_band_max = 0.0;
-  double mags[NUM_BINS], band_max_mag = cached_band_max;
+  double *mags = sc->mags, band_max_mag = cached_band_max;
 
   if (run_fft) {
-    double real[FFT_SIZE], imag[FFT_SIZE];
-    memset(real, 0, sizeof(real));
-    memset(imag, 0, sizeof(imag));
+    double *real = sc->real, *imag = sc->imag;
+    memset(real, 0, sizeof(sc->real));
+    memset(imag, 0, sizeof(sc->imag));
     for (int i = 0; i < WIN_SIZE; i++)
       real[i] = state->sample_ring[i] * state->hann_window[i];
     fft_radix2(real, imag, FFT_SIZE);
 
-    double disp_mags[NUM_BINS];
+    double *disp_mags = sc->disp_mags;
     band_max_mag = 0.0;
     for (int b = 0; b < nbins; b++) {
       int fft_idx = MIN_BIN + b;
@@ -426,8 +456,8 @@ void process_fft_frame(DecoderState *state, double step_ms) {
 
   prune_duplicate_stations(state, state->bin_cooldown);
 
-  double residual_mags[NUM_BINS];
-  memcpy(residual_mags, mags, sizeof(residual_mags));
+  double *residual_mags = sc->residual_mags;
+  memcpy(residual_mags, mags, sizeof(sc->residual_mags));
 
   double dt_s = step_ms / 1000.0;
   step_station_group(state, mags, residual_mags, state->bin_cooldown,
@@ -487,7 +517,7 @@ void process_fft_frame(DecoderState *state, double step_ms) {
                           ? (int)llround(1050.0 / BIN_HZ)
                           : 0;
       int saved_active = state->active_bins;
-      double sub_res[NUM_BINS];
+      double *sub_res = sc->sub_res;
       for (int s0 = acq_start; s0 < nbins; s0 += step_w) {
         int send = s0 + win_w;
         if (send > nbins)

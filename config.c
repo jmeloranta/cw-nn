@@ -8,7 +8,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 static void ensure_parent_dir(const char *filepath) {
   char dir[512];
@@ -204,9 +206,16 @@ int config_save(const DecoderState *state) {
   ensure_parent_dir(state->config_path);
   char tmp[528];
   snprintf(tmp, sizeof(tmp), "%s.tmp", state->config_path);
-  FILE *fp = fopen(tmp, "w");
-  if (!fp)
+  int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  if (fd < 0)
     return -1;
+  (void)fchmod(fd, 0600);
+  FILE *fp = fdopen(fd, "w");
+  if (!fp) {
+    close(fd);
+    remove(tmp);
+    return -1;
+  }
 
   const char *src_type = "soundcard";
   if (state->spyserver_mode)
@@ -247,8 +256,7 @@ int config_save(const DecoderState *state) {
   fprintf(fp, "use_nn_decoder=%d\n", state->use_nn_decoder ? 1 : 0);
   fprintf(fp, "use_nn_wpm=%d\n", state->use_nn_wpm ? 1 : 0);
   fprintf(fp, "dial_khz=%.3f\n", user_vfo);
-  fprintf(fp, "iq_offset_khz=%.3f\n",
-          state->is_wav_mode ? 0.0 : state->iq_offset_khz);
+  fprintf(fp, "iq_offset_khz=%.3f\n", state->iq_offset_khz);
   fprintf(fp, "active_bins=%d\n", state->active_bins);
   fprintf(fp, "monitor_audio=%d\n", state->monitor_audio ? 1 : 0);
   fprintf(fp, "monitor_hz=%.1f\n", state->monitor_hz);
@@ -270,10 +278,10 @@ int config_save(const DecoderState *state) {
   fprintf(fp, "spyserver_host=%s\n", state->spyserver_host);
   fprintf(fp, "spyserver_gain=%d\n", state->spyserver_gain);
   fprintf(fp, "spyserver_int16=%d\n", state->spyserver_int16 ? 1 : 0);
-  if (fclose(fp) != 0) {
+  int write_err = ferror(fp);
+  if (fclose(fp) != 0 || write_err) {
     remove(tmp);
     return -1;
   }
-  (void)chmod(tmp, 0600);
   return rename(tmp, state->config_path);
 }

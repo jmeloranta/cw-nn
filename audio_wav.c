@@ -98,8 +98,11 @@ static void feed_wav_decoder(DecoderState *state, ma_decoder *decoder,
         }
       }
     }
-    if (res != MA_SUCCESS || frames_read == 0)
+    if (res != MA_SUCCESS || frames_read == 0) {
+      if (res != MA_SUCCESS && res != MA_AT_END)
+        fprintf(stderr, "[WAV] Decoder stopped with error code %d\n", (int)res);
       break;
+    }
   }
 
   float tail_silence[4096] = {0};
@@ -139,8 +142,8 @@ void wav_worker_run(AudioSession *sess) {
     int is_cwcap_sdr = (strncmp(base, "cwcap_spyserver_", 16) == 0 ||
                         strncmp(base, "cwcap_rtlsdr_", 13) == 0 ||
                         strncmp(base, "cwcap_rtltcp_", 13) == 0 || is_kiwi_cap);
-    if (center_khz > 10.0 && is_cwcap_sdr &&
-        sess->state->iq_offset_khz == 0.0) {
+    if (center_khz > 10.0 && is_cwcap_sdr) {
+      sess->state->iq_offset_khz = 0.0;
       if (is_kiwi_cap) {
         sess->state->iq_offset_khz = -3.5;
         sess->state->dial_khz = center_khz - 1.5;

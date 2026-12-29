@@ -291,10 +291,10 @@ void process_station_morse(DecoderState *state, StationTracker *st,
       flush_station_log(state, st);
   }
 
-  double verified_to =
-      (TRACKER_TIMEOUT_MS >= 9000.0) ? TRACKER_TIMEOUT_MS : 9000.0;
+  static const double k_verified_timeout_ms =
+      (TRACKER_TIMEOUT_MS > 9000.0) ? TRACKER_TIMEOUT_MS : 9000.0;
   double timeout_ms = st->verified
-                          ? verified_to
+                          ? k_verified_timeout_ms
                           : ((st->early_redecoded && st->valid_elements >= 2)
                                  ? 2400.0
                                  : CANDIDATE_TIMEOUT_MS);

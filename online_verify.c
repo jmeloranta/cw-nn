@@ -26,8 +26,21 @@ enum { CALL_UNKNOWN = 0, CALL_VALID = 1, CALL_INVALID = 2 };
 typedef struct {
   DecoderState *state;
   DxSpot spot;
+  double dial_khz_snap;
   int decode_hits;
 } VerifyJob;
+
+static void broadcast_spot_safe(DecoderState *state, const DxSpot *spot,
+                                double dial_khz_snap) {
+  if (!state || !spot)
+    return;
+  ma_mutex_lock(&state->state_mutex);
+  double saved_dial = state->dial_khz;
+  state->dial_khz = dial_khz_snap;
+  telnet_spot_broadcast(state, spot);
+  state->dial_khz = saved_dial;
+  ma_mutex_unlock(&state->state_mutex);
+}
 
 typedef struct {
   char callsign[16];
@@ -217,7 +230,7 @@ static void *verify_worker(void *arg) {
     base_call_upper(job.spot.callsign, base);
     if (!is_hamdb_supported_call(base) || !cw_lua_should_online_verify(base)) {
       if (job.state && !is_sp)
-        telnet_spot_broadcast(job.state, &job.spot);
+        broadcast_spot_safe(job.state, &job.spot, job.dial_khz_snap);
       continue;
     }
 
@@ -257,7 +270,7 @@ static void *verify_worker(void *arg) {
                                   job.spot.snr_db, job.spot.wpm,
                                   job.spot.freq_hz, job.spot.mode_tag,
                                   job.decode_hits)) {
-      telnet_spot_broadcast(job.state, &job.spot);
+      broadcast_spot_safe(job.state, &job.spot, job.dial_khz_snap);
     }
   }
   return NULL;
@@ -305,6 +318,7 @@ void online_verify_enqueue(DecoderState *state, const DxSpot *sp,
                            int decode_hits) {
   if (!state || !sp)
     return;
+  double dial_snap = state->dial_khz;
   if (!atomic_load(&g_enabled)) {
     telnet_spot_broadcast(state, sp);
     return;
@@ -318,6 +332,7 @@ void online_verify_enqueue(DecoderState *state, const DxSpot *sp,
   if (g_q_count < VERIFY_QUEUE_CAP) {
     g_queue[g_q_tail].state = state;
     g_queue[g_q_tail].spot = *sp;
+    g_queue[g_q_tail].dial_khz_snap = dial_snap;
     g_queue[g_q_tail].decode_hits = decode_hits;
     g_q_tail = (g_q_tail + 1) % VERIFY_QUEUE_CAP;
     g_q_count++;

@@ -514,6 +514,7 @@ static int alloc_station_slot(DecoderState *state, int *bin_cooldown,
           if (cb >= 0 && cb < NUM_BINS && bin_cooldown[cb] < 250)
             bin_cooldown[cb] = 250;
         }
+        flush_station_log(state, &state->stations[j]);
         state->stations[j].active = 0;
       } else
         return -1;

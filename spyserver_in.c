@@ -370,8 +370,11 @@ static void *spyserver_dsp_worker(void *p) {
     uint32_t t = atomic_load_explicit(&spy->ring_tail, memory_order_relaxed);
     uint32_t avail = h - t;
 
+    pthread_mutex_lock(&spy->ring_lock);
+    h = atomic_load_explicit(&spy->ring_head, memory_order_acquire);
+    t = atomic_load_explicit(&spy->ring_tail, memory_order_relaxed);
+    avail = h - t;
     if (avail < min_bytes || !spy->decim_ready) {
-      pthread_mutex_lock(&spy->ring_lock);
       while (!atomic_load(&spy->stop_flag)) {
         h = atomic_load_explicit(&spy->ring_head, memory_order_acquire);
         t = atomic_load_explicit(&spy->ring_tail, memory_order_relaxed);
@@ -391,8 +394,10 @@ static void *spyserver_dsp_worker(void *p) {
     }
     uint32_t take = (avail > 4096u) ? 4096u : avail;
     take &= ~(align - 1u);
-    if (take == 0)
+    if (take == 0) {
+      pthread_mutex_unlock(&spy->ring_lock);
       continue;
+    }
     uint32_t idx = t & SPYSERVER_IQ_RING_MASK;
     uint32_t first = SPYSERVER_IQ_RING_BYTES - idx;
     if (first >= take) {
@@ -421,6 +426,7 @@ static void *spyserver_dsp_worker(void *p) {
       sdr_decim_process_u8(&spy->decim, spy->state, chunk, take / 2u,
                            offset_khz, step_ms);
     }
+    pthread_mutex_unlock(&spy->ring_lock);
   }
   free(chunk);
   return NULL;
@@ -466,6 +472,13 @@ static int connect_host_port(const char *spec, const char *default_port,
   if (colon && (colon == first_colon || host[0] == '[') && !strchr(colon, ']')) {
     *colon = '\0';
     snprintf(port, sizeof(port), "%s", colon + 1);
+  }
+  if (host[0] == '[') {
+    size_t hlen = strlen(host);
+    if (hlen >= 2 && host[hlen - 1] == ']') {
+      memmove(host, host + 1, hlen - 2);
+      host[hlen - 2] = '\0';
+    }
   }
   struct addrinfo hints = {.ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM},
                   *res = NULL;
@@ -569,7 +582,8 @@ static int spyserver_connect_and_init(SpyServerSession *spy) {
       free(tmp);
     }
   }
-  if (dinfo.MaximumSampleRate == 0) {
+  if (dinfo.MaximumSampleRate == 0 || dinfo.DecimationStages > 30u ||
+      dinfo.MinimumIQDecimation > 30u) {
     close(fd);
     return -1;
   }
@@ -589,12 +603,17 @@ static int spyserver_connect_and_init(SpyServerSession *spy) {
     decim_stage--;
   uint32_t out_rate = dinfo.MaximumSampleRate >> decim_stage;
 
+  pthread_mutex_lock(&spy->ring_lock);
   pthread_mutex_lock(&spy->tx_lock);
   if (atomic_load(&spy->stop_flag)) {
     pthread_mutex_unlock(&spy->tx_lock);
+    pthread_mutex_unlock(&spy->ring_lock);
     close(fd);
     return -1;
   }
+  spy->decim_ready = 0;
+  atomic_store_explicit(&spy->ring_head, 0, memory_order_relaxed);
+  atomic_store_explicit(&spy->ring_tail, 0, memory_order_relaxed);
   spy->sock_fd = fd;
   spy->dev = dinfo;
   spy->fs_hz = out_rate;
@@ -616,6 +635,7 @@ static int spyserver_connect_and_init(SpyServerSession *spy) {
   sdr_decim_init(&spy->decim, spy->fs_hz, SAMPLE_RATE);
   spy->decim_ready = 1;
   pthread_mutex_unlock(&spy->tx_lock);
+  pthread_mutex_unlock(&spy->ring_lock);
 
   snprintf(spy->state->source_name, sizeof(spy->state->source_name),
            "SpyServer %.96s (%.0f kSPS)", spy->host_spec, spy->fs_hz / 1000.0);
@@ -667,12 +687,17 @@ static void *spyserver_net_worker(void *p) {
           break;
         last_ping = now;
       }
+      pthread_mutex_lock(&spy->tx_lock);
+      int cur_fd = spy->sock_fd;
+      pthread_mutex_unlock(&spy->tx_lock);
+      if (cur_fd < 0)
+        break;
       SpyMsgHeader hdr;
-      if (recv_all(spy->sock_fd, &hdr, sizeof(hdr)) < 0)
+      if (recv_all(cur_fd, &hdr, sizeof(hdr)) < 0)
         break;
       if (hdr.BodySize > SPYSERVER_MAX_BODY)
         break;
-      if (hdr.BodySize > 0 && recv_all(spy->sock_fd, body, hdr.BodySize) < 0)
+      if (hdr.BodySize > 0 && recv_all(cur_fd, body, hdr.BodySize) < 0)
         break;
       double default_shift = spy_center_shift_khz(spy->fs_hz);
       double max_pan = spy_max_pan_khz(spy->fs_hz);
