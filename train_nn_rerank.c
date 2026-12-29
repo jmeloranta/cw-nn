@@ -33,7 +33,9 @@ static const char *PRE[] = {
 static const char *EXCH[] = {
     "CQ",   "TEST",  "DE",   "TU",   "5NN",  "599",  "579", "QRZ?", "AGN",
     "NR",   "73",    "R",    "QSL",  "K",    "BK",   "SRI", "FB",   "OM",
-    "5NNA", "5NN28", "RSGB", "DARC", "SRAL", "ARRL", "CRC", "VERON"};
+    "5NNA", "5NN28", "RSGB", "DARC", "SRAL", "ARRL", "CRC", "VERON",
+    "RST",  "NAME",  "QTH",  "RIG",  "ANT",  "WX",   "ES",  "FER",  "UR",
+    "HR",   "TNX",   "VY",   "GL",   "HW?",  "PSE"};
 
 static inline uint32_t rng_next(uint32_t *s) {
   uint32_t x = *s;
@@ -103,11 +105,16 @@ static void load_scp_vocab(const char *path) {
   fclose(fp);
   if (g_scp_count > 0)
     printf("[TRAIN-RERANK] Loaded %d callsigns from %s\n", g_scp_count, path);
+  else
+    fprintf(stderr, "[TRAIN-RERANK] Warning: %s missing/empty, using synthetic calls only\n", path);
 }
 
-static void gen_call(uint32_t *rng, char out[24]) {
-  if (g_scp_count > 0 && rand_u(rng) < 0.80f) {
-    const char *base = g_scp_calls[rng_next(rng) % (uint32_t)g_scp_count];
+static int g_scp_train_count = 0;
+
+static void gen_call_range(uint32_t *rng, char out[24], int lo, int hi) {
+  if (hi > lo && rand_u(rng) < 0.80f) {
+    const char *base =
+        g_scp_calls[lo + (int)(rng_next(rng) % (uint32_t)(hi - lo))];
     if (strchr(base, '/') == NULL && strlen(base) <= 6 && rand_u(rng) < 0.10f) {
       const char *port =
           (rand_u(rng) < 0.45f) ? "/P" : ((rand_u(rng) < 0.6f) ? "/QRP" : "/M");
@@ -135,11 +142,16 @@ static void gen_call(uint32_t *rng, char out[24]) {
   }
 }
 
-static void gen_utterance(uint32_t *rng, char out[72]) {
+static void gen_utterance_range(uint32_t *rng, char out[72], int lo, int hi) {
   char c1[24], c2[24];
-  gen_call(rng, c1);
-  gen_call(rng, c2);
-  int m = (int)(rng_next(rng) % 10u);
+  gen_call_range(rng, c1, lo, hi);
+  gen_call_range(rng, c2, lo, hi);
+  char c1_base[24];
+  snprintf(c1_base, sizeof(c1_base), "%s", c1);
+  char *sl = strchr(c1_base, '/');
+  if (sl)
+    *sl = '\0';
+  int m = (int)(rng_next(rng) % 12u);
   if (m == 0)
     snprintf(out, 72, "CQ %s %s TEST", c1, c1);
   else if (m == 1)
@@ -156,11 +168,44 @@ static void gen_utterance(uint32_t *rng, char out[72]) {
   else if (m == 6)
     snprintf(out, 72, "CQ DX DE %s %s K", c1, c1);
   else if (m == 7)
-    snprintf(out, 72, "CQ POTA DE %s/P K", c1);
+    snprintf(out, 72, "CQ POTA DE %s/P K", c1_base);
   else if (m == 8)
-    snprintf(out, 72, "CQ SOTA DE %s/P K", c1);
-  else
+    snprintf(out, 72, "CQ SOTA DE %s/P K", c1_base);
+  else if (m == 9)
     snprintf(out, 72, "%s 599 %03u TU", c1, 1 + (rng_next(rng) % 999u));
+  else if (m == 10)
+    snprintf(out, 72, "UR RST 599 ES QTH HR IS %s",
+             EXCH[rng_next(rng) % (sizeof(EXCH) / sizeof(EXCH[0]))]);
+  else
+    snprintf(out, 72, "TNX FER QSO %s 73 DE %s", c1, c2);
+
+  /* Crop 45% of utterances to 1-2 token sub-spans matching Viterbi windows */
+  if (rand_u(rng) < 0.45f) {
+    char *words[12];
+    int nw = 0;
+    char *p = out;
+    while (*p && nw < 12) {
+      while (*p == ' ')
+        p++;
+      if (!*p)
+        break;
+      words[nw++] = p;
+      while (*p && *p != ' ')
+        p++;
+      if (*p)
+        *p++ = '\0';
+    }
+    if (nw > 0) {
+      int span = (nw >= 2 && rand_u(rng) < 0.45f) ? 2 : 1;
+      int s0 = (int)(rng_next(rng) % (uint32_t)(nw - span + 1));
+      char sub[72] = {0};
+      if (span == 2)
+        snprintf(sub, sizeof(sub), "%s %s", words[s0], words[s0 + 1]);
+      else
+        snprintf(sub, sizeof(sub), "%s", words[s0]);
+      snprintf(out, 72, "%s", sub);
+    }
+  }
 }
 
 static float train_seq(const Net *m, Net *g, const char *seq, float inv_bs) {
@@ -225,12 +270,13 @@ static float train_seq(const Net *m, Net *g, const char *seq, float inv_bs) {
 static void export_arr(FILE *fp, const char *decl, const float *a, int n) {
   fprintf(fp, "%s = {", decl);
   for (int i = 0; i < n; i++)
-    fprintf(fp, "%.6ff%s", a[i], i + 1 < n ? "," : "");
+    fprintf(fp, "%.8ef%s", a[i], i + 1 < n ? "," : "");
   fprintf(fp, "};\n");
 }
 
 int main(void) {
   load_scp_vocab("MASTER.SCP");
+  g_scp_train_count = (g_scp_count > 100) ? (g_scp_count * 19) / 20 : g_scp_count;
   Net net, grad;
   memset(&net, 0, sizeof(net));
   uint32_t rng = 0x20261210u;
@@ -251,11 +297,12 @@ int main(void) {
     {
       Net lg;
       memset(&lg, 0, sizeof(lg));
-      uint32_t lrng = 0x9E3779B9u ^ (uint32_t)(step * 747796405u);
 #pragma omp for schedule(static)
       for (int i = 0; i < bs; i++) {
+        uint32_t lrng = (uint32_t)(step * bs + i + 1) * 2654435761u;
+        rng_next(&lrng);
         char seq[72];
-        gen_utterance(&lrng, seq);
+        gen_utterance_range(&lrng, seq, 0, g_scp_train_count);
         b_loss += train_seq(&net, &lg, seq, 1.0f / bs);
       }
 #pragma omp critical
@@ -271,8 +318,19 @@ int main(void) {
       m2[p] = 0.999f * m2[p] + 0.001f * g[p] * g[p];
       w[p] -= lr * (m1[p] / bc1) / (sqrtf(m2[p] / bc2) + 1e-8f);
     }
-    if (step % 400 == 0)
-      printf("Step %4d/%d | char_nll = %.4f\n", step, steps, b_loss / bs);
+    if (step % 400 == 0) {
+      double v_loss = 0.0;
+      Net dummy_g;
+      memset(&dummy_g, 0, sizeof(dummy_g));
+      for (int vi = 0; vi < 256; vi++) {
+        uint32_t vrng = 0x55AA1234u ^ (uint32_t)(vi * 2654435761u);
+        char vseq[72];
+        gen_utterance_range(&vrng, vseq, g_scp_train_count, g_scp_count);
+        v_loss += train_seq(&net, &dummy_g, vseq, 0.0f);
+      }
+      printf("Step %4d/%d | train_nll = %.4f | val_nll = %.4f\n", step, steps,
+             b_loss / bs, v_loss / 256.0);
+    }
   }
   FILE *fp = fopen("nn_rerank_weights.h", "w");
   if (fp) {

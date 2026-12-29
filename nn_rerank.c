@@ -101,7 +101,8 @@ static int calldb_tok_match(const char *tok) {
 
 static int looks_like_call(const char *tok) {
   int len = (int)strlen(tok), letters = 0, digits = 0;
-  if (len < 3 || len > 10)
+  if (len < 3 || len > 10 || strcmp(tok, "5NN") == 0 ||
+      strcmp(tok, "599") == 0 || strcmp(tok, "579") == 0)
     return 0;
   for (int i = 0; i < len; i++) {
     if (tok[i] >= 'A' && tok[i] <= 'Z')
