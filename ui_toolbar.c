@@ -573,11 +573,9 @@ void ui_toolbar_update(UiToolbar *tb) {
   gtk_label_set_text(GTK_LABEL(tb->level_label), db_buf);
 
   if (tb->rx_label) {
-    ma_mutex_lock(&state->state_mutex);
     double dial = state->dial_khz;
     double mon_hz = state->monitor_hz;
     int abins = state->active_bins;
-    ma_mutex_unlock(&state->state_mutex);
     if (abins < 160)
       abins = 160;
     if (abins > NUM_BINS)
