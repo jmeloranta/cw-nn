@@ -422,6 +422,8 @@ int nn_ggml_ctc_eval_batch(
   }
   static float t_mask_buf[NN_GGML_MAX_BATCH][CTC10_T];
   static float k_mask_buf[NN_GGML_MAX_BATCH][CTC10_T];
+  memset(t_mask_buf, 0, sizeof(t_mask_buf));
+  memset(k_mask_buf, 0, sizeof(k_mask_buf));
   for (int b = 0; b < batch; b++) {
     int tb = lens ? lens[b] : CTC10_T;
     if (tb < 1)

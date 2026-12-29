@@ -5,6 +5,7 @@
 #include "nn_morse.h"
 #include <ctype.h>
 #include <math.h>
+#include <omp.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -616,12 +617,7 @@ static inline double eval_cw_interferer(uint32_t *rng, CwInterferer *q,
     q->phase += dp;
     if (q->phase > 6.283185307179586)
       q->phase -= 6.283185307179586;
-    /* Fast 5th-order Taylor/minimax sin on [0, 2*pi] */
-    double x = q->phase - 3.141592653589793;
-    double x2 = x * x;
-    double s =
-        -x * (1.0 - x2 * (0.16666667 - x2 * (0.00833333 - x2 * 0.0001984)));
-    out = q->amp * env * s;
+    out = q->amp * env * sin(q->phase);
   }
   q->rem_samp -= SIM_STRIDE;
   return out;
@@ -919,11 +915,15 @@ int main(int argc, char **argv) {
     g_gz_sin[b] = sin(dphi);
     g_gz_coeff[b] = 2.0 * g_gz_cos[b];
   }
+  int hist_wpm[5] = {0};
+  int hist_len[4] = {0};
+  int valid_total = 0;
 #pragma omp parallel
   {
     DecoderState *dec = calloc(1, sizeof(DecoderState));
     float *ntbl = malloc(NOISE_TBL_SIZE * sizeof(float));
-    uint32_t ir = 0x517CC1B7u ^ (uint32_t)(uintptr_t)&dec;
+    uint32_t ir =
+        0x517CC1B7u ^ ((uint32_t)(omp_get_thread_num() + 1) * 2654435761u);
     for (int i = 0; i < NOISE_TBL_SIZE; i++)
       ntbl[i] = (float)(rand_u(&ir) + rand_u(&ir) + rand_u(&ir) - 1.5) * 2.0f;
     for (int i = 0; i < WIN_SIZE; i++)
@@ -932,10 +932,11 @@ int main(int argc, char **argv) {
     for (int i = 0; i < CORR_WIN_SIZE; i++)
       dec->corr_hann_window[i] =
           0.5 * (1.0 - cos((2.0 * M_PI * i) / (CORR_WIN_SIZE - 1)));
-#pragma omp for schedule(dynamic, 16)
+#pragma omp for schedule(dynamic, 16) reduction(+ : hist_wpm, hist_len, valid_total)
     for (int n = 0; n < total; n++) {
       uint32_t rng = 0xA5A51234u ^ (uint32_t)(n * 2654435761u);
       int final_lcnt = 0;
+      double final_wpm = 0.0;
       for (int attempt = 0; attempt < 6; attempt++) {
         memset(&recs[n], 0, sizeof(CtcRec));
         char phrase[CTC_MAX_LABEL + 1];
@@ -976,7 +977,7 @@ int main(int argc, char **argv) {
         int has_qsb = (rand_u(&rng) < 0.45);
         double fhz = rand_range(&rng, 240.0, 2600.0);
         double snr = rand_range(&rng, 6.0, 48.0);
-        int use_real = (g_real_buf != NULL && rand_u(&rng) < 0.70);
+        int use_real = (g_real_buf != NULL && g_real_len > 0 && rand_u(&rng) < 0.70);
         int use_watt = (rand_u(&rng) < 0.45),
             close_pileup = (rand_u(&rng) < NN_CFG_CLOSE_PILEUP_PROB);
         double qrm_off = close_pileup
@@ -1104,9 +1105,9 @@ int main(int argc, char **argv) {
           cur_dot =
               (cur_dot < 20.0) ? 20.0 : ((cur_dot > 165.0) ? 165.0 : cur_dot);
           if (phrase[c] == ' ') {
-            double wg = ((rand_u(&rng) < 0.35)
-                             ? (dot * rand_range(&rng, 2.00, 3.55))
-                             : (dot * rand_range(&rng, 3.55, 7.20))) *
+            double wg = ((rand_u(&rng) < 0.25)
+                             ? (dot * rand_range(&rng, 4.50, 5.50))
+                             : (dot * rand_range(&rng, 5.50, 8.50))) *
                         farn_mult;
             feed_seg(dec, &st, &rng, ntbl, &sc, 0,
                      ((int)((wg / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
@@ -1149,8 +1150,8 @@ int main(int argc, char **argv) {
           recs[n].labels[lcnt++] = cid;
           if (c + 1 < plen && phrase[c + 1] != ' ') {
             double cgap = ((c == qsb_split_pos)
-                               ? (cur_dot * rand_range(&rng, 3.80, 5.40))
-                               : (cur_dot * rand_range(&rng, 2.40, 3.60))) *
+                               ? (cur_dot * rand_range(&rng, 3.55, 4.10))
+                               : (cur_dot * rand_range(&rng, 2.50, 3.50))) *
                           farn_mult;
             feed_seg(dec, &st, &rng, ntbl, &sc, 0,
                      ((int)((cgap / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
@@ -1162,8 +1163,9 @@ int main(int argc, char **argv) {
                      &recs[n], 1);
           }
         }
-        if (!truncated && lcnt > 0 && recs[n].n_frames >= 2 * lcnt + 1) {
+        if (!truncated && lcnt > 0 && recs[n].n_frames >= 4 * lcnt + 2) {
           final_lcnt = lcnt;
+          final_wpm = wpm;
           recs[n].is_qrm = st.qrm_collision;
           recs[n].is_hard = hard;
           recs[n].snr_db = (float)snr;
@@ -1171,17 +1173,32 @@ int main(int argc, char **argv) {
         }
       }
       recs[n].label_len = final_lcnt;
+      if (final_lcnt > 0) {
+        valid_total++;
+        int wb = (final_wpm < 14.0) ? 0 : (final_wpm < 20.0) ? 1 : (final_wpm < 28.0) ? 2 : (final_wpm < 36.0) ? 3 : 4;
+        int lb = (final_lcnt <= 4) ? 0 : (final_lcnt <= 9) ? 1 : (final_lcnt <= 15) ? 2 : 3;
+        hist_wpm[wb]++;
+        hist_len[lb]++;
+      }
     }
     free(ntbl);
     free(dec);
   }
   uint32_t hdr[3] = {(uint32_t)total, CTC_MAX_FRAMES, NN_CTC_FEAT_DIM};
-  fwrite(hdr, sizeof(uint32_t), 3, fp);
-  fwrite(recs, sizeof(CtcRec), (size_t)total, fp);
+  if (fwrite(hdr, sizeof(uint32_t), 3, fp) != 3 ||
+      fwrite(recs, sizeof(CtcRec), (size_t)total, fp) != (size_t)total) {
+    fprintf(stderr, "[GEN-CTC] Error writing %s\n", out_path);
+    fclose(fp);
+    free(recs);
+    return 1;
+  }
   fclose(fp);
   free(recs);
   free(g_scp_calls);
   free(g_real_buf);
-  printf("[GEN-CTC] Wrote %d word/phrase sequences to %s\n", total, out_path);
+  printf("[GEN-CTC] Wrote %d sequences (%d valid) to %s | WPM[<14:%d 14-20:%d 20-28:%d 28-36:%d >=36:%d] | Len[1-4:%d 5-9:%d 10-15:%d 16-24:%d]\n",
+         total, valid_total, out_path,
+         hist_wpm[0], hist_wpm[1], hist_wpm[2], hist_wpm[3], hist_wpm[4],
+         hist_len[0], hist_len[1], hist_len[2], hist_len[3]);
   return 0;
 }

@@ -580,7 +580,7 @@ static void export_ctc_header(const CtcNetV10 *m, const char *path, int n_tot,
   const float *p = (const float *)m;
   fprintf(fp, "static const float NN_CTC_BLOB[%d] = {", CTC10_N_PARAMS);
   for (int i = 0; i < CTC10_N_PARAMS; i++)
-    fprintf(fp, "%.6ff%s", p[i], (i + 1 < CTC10_N_PARAMS) ? "," : "");
+    fprintf(fp, "%.8ef%s", p[i], (i + 1 < CTC10_N_PARAMS) ? "," : "");
   fprintf(fp, "};\n\n#pragma GCC diagnostic pop\n#endif\n");
   fclose(fp);
   printf("[TRAIN-CTC] Exported %d params (v10) to %s\n", CTC10_N_PARAMS, path);
@@ -678,7 +678,7 @@ static void eval_val_set(const CtcNetV10 *net, const CtcRec *buf, int n_val,
     for (int i = 0; i < bsz; i++) {
       const CtcRec *r = &buf[base + i];
       if (r->label_len > 0 && r->label_len <= CTC_MAX_LABEL &&
-          r->n_frames >= 2 * r->label_len + 1) {
+          r->n_frames >= 4 * r->label_len + 2) {
         int nf = (r->n_frames > CTC_MAX_FRAMES) ? CTC_MAX_FRAMES : r->n_frames;
         b_nf[i] = nf;
         memcpy(b_frames[i], r->frames,
@@ -874,7 +874,7 @@ int main(int argc, char **argv) {
                          : 1;
   if (warmup_steps < 1)
     warmup_steps = 1;
-  int step = 0;
+  int step = 0, adam_step = 0;
   CtcNetV10 *net = calloc(1, sizeof(CtcNetV10));
   CtcNetV10 *best_net = calloc(1, sizeof(CtcNetV10));
   CtcNetV10 *grad = calloc(1, sizeof(CtcNetV10));
@@ -1035,6 +1035,7 @@ int main(int argc, char **argv) {
 #pragma omp single
           {
             step++;
+            adam_step++;
             if ((step % 16) == 0) {
               printf("  [ep %d/%d | step %d/%d | loss=%.3f]\r", ep, epochs,
                      step, steps,
@@ -1059,8 +1060,8 @@ int main(int argc, char **argv) {
                                            (float)((steps - warmup_steps > 1)
                                                        ? (steps - warmup_steps)
                                                        : 1)))));
-            float bc1 = 1.0f - powf(0.9f, (float)step),
-                  bc2 = 1.0f - powf(0.999f, (float)step);
+            float bc1 = 1.0f - powf(0.9f, (float)adam_step),
+                  bc2 = 1.0f - powf(0.999f, (float)adam_step);
             float gnorm = 0.0f;
             for (int p = 0; p < CTC10_N_PARAMS; p++)
               gnorm += g[p] * g[p];
@@ -1114,6 +1115,7 @@ int main(int argc, char **argv) {
       *net = *best_net;
       memset(m1, 0, CTC10_N_PARAMS * sizeof(float));
       memset(m2, 0, CTC10_N_PARAMS * sizeof(float));
+      adam_step = 0;
       printf("  [TRAIN-CTC] CER plateau -> halving LR mult to %.3f "
              "(val_acc=%.2f%%, best_cer=%.2f%%)\n",
              lr_mult, best_wacc, best_cer);

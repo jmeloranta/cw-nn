@@ -1005,10 +1005,10 @@ static int ctc_beam_search_logp(const float all_logp[CTC10_T][CTC10_CLASSES],
   beams[0].pnb = -1e30f;
   for (int t = 0; t < T; t++) {
     const float *logp = all_logp[t];
-    int top_c[6] = {0, 1, 2, 3, 4, 5};
+    int top_c[6] = {-1, -1, -1, -1, -1, -1};
     for (int c = 0; c < blank; c++)
       for (int k = 0; k < TOP_K; k++)
-        if (logp[c] > logp[top_c[k]]) {
+        if (top_c[k] < 0 || logp[c] > logp[top_c[k]]) {
           for (int s = TOP_K - 1; s > k; s--)
             top_c[s] = top_c[s - 1];
           top_c[k] = c;
@@ -1024,6 +1024,8 @@ static int ctc_beam_search_logp(const float all_logp[CTC10_T][CTC10_CLASSES],
       int space_handled = 0;
       for (int ki = 0; ki < TOP_K; ki++) {
         int c = top_c[ki];
+        if (c < 0)
+          continue;
         if (c == NN_CTC_SPACE_ID)
           space_handled = 1;
         char ch = (logp[c] >= NN_CFG_CTC_MIN_CONF_LOGP) ? id_to_char(c) : '\0';
