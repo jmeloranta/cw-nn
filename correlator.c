@@ -74,6 +74,7 @@ double eval_station_correlator_snr(const DecoderState *state,
     band_noise_floor = 1e-6;
 
   int close_qrm = st->qrm_collision;
+  st->qrm_collision = 0;
   if (!close_qrm && st->verified && st->early_redecoded) {
     int max_d = (int)(220.0 / BIN_HZ) + 1;
     int hot_nb = 0;
@@ -122,12 +123,12 @@ double eval_station_correlator_snr(const DecoderState *state,
   }
 
   double det_mag = mag, coh = 0.0, dphi_norm = 0.0;
-  if (st->has_prev_iq && mag > 1e-6) {
+  if (st->has_prev_iq && mag_c > 1e-6) {
     double prev_mag = hypot(st->prev_iq_i, st->prev_iq_q);
     if (prev_mag > 1e-6) {
       double dotp = st->prev_iq_i * sum_i + st->prev_iq_q * sum_q;
       double cross = st->prev_iq_i * sum_q - st->prev_iq_q * sum_i;
-      coh = dotp / (mag * prev_mag);
+      coh = dotp / (mag_c * prev_mag);
       dphi_norm = atan2(cross, dotp) / M_PI;
       if (st->is_tone_active && st->verified)
         det_mag *= (0.85 + 0.15 * coh);

@@ -172,10 +172,12 @@ void wav_worker_run(AudioSession *sess) {
     ma_mutex_unlock(&sess->state->state_mutex);
   }
 
-  ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 0, SAMPLE_RATE);
+  ma_uint32 ch = sess->state->iq_mode ? 2 : 1;
+  ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, ch, SAMPLE_RATE);
   ma_decoder decoder;
   if (ma_decoder_init_file(sess->wav_path, &cfg, &decoder) != MA_SUCCESS) {
     fprintf(stderr, "[WAV] Failed to open %s\n", sess->wav_path);
+    atomic_store(&sess->state->playback_finished, 1);
     return;
   }
 

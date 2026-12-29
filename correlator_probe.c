@@ -130,7 +130,7 @@ static void subtract_long_win_qrm(const DecoderState *state,
     double amp_i = qi * amp_scale;
     double amp_q = qq * amp_scale;
     double delta_dphi = q_dphi - target_dphi;
-    double step_phi = -delta_dphi * SIC_STRIDE;
+    double step_phi = delta_dphi * SIC_STRIDE;
     double c_step_r = cos(step_phi), c_step_i = sin(step_phi);
     double cr = cos(q_p0 - target_p0), ci = sin(q_p0 - target_p0);
     double kr = 0.0, ki = 0.0;
@@ -217,7 +217,7 @@ static void build_clean_waveform(const DecoderState *state,
         double amp_q = qq * sub_scale;
         double wr = cos(p0), wi = sin(p0);
         for (int n = 0; n < SIC_SUB_LEN; n += SIC_STRIDE) {
-          clean_buf[off + n] -= (float)(amp_i * wr - amp_q * wi);
+          clean_buf[off + n] -= (float)(amp_i * wr + amp_q * wi);
           double nr = wr * w_step_r - wi * w_step_i;
           wi = wr * w_step_i + wi * w_step_r;
           wr = nr;
@@ -261,7 +261,7 @@ double correlator_eval_3probe(const DecoderState *state,
       int off = b * SIC_SUB_LEN;
       double si = 0.0, sq = 0.0;
       correlate_samples(win_buf, NULL, SIC_SUB_LEN, off, WIN_SIZE,
-                        st->iq_phase + dphi * off, dphi, &si, &sq);
+                        st->iq_phase - dphi * off, dphi, &si, &sq);
       si_arr[b] = si;
       sq_arr[b] = sq;
       tot_i += si;
