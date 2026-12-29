@@ -152,7 +152,7 @@ static float fwd_bwd(const Net *m, Net *g, const WpmRec *r, float inv_bs,
 static void export_arr(FILE *fp, const char *decl, const float *a, int n) {
   fprintf(fp, "%s = {", decl);
   for (int i = 0; i < n; i++)
-    fprintf(fp, "%.6ff%s", a[i], i + 1 < n ? "," : "");
+    fprintf(fp, "%.8ef%s", a[i], i + 1 < n ? "," : "");
   fprintf(fp, "};\n");
 }
 
@@ -160,7 +160,8 @@ int main(int argc, char **argv) {
   FILE *fp = fopen(argc > 1 ? argv[1] : "nn_wpm_data.bin", "rb");
   int epochs = (argc > 2) ? atoi(argv[2]) : 25, bs = 128;
   uint32_t hdr[3], rng = 0x42424242u;
-  if (!fp || fread(hdr, sizeof(uint32_t), 3, fp) != 3)
+  if (!fp || fread(hdr, sizeof(uint32_t), 3, fp) != 3 ||
+      hdr[1] != NN_WPM_WIN || hdr[2] != NN_WPM_FEAT)
     return 1;
   int n_tot = (int)hdr[0], n_val = n_tot / 10, n_tr = n_tot - n_val;
   WpmRec *recs = malloc((size_t)n_tot * sizeof(WpmRec));
@@ -216,20 +217,38 @@ int main(int argc, char **argv) {
         w[p] -= lr * (m1[p] / bc1) / (sqrtf(m2[p] / bc2) + 1e-8f);
       }
     }
-    double mae = 0.0;
+    double mae = 0.0, mae_short = 0.0, mae_long = 0.0;
+    int n_short = 0, n_long = 0;
     for (int i = 0; i < n_val; i++) {
       float ew = 0.0f;
       fwd_bwd(&net, NULL, &recs[perm[i]], 1.0f, &ew);
       mae += ew;
+      int vlen = 0;
+      for (int t = 0; t < NN_WPM_WIN; t++)
+        if (recs[perm[i]].x[t][2] > 0.5f)
+          vlen++;
+      if (vlen <= 5) {
+        mae_short += ew;
+        n_short++;
+      } else {
+        mae_long += ew;
+        n_long++;
+      }
     }
     mae /= n_val;
     if ((float)mae < best_mae) {
       best_mae = (float)mae;
       best = net;
     }
-    printf("Epoch %2d/%d | val_wpm_mae = %.2f WPM\n", ep, epochs, mae);
+    printf("Epoch %2d/%d | val_wpm_mae = %.2f WPM (len4-5=%.2f, len6+=%.2f)\n",
+           ep, epochs, mae, n_short ? (mae_short / n_short) : 0.0,
+           n_long ? (mae_long / n_long) : 0.0);
   }
   fp = fopen("nn_wpm_weights.h", "w");
+  if (!fp) {
+    fprintf(stderr, "[TRAIN-WPM] Failed to open nn_wpm_weights.h for writing\n");
+    return 1;
+  }
   fprintf(fp,
           "// Trained on %d samples (%d epochs) | val_wpm_mae=%.2f WPM\n"
           "#ifndef NN_WPM_WEIGHTS_H\n#define NN_WPM_WEIGHTS_H\nstatic "

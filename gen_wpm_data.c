@@ -51,7 +51,8 @@ int main(int argc, char **argv) {
            jit = rand_range(&rng, 0.01, hard ? 0.17 : 0.11);
     double farn = (rand_u(&rng) < 0.30) ? rand_range(&rng, 1.15, 1.85) : 1.0;
     double stretch = rand_range(&rng, -3.5, 4.5);
-    double durs[NN_WPM_WIN], gaps[NN_WPM_WIN], dot_at[NN_WPM_WIN];
+    double durs[NN_WPM_WIN], gaps[NN_WPM_WIN], obs_dot_at[NN_WPM_WIN],
+        obs_dah_r_at[NN_WPM_WIN];
     int cnt = 0, word_start = 1, shifted = 0, burst_rem = 0;
     double burst_mult = 1.0;
     double cur_gap = dot * rand_range(&rng, 4.5, 9.0) * farn;
@@ -89,23 +90,41 @@ int main(int argc, char **argv) {
           d = 15.0;
         if (cnt > 0 && rand_u(&rng) < 0.04)
           d *= rand_range(&rng, 0.45, 0.70);
-        durs[cnt] = d;
-        gaps[cnt] = cur_gap;
-        dot_at[cnt] = dot;
+        double q_d = round(d / 5.0) * 5.0;
+        if (q_d < 15.0)
+          q_d = 15.0;
+        double q_g = round(cur_gap / 5.0) * 5.0;
+        if (q_g < 15.0)
+          q_g = 15.0;
+        double obs_dot = eff_dot * kwt + stretch;
+        if (obs_dot < 15.0)
+          obs_dot = 15.0;
+        double obs_dah = eff_dot * dah_r * kwt + stretch;
+        if (obs_dah < obs_dot * 1.8)
+          obs_dah = obs_dot * 1.8;
+        durs[cnt] = q_d;
+        gaps[cnt] = q_g;
+        obs_dot_at[cnt] = obs_dot;
+        obs_dah_r_at[cnt] = obs_dah / obs_dot;
         cnt++;
         word_start = 0;
         double eg = eff_dot * (2.0 - (dah_r / 3.0));
         if (eg < eff_dot * 0.65)
           eg = eff_dot * 0.65;
-        cur_gap = pat[k + 1] ? (eg * rand_range(&rng, 0.85, 1.18))
-                             : (dot * rand_range(&rng, 2.75, 3.65) * farn);
+        double next_gap = pat[k + 1]
+                              ? (eg * rand_range(&rng, 0.85, 1.18))
+                              : (dot * rand_range(&rng, 2.75, 3.65) * farn);
+        next_gap -= (d - base);
+        if (next_gap < 15.0)
+          next_gap = 15.0;
+        cur_gap = next_gap;
       }
     }
-    int use_n = (int)rand_range(&rng, 6.0, (double)NN_WPM_WIN + 0.99);
+    int use_n = (int)rand_range(&rng, 4.0, (double)NN_WPM_WIN + 0.99);
     if (use_n > NN_WPM_WIN)
       use_n = NN_WPM_WIN;
-    recs[n].tgt_log_dot = logf((float)dot_at[use_n - 1]);
-    recs[n].tgt_dah_ratio = (float)dah_r;
+    recs[n].tgt_log_dot = logf((float)obs_dot_at[use_n - 1]);
+    recs[n].tgt_dah_ratio = (float)obs_dah_r_at[use_n - 1];
     nn_wpm_build_input(durs, gaps, use_n, recs[n].x);
   }
   uint32_t hdr[3] = {(uint32_t)total, NN_WPM_WIN, NN_WPM_FEAT};
