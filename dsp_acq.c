@@ -5,6 +5,7 @@
 #include "nn_morse.h"
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static inline int wrap_ring_idx(int idx, int cap) {
