@@ -1047,7 +1047,7 @@ int main(int argc, char **argv) {
                     : 0};
         dec->ring_fill = dec->corr_head = 0;
         memset(dec->corr_ring, 0, sizeof(dec->corr_ring));
-        StationTracker st;
+        StationTracker st = {0};
         init_tracker(&st, 1, bin, dummy);
         st.verified = st.early_redecoded = 1;
         st.nn.enabled = 2;
