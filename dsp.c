@@ -118,8 +118,7 @@ static void step_station_group(DecoderState *state, const double *raw_mags,
     double fft_snr = 0.0;
     update_station_frequency(st, snap_mags, state->local_noise_floor, dt_s,
                              &fft_snr);
-    if (detect_adjacent_station_qrm(snap, i))
-      st->qrm_collision = 1;
+    st->qrm_collision = detect_adjacent_station_qrm(snap, i);
     double corr_snr = eval_station_correlator_snr(state, snap, i, st, dt_s);
     if (nn_active && (st->nn.enabled || st->env_high > st->env_low * 2.6)) {
       if (!st->nn.enabled)
