@@ -51,12 +51,8 @@ static int g_drift_div = 0;
 static double g_prev_mon_hz = 0.0;
 static double g_lo_phase = 0.0;
 static double g_bfo_phase = 0.0;
-static double g_lpf1_i = 0.0, g_lpf1_q = 0.0;
-static double g_lpf2_i = 0.0, g_lpf2_q = 0.0;
-static double g_lpf3_i = 0.0, g_lpf3_q = 0.0;
-static double g_lpf4_i = 0.0, g_lpf4_q = 0.0;
-static double g_lpf5_i = 0.0, g_lpf5_q = 0.0;
-static double g_lpf6_i = 0.0, g_lpf6_q = 0.0;
+static double g_bq1_z1_i = 0.0, g_bq1_z2_i = 0.0, g_bq1_z1_q = 0.0, g_bq1_z2_q = 0.0;
+static double g_bq2_z1_i = 0.0, g_bq2_z2_i = 0.0, g_bq2_z1_q = 0.0, g_bq2_z2_q = 0.0;
 static double g_acc_i = 0.0, g_acc_q = 0.0;
 static double g_agc = 0.024;
 static double g_nb_env = 0.0;
@@ -133,12 +129,8 @@ static void mon_process_block(const float *samples, unsigned int frame_count) {
     t = h;
     g_drift_div = 0;
     g_agc = 0.004;
-    g_lpf1_i = g_lpf1_q = 0.0;
-    g_lpf2_i = g_lpf2_q = 0.0;
-    g_lpf3_i = g_lpf3_q = 0.0;
-    g_lpf4_i = g_lpf4_q = 0.0;
-    g_lpf5_i = g_lpf5_q = 0.0;
-    g_lpf6_i = g_lpf6_q = 0.0;
+    g_bq1_z1_i = g_bq1_z2_i = g_bq1_z1_q = g_bq1_z2_q = 0.0;
+    g_bq2_z1_i = g_bq2_z2_i = g_bq2_z1_q = g_bq2_z2_q = 0.0;
     g_acc_i = g_acc_q = 0.0;
     g_cnt = 0;
   }
@@ -158,12 +150,23 @@ static void mon_process_block(const float *samples, unsigned int frame_count) {
   if (bw_hz < 40.0 || bw_hz > 1000.0)
     bw_hz = 150.0;
 
-  double fc = (bw_hz * 0.5) / 0.3498;
-  double alpha = (2.0 * M_PI * fc) / SAMPLE_RATE;
-  if (alpha < 0.0008)
-    alpha = 0.0008;
-  if (alpha > 0.08)
-    alpha = 0.08;
+  /* 4th-order Butterworth complex lowpass (2 cascaded biquads at fc = bw_hz/2) */
+  double fc = bw_hz * 0.5;
+  double w0 = (2.0 * M_PI * fc) / SAMPLE_RATE;
+  double sw = sin(w0), cw = cos(w0);
+  double a1 = sw / (2.0 * 0.541196100146197);
+  double inv1 = 1.0 / (1.0 + a1);
+  double b1_0 = ((1.0 - cw) * 0.5) * inv1;
+  double b1_1 = (1.0 - cw) * inv1;
+  double a1_1 = (-2.0 * cw) * inv1;
+  double a1_2 = (1.0 - a1) * inv1;
+
+  double a2 = sw / (2.0 * 1.3065629648763766);
+  double inv2 = 1.0 / (1.0 + a2);
+  double b2_0 = ((1.0 - cw) * 0.5) * inv2;
+  double b2_1 = (1.0 - cw) * inv2;
+  double a2_1 = (-2.0 * cw) * inv2;
+  double a2_2 = (1.0 - a2) * inv2;
 
   int nb_on = atomic_load_explicit(&g_cfg_nb_on, memory_order_relaxed) != 0;
   double nb_level = (double)atomic_load_explicit(&g_cfg_nb_thresh_x100,
@@ -223,21 +226,24 @@ static void mon_process_block(const float *samples, unsigned int frame_count) {
       wi *= inv_w;
     }
 
-    g_lpf1_i += alpha * (mix_i - g_lpf1_i);
-    g_lpf1_q += alpha * (mix_q - g_lpf1_q);
-    g_lpf2_i += alpha * (g_lpf1_i - g_lpf2_i);
-    g_lpf2_q += alpha * (g_lpf1_q - g_lpf2_q);
-    g_lpf3_i += alpha * (g_lpf2_i - g_lpf3_i);
-    g_lpf3_q += alpha * (g_lpf2_q - g_lpf3_q);
-    g_lpf4_i += alpha * (g_lpf3_i - g_lpf4_i);
-    g_lpf4_q += alpha * (g_lpf3_q - g_lpf4_q);
-    g_lpf5_i += alpha * (g_lpf4_i - g_lpf5_i);
-    g_lpf5_q += alpha * (g_lpf4_q - g_lpf5_q);
-    g_lpf6_i += alpha * (g_lpf5_i - g_lpf6_i);
-    g_lpf6_q += alpha * (g_lpf5_q - g_lpf6_q);
+    double y1_i = b1_0 * mix_i + g_bq1_z1_i;
+    g_bq1_z1_i = b1_1 * mix_i - a1_1 * y1_i + g_bq1_z2_i;
+    g_bq1_z2_i = b1_0 * mix_i - a1_2 * y1_i;
 
-    g_acc_i += g_lpf6_i;
-    g_acc_q += g_lpf6_q;
+    double y1_q = b1_0 * mix_q + g_bq1_z1_q;
+    g_bq1_z1_q = b1_1 * mix_q - a1_1 * y1_q + g_bq1_z2_q;
+    g_bq1_z2_q = b1_0 * mix_q - a1_2 * y1_q;
+
+    double y2_i = b2_0 * y1_i + g_bq2_z1_i;
+    g_bq2_z1_i = b2_1 * y1_i - a2_1 * y2_i + g_bq2_z2_i;
+    g_bq2_z2_i = b2_0 * y1_i - a2_2 * y2_i;
+
+    double y2_q = b2_0 * y1_q + g_bq2_z1_q;
+    g_bq2_z1_q = b2_1 * y1_q - a2_1 * y2_q + g_bq2_z2_q;
+    g_bq2_z2_q = b2_0 * y1_q - a2_2 * y2_q;
+
+    g_acc_i += y2_i;
+    g_acc_q += y2_q;
     if (++g_cnt == MON_DECIM) {
       double fi = g_acc_i * (1.0 / MON_DECIM);
       double fq = g_acc_q * (1.0 / MON_DECIM);
@@ -357,10 +363,8 @@ static void mon_out_start_locked(DecoderState *state) {
   g_prev_mon_hz = 0.0;
   g_lo_phase = 0.0;
   g_bfo_phase = 0.0;
-  g_lpf1_i = g_lpf1_q = 0.0;
-  g_lpf2_i = g_lpf2_q = 0.0;
-  g_lpf3_i = g_lpf3_q = 0.0;
-  g_lpf4_i = g_lpf4_q = 0.0;
+  g_bq1_z1_i = g_bq1_z2_i = g_bq1_z1_q = g_bq1_z2_q = 0.0;
+  g_bq2_z1_i = g_bq2_z2_i = g_bq2_z1_q = g_bq2_z2_q = 0.0;
   g_acc_i = 0.0;
   g_acc_q = 0.0;
   g_agc = 0.003;
