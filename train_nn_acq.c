@@ -223,7 +223,7 @@ static void export_acq_header(const AcqNet *m, const char *path, int n_tot,
   const float *p = (const float *)m;
   fprintf(fp, "static const float NN_ACQ_BLOB[%d] = {", ACQ_N_PARAMS);
   for (int i = 0; i < ACQ_N_PARAMS; i++)
-    fprintf(fp, "%.6ff%s", p[i], (i + 1 < ACQ_N_PARAMS) ? "," : "");
+    fprintf(fp, "%.8ef%s", p[i], (i + 1 < ACQ_N_PARAMS) ? "," : "");
   fprintf(fp, "};\n#endif\n");
   fclose(fp);
   printf("[TRAIN-ACQ] Exported %d params to %s\n", ACQ_N_PARAMS, path);
@@ -272,9 +272,15 @@ int main(int argc, char **argv) {
   float *m1 = calloc(ACQ_N_PARAMS, sizeof(float));
   float *m2 = calloc(ACQ_N_PARAMS, sizeof(float));
   int n_val = n_tot / 10, n_tr = n_tot - n_val, step = 0;
-  double best_acc = -1.0;
+  double best_score = -1.0, best_acc = 0.0;
 
   for (int ep = 1; ep <= epochs; ep++) {
+    for (int i = n_tr - 1; i > 0; i--) {
+      int j = (int)(rng_next(&rng) % (uint32_t)(i + 1));
+      int t = perm[n_val + i];
+      perm[n_val + i] = perm[n_val + j];
+      perm[n_val + j] = t;
+    }
     double tr_loss = 0.0;
     for (int s = 0; s + bs <= n_tr; s += bs) {
       memset(&grad, 0, sizeof(grad));
@@ -307,21 +313,36 @@ int main(int argc, char **argv) {
         w[p] -= lr * (m1[p] / bc1) / (sqrtf(m2[p] / bc2) + 1e-8f);
       }
     }
-    int ok = 0;
+    int ok = 0, tp90 = 0, fp90 = 0, fn90 = 0;
     for (int i = 0; i < n_val; i++) {
       AcqCache ca;
       const AcqRec *r = &recs[perm[i]];
       acq_fwd(&net, r->patch, &ca);
-      if ((ca.prob >= 0.5f) == (r->label >= 0.5f))
+      int is_p = (r->label >= 0.5f);
+      if ((ca.prob >= 0.5f) == is_p)
         ok++;
+      if (ca.prob >= 0.90f) {
+        if (is_p)
+          tp90++;
+        else
+          fp90++;
+      } else if (is_p) {
+        fn90++;
+      }
     }
     double vacc = 100.0 * ok / n_val;
-    if (vacc > best_acc) {
+    double prec90 = (tp90 + fp90 > 0) ? (100.0 * tp90 / (tp90 + fp90)) : 0.0;
+    double rec90 = (tp90 + fn90 > 0) ? (100.0 * tp90 / (tp90 + fn90)) : 0.0;
+    double f1_90 = (prec90 + rec90 > 0.0)
+                       ? (2.0 * prec90 * rec90 / (prec90 + rec90))
+                       : 0.0;
+    if (f1_90 > best_score) {
+      best_score = f1_90;
       best_acc = vacc;
       best_net = net;
     }
-    printf("Epoch %2d/%d | loss=%.4f | val_acc=%.2f%%\n", ep, epochs,
-           tr_loss / n_tr, vacc);
+    printf("Epoch %2d/%d | loss=%.4f | val_acc@0.5=%.2f%% | P@0.9=%.2f%% R@0.9=%.2f%% F1@0.9=%.2f%%\n",
+           ep, epochs, tr_loss / n_tr, vacc, prec90, rec90, f1_90);
   }
   export_acq_header(&best_net, "nn_acq_weights.h", n_tot, epochs, best_acc);
   free(m1);

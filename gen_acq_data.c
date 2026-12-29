@@ -97,14 +97,14 @@ static void append_real_noise_wav(const char *path) {
   }
 }
 
-static void render_cw_track(float *buf, int total_samples, double freq_hz,
-                            double amp, double wpm, double qsb_depth,
-                            double qsb_hz, uint32_t *rng) {
+static int render_cw_track(float *buf, int total_samples, double freq_hz,
+                           double amp, double wpm, double qsb_depth,
+                           double qsb_hz, uint32_t *rng) {
   double dot_s = 1.2 / wpm;
   int ramp = (int)(0.004 * SAMPLE_RATE);
   double dphi = (2.0 * M_PI * freq_hz) / SAMPLE_RATE;
   double ph = rand_range(rng, 0.0, 2.0 * M_PI);
-  int pos = 0;
+  int pos = 0, transitions = 0;
   int down = (rng_next(rng) & 1u) != 0;
   while (pos < total_samples) {
     double units = down ? ((rng_next(rng) & 1u) ? 3.0 : 1.0)
@@ -112,6 +112,7 @@ static void render_cw_track(float *buf, int total_samples, double freq_hz,
     int seg = (int)(units * dot_s * rand_range(rng, 0.88, 1.15) * SAMPLE_RATE);
     if (seg < 64)
       seg = 64;
+    seg &= ~(SIM_STRIDE - 1);
     if (pos + seg > total_samples)
       seg = total_samples - pos;
     for (int i = 0; i < seg; i += SIM_STRIDE) {
@@ -131,8 +132,11 @@ static void render_cw_track(float *buf, int total_samples, double freq_hz,
       buf[idx] += (float)(amp * qsb * env * sin(ph + dphi * idx));
     }
     pos += seg;
+    if (pos < total_samples)
+      transitions++;
     down = !down;
   }
+  return transitions;
 }
 int main(int argc, char **argv) {
   int total = (argc > 1) ? atoi(argv[1]) : 96000;
@@ -167,7 +171,9 @@ int main(int argc, char **argv) {
 
       int center_bin = 120 + (int)(rng_next(&rng) % 240u);
       double center_hz = (MIN_BIN + center_bin) * BIN_HZ;
-      int use_real = (g_real_buf != NULL && rand_u(&rng) < 0.70);
+      int use_real =
+          (g_real_buf != NULL && g_real_len > (size_t)total_samples &&
+           rand_u(&rng) < 0.70);
       double real_gain = rand_range(&rng, 0.6, 1.35);
       size_t rpos =
           use_real
@@ -189,8 +195,18 @@ int main(int argc, char **argv) {
         double wpm = rand_range(&rng, 14.0, 44.0);
         double qsb_d =
             (rand_u(&rng) < 0.50) ? rand_range(&rng, 0.25, 0.70) : 0.0;
-        render_cw_track(buf, total_samples, center_hz + f_off, amp, wpm, qsb_d,
-                        rand_range(&rng, 0.5, 3.8), &rng);
+        float *bg_save = malloc((size_t)total_samples * sizeof(float));
+        if (bg_save)
+          memcpy(bg_save, buf, (size_t)total_samples * sizeof(float));
+        for (int tries = 0; tries < 6; tries++) {
+          if (tries > 0 && bg_save)
+            memcpy(buf, bg_save, (size_t)total_samples * sizeof(float));
+          int tr = render_cw_track(buf, total_samples, center_hz + f_off, amp,
+                                   wpm, qsb_d, rand_range(&rng, 0.5, 3.8), &rng);
+          if (tr >= 1 || !bg_save)
+            break;
+        }
+        free(bg_save);
         /* 55% of positives have 1..2 adjacent contest pileup signals */
         int n_qrm = (rand_u(&rng) < 0.55) ? ((rand_u(&rng) < 0.35) ? 2 : 1) : 0;
         for (int q = 0; q < n_qrm; q++) {
