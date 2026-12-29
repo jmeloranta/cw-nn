@@ -257,7 +257,7 @@ distclean: clean clean-weights
 
 zip:
 	rm -f cw-nn.zip
-	zip -q cw-nn.zip *.c *.h scripts/*.lua Makefile
+	zip -q cw-nn.zip *.c *.h scripts/*.lua tests/*.c tests/*.sh Makefile
 	@echo "Created cw-nn.zip ($$(du -h cw-nn.zip | cut -f1))"
 
 help:
