@@ -161,8 +161,7 @@ static int rejoin_split_tokens(StationTracker *st, const char *corrected,
   memcpy(prev, st->log_buf + p, (size_t)prev_len);
   prev[prev_len] = '\0';
 
-  int use_scp = !st->nn.enabled &&
-                (nn_morse_get_beam_mode() != NN_BEAM_MODE_GENERAL) &&
+  int use_scp = (nn_morse_get_beam_mode() != NN_BEAM_MODE_GENERAL) &&
                 (calldb_count() > 0);
   int should_join = 0, formed_call = 0;
   if (wlen <= 4 && strchr(corrected, '/') != NULL && has_callsign_shape(prev))
@@ -345,8 +344,7 @@ void emit_word_and_space(DecoderState *state, StationTracker *st,
       fprintf(stderr, " %.0f/%.0f", d[i], g[i]);
     fprintf(stderr, "\n");
   }
-  int use_scp = !st->nn.enabled &&
-                (nn_morse_get_beam_mode() != NN_BEAM_MODE_GENERAL) &&
+  int use_scp = (nn_morse_get_beam_mode() != NN_BEAM_MODE_GENERAL) &&
                 (calldb_count() > 0);
   char tmp[72];
   snprintf(tmp, sizeof(tmp), "%s", word);

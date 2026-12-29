@@ -143,6 +143,12 @@ function M.extract_spots(ctx, opts)
     return c
   end
 
+  if n == s and ended_space and is_spot_call(tokens[s])
+      and in_scp_or_base(tokens[s])
+      and #tokens[s] >= 5 and #tokens[s] <= 6 and tokens[s]:sub(-2) == "HQ" then
+    emit(tokens[s], "TEST", true, true)
+  end
+
   for i = s, n - 1 do
     local tok = tokens[i]
     local nxt = tokens[i + 1]
@@ -156,9 +162,10 @@ function M.extract_spots(ctx, opts)
           and ((in_db and (#tok >= 4 or hits >= 2))
                or (not in_db and (hits >= 3 or (is_hq and hits >= 2)))) then
         emit(tok, "TEST", true, false)
-      elseif in_db and next_done and i <= s + 1 and nxt == tok
+      elseif in_db and next_done and nxt == tok
           and (i == s or tokens[i - 1] ~= "DE") then
-        emit(tok, allow_qso and "TEST" or "S&P", true, true)
+        local rep_tag = (allow_qso or is_hq or hits >= 3) and "TEST" or "S&P"
+        emit(tok, rep_tag, true, true)
       elseif allow_qso and in_db and hits >= 2
           and (i == s or tokens[i - 1] ~= "DE") then
         emit(tok, "QSO", true, true)
