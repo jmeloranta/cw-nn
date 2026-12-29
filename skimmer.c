@@ -118,6 +118,10 @@ static int prescan_cli_flags(int argc, char **argv, DecoderState *state,
                  argv[i + 1][0] != '-') {
         i++;
       }
+      if (strcmp(argv[i - 1], "--kiwisdr") == 0 && i + 1 < argc &&
+          argv[i + 1][0] != '-') {
+        i++;
+      }
     } else if (has_cli_wav) {
       *has_cli_wav = 1;
     }
@@ -238,8 +242,6 @@ static int parse_args(int argc, char **argv, DecoderState *state,
       state->use_nn_wpm = 0;
     } else if (strcmp(a, "--nn-wpm") == 0) {
       state->use_nn_wpm = 1;
-    } else if (strcmp(a, "--no-nn-wpm") == 0) {
-      state->use_nn_wpm = 0;
     } else if (strcmp(a, "--no-nn-wpm") == 0) {
       state->use_nn_wpm = 0;
     } else if (strcmp(a, "--hybrid-spots") == 0) {
@@ -364,7 +366,17 @@ static int parse_args(int argc, char **argv, DecoderState *state,
       *wav_path = a;
       snprintf(state->wav_path, sizeof(state->wav_path), "%s", a);
     } else {
-      fprintf(stderr, "Error: Invalid or unexpected option '%s'\n", a);
+      int known_val_opt = (strcmp(a, "-s") == 0 || strcmp(a, "--squelch") == 0 ||
+                           strcmp(a, "-f") == 0 || strcmp(a, "--freq") == 0 ||
+                           strcmp(a, "-w") == 0 || strcmp(a, "--width") == 0 ||
+                           strcmp(a, "-d") == 0 || strcmp(a, "--db") == 0 ||
+                           strcmp(a, "--nb-level") == 0 || strcmp(a, "--nb-thresh") == 0 ||
+                           strcmp(a, "--iq-offset") == 0 || strcmp(a, "--ppm") == 0 ||
+                           strcmp(a, "--upconverter") == 0);
+      fprintf(stderr, known_val_opt
+                          ? "Error: Invalid or missing value for option '%s'\n"
+                          : "Error: Invalid or unexpected option '%s'\n",
+              a);
       print_usage(argv[0]);
       return -1;
     }

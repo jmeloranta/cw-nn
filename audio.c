@@ -234,8 +234,12 @@ int audio_session_switch_source(AudioSession *sess, const char *wav_path,
 
   DecoderState *st = sess->state;
   ma_mutex_lock(&st->state_mutex);
-  for (int i = 0; i < MAX_STATIONS; i++)
-    st->stations[i].active = 0;
+  for (int i = 0; i < MAX_STATIONS; i++) {
+    if (st->stations[i].active) {
+      flush_station_log(st, &st->stations[i]);
+      st->stations[i].active = 0;
+    }
+  }
   st->next_track_id = 1;
   st->ring_fill = WIN_SIZE / 2;
   st->corr_head = 0;
@@ -243,8 +247,10 @@ int audio_session_switch_source(AudioSession *sess, const char *wav_path,
   memset(st->corr_ring, 0, sizeof(st->corr_ring));
   memset(st->acq_accum, 0, sizeof(st->acq_accum));
   memset(st->bin_cooldown, 0, sizeof(st->bin_cooldown));
-  if (wav_path != NULL && wav_path[0] != '\0' && st->iq_mode)
+  if (wav_path != NULL && wav_path[0] != '\0' && st->iq_mode) {
     st->active_bins = 0;
+    st->iq_offset_khz = 0.0;
+  }
   ma_mutex_unlock(&st->state_mutex);
 
   if (wav_path != NULL && wav_path[0] != '\0') {

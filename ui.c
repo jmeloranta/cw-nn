@@ -5,7 +5,9 @@
 #include "ui_channels.h"
 #include "ui_spectrum.h"
 #include "ui_toolbar.h"
+#include <glib-unix.h>
 #include <gtk/gtk.h>
+#include <signal.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -209,6 +211,8 @@ int run_gtk_ui(DecoderState *state, AudioSession *session) {
 
   GtkApplication *app =
       gtk_application_new("org.hamradio.cwskimmer", G_APPLICATION_NON_UNIQUE);
+  guint sigint_id = g_unix_signal_add(SIGINT, G_SOURCE_FUNC(g_application_quit), app);
+  guint sigterm_id = g_unix_signal_add(SIGTERM, G_SOURCE_FUNC(g_application_quit), app);
   g_signal_connect(app, "activate", G_CALLBACK(on_app_activate), NULL);
   int status = g_application_run(G_APPLICATION(app), 0, NULL);
 
@@ -217,6 +221,10 @@ int run_gtk_ui(DecoderState *state, AudioSession *session) {
     g_source_remove(g_ctx.tick_id);
     g_ctx.tick_id = 0;
   }
+  if (sigint_id > 0)
+    g_source_remove(sigint_id);
+  if (sigterm_id > 0)
+    g_source_remove(sigterm_id);
   g_object_unref(app);
   return status == 0;
 }
