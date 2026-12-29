@@ -233,7 +233,7 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
   double mags[421], ci_arr[421], cq_arr[421];
   for (int r = 0; r <= max_rewind; r++) {
     int s_idx = wrap_ring_idx(oldest_start + r * HOP_SIZE, PRETRIG_RING_SIZE);
-    mags[r] = eval_ring_hop_iq(state, s_idx, dphi, dphi * (r * HOP_SIZE),
+    mags[r] = eval_ring_hop_iq(state, s_idx, dphi, -dphi * (r * HOP_SIZE),
                                &ci_arr[r], &cq_arr[r]);
   }
 
@@ -251,6 +251,14 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
     st->prev_p_tone = 0.85;
   }
 
+  int b0 = st->tracked_bin - 2;
+  if (b0 < 0)
+    b0 = 0;
+  if (b0 > NUM_BINS - 5)
+    b0 = NUM_BINS - 5;
+  double bin_dphi[5];
+  for (int k = 0; k < 5; k++)
+    bin_dphi[k] = (2.0 * M_PI * bin_to_hz(b0 + k)) / SAMPLE_RATE;
   double bins5[5] = {band_noise_floor, band_noise_floor, band_noise_floor,
                      band_noise_floor, band_noise_floor};
 
@@ -261,7 +269,7 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
       st->env_hold_frames = 60;
     }
     int s_idx = wrap_ring_idx(oldest_start + r * HOP_SIZE, PRETRIG_RING_SIZE);
-    double hop_phase = dphi * (r * HOP_SIZE);
+    double hop_phase = -dphi * (r * HOP_SIZE);
     st->sub_edge_frac =
         (st->env_low > 1e-6 && (st->env_high / st->env_low) > 6.5)
             ? eval_ring_subhop_on_frac(state, s_idx, dphi, hop_phase,
@@ -285,9 +293,8 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
           dphi_norm = atan2(cross, dotp) / M_PI;
         }
       }
-      bins5[1] = mag_l;
-      bins5[2] = mag;
-      bins5[3] = mag_r;
+      for (int k = 0; k < 5; k++)
+        bins5[k] = eval_ring_hop_iq(state, s_idx, bin_dphi[k], 0.0, NULL, NULL);
       nn_morse_set_phase_coh(&st->nn, coh);
       nn_morse_set_qrm(&st->nn, st->qrm_collision);
       nn_morse_set_probes(&st->nn, mag_l, mag, mag_r);
@@ -372,7 +379,7 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
     }
   }
 
-  st->iq_phase = fmod(dphi * ((max_rewind - 1) * HOP_SIZE), 2.0 * M_PI);
+  st->iq_phase = fmod(-dphi * ((max_rewind - 1) * HOP_SIZE), 2.0 * M_PI);
   if (st->iq_phase < 0.0)
     st->iq_phase += 2.0 * M_PI;
 }
