@@ -741,8 +741,11 @@ static float ctc_final_lm_bonus(const char *s, int len) {
   return total;
 }
 
+#define CTC_BEAM_SEQ_CAP 64
+#define CTC_BEAM_MAX_LEN 62u
+
 typedef struct {
-  char seq[24];
+  char seq[CTC_BEAM_SEQ_CAP];
   int len;
   float pb;
   float pnb;
@@ -1026,17 +1029,17 @@ static int ctc_beam_search_logp(const float all_logp[CTC10_T][CTC10_CLASSES],
         int c = top_c[ki];
         if (c < 0)
           continue;
-        if (c == NN_CTC_SPACE_ID)
-          space_handled = 1;
         char ch = (logp[c] >= NN_CFG_CTC_MIN_CONF_LOGP) ? id_to_char(c) : '\0';
+        if (ch == ' ')
+          space_handled = 1;
         if (ch == '\0' ||
             (ch == ' ' && (b->len == 0 || b->seq[b->len - 1] == ' ')))
           continue;
         if (b->len > 0 && b->seq[b->len - 1] == ch) {
           ctc_beam_insert(next_beams, &n_next, 96, b->seq, b->len, -1e30f,
                           b->pnb + logp[c], b->lm);
-          if (b->pb > -1e20f && (unsigned)b->len < 22u) {
-            char nseq[24];
+          if (b->pb > -1e20f && (unsigned)b->len < CTC_BEAM_MAX_LEN) {
+            char nseq[CTC_BEAM_SEQ_CAP];
             size_t bl = (size_t)b->len;
             memcpy(nseq, b->seq, bl);
             nseq[bl] = ch;
@@ -1046,10 +1049,10 @@ static int ctc_beam_search_logp(const float all_logp[CTC10_T][CTC10_CLASSES],
             ctc_beam_insert(next_beams, &n_next, 96, nseq, (int)bl + 1, -1e30f,
                             b->pb + logp[c], nlm);
           }
-        } else if ((unsigned)b->len < 22u) {
+        } else if ((unsigned)b->len < CTC_BEAM_MAX_LEN) {
           float word_done_bonus =
               (ch == ' ') ? ctc_word_end_bonus(b->seq, b->len, use_scp) : 0.0f;
-          char nseq[24];
+          char nseq[CTC_BEAM_SEQ_CAP];
           size_t bl = (size_t)b->len;
           memcpy(nseq, b->seq, bl);
           nseq[bl] = ch;
@@ -1062,8 +1065,8 @@ static int ctc_beam_search_logp(const float all_logp[CTC10_T][CTC10_CLASSES],
         }
       }
       if (!space_handled && b->len > 0 && b->seq[b->len - 1] != ' ' &&
-          logp[NN_CTC_SPACE_ID] >= -6.0f && (unsigned)b->len < 22u) {
-        char nseq[24];
+          logp[NN_CTC_SPACE_ID] >= -6.0f && (unsigned)b->len < CTC_BEAM_MAX_LEN) {
+        char nseq[CTC_BEAM_SEQ_CAP];
         size_t bl = (size_t)b->len;
         memcpy(nseq, b->seq, bl);
         nseq[bl] = ' ';
@@ -1104,7 +1107,7 @@ static int ctc_beam_search_logp(const float all_logp[CTC10_T][CTC10_CLASSES],
       tlen--;
     if (tlen == 0)
       continue;
-    char trimmed[24];
+    char trimmed[CTC_BEAM_SEQ_CAP];
     memcpy(trimmed, beams[i].seq, (size_t)tlen);
     trimmed[tlen] = '\0';
     float sc = log_add_f(beams[i].pb, beams[i].pnb) +

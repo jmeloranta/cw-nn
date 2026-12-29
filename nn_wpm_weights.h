@@ -1,3 +1,4 @@
+#define NN_WPM_WEIGHTS_VERSION 1
 // Trained on 120000 samples (25 epochs) | val_wpm_mae=1.19 WPM
 #ifndef NN_WPM_WEIGHTS_H
 #define NN_WPM_WEIGHTS_H

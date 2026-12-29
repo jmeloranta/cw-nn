@@ -7,7 +7,15 @@
 #pragma GCC diagnostic ignored "-Wmissing-braces"
 #include "nn_wpm_weights.h"
 #pragma GCC diagnostic pop
+#if !defined(NN_WPM_WEIGHTS_VERSION) || NN_WPM_WEIGHTS_VERSION != 1
+#warning "nn_wpm_weights.h is out of date — disabling WPM NN (run 'make train-wpm')"
+#define NN_WPM_DISABLE_STALE 1
+#endif
 #else
+#define NN_WPM_DISABLE_STALE 1
+#endif
+
+#ifdef NN_WPM_DISABLE_STALE
 static const int NN_WPM_HAS_WEIGHTS = 0;
 static const float WPM_W1[NN_WPM_C1][3][NN_WPM_FEAT] = {{{0}}};
 static const float WPM_B1[NN_WPM_C1] = {0};

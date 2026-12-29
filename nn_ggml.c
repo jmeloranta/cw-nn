@@ -234,6 +234,7 @@ static int build_eval_slot(GgmlEvalSlot *s, int batch) {
   ggml_build_forward_expand(s->gf, s->probs);
   s->allocr = ggml_gallocr_new(ggml_backend_get_default_buffer_type(g_backend));
   if (!s->allocr || !ggml_gallocr_alloc_graph(s->allocr, s->gf)) {
+    fprintf(stderr, "[GGML] Graph allocation failed for batch=%d — falling back to CPU\n", batch);
     free_eval_slot(s);
     return 0;
   }
@@ -358,6 +359,7 @@ int nn_ggml_upload_weights(const float *blob, size_t n_floats) {
 
   g_weight_buf = ggml_backend_alloc_ctx_tensors(g_weight_ctx, g_backend);
   if (!g_weight_buf) {
+    fprintf(stderr, "[GGML] Weight tensor allocation failed — falling back to CPU\n");
     pthread_mutex_unlock(&g_ggml_lock);
     return 0;
   }
@@ -401,6 +403,8 @@ int nn_ggml_upload_weights(const float *blob, size_t n_floats) {
   g_weights_ready = build_eval_slot(&g_slot1, 1) &&
                     build_eval_slot(&g_slot2, 2) &&
                     build_eval_slot(&g_slot64, NN_GGML_MAX_BATCH);
+  if (!g_weights_ready)
+    fprintf(stderr, "[GGML] Eval graph setup failed — falling back to CPU\n");
   pthread_mutex_unlock(&g_ggml_lock);
   return g_weights_ready;
 }
