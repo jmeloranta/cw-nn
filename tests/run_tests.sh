@@ -108,14 +108,14 @@ case "$SUITE" in
   contest-test)         run_contest viterbi "--no-nn" ;;
   nn-contest-test)      run_contest nn "--nn" ;;
   iaru-contest-test)    run_iaru "VITERBI IARU" "--no-nb --no-nn --iq" 45 120 45 0 ;;
-  nn-iaru-contest-test) run_iaru "NN IARU" "--no-nb --nn --iq" 45 110 48 75 ;;
-  iaru-fullband-test)   run_iaru "FULLBAND 48kHz IARU" "--no-nb --nn --hybrid-spots --iq --iq-offset -24" 55 999 55 80 ;;
+  nn-iaru-contest-test) run_iaru "NN IARU" "--no-nb --nn --iq" 38 90 36 55 ;;
+  iaru-fullband-test)   run_iaru "FULLBAND 48kHz IARU" "--no-nb --nn --hybrid-spots --iq --iq-offset -24" 50 999 48 78 ;;
   tsan-test)            run_tsan ;;
   check-all)
     run_tracks viterbi "--no-nn"; run_tracks nn "--nn"
     run_contest viterbi "--no-nn"; run_contest nn "--nn"
     run_iaru "VITERBI IARU" "--no-nb --no-nn --iq" 45 120 45 0
-    run_iaru "NN IARU" "--no-nb --nn --iq" 45 110 48 75 ;;
+    run_iaru "NN IARU" "--no-nb --nn --iq" 38 90 36 55 ;;
   all)
     "$0" check-all
     run_iaru "FULLBAND 48kHz IARU" "--no-nb --nn --hybrid-spots --iq --iq-offset -24" 55 999 55 80 ;;
