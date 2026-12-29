@@ -16,7 +16,6 @@ extern int flat_morse_dist(const char *a, const char *b);
 
 static char g_lua_script_path[512];
 static _Atomic unsigned int g_lua_gen = 1;
-static _Atomic unsigned int g_slot_gen[MAX_STATIONS];
 
 static int is_helper_module_path(const char *path) {
   if (!path)
@@ -210,15 +209,17 @@ int cw_lua_switch_script(const char *path) {
   return cw_lua_set_script(path);
 }
 
-static lua_State *ensure_tracker_vm(lua_State **slot, int slot_idx) {
+static lua_State *ensure_tracker_vm(lua_State **slot) {
   const char *path = cw_lua_get_script();
   if (!path || !slot)
     return NULL;
   unsigned int cur_gen = atomic_load(&g_lua_gen);
-  if (*slot && slot_idx >= 0 && slot_idx < MAX_STATIONS &&
-      atomic_load(&g_slot_gen[slot_idx]) == cur_gen)
-    return *slot;
   if (*slot) {
+    lua_getfield(*slot, LUA_REGISTRYINDEX, "_cw_gen");
+    unsigned int vm_gen = (unsigned int)lua_tointeger(*slot, -1);
+    lua_pop(*slot, 1);
+    if (vm_gen == cur_gen)
+      return *slot;
     lua_close(*slot);
     *slot = NULL;
   }
@@ -233,9 +234,9 @@ static lua_State *ensure_tracker_vm(lua_State **slot, int slot_idx) {
     lua_close(L);
     return NULL;
   }
+  lua_pushinteger(L, (lua_Integer)cur_gen);
+  lua_setfield(L, LUA_REGISTRYINDEX, "_cw_gen");
   *slot = L;
-  if (slot_idx >= 0 && slot_idx < MAX_STATIONS)
-    atomic_store(&g_slot_gen[slot_idx], cur_gen);
   return L;
 }
 
@@ -246,7 +247,7 @@ void cw_lua_prewarm_all(void *stations, size_t stride, int count) {
   unsigned char *base = (unsigned char *)stations;
   for (int i = 0; i < count; i++) {
     StationTracker *st = (StationTracker *)(base + (size_t)i * stride);
-    ensure_tracker_vm(&st->lua_vm, i);
+    ensure_tracker_vm(&st->lua_vm);
   }
 }
 
@@ -264,8 +265,7 @@ int cw_lua_pick_token(lua_State **slot, const void *st_ptr, const char *vit_tok,
   const StationTracker *st = (const StationTracker *)st_ptr;
   if (!out || out_cap == 0)
     return 0;
-  int slot_idx = st ? (st->track_id % MAX_STATIONS) : -1;
-  lua_State *L = ensure_tracker_vm(slot, slot_idx);
+  lua_State *L = ensure_tracker_vm(slot);
   if (!L)
     return 0;
   lua_getglobal(L, "pick_token");
@@ -328,8 +328,7 @@ int cw_lua_extract_spots(lua_State **slot, const void *state_ptr,
   const StationTracker *st = (const StationTracker *)st_ptr;
   if (!hits || max_hits <= 0 || n_tok <= 0)
     return 0;
-  int slot_idx = st ? (st->track_id % MAX_STATIONS) : -1;
-  lua_State *L = ensure_tracker_vm(slot, slot_idx);
+  lua_State *L = ensure_tracker_vm(slot);
   if (!L)
     return 0;
   lua_getglobal(L, "extract_spots");

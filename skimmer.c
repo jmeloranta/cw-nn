@@ -641,6 +641,7 @@ int main(int argc, char **argv) {
     cw_lua_tracker_close(&st->lua_vm);
   }
   ma_mutex_unlock(&state->state_mutex);
+  online_verify_shutdown();
   telnet_spot_stop();
   if (state->ctc_dump_file) {
     if (fseek(state->ctc_dump_file, 0L, SEEK_SET) == 0)
@@ -656,7 +657,6 @@ int main(int argc, char **argv) {
     fclose(state->spot_file);
   ma_mutex_uninit(&state->state_mutex);
   calldb_free();
-  online_verify_shutdown();
   free(state);
   return ok ? 0 : 1;
 }

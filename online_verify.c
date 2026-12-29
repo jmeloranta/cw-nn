@@ -202,7 +202,8 @@ static void *verify_worker(void *arg) {
     pthread_mutex_lock(&g_q_lock);
     while (g_q_count == 0 && !g_stop)
       pthread_cond_wait(&g_q_cond, &g_q_lock);
-    if (g_q_count == 0 && g_stop) {
+    if (g_stop) {
+      g_q_head = g_q_tail = g_q_count = 0;
       pthread_mutex_unlock(&g_q_lock);
       break;
     }
@@ -321,8 +322,11 @@ void online_verify_enqueue(DecoderState *state, const DxSpot *sp,
     g_q_tail = (g_q_tail + 1) % VERIFY_QUEUE_CAP;
     g_q_count++;
     pthread_cond_signal(&g_q_cond);
+    pthread_mutex_unlock(&g_q_lock);
+  } else {
+    pthread_mutex_unlock(&g_q_lock);
+    telnet_spot_broadcast(state, sp);
   }
-  pthread_mutex_unlock(&g_q_lock);
 }
 
 void online_verify_shutdown(void) {

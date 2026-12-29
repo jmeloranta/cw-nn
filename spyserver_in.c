@@ -541,7 +541,7 @@ static int spyserver_connect_and_init(SpyServerSession *spy) {
       close(fd);
       return -1;
     }
-    if (mhdr.MessageType == SPYSERVER_MSG_DEVICE_INFO &&
+    if ((mhdr.MessageType & 0xFFFFu) == SPYSERVER_MSG_DEVICE_INFO &&
         mhdr.BodySize >= sizeof(SpyDeviceInfo)) {
       if (recv_all(fd, &dinfo, sizeof(dinfo)) < 0) {
         close(fd);
@@ -675,7 +675,9 @@ static void *spyserver_net_worker(void *p) {
         break;
       double default_shift = spy_center_shift_khz(spy->fs_hz);
       double max_pan = spy_max_pan_khz(spy->fs_hz);
-      if (hdr.MessageType == SPYSERVER_MSG_CLIENT_SYNC &&
+      uint32_t msg_type = hdr.MessageType & 0xFFFFu;
+      uint32_t gain_flags = hdr.MessageType >> 16;
+      if (msg_type == SPYSERVER_MSG_CLIENT_SYNC &&
           hdr.BodySize >= sizeof(SpyClientSync)) {
         const SpyClientSync *sync = (const SpyClientSync *)body;
         pthread_mutex_lock(&spy->tx_lock);
@@ -748,11 +750,11 @@ static void *spyserver_net_worker(void *p) {
           }
           ma_mutex_unlock(&spy->state->state_mutex);
         }
-      } else if ((hdr.MessageType == SPYSERVER_MSG_FLOAT_IQ &&
+      } else if ((msg_type == SPYSERVER_MSG_FLOAT_IQ &&
                   hdr.BodySize >= 8) ||
-                 (hdr.MessageType == SPYSERVER_MSG_INT16_IQ &&
+                 (msg_type == SPYSERVER_MSG_INT16_IQ &&
                   hdr.BodySize >= 4) ||
-                 (hdr.MessageType == SPYSERVER_MSG_UINT8_IQ &&
+                 (msg_type == SPYSERVER_MSG_UINT8_IQ &&
                   hdr.BodySize >= 2)) {
         if (have_seq && hdr.SequenceNumber != expected_seq)
           fprintf(stderr, "[SPYSERVER] Dropped %u IQ frames\n",
@@ -760,11 +762,27 @@ static void *spyserver_net_worker(void *p) {
         expected_seq = hdr.SequenceNumber + 1;
         have_seq = 1;
         uint32_t align =
-            (hdr.MessageType == SPYSERVER_MSG_FLOAT_IQ)
+            (msg_type == SPYSERVER_MSG_FLOAT_IQ)
                 ? 8u
-                : ((hdr.MessageType == SPYSERVER_MSG_INT16_IQ) ? 4u : 2u);
+                : ((msg_type == SPYSERVER_MSG_INT16_IQ) ? 4u : 2u);
         uint32_t aligned = hdr.BodySize & ~(align - 1u);
-        iq_ring_push(spy, body, aligned, hdr.MessageType);
+        if (gain_flags > 0 && gain_flags < 31u) {
+          float gscale = (float)(1u << gain_flags);
+          if (msg_type == SPYSERVER_MSG_FLOAT_IQ) {
+            float *fp = (float *)body;
+            uint32_t nf = aligned / 4u;
+            for (uint32_t j = 0; j < nf; j++)
+              fp[j] *= gscale;
+          } else if (msg_type == SPYSERVER_MSG_INT16_IQ) {
+            int16_t *sp = (int16_t *)body;
+            uint32_t ns = aligned / 2u;
+            for (uint32_t j = 0; j < ns; j++) {
+              int32_t v = (int32_t)sp[j] << gain_flags;
+              sp[j] = (v > 32767) ? 32767 : ((v < -32768) ? -32768 : (int16_t)v);
+            }
+          }
+        }
+        iq_ring_push(spy, body, aligned, msg_type);
       }
     }
 

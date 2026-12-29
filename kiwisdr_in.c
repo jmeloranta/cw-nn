@@ -836,13 +836,28 @@ static void *kiwisdr_worker(void *p) {
         busy_slots = 0;
         init_sent = 0;
         wf_init_sent = 0;
-        fprintf(stderr, "[KIWISDR] Reconnecting in %us (op=%d)...\n", wait_s,
-                op);
         close_kiwi_fd(k);
-        for (unsigned int s = 0;
-             s < wait_s * 10u && !atomic_load(&k->stop_flag); s++)
-          usleep(100000);
-        if (!atomic_load(&k->stop_flag) && kiwi_connect(k) == 0) {
+        int reconnected = 0;
+        unsigned int backoff_s = wait_s;
+        while (!atomic_load(&k->stop_flag)) {
+          fprintf(stderr, "[KIWISDR] Reconnecting in %us (%s:%s)...\n",
+                  backoff_s, k->host, k->port);
+          for (unsigned int s = 0;
+               s < backoff_s * 10u && !atomic_load(&k->stop_flag); s++)
+            usleep(100000);
+          if (atomic_load(&k->stop_flag))
+            break;
+          int rc = kiwi_connect(k);
+          if (rc == 0) {
+            reconnected = 1;
+            break;
+          }
+          if (rc == -2)
+            break;
+          if (backoff_s < 15u)
+            backoff_s = (backoff_s * 2u > 15u) ? 15u : (backoff_s * 2u);
+        }
+        if (reconnected) {
           conn_ns = now_ns();
           last_ka = conn_ns;
           continue;
