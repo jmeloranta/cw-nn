@@ -58,7 +58,7 @@ NN_HEADERS = nn_weights.h nn_wpm_weights.h nn_rerank_weights.h nn_acq_weights.h
 TOOL_C = $(addsuffix .c,$(NN_TOOLS)) $(addsuffix .c,$(TESTS))
 
 SCP_URL ?= https://supercheckpartial.com
-SCP_TEST_CALLS ?= YU0W OL9HQ IR3Z
+SCP_TEST_CALLS ?= OL9HQ IR3Z
 
 TARGET = skimmer
 
