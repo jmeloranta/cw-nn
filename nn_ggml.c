@@ -24,6 +24,8 @@ typedef struct {
   struct ggml_cgraph *gf;
   ggml_gallocr_t allocr;
   struct ggml_tensor *inp;
+  struct ggml_tensor *t_mask;
+  struct ggml_tensor *k_mask;
   struct ggml_tensor *probs;
 } GgmlEvalSlot;
 
@@ -50,6 +52,8 @@ static void free_eval_slot(GgmlEvalSlot *s) {
   }
   s->gf = NULL;
   s->inp = NULL;
+  s->t_mask = NULL;
+  s->k_mask = NULL;
   s->probs = NULL;
   s->batch = 0;
 }
@@ -150,27 +154,36 @@ static int build_eval_slot(GgmlEvalSlot *s, int batch) {
   s->gf = ggml_new_graph_custom(s->ctx, 2048, false);
   s->inp =
       ggml_new_tensor_3d(s->ctx, GGML_TYPE_F32, CTC10_FEAT, CTC10_T_IN, batch);
+  s->t_mask = ggml_new_tensor_3d(s->ctx, GGML_TYPE_F32, 1, CTC10_T, batch);
+  s->k_mask =
+      ggml_new_tensor_4d(s->ctx, GGML_TYPE_F32, CTC10_T, 1, 1, batch);
   ggml_set_input(s->inp);
+  ggml_set_input(s->t_mask);
+  ggml_set_input(s->k_mask);
 
   struct ggml_tensor *x = ggml_leaky_relu(
       s->ctx, conv1d_3d(s->ctx, s->inp, w_ws1, w_bs1, 1, 2, 1, CTC10_C1), 0.05f,
       true);
+  x = ggml_mul(s->ctx, x, s->t_mask);
   x = ggml_leaky_relu(s->ctx,
                       conv1d_3d(s->ctx, x, w_ws2, w_bs2, 1, 1, 1, CTC10_D),
                       0.05f, true);
+  x = ggml_mul(s->ctx, x, s->t_mask);
 
   const int dils[CTC10_BLOCKS] = CTC10_DILS_INIT;
   const float ascale = 1.0f / sqrtf((float)CTC10_DH);
   for (int b = 0; b < CTC10_BLOCKS; b++) {
     GgmlBlockV10 *gb = &w_blk[b];
     struct ggml_tensor *h = apply_ln(s->ctx, x, gb->ln1_g, gb->ln1_b);
+    h = ggml_mul(s->ctx, h, s->t_mask);
     h = ggml_leaky_relu(s->ctx,
                         conv1d_3d(s->ctx, h, gb->wdw, gb->bdw, 1, 2 * dils[b],
                                   dils[b], CTC10_D),
                         0.05f, true);
+    h = ggml_mul(s->ctx, h, s->t_mask);
     h = ggml_leaky_relu(s->ctx, lin_3d(s->ctx, h, gb->wpw, gb->bpw, CTC10_D),
                         0.05f, true);
-    x = ggml_add(s->ctx, x, h);
+    x = ggml_mul(s->ctx, ggml_add(s->ctx, x, h), s->t_mask);
 
     h = apply_ln(s->ctx, x, gb->ln2_g, gb->ln2_b);
     struct ggml_tensor *q = ggml_permute(
@@ -195,16 +208,23 @@ static int build_eval_slot(GgmlEvalSlot *s, int batch) {
     att = ggml_add(
         s->ctx, att,
         ggml_reshape_4d(s->ctx, gb->rel_mat, CTC10_T, CTC10_T, CTC10_HEADS, 1));
+    att = ggml_add(s->ctx, att, s->k_mask);
     att = ggml_soft_max(s->ctx, att);
     struct ggml_tensor *av = ggml_mul_mat(s->ctx, v, att);
     av = ggml_cont(s->ctx, ggml_permute(s->ctx, av, 0, 2, 1, 3));
     av = ggml_reshape_3d(s->ctx, av, CTC10_D, CTC10_T, batch);
-    x = ggml_add(s->ctx, x, lin_3d(s->ctx, av, gb->wo, gb->bo, CTC10_D));
+    x = ggml_mul(
+        s->ctx,
+        ggml_add(s->ctx, x, lin_3d(s->ctx, av, gb->wo, gb->bo, CTC10_D)),
+        s->t_mask);
 
     h = apply_ln(s->ctx, x, gb->ln3_g, gb->ln3_b);
     h = ggml_leaky_relu(s->ctx, lin_3d(s->ctx, h, gb->wf1, gb->bf1, CTC10_FFN),
                         0.05f, true);
-    x = ggml_add(s->ctx, x, lin_3d(s->ctx, h, gb->wf2, gb->bf2, CTC10_D));
+    x = ggml_mul(
+        s->ctx,
+        ggml_add(s->ctx, x, lin_3d(s->ctx, h, gb->wf2, gb->bf2, CTC10_D)),
+        s->t_mask);
   }
   x = apply_ln(s->ctx, x, w_lnf_g, w_lnf_b);
   s->probs =
@@ -387,7 +407,8 @@ int nn_ggml_upload_weights(const float *blob, size_t n_floats) {
 #undef SET_T
 
 int nn_ggml_ctc_eval_batch(
-    int batch, const float frames_batch[][NN_GGML_T][NN_GGML_FEAT_DIM],
+    int batch, const int *lens,
+    const float frames_batch[][NN_GGML_T][NN_GGML_FEAT_DIM],
     float out_logp[][CTC10_T][NN_GGML_CLASSES]) {
   if (!nn_ggml_available() || batch <= 0 || batch > NN_GGML_MAX_BATCH ||
       !frames_batch || !out_logp)
@@ -399,9 +420,26 @@ int nn_ggml_ctc_eval_batch(
     pthread_mutex_unlock(&g_ggml_lock);
     return 0;
   }
+  static float t_mask_buf[NN_GGML_MAX_BATCH][CTC10_T];
+  static float k_mask_buf[NN_GGML_MAX_BATCH][CTC10_T];
+  for (int b = 0; b < batch; b++) {
+    int tb = lens ? lens[b] : CTC10_T;
+    if (tb < 1)
+      tb = 1;
+    if (tb > CTC10_T)
+      tb = CTC10_T;
+    for (int t = 0; t < CTC10_T; t++) {
+      t_mask_buf[b][t] = (t < tb) ? 1.0f : 0.0f;
+      k_mask_buf[b][t] = (t < tb) ? 0.0f : -1e9f;
+    }
+  }
   ggml_backend_tensor_set(s->inp, frames_batch, 0,
                           (size_t)batch * CTC10_T_IN * CTC10_FEAT *
                               sizeof(float));
+  ggml_backend_tensor_set(s->t_mask, t_mask_buf, 0,
+                          (size_t)batch * CTC10_T * sizeof(float));
+  ggml_backend_tensor_set(s->k_mask, k_mask_buf, 0,
+                          (size_t)batch * CTC10_T * sizeof(float));
   enum ggml_status st = ggml_backend_graph_compute(g_backend, s->gf);
   if (st == GGML_STATUS_SUCCESS) {
     ggml_backend_tensor_get(s->probs, out_logp, 0,
@@ -426,9 +464,9 @@ int nn_ggml_upload_weights(const float *blob, size_t n_floats) {
   return 0;
 }
 int nn_ggml_ctc_eval_batch(
-    int batch, const float frames_batch[][NN_GGML_T][NN_GGML_FEAT_DIM],
+    int batch, const int *lens, const float frames_batch[][NN_GGML_T][NN_GGML_FEAT_DIM],
     float out_logp[][CTC10_T][NN_GGML_CLASSES]) {
-  (void)batch;
+  (void)batch; (void)lens;
   (void)frames_batch;
   (void)out_logp;
   return 0;

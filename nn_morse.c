@@ -1161,7 +1161,7 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
 
   int T = T_in;
   if (!nn_ggml_available() ||
-      !nn_ggml_ctc_eval_batch(1, frames_in, all_logp)) {
+      !nn_ggml_ctc_eval_batch(1, &T_in, frames_in, all_logp)) {
     T = ctc10_eval_cpu(&m_cache, frames_in[0], T_in, all_logp[0]);
   }
   return ctc_beam_search_logp(all_logp[0], T, use_scp, out_word, out_cap,
@@ -1206,7 +1206,7 @@ int nn_morse_ctc_decode_dual(const NNMorseState *nn, double dot_a, double dot_b,
 
   int ran_gpu = 0;
   if (nn_ggml_available())
-    ran_gpu = nn_ggml_ctc_eval_batch(2, f_batch, lp_batch);
+    ran_gpu = nn_ggml_ctc_eval_batch(2, (int[2]){Ta, Tb}, f_batch, lp_batch);
   if (!ran_gpu) {
     ctc10_eval_cpu(&m_cache, f_batch[0], Ta, lp_batch[0]);
     if (Tb >= 16)

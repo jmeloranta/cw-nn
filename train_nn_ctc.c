@@ -690,12 +690,12 @@ static void eval_val_set(const CtcNetV10 *net, const CtcRec *buf, int n_val,
     int gpu_ok = 0;
 #ifdef USE_GGML
     if (nn_ggml_available())
-      gpu_ok = nn_ggml_ctc_eval_batch(bsz, b_frames, b_logp);
+      gpu_ok = nn_ggml_ctc_eval_batch(bsz, b_nf, b_frames, b_logp);
     if (gpu_ok && !checked_parity) {
       for (int i = 0; i < bsz; i++) {
         if (b_nf[i] > 0) {
           CtcCacheV10 *ref = calloc(1, sizeof(CtcCacheV10));
-          int Tref = ctc_fwd(net, b_frames[i], CTC_MAX_FRAMES, ref, NULL);
+          int Tref = ctc_fwd(net, b_frames[i], b_nf[i], ref, NULL);
           float max_diff = 0.0f;
           for (int t = 0; t < Tref; t++)
             for (int c = 0; c < CTC_CLASSES; c++)
