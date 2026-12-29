@@ -107,7 +107,9 @@ void mix_iq_to_if(const float *iq_in, float *mono_out, uint32_t frames,
     /* Slow wideband AGC (~350 ms attack) so individual CW dits/dahs across
      * a 48 kHz span do not pump the amplitude of weaker stations */
     double ay = fabs(y);
-    if (ay > peak)
+    if (ay * 0.28 > peak * 0.85)
+      peak = ay * (0.28 / 0.85);
+    else if (ay > peak)
       peak = 0.999985 * peak + 0.000015 * ay;
     else
       peak *= 0.9999995;
