@@ -982,11 +982,12 @@ int main(int argc, char **argv) {
           }
           if (lg)
             memset(lg, 0, sizeof(CtcNetV10));
-          uint32_t lrng = 0x9E3779B9u ^ (uint32_t)((step + 1) * 747796405u + s);
 #pragma omp for schedule(dynamic, 4)
           for (int i = 0; i < bs; i++) {
             if (!lg || !ca)
               continue;
+            uint32_t lrng =
+                0x9E3779B9u ^ (uint32_t)((step + 1) * 747796405u + s + i);
             const CtcRec *r = &chunk_buf[s + i];
             if (r->label_len <= 0 || r->label_len > CTC_MAX_LABEL ||
                 r->n_frames < 4 * r->label_len + 2)
