@@ -224,8 +224,11 @@ static int ends_with_tu_token(const StationTracker *st) {
   if (st->text_len >= 3 &&
       strncmp(st->rolling_text + st->text_len - 3, "TU ", 3) == 0)
     return 1;
-  if (st->log_idx >= 5 && strstr(st->log_buf, " TU ") != NULL)
-    return 1;
+  if (st->log_idx >= 5) {
+    int start = (st->log_idx > 18) ? (st->log_idx - 18) : 0;
+    if (strstr(st->log_buf + start, " TU ") != NULL)
+      return 1;
+  }
   return 0;
 }
 
@@ -411,7 +414,7 @@ void update_last_callsign(StationTracker *st, const char *w) {
                 (nn_morse_get_beam_mode() != NN_BEAM_MODE_GENERAL) &&
                 (calldb_count() > 0);
   int w_in_db = (calldb_count() > 0 && calldb_exists(w));
-  if (w_in_db || (use_scp && strlen(w) >= 5))
+  if (!nn_mode && (w_in_db || (use_scp && strlen(w) >= 5)))
     retro_fix_prev_callsign(st, w);
   if (st->runner_callsign[0] == '\0') {
     if (!use_scp || w_in_db || has_valid_itu_prefix(w))
