@@ -580,16 +580,15 @@ void ui_toolbar_update(UiToolbar *tb) {
       abins = 160;
     if (abins > NUM_BINS)
       abins = NUM_BINS;
-    double lo_hz = (double)MIN_BIN * BIN_HZ;
-    double hi_hz = (double)(MIN_BIN + abins - 1) * BIN_HZ;
+    (void)abins;
+    double bw_hz = state->monitor_bw_hz;
     char rx_buf[96];
     if (dial > 0.0) {
-      snprintf(rx_buf, sizeof(rx_buf), "RX %.2f kHz | %.1f-%.1f kHz",
-               dial + (mon_hz / 1000.0), dial + (lo_hz / 1000.0),
-               dial + (hi_hz / 1000.0));
+      snprintf(rx_buf, sizeof(rx_buf), "RX %.2f kHz | BW %.0f Hz",
+               dial + (mon_hz / 1000.0), bw_hz);
     } else {
-      snprintf(rx_buf, sizeof(rx_buf), "RX %.0f Hz | %.1f-%.1f kHz", mon_hz,
-               lo_hz / 1000.0, hi_hz / 1000.0);
+      snprintf(rx_buf, sizeof(rx_buf), "RX %.0f Hz | BW %.0f Hz", mon_hz,
+               bw_hz);
     }
     gtk_label_set_text(GTK_LABEL(tb->rx_label), rx_buf);
   }
