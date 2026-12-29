@@ -25,11 +25,13 @@
 typedef struct {
   int fd;
   int logged_in;
+  time_t connected_at;
   char login_buf[32];
   size_t login_len;
 } TelnetClient;
 
 static pthread_mutex_t g_telnet_lock = PTHREAD_MUTEX_INITIALIZER;
+static int g_telnet_init = 0;
 static int g_srv_fd = -1;
 static char g_spotter[32] = SPOTTER_CALL;
 static TelnetClient g_clients[MAX_TELNET_CLIENTS];
@@ -76,6 +78,7 @@ static void telnet_poll_locked(void) {
       if (g_clients[i].fd < 0) {
         memset(&g_clients[i], 0, sizeof(g_clients[i]));
         g_clients[i].fd = cfd;
+        g_clients[i].connected_at = time(NULL);
         const char *prompt = "Please enter your call:\r\n";
         (void)send(cfd, prompt, strlen(prompt), MSG_NOSIGNAL);
         placed = 1;
@@ -86,10 +89,16 @@ static void telnet_poll_locked(void) {
       close(cfd);
   }
   char buf[64];
+  time_t now_poll = time(NULL);
   for (int i = 0; i < MAX_TELNET_CLIENTS; i++) {
     TelnetClient *c = &g_clients[i];
     if (c->fd < 0)
       continue;
+    if (!c->logged_in && c->connected_at > 0 &&
+        (now_poll - c->connected_at) > 30) {
+      close_client(c);
+      continue;
+    }
     ssize_t r = recv(c->fd, buf, sizeof(buf), 0);
     if (r == 0 ||
         (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
@@ -180,6 +189,8 @@ void telnet_spot_broadcast(const DecoderState *state, const DxSpot *sp) {
                      sp->mode_tag, utc_buf.tm_hour, utc_buf.tm_min);
   if (len <= 0)
     return;
+  if (len >= (int)sizeof(line))
+    len = (int)sizeof(line) - 1;
 
   pthread_mutex_lock(&g_telnet_lock);
   snprintf(g_spotter, sizeof(g_spotter), "%s", spotter_base);
@@ -210,6 +221,13 @@ void telnet_spot_broadcast(const DecoderState *state, const DxSpot *sp) {
 
 void telnet_spot_stop(void) {
   pthread_mutex_lock(&g_telnet_lock);
+  if (!g_telnet_init) {
+    for (int i = 0; i < MAX_TELNET_CLIENTS; i++) {
+      memset(&g_clients[i], 0, sizeof(g_clients[i]));
+      g_clients[i].fd = -1;
+    }
+    g_telnet_init = 1;
+  }
   for (int i = 0; i < MAX_TELNET_CLIENTS; i++)
     close_client(&g_clients[i]);
   if (g_srv_fd >= 0) {

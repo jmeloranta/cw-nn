@@ -9,7 +9,8 @@ static int is_valid_base_call(const char *s, size_t len) {
   if (isdigit((unsigned char)s[0]) && len < 4)
     return 0;
 
-  int letters = 0, digits = 0, pre_chars = 0, suf_letters = 0, seen_digit = 0;
+  int letters = 0, digits = 0, pre_chars = 0, suf_letters = 0, seen_digit = 0,
+      adj_digits = 0;
   for (size_t i = 0; i < len; i++) {
     unsigned char c = (unsigned char)s[i];
     if (isalpha(c)) {
@@ -26,11 +27,15 @@ static int is_valid_base_call(const char *s, size_t len) {
         seen_digit = 1;
       else if (suf_letters > 0)
         return 0;
+      else
+        adj_digits++;
     } else
       return 0;
   }
-  if (letters >= 2 && digits >= 1 &&
-      (digits == 1 || isdigit((unsigned char)s[0])) && pre_chars >= 1 &&
+  int digits_ok =
+      (digits == 1) || (digits == 2 && (isdigit((unsigned char)s[0]) ||
+                                        adj_digits == 1));
+  if (letters >= 2 && digits_ok && pre_chars >= 1 &&
       pre_chars <= 3 && suf_letters >= 1 && suf_letters <= 4)
     return 1;
   return (calldb_count() > 0 && letters >= 2 && digits >= 1 &&
