@@ -56,8 +56,10 @@ void kalman_update_freq(StationTracker *st, double z_hz, double dt_s) {
   double d_pred = st->kf_drift_hz_s;
 
   double y = z_hz - f_pred;
-  if (st->verified && st->kf_p00 < 2.5 && fabs(y) > 14.0)
+  if (st->verified && st->kf_p00 < 2.5 && fabs(y) > 14.0) {
+    st->kf_p00 += 0.6 * dt_s;
     return;
+  }
 
   const double q_freq = 0.6;
   const double q_drift = 0.12;
@@ -120,6 +122,7 @@ void update_station_frequency(StationTracker *st, const double *mags,
     best_bin = 0;
   if (best_bin >= NUM_BINS)
     best_bin = NUM_BINS - 1;
+  best_mag = mags[best_bin];
 
   double nf =
       (local_nf && local_nf[best_bin] > 1e-4) ? local_nf[best_bin] : 1e-4;

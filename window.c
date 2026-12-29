@@ -185,26 +185,39 @@ void sdr_decim_init(SdrPolyDecimator *d, uint32_t fs_hz,
   sdr_decim_build_poly(d, 52000.0);
 }
 
-void sdr_decim_process_u8(SdrPolyDecimator *d, DecoderState *state,
-                          const uint8_t *iq_u8, size_t num_pairs,
-                          double offset_khz, double step_ms) {
-  if (!d || !state || !iq_u8 || num_pairs == 0)
+static void sdr_decim_process_core(SdrPolyDecimator *d, DecoderState *state,
+                                   const void *iq_ptr, int fmt_kind,
+                                   size_t num_pairs, double offset_khz,
+                                   double step_ms) {
+  if (!d || !state || !iq_ptr || num_pairs == 0)
     return;
   sdr_decim_ensure_passband(d, offset_khz);
 
   float iq_dec[2048], mono[1024];
   uint32_t out_n = 0;
+  const uint8_t *u8 = (const uint8_t *)iq_ptr;
+  const int16_t *s16 = (const int16_t *)iq_ptr;
+  const float *f32 = (const float *)iq_ptr;
 
   for (size_t n = 0; n < num_pairs; n++) {
-    double vi = ((double)iq_u8[2 * n] - 127.5) * (1.0 / 127.5);
-    double vq = ((double)iq_u8[2 * n + 1] - 127.5) * (1.0 / 127.5);
+    double vi, vq;
+    if (fmt_kind == 0) {
+      vi = ((double)u8[2 * n] - 127.5) * (1.0 / 127.5);
+      vq = -((double)u8[2 * n + 1] - 127.5) * (1.0 / 127.5);
+    } else if (fmt_kind == 1) {
+      vi = (double)s16[2 * n] * (1.0 / 32768.0);
+      vq = (double)s16[2 * n + 1] * (1.0 / 32768.0);
+    } else {
+      vi = (double)f32[2 * n];
+      vq = (double)f32[2 * n + 1];
+    }
 
     d->dc_i += 0.0005 * (vi - d->dc_i);
     d->dc_q += 0.0005 * (vq - d->dc_q);
 
     d->hist_head = (d->hist_head + 1) & SDR_DECIM_MASK;
     d->hist_i[d->hist_head] = vi - d->dc_i;
-    d->hist_q[d->hist_head] = -(vq - d->dc_q);
+    d->hist_q[d->hist_head] = vq - d->dc_q;
 
     while (d->phase_pos < 1.0) {
       int p = (int)(d->phase_pos * (double)SDR_DECIM_PHASES);
@@ -241,122 +254,24 @@ void sdr_decim_process_u8(SdrPolyDecimator *d, DecoderState *state,
     mix_iq_to_if(iq_dec, mono, out_n, offset_khz, &d->iq_phase, &d->agc_peak);
     audio_process_chunk(state, mono, out_n, step_ms);
   }
+}
+
+void sdr_decim_process_u8(SdrPolyDecimator *d, DecoderState *state,
+                          const uint8_t *iq_u8, size_t num_pairs,
+                          double offset_khz, double step_ms) {
+  sdr_decim_process_core(d, state, iq_u8, 0, num_pairs, offset_khz, step_ms);
 }
 
 void sdr_decim_process_s16(SdrPolyDecimator *d, DecoderState *state,
                            const int16_t *iq_s16, size_t num_pairs,
                            double offset_khz, double step_ms) {
-  if (!d || !state || !iq_s16 || num_pairs == 0)
-    return;
-  sdr_decim_ensure_passband(d, offset_khz);
-
-  float iq_dec[2048], mono[1024];
-  uint32_t out_n = 0;
-
-  for (size_t n = 0; n < num_pairs; n++) {
-    double vi = (double)iq_s16[2 * n] * (1.0 / 32768.0);
-    double vq = (double)iq_s16[2 * n + 1] * (1.0 / 32768.0);
-
-    d->dc_i += 0.0005 * (vi - d->dc_i);
-    d->dc_q += 0.0005 * (vq - d->dc_q);
-
-    d->hist_head = (d->hist_head + 1) & SDR_DECIM_MASK;
-    d->hist_i[d->hist_head] = vi - d->dc_i;
-    d->hist_q[d->hist_head] = vq - d->dc_q;
-
-    while (d->phase_pos < 1.0) {
-      int p = (int)(d->phase_pos * (double)SDR_DECIM_PHASES);
-      if (p < 0)
-        p = 0;
-      else if (p >= SDR_DECIM_PHASES)
-        p = SDR_DECIM_PHASES - 1;
-
-      const float *w = d->poly[p];
-      double acc_i = 0.0, acc_q = 0.0;
-      for (int m = 0; m < SDR_DECIM_TAPS; m++) {
-        int idx = (d->hist_head - (SDR_DECIM_TAPS - 1) + m) & SDR_DECIM_MASK;
-        acc_i += d->hist_i[idx] * (double)w[m];
-        acc_q += d->hist_q[idx] * (double)w[m];
-      }
-
-      iq_dec[2 * out_n] = (float)acc_i;
-      iq_dec[2 * out_n + 1] = (float)acc_q;
-      d->phase_pos += d->phase_step;
-
-      if (++out_n == 1024) {
-        wav_rec_push_f32(state, iq_dec, out_n, 2);
-        mix_iq_to_if(iq_dec, mono, out_n, offset_khz, &d->iq_phase,
-                     &d->agc_peak);
-        audio_process_chunk(state, mono, out_n, step_ms);
-        out_n = 0;
-      }
-    }
-    d->phase_pos -= 1.0;
-  }
-
-  if (out_n > 0) {
-    wav_rec_push_f32(state, iq_dec, out_n, 2);
-    mix_iq_to_if(iq_dec, mono, out_n, offset_khz, &d->iq_phase, &d->agc_peak);
-    audio_process_chunk(state, mono, out_n, step_ms);
-  }
+  sdr_decim_process_core(d, state, iq_s16, 1, num_pairs, offset_khz, step_ms);
 }
 
 void sdr_decim_process_f32(SdrPolyDecimator *d, DecoderState *state,
                            const float *iq_f32, size_t num_pairs,
                            double offset_khz, double step_ms) {
-  if (!d || !state || !iq_f32 || num_pairs == 0)
-    return;
-  sdr_decim_ensure_passband(d, offset_khz);
-
-  float iq_dec[2048], mono[1024];
-  uint32_t out_n = 0;
-
-  for (size_t n = 0; n < num_pairs; n++) {
-    double vi = (double)iq_f32[2 * n];
-    double vq = (double)iq_f32[2 * n + 1];
-
-    d->dc_i += 0.0005 * (vi - d->dc_i);
-    d->dc_q += 0.0005 * (vq - d->dc_q);
-
-    d->hist_head = (d->hist_head + 1) & SDR_DECIM_MASK;
-    d->hist_i[d->hist_head] = vi - d->dc_i;
-    d->hist_q[d->hist_head] = vq - d->dc_q;
-
-    while (d->phase_pos < 1.0) {
-      int p = (int)(d->phase_pos * (double)SDR_DECIM_PHASES);
-      if (p < 0)
-        p = 0;
-      else if (p >= SDR_DECIM_PHASES)
-        p = SDR_DECIM_PHASES - 1;
-
-      const float *w = d->poly[p];
-      double acc_i = 0.0, acc_q = 0.0;
-      for (int m = 0; m < SDR_DECIM_TAPS; m++) {
-        int idx = (d->hist_head - (SDR_DECIM_TAPS - 1) + m) & SDR_DECIM_MASK;
-        acc_i += d->hist_i[idx] * (double)w[m];
-        acc_q += d->hist_q[idx] * (double)w[m];
-      }
-
-      iq_dec[2 * out_n] = (float)acc_i;
-      iq_dec[2 * out_n + 1] = (float)acc_q;
-      d->phase_pos += d->phase_step;
-
-      if (++out_n == 1024) {
-        wav_rec_push_f32(state, iq_dec, out_n, 2);
-        mix_iq_to_if(iq_dec, mono, out_n, offset_khz, &d->iq_phase,
-                     &d->agc_peak);
-        audio_process_chunk(state, mono, out_n, step_ms);
-        out_n = 0;
-      }
-    }
-    d->phase_pos -= 1.0;
-  }
-
-  if (out_n > 0) {
-    wav_rec_push_f32(state, iq_dec, out_n, 2);
-    mix_iq_to_if(iq_dec, mono, out_n, offset_khz, &d->iq_phase, &d->agc_peak);
-    audio_process_chunk(state, mono, out_n, step_ms);
-  }
+  sdr_decim_process_core(d, state, iq_f32, 2, num_pairs, offset_khz, step_ms);
 }
 
 void window_init_hann(double *dst, int len) {

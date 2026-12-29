@@ -4,14 +4,17 @@
 #include <string.h>
 
 #define PROBE_DF_HZ NN_CFG_PROBE_DF_HZ
-#define SIC_STRIDE 4
+static _Thread_local int tls_corr_stride = 4;
+static inline void set_corr_stride(const DecoderState *state) {
+  tls_corr_stride = (state && state->active_bins > 413) ? 1 : 4;
+}
 #define SIC_SUB_BLOCKS 4
 #define SIC_SUB_LEN (WIN_SIZE / SIC_SUB_BLOCKS)
 
 static void correlate_samples(const float *buf, const double *win, int len,
                               int start_idx, int ring_cap, double start_phase,
                               double dphi, double *out_i, double *out_q) {
-  const int stride = SIC_STRIDE;
+  const int stride = tls_corr_stride;
   double step_phi = dphi * stride;
   double w_step_r = cos(step_phi), w_step_i = -sin(step_phi);
   double w_r = cos(start_phase), w_i = sin(start_phase);
@@ -130,11 +133,11 @@ static void subtract_long_win_qrm(const DecoderState *state,
     double amp_i = qi * amp_scale;
     double amp_q = qq * amp_scale;
     double delta_dphi = q_dphi - target_dphi;
-    double step_phi = delta_dphi * SIC_STRIDE;
+    double step_phi = delta_dphi * tls_corr_stride;
     double c_step_r = cos(step_phi), c_step_i = sin(step_phi);
     double cr = cos(q_p0 - target_p0), ci = sin(q_p0 - target_p0);
     double kr = 0.0, ki = 0.0;
-    for (int n = 0; n < CORR_WIN_SIZE; n += SIC_STRIDE) {
+    for (int n = 0; n < CORR_WIN_SIZE; n += tls_corr_stride) {
       double w = state->corr_hann_window[n];
       kr += w * cr;
       ki += w * ci;
@@ -142,8 +145,8 @@ static void subtract_long_win_qrm(const DecoderState *state,
       ci = cr * c_step_i + ci * c_step_r;
       cr = ncr;
     }
-    kr *= (double)SIC_STRIDE * 0.5;
-    ki *= (double)SIC_STRIDE * 0.5;
+    kr *= (double)tls_corr_stride * 0.5;
+    ki *= (double)tls_corr_stride * 0.5;
     *sum_i -= (amp_i * kr - amp_q * ki);
     *sum_q -= (amp_i * ki + amp_q * kr);
   }
@@ -199,7 +202,7 @@ static void build_clean_waveform(const DecoderState *state,
     for (int c = 0; c < n_cands; c++) {
       const StationSnap *qrm = cands[c];
       double dphi = (2.0 * M_PI * qrm->freq_hz) / SAMPLE_RATE;
-      double step_phi = dphi * SIC_STRIDE;
+      double step_phi = dphi * tls_corr_stride;
       double w_step_r = cos(step_phi), w_step_i = -sin(step_phi);
       double sub_gate = qrm->env_low * (0.65 / (double)SIC_SUB_BLOCKS);
 
@@ -216,7 +219,7 @@ static void build_clean_waveform(const DecoderState *state,
         double amp_i = qi * sub_scale;
         double amp_q = qq * sub_scale;
         double wr = cos(p0), wi = sin(p0);
-        for (int n = 0; n < SIC_SUB_LEN; n += SIC_STRIDE) {
+        for (int n = 0; n < SIC_SUB_LEN; n += tls_corr_stride) {
           clean_buf[off + n] -= (float)(amp_i * wr + amp_q * wi);
           double nr = wr * w_step_r - wi * w_step_i;
           wi = wr * w_step_i + wi * w_step_r;
@@ -234,6 +237,7 @@ double correlator_eval_3probe(const DecoderState *state,
                               double *out_mag_l, double *out_mag_c,
                               double *out_mag_r, double *out_subhop_par,
                               float out_sub_iq[8]) {
+  set_corr_stride(state);
   float clean_buf[WIN_SIZE];
   const float *win_buf = state->sample_ring;
   if (close_qrm) {
@@ -337,6 +341,7 @@ void correlator_eval_5probe_iq(const DecoderState *state,
                                const StationSnap *snap,
                                const StationTracker *st, int use_long_win,
                                float out_probe5_iq[10]) {
+  set_corr_stride(state);
   static const double offsets[5] = {-2.0 * PROBE_DF_HZ, -PROBE_DF_HZ, 0.0,
                                     PROBE_DF_HZ, 2.0 * PROBE_DF_HZ};
   int st_idx = (int)(st - state->stations);
