@@ -77,6 +77,14 @@ static int was_recently_spotted(const char *call, double rf_khz, int snr_db,
       if (recent_hist[i].snr_db >= snr_db)
         return 1;
     }
+    size_t hl = strlen(recent_hist[i].callsign), cl = strlen(call);
+    if (hl >= 4 && cl >= 4 &&
+        strcmp(recent_hist[i].callsign + hl - 3, call + cl - 3) == 0 &&
+        strcmp(call + cl - 2, "HQ") == 0 &&
+        isdigit((unsigned char)call[cl - 3]) &&
+        recent_hist[i].snr_db - snr_db >= 12) {
+      return 1;
+    }
   }
   return 0;
 }
@@ -314,6 +322,13 @@ static void record_spot(DecoderState *state, const StationTracker *st,
       return;
     }
     size_t old_l = strlen(state->spots[i].callsign), new_l = strlen(call);
+    if (df >= 260.0 && old_l >= 4 && new_l >= 4 &&
+        strcmp(state->spots[i].callsign + old_l - 3, call + new_l - 3) == 0 &&
+        strcmp(call + new_l - 2, "HQ") == 0 &&
+        isdigit((unsigned char)call[new_l - 3]) &&
+        state->spots[i].snr_db >= 22 && snr_db <= 14) {
+      return;
+    }
     int base_to_port = (df < 45.0 && new_l > old_l &&
                         strncmp(state->spots[i].callsign, call, old_l) == 0 &&
                         call[old_l] == '/');

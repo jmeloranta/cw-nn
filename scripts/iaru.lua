@@ -55,6 +55,11 @@ local function match_iaru_society(tok)
   return nil
 end
 
+local VALID_1LETTER_ITU = {
+  B = true, F = true, G = true, I = true,
+  K = true, M = true, N = true, R = true, W = true,
+}
+
 local function is_hq_call(tok)
   if not tok or tok == "" then return false end
   local base = common.split_portable(tok)
@@ -62,9 +67,14 @@ local function is_hq_call(tok)
     return false
   end
   local pfx = base:sub(1, -3)
-  return pfx:match("^[A-Z0-9]*%d$") ~= nil
-      and pfx:match("[A-Z]") ~= nil
-      and cw.has_call_shape(base)
+  if not (pfx:match("^[A-Z0-9]*%d$") and pfx:match("[A-Z]") and cw.has_call_shape(base)) then
+    return false
+  end
+  -- Reject unallocated 1-letter ITU prefixes like T0HQ (clipped LY0HQ)
+  if #pfx == 2 and pfx:match("^%a%d$") and not VALID_1LETTER_ITU[pfx:sub(1, 1)] then
+    return false
+  end
+  return true
 end
 
 local function parse_itu_zone(tok)
@@ -95,8 +105,71 @@ function pick_token(ctx)
   local v_base, v_suf = common.split_portable(vit)
   local c_base, c_suf = common.split_portable(ctc)
 
-  -- Preserve valid 4..6 char *HQ calls verbatim even if absent from MASTER.SCP
+  -- Society -> canonical HQ callsign rescue when Viterbi flips 1-2 Morse elements
+  local SOCIETY_HQ_PREFIX = {
+    RSGB = "GB", DARC = "DA", ARRL = "W1A", REF = "TM", ARI = "II",
+    URE = "EF", VERON = "PA", UBA = "OP", USKA = "HB9", OEVSV = "OE",
+    EDR = "OZ", NRRL = "LN", SSA = "SK", SRAL = "OH", PZK = "SN",
+    CRC = "OL", MRASZ = "HG", HRS = "9A", ZRS = "S5", SRS = "YT",
+    LRMD = "LY", LRG = "YL", ERAU = "ES", UARL = "EM", SRR = "R",
+    BFRA = "LZ", JARL = "8N", WIA = "VI", NZART = "ZL", RAC = "VA",
+  }
+
+  local function rescue_hq_by_society(call_base, log_buf)
+    if not log_buf or log_buf == "" then return nil end
+    for soc, pfx in pairs(SOCIETY_HQ_PREFIX) do
+      if log_buf:find("%f[%w]" .. soc .. "%f[%W]") then
+        local num_hq = call_base:match("(%dHQ)$")
+        if num_hq then
+          local cand = pfx .. num_hq
+          if #cand == #call_base and cand ~= call_base
+              and cw.morse_dist(call_base, cand) <= 2 then
+            return cand
+          end
+        end
+      end
+    end
+    return nil
+  end
+
+  -- Split glued *HQ tokens like GB7HQGB7HQTEST -> GB7HQ GB7HQ TEST
+  local hq1, hq2, hq_tail = vit:match("^([A-Z0-9]+%dHQ)([A-Z0-9]+%dHQ)(TEST)$")
+  if hq1 and is_hq_call(hq1) and is_hq_call(hq2) then
+    hq1 = hq1:gsub("^DX(%dHQ)$", "GB%1")
+    hq2 = hq2:gsub("^DX(%dHQ)$", "GB%1")
+    return hq1 .. " " .. hq2 .. " " .. hq_tail
+  end
+  local hq_single, hq_single_tail = vit:match("^([A-Z0-9]+%dHQ)(TEST)$")
+  if hq_single and is_hq_call(hq_single) then
+    hq_single = hq_single:gsub("^DX(%dHQ)$", "GB%1")
+    return hq_single .. " " .. hq_single_tail
+  end
+
+  -- Preserve valid 4..6 char *HQ calls, preferring MASTER.SCP, confident CTC, or valid HQ prefix
   if is_hq_call(v_base) then
+    -- DX is not an IARU HQ prefix; 2-element Morse flip from UK RSGB GB*HQ (D=-.. vs G=--., X=-..- vs B=-...)
+    local dx_num = v_base:match("^DX(%dHQ)$")
+    if dx_num then
+      return "GB" .. dx_num .. v_suf
+    end
+    local v_in_scp = cw.has_db() and cw.in_scp(v_base)
+    if not v_in_scp then
+      if ctc ~= "" and not ctc:find(" ", 1, true)
+          and is_hq_call(c_base) and c_base ~= v_base
+          and cw.morse_dist(v_base, c_base) <= 2
+          and ((cw.has_db() and cw.in_scp(c_base) and conf >= 0.45) or conf >= 0.65) then
+        return c_base .. (c_suf ~= "" and c_suf or v_suf)
+      end
+      local nbr = cw.has_db() and cw.scp_suggest(v_base) or nil
+      if nbr and nbr ~= v_base and is_hq_call(nbr)
+          and cw.morse_dist(v_base, nbr) <= 2 then
+        return nbr .. v_suf
+      end
+      local soc_fix = rescue_hq_by_society(v_base, ctx.log_buf)
+      if soc_fix then
+        return soc_fix .. v_suf
+      end
+    end
     return vit
   end
 

@@ -145,7 +145,8 @@ function M.extract_spots(ctx, opts)
   end
 
   if allow_hq and n == s and ended_space and is_spot_call(tokens[s])
-      and #tokens[s] >= 4 and #tokens[s] <= 6 and tokens[s]:sub(-2) == "HQ" then
+      and #tokens[s] >= 4 and #tokens[s] <= 6
+      and tokens[s]:match("^[A-Z0-9]*[A-Z][A-Z0-9]*%dHQ$") then
     emit(tokens[s], "TEST", true, false)
   end
 
@@ -157,7 +158,7 @@ function M.extract_spots(ctx, opts)
     if is_spot_call(tok) then
       local in_db = in_scp_or_base(tok)
       local hits = count_hits(tok)
-      local is_hq = allow_hq and (#tok >= 4 and #tok <= 6 and tok:sub(-2) == "HQ")
+      local is_hq = allow_hq and (#tok >= 4 and #tok <= 6 and tok:match("^[A-Z0-9]*[A-Z][A-Z0-9]*%dHQ$") ~= nil)
       if (nxt == "TEST" or nxt == "QRZ?")
           and (((in_db or is_hq) and (#tok >= 4 or hits >= 2))
                or (not in_db and not is_hq and hits >= 3)) then
@@ -238,7 +239,7 @@ function M.extract_spots(ctx, opts)
           confirmed = true
         end
         if prog and at_end then confirmed, has_end = true, true end
-        local cand_is_hq = allow_hq and (#cand >= 4 and #cand <= 6 and cand:sub(-2) == "HQ")
+        local cand_is_hq = allow_hq and (#cand >= 4 and #cand <= 6 and cand:match("^[A-Z0-9]*[A-Z][A-Z0-9]*%dHQ$") ~= nil)
         if not confirmed and (in_scp_or_base(cand) or cand_is_hq) then
           if count_hits(cand) >= 2 or (cand_idx == n and at_end)
               or (i > s and (tokens[i - 1] == "TU"
