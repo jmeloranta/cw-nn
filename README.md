@@ -255,11 +255,16 @@ make tsan-test
 # Format C source and header files
 make format
 
+# Package C/H sources, trained weights, Lua scripts, MASTER.SCP, and tests into cw-nn.zip
+make zip
+
 # Clean build artifacts (preserves trained weight headers and .bin datasets),
 # or distclean to remove all datasets and weights
 make clean
 make distclean
 ```
+
+*(Note: `iaru-contest-test`, `nn-iaru-contest-test`, `iaru-fullband-test`, and `check-all` require `tests/Winrad_20090913_202519Z_7020kHz.wav`; run `make test nn-tests contest-test nn-contest-test` if testing without the Winrad I/Q capture.)*
 
 ## Acknowledgments
 - `tests/Winrad_20090913_202519Z_7020kHz.wav` (48 kHz I/Q recording centered
