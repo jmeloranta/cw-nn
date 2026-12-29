@@ -1,3 +1,4 @@
+#include "mon_out.h"
 #include "cochannel_shadow.h"
 #include "dsp_internal.h"
 #include "morse.h"
@@ -166,7 +167,8 @@ static void step_station_group(DecoderState *state, const double *raw_mags,
     double env_contrast =
         (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 0.0;
     if (verified_pass && st->active &&
-        (st->qrm_collision || env_contrast >= 6.5))
+        (st->qrm_collision || env_contrast >= 6.5) &&
+        (!state->monitor_audio || mon_out_buffered() == 0 || mon_out_buffered() > 24000))
       cochannel_shadow_step(state, st, step_ms);
     if (!verified_pass && !st->active) {
       int ab = (st->anchor_bin >= 0 && st->anchor_bin < NUM_BINS)
@@ -304,8 +306,12 @@ void process_fft_frame(DecoderState *state, double step_ms) {
       state->fail_count[b]--;
   }
 
-  /* Decimate FFT rate to 100 Hz on ultra-wide (> 24 kHz) spans */
-  int run_fft = (span_hz <= 48000.0 || (state->frame_count & 1u) == 0);
+  /* Decimate FFT rate to 100 Hz on ultra-wide (> 24 kHz) spans or when
+   * live WAV monitor buffer dips below 400 ms on slower CPUs */
+  int mon_starving = (state->is_wav_mode && state->monitor_audio &&
+                      mon_out_buffered() > 0 && mon_out_buffered() < 19200);
+  int run_fft = ((span_hz <= 48000.0 && !mon_starving) ||
+                 (state->frame_count & 1u) == 0);
 
   DspScratch *sc = get_dsp_scratch();
   if (!sc)
@@ -506,7 +512,7 @@ void process_fft_frame(DecoderState *state, double step_ms) {
   if (state->dyn_squelch_offset > 0.75 && state->qrn_hold_frames < 40)
     state->qrn_hold_frames = 40;
 
-  if (state->frame_count >= 20 && state->avg_noise_floor >= 1e-6) {
+  if (!mon_starving && state->frame_count >= 20 && state->avg_noise_floor >= 1e-6) {
     if (span_hz <= 24000.0) {
       acquire_new_stations(state, residual_mags, state->bin_cooldown,
                            band_max_mag, effective_sql, step_ms);

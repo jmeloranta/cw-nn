@@ -15,7 +15,7 @@
 #define MON_IN_MASK (MON_IN_RING - 1)
 #define MON_DECIM (SAMPLE_RATE / MON_RATE)
 #define MON_PITCH_HZ 650.0
-#define MON_PREFILL 28800    /* 600 ms initial jitter buffer at 48 kHz */
+#define MON_PREFILL 48000    /* 1.0 s initial jitter buffer at 48 kHz */
 #define MON_REBUFFER 2400    /* 50 ms quick recovery cushion after underrun */
 #define MON_LOW_WATER 21600  /* 450 ms: gently expand to prevent drain */
 #define MON_HIGH_WATER 43200 /* 900 ms: gently contract to prevent lag */
@@ -191,6 +191,10 @@ static void mon_process_block(const float *samples, unsigned int frame_count) {
   int started = atomic_load_explicit(&g_started, memory_order_relaxed);
   static float prev_out_s = 0.0f;
   static double resamp_phase = 0.0;
+  if (g_cnt == 0 && g_acc_i == 0.0 && g_acc_q == 0.0 && (h - t) == 0) {
+    prev_out_s = 0.0f;
+    resamp_phase = 0.0;
+  }
 
   for (unsigned int i = 0; i < frame_count; i++) {
     double x = (double)samples[i];
@@ -276,13 +280,13 @@ static void mon_process_block(const float *samples, unsigned int frame_count) {
       unsigned int used = h - t;
       double rate_step = 1.0;
       if (started == 1) {
-        double target = (double)MON_PREFILL;
+        double target = 96000.0;
         double err = (target - (double)used) / target;
         if (err > 1.0)
           err = 1.0;
         if (err < -1.0)
           err = -1.0;
-        rate_step = 1.0 - (0.015 * err);
+        rate_step = 1.0 - (0.0015 * err);
       }
 
       while (resamp_phase < 1.0) {
@@ -375,9 +379,9 @@ static void mon_out_start_locked(DecoderState *state) {
   cfg.playback.format = ma_format_f32;
   cfg.playback.channels = 1;
   cfg.sampleRate = MON_RATE;
-  cfg.periodSizeInMilliseconds = 20;
+  cfg.periodSizeInMilliseconds = 40;
   cfg.periods = 4;
-  cfg.performanceProfile = ma_performance_profile_low_latency;
+  cfg.performanceProfile = ma_performance_profile_conservative;
   cfg.dataCallback = mon_cb;
   if (ma_device_init(NULL, &cfg, &g_dev) != MA_SUCCESS) {
     atomic_store(&g_init_failed, 1);
