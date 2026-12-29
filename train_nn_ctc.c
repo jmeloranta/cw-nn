@@ -1101,7 +1101,7 @@ int main(int argc, char **argv) {
     double wacc = 0.0, cacc = 0.0, pacc = 0.0, cer = 0.0;
     load_record_subset(&ds, perm, n_val, chunk_buf);
     eval_val_set(net, chunk_buf, n_val, &wacc, &cacc, &pacc, &cer);
-    int full_alpha = (use_ft || ep >= 7);
+    int full_alpha = (use_ft || ep >= 8);
     int improved_wacc = (wacc > best_wacc + 0.12),
         improved_cer = (cer + 0.08 < best_cer);
     if (full_alpha &&
