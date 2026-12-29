@@ -35,6 +35,8 @@ typedef struct {
   int32_t n_frames;
   int32_t label_len;
   int32_t is_qrm;
+  int32_t is_hard;
+  float snr_db;
   int32_t labels[CTC_MAX_LABEL];
   float frames[CTC_MAX_FRAMES][NN_CTC_FEAT_DIM];
 } CtcRec;
@@ -1163,6 +1165,8 @@ int main(int argc, char **argv) {
         if (!truncated && lcnt > 0 && recs[n].n_frames >= 2 * lcnt + 1) {
           final_lcnt = lcnt;
           recs[n].is_qrm = st.qrm_collision;
+          recs[n].is_hard = hard;
+          recs[n].snr_db = (float)snr;
           break;
         }
       }

@@ -18,6 +18,8 @@ typedef struct {
   int32_t n_frames;
   int32_t label_len;
   int32_t is_qrm;
+  int32_t is_hard;
+  float snr_db;
   int32_t labels[CTC_MAX_LABEL];
   float frames[CTC_MAX_FRAMES][NN_CTC_FEAT_DIM];
 } CtcRec;
@@ -791,17 +793,7 @@ static int rec_koch_stage(const CtcRec *r) {
 }
 
 static int rec_is_hard_or_noisy(const CtcRec *r) {
-  int nf = (r->n_frames > CTC_MAX_FRAMES) ? CTC_MAX_FRAMES : r->n_frames;
-  float max_snr_feat = -10.0f;
-  for (int t = 0; t < nf; t++) {
-    if (r->frames[t][5] > 0.5f)
-      return 1;
-    if (r->frames[t][3] > max_snr_feat)
-      max_snr_feat = r->frames[t][3];
-  }
-  /* frames[t][3] = (log10(env_high/nf) - 0.5) * 1.2 -> 15 dB ~ 0.30 */
-  float min_feat = (((NN_CFG_CURRIC_MIN_SNR / 20.0f) - 0.5f) * 1.2f);
-  return (max_snr_feat < min_feat);
+  return (r->is_qrm || r->is_hard || r->snr_db < (float)NN_CFG_CURRIC_MIN_SNR);
 }
 
 int main(int argc, char **argv) {

@@ -494,6 +494,8 @@ static void dump_verified_ctc_record(DecoderState *state,
     int32_t n_frames;
     int32_t label_len;
   int32_t is_qrm;
+  int32_t is_hard;
+  float snr_db;
     int32_t labels[24];
     float frames[256][NN_CTC_FEAT_DIM];
   } rec;
