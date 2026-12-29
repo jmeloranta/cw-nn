@@ -438,6 +438,11 @@ UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
   gtk_label_set_xalign(GTK_LABEL(tb->level_label), 0.5f);
   gtk_box_append(GTK_BOX(bar_top), tb->level_label);
 
+  tb->rx_label = gtk_label_new("RX 7020.00 kHz | 7018.7-7042.5 kHz");
+  gtk_widget_set_hexpand(tb->rx_label, TRUE);
+  gtk_label_set_xalign(GTK_LABEL(tb->rx_label), 1.0f);
+  gtk_box_append(GTK_BOX(bar_top), tb->rx_label);
+
   /* --- Row 2: Squelch, Decoder Toggles, Actions, Settings --- */
   tb->sql_scale =
       gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 2.0, 15.0, 0.2);
@@ -566,4 +571,28 @@ void ui_toolbar_update(UiToolbar *tb) {
   else
     snprintf(db_buf, sizeof(db_buf), "%.0f dBFS", lvl_db);
   gtk_label_set_text(GTK_LABEL(tb->level_label), db_buf);
+
+  if (tb->rx_label) {
+    ma_mutex_lock(&state->state_mutex);
+    double dial = state->dial_khz;
+    double mon_hz = state->monitor_hz;
+    int abins = state->active_bins;
+    ma_mutex_unlock(&state->state_mutex);
+    if (abins < 160)
+      abins = 160;
+    if (abins > NUM_BINS)
+      abins = NUM_BINS;
+    double lo_hz = (double)MIN_BIN * BIN_HZ;
+    double hi_hz = (double)(MIN_BIN + abins - 1) * BIN_HZ;
+    char rx_buf[96];
+    if (dial > 0.0) {
+      snprintf(rx_buf, sizeof(rx_buf), "RX %.2f kHz | %.1f-%.1f kHz",
+               dial + (mon_hz / 1000.0), dial + (lo_hz / 1000.0),
+               dial + (hi_hz / 1000.0));
+    } else {
+      snprintf(rx_buf, sizeof(rx_buf), "RX %.0f Hz | %.1f-%.1f kHz", mon_hz,
+               lo_hz / 1000.0, hi_hz / 1000.0);
+    }
+    gtk_label_set_text(GTK_LABEL(tb->rx_label), rx_buf);
+  }
 }

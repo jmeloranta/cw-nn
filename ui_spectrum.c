@@ -231,37 +231,6 @@ static void on_draw_spectrum(GtkDrawingArea *area, cairo_t *cr, int width,
 
   draw_monitor_cursor(cr, mon_hz, mon_bw_hz, dial_khz, width, height, spec_h,
                       min_hz, span_hz);
-
-  {
-    char hud[128];
-    double lo_hz = min_hz, hi_hz = min_hz + span_hz;
-    if (dial_khz > 0.0) {
-      snprintf(hud, sizeof(hud),
-               "RX %.2f kHz  |  Passband %.1f-%.1f kHz (%.1f kHz)",
-               dial_khz + (mon_hz / 1000.0), dial_khz + (lo_hz / 1000.0),
-               dial_khz + (hi_hz / 1000.0), span_hz / 1000.0);
-    } else {
-      snprintf(hud, sizeof(hud),
-               "RX %.0f Hz  |  Passband %.0f-%.0f Hz (%.1f kHz)",
-               mon_hz, lo_hz, hi_hz, span_hz / 1000.0);
-    }
-    cairo_select_font_face(cr, "Monospace", CAIRO_FONT_SLANT_NORMAL,
-                           CAIRO_FONT_WEIGHT_BOLD);
-    cairo_set_font_size(cr, 11.0);
-    cairo_text_extents_t ext;
-    cairo_text_extents(cr, hud, &ext);
-    double pad_x = 7.0, box_h = 19.0;
-    cairo_set_source_rgba(cr, 0.04, 0.06, 0.09, 0.78);
-    cairo_rectangle(cr, 6.0, 5.0, ext.width + pad_x * 2.0, box_h);
-    cairo_fill(cr);
-    cairo_set_source_rgba(cr, 0.35, 0.88, 1.0, 0.45);
-    cairo_set_line_width(cr, 1.0);
-    cairo_rectangle(cr, 6.0, 5.0, ext.width + pad_x * 2.0, box_h);
-    cairo_stroke(cr);
-    cairo_set_source_rgb(cr, 0.90, 0.96, 1.0);
-    cairo_move_to(cr, 6.0 + pad_x, 18.0);
-    cairo_show_text(cr, hud);
-  }
   cairo_set_font_size(cr, 10.5);
   for (int i = 0; i < active_count; i++) {
     if (!isfinite(track_hz[i]))
