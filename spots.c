@@ -332,8 +332,9 @@ static void record_spot(DecoderState *state, const StationTracker *st,
     return;
   }
 
-  const char *final_tag =
-      (!is_general_profile && strcmp(mode_tag, "S&P") == 0) ? "CQ" : mode_tag;
+  if (!is_general_profile && strcmp(mode_tag, "S&P") == 0)
+    return;
+  const char *final_tag = mode_tag;
 
   int slot =
       (upgrade_slot >= 0) ? upgrade_slot : (state->spot_count++ % MAX_SPOTS);
