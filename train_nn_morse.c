@@ -473,7 +473,7 @@ static void step_sample(const Net *m, Net *g, const ElemRec *r, uint32_t *rng,
 static void export_arr(FILE *fp, const char *decl, const float *a, int n) {
   fprintf(fp, "%s = {", decl);
   for (int i = 0; i < n; i++)
-    fprintf(fp, "%.6ff%s", a[i], i + 1 < n ? "," : "");
+    fprintf(fp, "%.8ef%s", a[i], i + 1 < n ? "," : "");
   fprintf(fp, "};\n");
 }
 
@@ -539,7 +539,7 @@ static void export_header(const Net *m, const char *path, int n_tot, int epochs,
   export_arr(fp, d, m->btc2, NN_TONE_CH);
   snprintf(d, sizeof(d), "static const float W_TO[%d]", D_WTO);
   export_arr(fp, d, m->wto, D_WTO);
-  fprintf(fp, "static const float B_TO = %.6ff;\n", m->bto);
+  fprintf(fp, "static const float B_TO = %.8ef;\n", m->bto);
   fprintf(fp, "\n#pragma GCC diagnostic pop\n#endif\n");
   fclose(fp);
   printf("[TRAIN] Exported v11 3-layer + char-head weights to %s\n", path);
@@ -551,7 +551,8 @@ int main(int argc, char **argv) {
   int epochs = (argc > 2) ? atoi(argv[2]) : 28, bs = 128;
   FILE *fp = fopen(data_path, "rb");
   uint32_t hdr[3];
-  if (!fp || fread(hdr, sizeof(uint32_t), 3, fp) != 3)
+  if (!fp || fread(hdr, sizeof(uint32_t), 3, fp) != 3 ||
+      hdr[1] != NN_WIN_TICKS || hdr[2] != NN_FEAT_DIM)
     return 1;
   int n_tot = (int)hdr[0];
   ElemRec *recs = malloc((size_t)n_tot * sizeof(ElemRec));
@@ -591,10 +592,11 @@ int main(int argc, char **argv) {
       {
         Net lg;
         memset(&lg, 0, sizeof(lg));
-        uint32_t lrng = 0x9E3779B9u ^ (uint32_t)(step * 747796405u + s);
 #pragma omp for schedule(static)
-        for (int i = 0; i < bs; i++)
+        for (int i = 0; i < bs; i++) {
+          uint32_t lrng = 0x9E3779B9u ^ (uint32_t)(step * 747796405u + s + i);
           step_sample(&net, &lg, &recs[perm[n_val + s + i]], &lrng, 1.0f / bs);
+        }
 #pragma omp critical
         for (int p = 0; p < N_PARAMS; p++)
           g[p] += ((float *)&lg)[p];

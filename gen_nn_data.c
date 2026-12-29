@@ -4,6 +4,7 @@
 #include "miniaudio.h"
 #include "nn_morse.h"
 #include <math.h>
+#include <omp.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -158,7 +159,9 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
     }
     bins5[k] = hypot(s1 - s2 * g_gz_cos[idx], s2 * g_gz_sin[idx]) * SIM_STRIDE;
   }
-  st->iq_phase = fmod(st->iq_phase + dphi * HOP_SIZE, 2.0 * M_PI);
+  st->iq_phase = fmod(st->iq_phase - dphi * HOP_SIZE, 2.0 * M_PI);
+  if (st->iq_phase < 0.0)
+    st->iq_phase += 2.0 * M_PI;
   double mag_c = probe_mag_at(dec, ws, st->kf_freq_hz, st->iq_phase, &ci, &cq);
   double mag_l = probe_mag_at(dec, ws, st->kf_freq_hz - 9.0, 0.0, NULL, NULL);
   double mag_r = probe_mag_at(dec, ws, st->kf_freq_hz + 9.0, 0.0, NULL, NULL);
@@ -203,7 +206,7 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
 }
 
 typedef struct {
-  double freq_hz, qrm_hz, qrm_ratio, sig_amp, phase, qrm_phase, real_gain,
+  double freq_hz, qrm_hz, qrm_ratio, sig_amp, qrm_amp, phase, qrm_phase, real_gain,
       fade_gain, qrn_imp_amp, qsb_hz, qsb_depth, qsb_t, qrm_dot_s;
   int use_watterson, delay_taps, d_head;
   double watt_alpha, watt_beta, path2_gain;
@@ -239,7 +242,7 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
   double qp_r = cos(sc->qrm_phase), qp_i = sin(sc->qrm_phase),
          qd = 2.0 * M_PI * sc->qrm_hz * dt, qs_r = cos(qd), qs_i = sin(qd);
   int ramp = (int)(0.004 * SAMPLE_RATE);
-  double qamp = sc->sig_amp * sc->qrm_ratio;
+  double qamp = sc->qrm_amp;
   uint32_t ni = rng_next(rng) & NOISE_TBL_MASK;
   st->is_tone_active = down;
   for (int i = 0; i < nsamp; i += SIM_STRIDE) {
@@ -342,7 +345,7 @@ int main(int argc, char **argv) {
   {
     DecoderState *dec = calloc(1, sizeof(DecoderState));
     float *ntbl = malloc(NOISE_TBL_SIZE * sizeof(float));
-    uint32_t ir = 0x517CC1B7u ^ (uint32_t)(uintptr_t)&dec;
+    uint32_t ir = 0x517CC1B7u ^ ((uint32_t)(omp_get_thread_num() + 1) * 2654435761u);
     for (int i = 0; i < NOISE_TBL_SIZE; i++)
       ntbl[i] = (float)(rand_u(&ir) + rand_u(&ir) + rand_u(&ir) - 1.5) * 2.0f;
     for (int i = 0; i < WIN_SIZE; i++)
@@ -357,7 +360,7 @@ int main(int argc, char **argv) {
       int is_glitch = (n % 5 == 4);
       int tgt_m = is_glitch ? 2 : ((cpat[cplen - 1] == '-') ? 1 : 0);
       int tgt_g = n % NN_GAP_CLASSES;
-      int hard_contest = (n % 3 == 0);
+      int hard_contest = (rand_u(&rng) < 0.35);
       double wpm = rand_range(&rng, 11.0, 48.0), dot = 1200.0 / wpm;
       double farn_mult =
           (n % 4 == 1 && wpm >= 16.0) ? rand_range(&rng, 1.18, 1.72) : 1.0;
@@ -368,7 +371,7 @@ int main(int argc, char **argv) {
       double jit = rand_range(&rng, 0.0, hard_contest ? 0.16 : 0.10);
       double fhz = rand_range(&rng, 240.0, 4600.0),
              snr = rand_range(&rng, 2.0, 34.0);
-      int use_real = (g_real_buf != NULL && rand_u(&rng) < 0.65);
+      int use_real = (g_real_buf != NULL && g_real_len > 0 && rand_u(&rng) < 0.65);
       int use_watt = (rand_u(&rng) < 0.45);
       double qrm_off =
           (tgt_m == 2) ? ((rand_u(&rng) < 0.50) ? rand_range(&rng, 22.0, 68.0)
@@ -386,11 +389,14 @@ int main(int argc, char **argv) {
                   ? 1
                   : ((dtaps >= WATTERSON_DELAY_MAX) ? WATTERSON_DELAY_MAX - 1
                                                     : dtaps);
+      double base_sig_amp = 0.04 * pow(10.0, snr / 20.0) * 0.25;
+      double base_qrm_ratio = rand_range(&rng, 0.5, hard_contest ? 2.6 : 1.8);
       SimChan sc = {
           .freq_hz = fhz,
           .qrm_hz = fhz + ((rand_u(&rng) < 0.5) ? -1.0 : 1.0) * qrm_off,
-          .qrm_ratio = rand_range(&rng, 0.5, hard_contest ? 2.6 : 1.8),
-          .sig_amp = 0.04 * pow(10.0, snr / 20.0) * 0.25,
+          .qrm_ratio = base_qrm_ratio,
+          .sig_amp = base_sig_amp,
+          .qrm_amp = base_sig_amp * base_qrm_ratio,
           .phase = rand_range(&rng, 0.0, 6.28),
           .qrm_phase = rand_range(&rng, 0.0, 6.28),
           .real_gain = rand_range(&rng, 0.6, 1.5),
@@ -421,7 +427,7 @@ int main(int argc, char **argv) {
       bin = (bin < 5) ? 5 : ((bin >= NUM_BINS - 5) ? NUM_BINS - 6 : bin);
       dec->ring_fill = dec->corr_head = 0;
       memset(dec->corr_ring, 0, sizeof(dec->corr_ring));
-      StationTracker st;
+      StationTracker st = {0};
       init_tracker(&st, 1, bin, dummy);
       st.kf_freq_hz = fhz + rand_range(&rng, -11.0, 11.0);
       st.verified = st.early_redecoded = st.nn.enabled = 1;
@@ -562,7 +568,7 @@ int main(int argc, char **argv) {
         if (fd - clip >= 15.0)
           fd -= clip;
       }
-      int glitch_mode = (tgt_m == 2) ? (n % 3) : -1;
+      int glitch_mode = (tgt_m == 2) ? (int)(rng_next(&rng) % 3u) : -1;
       if (glitch_mode == 0) {
         sc.sig_amp = 0.0;
         sc.qrm_on = 1;
@@ -614,7 +620,7 @@ int main(int argc, char **argv) {
       gaps[cnt++] = cur_g;
       recs[n].mark_y = tgt_m;
       recs[n].gap_y = tgt_g;
-      recs[n].char_y = is_glitch ? -1 : tgt_c;
+      recs[n].char_y = (is_glitch || tgt_g == 0) ? -1 : tgt_c;
       nn_morse_export_window(&st.nn, recs[n].x_mark);
       recs[n].tf_mark[0] = logf((float)st.est_dot_ms) - 3.9f;
       recs[n].tf_mark[1] = st.qrm_collision ? 1.0f : 0.0f;
