@@ -4,6 +4,7 @@ set -euo pipefail
 export CWSKIMMER_NO_ONLINE_VERIFY=1
 export DISPLAY="${DISPLAY:-}"
 TEST_DIR="${TEST_DIR:-tests}"
+TEST_DB="${TEST_DB:-$TEST_DIR/MASTER.SCP}"
 SKIMMER="${SKIMMER:-./skimmer}"
 TSAN_BIN="${TSAN_BIN:-./skimmer-tsan}"
 IARU_WAV="$TEST_DIR/Winrad_20090913_202519Z_7020kHz.wav"
@@ -38,7 +39,7 @@ run_tracks() {
   )
   for entry in "${tracks[@]}"; do
     local wav="${entry%%:*}" calls="${entry#*:}"
-    out=$("$SKIMMER" -q $flag --lua scripts/general.lua "$TEST_DIR/$wav" 2>&1)
+    out=$("$SKIMMER" -q -d "$TEST_DB" $flag --lua scripts/general.lua "$TEST_DIR/$wav" 2>&1)
     if ! msg=$(check_tokens "$out" $calls); then
       fail "$mode-tracks ($wav)" "$msg"; return 0
     fi
@@ -48,7 +49,7 @@ run_tracks() {
 
 run_contest() {
   local mode="$1" flag="$2" t0=$SECONDS out msg
-  out=$("$SKIMMER" -q $flag --lua scripts/contest.lua "$CONTEST_WAV" 2>&1)
+  out=$("$SKIMMER" -q -d "$TEST_DB" $flag --lua scripts/contest.lua "$CONTEST_WAV" 2>&1)
   echo "$out"
   if grep -Eq '\[SPOT.?\] W4AA ' <<<"$out"; then
     fail "$mode-contest" "false worked-station spot W4AA"; return 0
@@ -71,7 +72,7 @@ run_contest() {
 run_iaru() {
   local name="$1" flags="$2" min_spots="$3" max_spots="$4" min_scp="$5" min_ver="$6"
   local t0=$SECONDS out spots scp_spots sp_ver sp_all total_ver hamdb
-  out=$("$SKIMMER" -q $flags --lua scripts/iaru.lua "$IARU_WAV" 2>&1) || true
+  out=$("$SKIMMER" -q -d "$TEST_DB" $flags --lua scripts/iaru.lua "$IARU_WAV" 2>&1) || true
   spots=$(grep -E '\[SPOT.?\] ' <<<"$out" | awk '{print $3}' | sort -u | wc -l || true)
   scp_spots=$(grep -E '\[SPOT\*\] ' <<<"$out" | awk '{print $3}' | sort -u | wc -l || true)
   sp_ver=$(grep -E '\[S&P\*\] ' <<<"$out" | awk '{print $3}' | sort -u | wc -l || true)
@@ -93,7 +94,7 @@ run_tsan() {
   local t0=$SECONDS
   rm -f tsan.log.* /tmp/tsan_ctc.bin
   TSAN_OPTIONS="halt_on_error=0 log_path=tsan.log" \
-    "$TSAN_BIN" -q --nn --telnet 7399 --dump-ctc-data /tmp/tsan_ctc.bin \
+    "$TSAN_BIN" -q -d "$TEST_DB" --nn --telnet 7399 --dump-ctc-data /tmp/tsan_ctc.bin \
     --lua scripts/contest.lua "$CONTEST_WAV" >/dev/null
   rm -f /tmp/tsan_ctc.bin
   if ls tsan.log.* >/dev/null 2>&1; then

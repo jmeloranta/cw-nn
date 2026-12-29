@@ -57,8 +57,6 @@ NN_TOOLS = gen_nn_data train_nn_morse gen_wpm_data train_nn_wpm train_nn_rerank 
 NN_HEADERS = nn_weights.h nn_wpm_weights.h nn_rerank_weights.h nn_acq_weights.h
 TOOL_C = $(addsuffix .c,$(NN_TOOLS)) $(addsuffix .c,$(TESTS))
 
-SCP_URL ?= https://supercheckpartial.com
-SCP_TEST_CALLS ?= OL9HQ IR3Z GB7HQ RK4FWX
 
 TARGET = skimmer
 
@@ -110,10 +108,10 @@ nn_ctc_weights.h: | train_nn_ctc nn_ctc_data.bin
 	rm -f $@ && ./train_nn_ctc nn_ctc_data.bin 28
 endif
 
-real_iaru.bin: $(TARGET) $(TEST_DIR)/Winrad_20090913_202519Z_7020kHz.wav
+real_iaru.bin: $(TARGET) $(TEST_DIR)/MASTER.SCP $(TEST_DIR)/Winrad_20090913_202519Z_7020kHz.wav
 	@set -e; \
 	echo "=== Capturing verified off-air CTC sequences -> $@ ==="; \
-	CWSKIMMER_NO_ONLINE_VERIFY=1 ./$(TARGET) -q --no-nb --nn --hybrid-spots \
+	CWSKIMMER_NO_ONLINE_VERIFY=1 ./$(TARGET) -q -d $(TEST_DIR)/MASTER.SCP --no-nb --nn --hybrid-spots \
 		--iq --iq-offset -24 --dump-ctc-data $@.tmp \
 		--lua scripts/iaru.lua $(TEST_DIR)/Winrad_20090913_202519Z_7020kHz.wav >/dev/null; \
 	mv -f $@.tmp $@; \
@@ -201,19 +199,7 @@ iaru-contest-test nn-iaru-contest-test iaru-fullband-test: $(TARGET) $(TEST_DIR)
 	@TEST_DIR=$(TEST_DIR) bash $(TEST_DIR)/run_tests.sh $@
 
 update-scp:
-	@set -e; \
-	echo "[SCP] Fetching latest MASTER.SCP from $(SCP_URL)..."; \
-	curl -fsSL -H "Accept: text/plain" -A "cwskimmer-makefile" "$(SCP_URL)" -o MASTER.SCP.tmp; \
-	if head -n 5 MASTER.SCP.tmp | grep -Eiq '<!doctype|<html'; then \
-		echo "[SCP] FAIL: downloaded HTML instead of MASTER.SCP from $(SCP_URL)"; \
-		rm -f MASTER.SCP.tmp; \
-		exit 1; \
-	fi; \
-	tr -d '\r' < MASTER.SCP.tmp > MASTER.SCP.clean; \
-	for c in $(SCP_TEST_CALLS); do echo "$$c" >> MASTER.SCP.clean; done; \
-	awk 'NF && !seen[$$0]++' MASTER.SCP.clean > MASTER.SCP; \
-	rm -f MASTER.SCP.tmp MASTER.SCP.clean; \
-	echo "[SCP] Updated MASTER.SCP ($$(wc -l < MASTER.SCP) lines, ensured: $(SCP_TEST_CALLS))"
+	@python3 -c 'import urllib.request; from pathlib import Path; urls = ["https://www.supercheckpartial.com" + "/MASTER.SCP", "https://supercheckpartial.com" + "/MASTER.SCP"]; fetch = lambda u: urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "cw-nn-makefile/1.0", "Accept": "text/plain"}), timeout=30).read().decode("utf-8", "ignore"); raw = next((r for u in urls for r in [fetch(u)] if r and not r.lstrip().startswith("<")), ""); assert raw, "Failed to download MASTER.SCP"; seen = set(); lines = [ln.strip() for ln in raw.splitlines() if ln.strip() and not ln.strip().startswith(("#", "!")) and not (ln.strip() in seen or seen.add(ln.strip()))]; Path("MASTER.SCP").write_text(chr(10).join(lines) + chr(10)); print(f"[SCP] Updated MASTER.SCP ({len(lines)} lines)")'
 
 format:
 	@command -v clang-format >/dev/null && clang-format -i $(APP_C) $(APP_H) $(TOOL_C) || echo "clang-format not installed"
@@ -257,7 +243,7 @@ distclean: clean clean-weights
 
 zip:
 	rm -f cw-nn.zip
-	zip -q cw-nn.zip *.c *.h scripts/*.lua tests/*.c tests/*.sh MASTER.SCP README.md Makefile
+	zip -q cw-nn.zip *.c *.h scripts/*.lua tests/*.c tests/*.sh tests/MASTER.SCP MASTER.SCP README.md Makefile
 	@echo "Created cw-nn.zip ($$(du -h cw-nn.zip | cut -f1))"
 
 help:
