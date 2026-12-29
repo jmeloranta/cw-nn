@@ -457,6 +457,21 @@ static int find_best_peak_bin(const DecoderState *state,
         residual_mags[b] <= residual_mags[b + 5] * s5)
       continue;
 
+    /* Suppress Hann spectral-skirt / keying-splatter ghosts within +-3.5 kHz
+     * of a dominant (>= +33 dB) carrier */
+    int skirt_ghost = 0;
+    int k0 = (b > 60) ? (b - 60) : 0;
+    int k1 = (b + 60 < nbins) ? (b + 60) : (nbins - 1);
+    double skirt_limit = residual_mags[b] * 45.0;
+    for (int k = k0; k <= k1; k++) {
+      if (abs(k - b) >= 6 && state->display_spectrum[k] > skirt_limit) {
+        skirt_ghost = 1;
+        break;
+      }
+    }
+    if (skirt_ghost)
+      continue;
+
     if (!heur_ok && use_nn_acq) {
       float patch[NN_ACQ_FRAMES][NN_ACQ_BINS];
       int half_f = NN_ACQ_BINS / 2;
