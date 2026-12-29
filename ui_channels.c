@@ -27,6 +27,10 @@ struct UiChannels {
 
   GtkWidget *spots_list;
   GtkWidget *spots_count_lbl;
+  GtkWidget *spot_rows[MAX_SPOTS];
+  GtkWidget *spot_lbls[MAX_SPOTS];
+  char last_spot_markup[MAX_SPOTS][320];
+  int last_spot_slot[MAX_SPOTS];
   int last_spot_sig;
   int last_spot_has_rf;
 };
@@ -119,24 +123,18 @@ static void rebuild_spots_panel(UiChannels *ch, int has_rf) {
     order[k] = slot;
   }
 
-  GtkWidget *child;
-  while ((child = gtk_widget_get_first_child(ch->spots_list)) != NULL)
-    gtk_list_box_remove(GTK_LIST_BOX(ch->spots_list), child);
-
   char hdr_buf[32];
   snprintf(hdr_buf, sizeof(hdr_buf), "Spots (%d)", limit);
   gtk_label_set_text(GTK_LABEL(ch->spots_count_lbl), hdr_buf);
-  for (int k = 0; k < limit; k++) {
-    const DxSpot *sp = &copy[k];
-    if (sp->callsign[0] == '\0')
+  for (int k = 0; k < MAX_SPOTS; k++) {
+    if (k >= limit || copy[k].callsign[0] == '\0') {
+      if (gtk_widget_get_visible(ch->spot_rows[k]))
+        gtk_widget_set_visible(ch->spot_rows[k], FALSE);
+      ch->last_spot_markup[k][0] = '\0';
+      ch->last_spot_slot[k] = -1;
       continue;
-
-    GtkWidget *row_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
-    gtk_widget_set_margin_start(row_box, 4);
-    gtk_widget_set_margin_end(row_box, 4);
-    gtk_widget_set_margin_top(row_box, 2);
-    gtk_widget_set_margin_bottom(row_box, 2);
-
+    }
+    const DxSpot *sp = &copy[k];
     char *esc_call = g_markup_escape_text(sp->callsign, -1);
     char *esc_time = g_markup_escape_text(sp->time_str, -1);
 
@@ -161,17 +159,17 @@ static void rebuild_spots_panel(UiChannels *ch, int has_rf) {
     g_free(esc_call);
     g_free(esc_time);
 
-    GtkWidget *lbl = gtk_label_new(NULL);
-    gtk_label_set_markup(GTK_LABEL(lbl), markup);
-    gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
-    gtk_widget_set_hexpand(lbl, TRUE);
-    gtk_box_append(GTK_BOX(row_box), lbl);
-
-    GtkWidget *list_row = gtk_list_box_row_new();
-    gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(list_row), row_box);
-    g_object_set_data(G_OBJECT(list_row), "spot-idx",
-                      GINT_TO_POINTER(order[k]));
-    gtk_list_box_append(GTK_LIST_BOX(ch->spots_list), list_row);
+    if (strcmp(ch->last_spot_markup[k], markup) != 0) {
+      gtk_label_set_markup(GTK_LABEL(ch->spot_lbls[k]), markup);
+      snprintf(ch->last_spot_markup[k], sizeof(ch->last_spot_markup[k]), "%s", markup);
+    }
+    if (ch->last_spot_slot[k] != order[k]) {
+      g_object_set_data(G_OBJECT(ch->spot_rows[k]), "spot-idx",
+                        GINT_TO_POINTER(order[k]));
+      ch->last_spot_slot[k] = order[k];
+    }
+    if (!gtk_widget_get_visible(ch->spot_rows[k]))
+      gtk_widget_set_visible(ch->spot_rows[k], TRUE);
   }
 }
 
@@ -285,6 +283,22 @@ UiChannels *ui_channels_create(GtkWidget *parent, DecoderState *state) {
                               "Click any spot to tune monitor audio");
   g_signal_connect(ch->spots_list, "row-activated",
                    G_CALLBACK(on_spot_row_activated), ch);
+  for (int k = 0; k < MAX_SPOTS; k++) {
+    ch->last_spot_slot[k] = -1;
+    GtkWidget *row_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    gtk_widget_set_margin_start(row_box, 4);
+    gtk_widget_set_margin_end(row_box, 4);
+    gtk_widget_set_margin_top(row_box, 2);
+    gtk_widget_set_margin_bottom(row_box, 2);
+    ch->spot_lbls[k] = gtk_label_new(NULL);
+    gtk_label_set_xalign(GTK_LABEL(ch->spot_lbls[k]), 0.0f);
+    gtk_widget_set_hexpand(ch->spot_lbls[k], TRUE);
+    gtk_box_append(GTK_BOX(row_box), ch->spot_lbls[k]);
+    ch->spot_rows[k] = gtk_list_box_row_new();
+    gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(ch->spot_rows[k]), row_box);
+    gtk_widget_set_visible(ch->spot_rows[k], FALSE);
+    gtk_list_box_append(GTK_LIST_BOX(ch->spots_list), ch->spot_rows[k]);
+  }
   gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(spots_scroll),
                                 ch->spots_list);
   return ch;

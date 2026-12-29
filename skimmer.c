@@ -446,6 +446,8 @@ const char *__tsan_default_suppressions(void) {
 #endif
 
 int main(int argc, char **argv) {
+  setenv("OMP_WAIT_POLICY", "PASSIVE", 0);
+  setenv("GOMP_SPINCOUNT", "100", 0);
   struct sigaction sa;
 #ifdef _OPENMP
   setenv("OMP_WAIT_POLICY", "PASSIVE", 0);

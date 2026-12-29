@@ -111,7 +111,7 @@ static void step_station_group(DecoderState *state, const double *raw_mags,
   double snap_mags[NUM_BINS];
   memcpy(snap_mags, residual_mags, sizeof(snap_mags));
 
-#pragma omp parallel for schedule(static) if (active_cnt >= 24)
+#pragma omp parallel for schedule(static) if (active_cnt >= 48)
   for (int k = 0; k < active_cnt; k++) {
     int i = active_idx[k];
     StationTracker *st = &state->stations[i];
@@ -335,10 +335,16 @@ void process_fft_frame(DecoderState *state, double step_ms) {
     effective_sql = 15.0;
 
   if (run_fft) {
-    double instant_local[NUM_BINS];
+    static double cached_local[NUM_BINS];
+    static int cached_local_nbins = 0;
+    static unsigned int local_nf_tick = 0;
     double instant_noise =
         estimate_band_noise(mags + noise_start, nbins - noise_start, NULL);
-    estimate_local_band_noise(mags, instant_local, nbins, instant_noise);
+    if (cached_local_nbins != nbins || (local_nf_tick++ & 3u) == 0) {
+      estimate_local_band_noise(mags, cached_local, nbins, instant_noise);
+      cached_local_nbins = nbins;
+    }
+    const double *instant_local = cached_local;
 
     if (state->avg_noise_floor == 0.0) {
       state->avg_noise_floor = instant_noise;
