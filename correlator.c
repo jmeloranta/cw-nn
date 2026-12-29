@@ -59,7 +59,7 @@ double eval_station_correlator_snr(const DecoderState *state,
                                    const StationSnap *snap, int st_idx,
                                    StationTracker *st, double dt_s) {
   double dphi = (2.0 * M_PI * st->kf_freq_hz) / SAMPLE_RATE;
-  st->iq_phase = fmod(st->iq_phase + dphi * HOP_SIZE, 2.0 * M_PI);
+  st->iq_phase = fmod(st->iq_phase - dphi * HOP_SIZE, 2.0 * M_PI);
   if (st->iq_phase < 0.0)
     st->iq_phase += 2.0 * M_PI;
 

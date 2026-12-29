@@ -281,7 +281,7 @@ static double compute_subhop_iq_feats(const DecoderState *dec, int ws,
 static double probe_mag_long_at(const DecoderState *dec, double freq_hz,
                                 double end_phase, double *oi, double *oq) {
   double dphi = (2.0 * M_PI * freq_hz) / SAMPLE_RATE;
-  double start_phase = end_phase - dphi * (CORR_WIN_SIZE - WIN_SIZE);
+  double start_phase = end_phase + dphi * (CORR_WIN_SIZE - WIN_SIZE);
   double sp = dphi * SIM_STRIDE;
   double wsr = cos(sp), wsi = -sin(sp);
   double wr = cos(start_phase), wi = sin(start_phase);
@@ -390,7 +390,7 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
     }
     bins5[k] = hypot(s1 - s2 * g_gz_cos[idx], s2 * g_gz_sin[idx]) * SIM_STRIDE;
   }
-  st->iq_phase = fmod(st->iq_phase + dphi * HOP_SIZE, 2.0 * M_PI);
+  st->iq_phase = fmod(st->iq_phase - dphi * HOP_SIZE, 2.0 * M_PI);
 
   double contrast = (st->env_low > 1e-6 && st->env_high > 0.0)
                         ? (st->env_high / st->env_low)

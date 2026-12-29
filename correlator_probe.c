@@ -93,7 +93,7 @@ static double eval_subhop_on_frac(const float *win_buf, double freq_hz,
   for (int s = 0; s < slices; s++) {
     int off = c0 + s * slen;
     double si = 0.0, sq = 0.0;
-    correlate_samples(win_buf, NULL, slen, off, WIN_SIZE, iq_phase - dphi * off,
+    correlate_samples(win_buf, NULL, slen, off, WIN_SIZE, iq_phase + dphi * off,
                       dphi, &si, &sq);
     double e = si * si + sq * sq;
     e_sum += e;
@@ -120,7 +120,7 @@ static void subtract_long_win_qrm(const DecoderState *state,
   for (int c = 0; c < n_cands; c++) {
     const StationSnap *qrm = cands[c];
     double q_dphi = (2.0 * M_PI * qrm->freq_hz) / SAMPLE_RATE;
-    double q_p0 = qrm->iq_phase - q_dphi * (CORR_WIN_SIZE - WIN_SIZE);
+    double q_p0 = qrm->iq_phase + q_dphi * (CORR_WIN_SIZE - WIN_SIZE);
     double qi = 0.0, qq = 0.0;
     correlate_samples(state->corr_ring, state->corr_hann_window, CORR_WIN_SIZE,
                       start_idx, PRETRIG_RING_SIZE, q_p0, q_dphi, &qi, &qq);
@@ -130,7 +130,7 @@ static void subtract_long_win_qrm(const DecoderState *state,
     double amp_i = qi * amp_scale;
     double amp_q = qq * amp_scale;
     double delta_dphi = q_dphi - target_dphi;
-    double step_phi = delta_dphi * SIC_STRIDE;
+    double step_phi = -delta_dphi * SIC_STRIDE;
     double c_step_r = cos(step_phi), c_step_i = sin(step_phi);
     double cr = cos(q_p0 - target_p0), ci = sin(q_p0 - target_p0);
     double kr = 0.0, ki = 0.0;
@@ -159,7 +159,7 @@ static double eval_probe_mag_buf(const DecoderState *state,
   double sum_i = 0.0, sum_q = 0.0;
 
   if (use_long_win) {
-    double start_phase = iq_phase - dphi * (CORR_WIN_SIZE - WIN_SIZE);
+    double start_phase = iq_phase + dphi * (CORR_WIN_SIZE - WIN_SIZE);
     int start_idx = (state->corr_head + PRETRIG_RING_SIZE - CORR_WIN_SIZE) %
                     PRETRIG_RING_SIZE;
     correlate_samples(state->corr_ring, state->corr_hann_window, CORR_WIN_SIZE,
@@ -205,7 +205,7 @@ static void build_clean_waveform(const DecoderState *state,
 
       for (int b = 0; b < SIC_SUB_BLOCKS; b++) {
         int off = b * SIC_SUB_LEN;
-        double p0 = qrm->iq_phase - dphi * off;
+        double p0 = qrm->iq_phase + dphi * off;
         double qi = 0.0, qq = 0.0;
         correlate_samples(clean_buf, NULL, SIC_SUB_LEN, off, WIN_SIZE, p0, dphi,
                           &qi, &qq);
@@ -261,7 +261,7 @@ double correlator_eval_3probe(const DecoderState *state,
       int off = b * SIC_SUB_LEN;
       double si = 0.0, sq = 0.0;
       correlate_samples(win_buf, NULL, SIC_SUB_LEN, off, WIN_SIZE,
-                        st->iq_phase - dphi * off, dphi, &si, &sq);
+                        st->iq_phase + dphi * off, dphi, &si, &sq);
       si_arr[b] = si;
       sq_arr[b] = sq;
       tot_i += si;
@@ -365,7 +365,7 @@ void correlator_eval_5probe_iq(const DecoderState *state,
     double dphi = (2.0 * M_PI * f) / SAMPLE_RATE;
     double si = 0.0, sq = 0.0;
     if (use_long_win) {
-      double start_phase = st->iq_phase - dphi * (CORR_WIN_SIZE - WIN_SIZE);
+      double start_phase = st->iq_phase + dphi * (CORR_WIN_SIZE - WIN_SIZE);
       int start_idx = (state->corr_head + PRETRIG_RING_SIZE - CORR_WIN_SIZE) %
                       PRETRIG_RING_SIZE;
       correlate_samples(state->corr_ring, state->corr_hann_window,
