@@ -187,6 +187,23 @@ make USE_GGML=1
 make train-acq
 ```
 
+### Manual Annotation & Fine-Tuning Workflow
+1. **Record & Annotate Live:** Enable `Rec` in the GTK4 toolbar (or `--record`),
+   tune the monitor passband onto a target station, type the true callsign/text
+   into `Call @ RX...`, and click `Log` right after the transmission ends to
+   record `<capture>.wav` + `<capture>.wav.ann`.
+2. **Extract Windows:** Convert `.ann` annotations into `real_manual.bin`
+   (appends across multiple captures):
+   ```bash
+   ./skimmer --extract-ann <capture>.wav
+   # or: make extract-ann WAV=<capture>.wav
+   ```
+3. **Fine-Tune Weights:** Copy `real_manual.bin` to your training machine and
+   mix it into CTC fine-tuning (`--mix real_manual.bin --mix-pct 20`):
+   ```bash
+   ./train_nn_ctc nn_ctc_dx.bin 8 --finetune --in-ctc weights/dx.ctc --out-ctc weights/dx.ctc --mix real_manual.bin --mix-pct 20
+   ```
+
 ## Usage
 
 ```bash
