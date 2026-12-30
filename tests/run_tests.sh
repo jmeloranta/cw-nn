@@ -9,6 +9,7 @@ SKIMMER="${SKIMMER:-./skimmer}"
 TSAN_BIN="${TSAN_BIN:-./skimmer-tsan}"
 IARU_WAV="$TEST_DIR/Winrad_20090913_202519Z_7020kHz.wav"
 CONTEST_WAV="$TEST_DIR/test_contest.wav"
+DX_WAV="$TEST_DIR/test_dx.wav"
 SUITE="${1:-check-all}"
 PASS=0
 FAIL=0
@@ -103,11 +104,29 @@ run_tsan() {
   pass "TSAN TEST (0 data races detected)" "$((SECONDS - t0))"
 }
 
+run_dx() {
+  local mode="$1" flag="$2" min_hits="$3" t0=$SECONDS out hits=0
+  out=$("$SKIMMER" -q -d "$TEST_DB" $flag --mode dx "$DX_WAV" 2>&1)
+  echo "$out"
+  for call in VP8LP 3Y0J ZL7DX VK9XY; do
+    if grep -Eq "\[SPOT.?\] $call " <<<"$out"; then
+      hits=$((hits + 1))
+    fi
+  done
+  if (( hits < min_hits )); then
+    fail "$mode-dx-test" "spotted $hits/4 weak DX calls (min $min_hits)"; return 0
+  fi
+  pass "${mode^^} WEAK-DX TEST ($hits/4 QSB/flutter DX stations spotted)" "$((SECONDS - t0))"
+}
+
 case "$SUITE" in
   tests)                run_tracks viterbi "--no-nn" ;;
   nn-tests)             run_tracks nn "--nn" ;;
   contest-test)         run_contest viterbi "--no-nn" ;;
   nn-contest-test)      run_contest nn "--nn" ;;
+  viterbi-dx-test)      run_dx viterbi "--no-nn" 2 ;;
+  nn-dx-test)           run_dx nn "--nn" 3 ;;
+  dx-test)              run_dx viterbi "--no-nn" 2; run_dx nn "--nn" 3 ;;
   iaru-contest-test)    run_iaru "VITERBI IARU" "--no-nb --no-nn --iq" 22 90 24 40 ;;
   nn-iaru-contest-test) run_iaru "NN IARU" "--no-nb --nn --iq" 18 80 17 34 ;;
   iaru-fullband-test)   run_iaru "VITERBI FULLBAND 48kHz IARU" "--no-nb --no-nn --iq --iq-offset -24" 28 999 26 48 ;;
@@ -120,6 +139,8 @@ case "$SUITE" in
     run_iaru "NN IARU" "--no-nb --nn --iq" 18 80 17 34 ;;
   all)
     "$0" check-all
+    run_dx viterbi "--no-nn" 2
+    run_dx nn "--nn" 3
     run_iaru "VITERBI FULLBAND 48kHz IARU" "--no-nb --no-nn --iq --iq-offset -24" 28 999 26 48
     run_iaru "NN FULLBAND 48kHz IARU" "--no-nb --nn --iq --iq-offset -24" 25 999 24 42 ;;
   *) echo "Unknown suite: $SUITE"; exit 2 ;;

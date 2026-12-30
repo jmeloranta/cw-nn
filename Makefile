@@ -51,8 +51,8 @@ APP_H = skimmer.h dsp.h dsp_internal.h correlator_internal.h morse.h morse_inter
 OBJS = $(APP_C:.c=.o)
 DEPS = $(OBJS:.o=.d)
 
-TESTS = $(addprefix $(TEST_DIR)/,gen_test1 gen_test2 gen_test3 gen_test4 gen_test5 gen_test6 gen_test7 gen_test8 gen_contest_test)
-WAVS = $(addprefix $(TEST_DIR)/,test_track1.wav test_track2.wav test_track3.wav test_track4.wav test_track5.wav test_track6.wav test_track7.wav test_track8.wav test_contest.wav)
+TESTS = $(addprefix $(TEST_DIR)/,gen_test1 gen_test2 gen_test3 gen_test4 gen_test5 gen_test6 gen_test7 gen_test8 gen_contest_test gen_dx_test)
+WAVS = $(addprefix $(TEST_DIR)/,test_track1.wav test_track2.wav test_track3.wav test_track4.wav test_track5.wav test_track6.wav test_track7.wav test_track8.wav test_contest.wav test_dx.wav)
 NN_TOOLS = gen_nn_data train_nn_morse gen_wpm_data train_nn_wpm train_nn_rerank gen_ctc_data train_nn_ctc gen_acq_data train_nn_acq
 NN_HEADERS = nn_weights.h nn_wpm_weights.h nn_rerank_weights.h nn_acq_weights.h
 TOOL_C = $(addsuffix .c,$(NN_TOOLS)) $(addsuffix .c,$(TESTS))
@@ -91,6 +91,12 @@ $(TEST_DIR)/gen_contest_test: $(TEST_DIR)/gen_contest_test.c
 	$(CC) -O2 -Wall -Wextra -std=c11 -o $@ $< -lm
 
 $(TEST_DIR)/test_contest.wav: $(TEST_DIR)/gen_contest_test
+	cd $(TEST_DIR) && ./$(notdir $<)
+
+$(TEST_DIR)/gen_dx_test: $(TEST_DIR)/gen_dx_test.c
+	$(CC) -O2 -Wall -Wextra -std=c11 -o $@ $< -lm
+
+$(TEST_DIR)/test_dx.wav: $(TEST_DIR)/gen_dx_test
 	cd $(TEST_DIR) && ./$(notdir $<)
 
 # --- CTC Dataset, Training & Off-Air Fine-Tuning (Manual Only) ---
@@ -217,7 +223,7 @@ test: tests
 tests nn-tests check-all: $(TARGET) $(WAVS)
 	@TEST_DIR=$(TEST_DIR) bash $(TEST_DIR)/run_tests.sh $@
 
-contest-test nn-contest-test: $(TARGET) $(TEST_DIR)/test_contest.wav
+dx-test viterbi-dx-test nn-dx-test: $(TARGET) $(TEST_DIR)/test_dx.wav
 	@TEST_DIR=$(TEST_DIR) bash $(TEST_DIR)/run_tests.sh $@
 
 iaru-contest-test nn-iaru-contest-test iaru-fullband-test nn-iaru-fullband-test: $(TARGET) $(TEST_DIR)/Winrad_20090913_202519Z_7020kHz.wav
@@ -281,4 +287,4 @@ help:
 	@echo "  Testing: tests | nn-tests | contest-test | nn-contest-test | iaru-contest-test | nn-iaru-contest-test | iaru-fullband-test | nn-iaru-fullband-test | check-all | tsan-test"
 	@echo "  NN/Data: train | train-ctc | real_iaru.bin | finetune-ctc | train-acq | clean-weights | update-scp"
 
-.PHONY: all clean distclean clean-weights test tests nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test iaru-fullband-test nn-iaru-fullband-test check-all update-scp format zip train train-ctc finetune-ctc train-acq tsan tsan-test help
+.PHONY: all clean distclean clean-weights test tests nn-tests contest-test nn-contest-test dx-test viterbi-dx-test nn-dx-test iaru-contest-test nn-iaru-contest-test iaru-fullband-test nn-iaru-fullband-test check-all update-scp format zip train train-ctc finetune-ctc train-acq tsan tsan-test help
