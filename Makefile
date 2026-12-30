@@ -202,7 +202,7 @@ tests nn-tests check-all: $(TARGET) $(WAVS)
 contest-test nn-contest-test: $(TARGET) $(TEST_DIR)/test_contest.wav
 	@TEST_DIR=$(TEST_DIR) bash $(TEST_DIR)/run_tests.sh $@
 
-iaru-contest-test nn-iaru-contest-test iaru-fullband-test: $(TARGET) $(TEST_DIR)/Winrad_20090913_202519Z_7020kHz.wav
+iaru-contest-test nn-iaru-contest-test iaru-fullband-test nn-iaru-fullband-test: $(TARGET) $(TEST_DIR)/Winrad_20090913_202519Z_7020kHz.wav
 	@TEST_DIR=$(TEST_DIR) bash $(TEST_DIR)/run_tests.sh $@
 
 update-scp:
@@ -256,7 +256,7 @@ zip:
 help:
 	@echo "CW Skimmer Build & Maintenance Targets:"
 	@echo "  Build:   all (USE_GGML=1 for Vulkan/GPU) | tsan | clean | distclean | format | zip"
-	@echo "  Testing: tests | nn-tests | contest-test | nn-contest-test | iaru-contest-test | nn-iaru-contest-test | iaru-fullband-test | check-all | tsan-test"
+	@echo "  Testing: tests | nn-tests | contest-test | nn-contest-test | iaru-contest-test | nn-iaru-contest-test | iaru-fullband-test | nn-iaru-fullband-test | check-all | tsan-test"
 	@echo "  NN/Data: train | train-ctc | real_iaru.bin | finetune-ctc | train-acq | clean-weights | update-scp"
 
-.PHONY: all clean distclean clean-weights test tests nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test iaru-fullband-test check-all update-scp format zip train train-ctc finetune-ctc train-acq tsan tsan-test help
+.PHONY: all clean distclean clean-weights test tests nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test iaru-fullband-test nn-iaru-fullband-test check-all update-scp format zip train train-ctc finetune-ctc train-acq tsan tsan-test help
