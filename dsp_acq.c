@@ -526,6 +526,7 @@ static int alloc_station_slot(DecoderState *state, int *bin_cooldown,
         force ? 85.0 : (state->stations[j].verified ? 155.0 : 130.0);
     if (fabs(cand_hz - state->stations[j].kf_freq_hz) < min_sep) {
       if (force || (!state->stations[j].verified &&
+                    state->stations[j].text_len == 0 &&
                     state->stations[j].early_buf_len == 0 &&
                     !state->stations[j].is_tone_active &&
                     best_score > state->stations[j].last_frame_snr * 1.5)) {

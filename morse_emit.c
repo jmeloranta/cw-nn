@@ -305,10 +305,14 @@ static void emit_single_token(DecoderState *state, StationTracker *st,
       int call_ok =
           is_call && digit_cnt <= 2 && !glued_prev &&
           (in_calldb_or_base(corrected) || (len_ok && st->valid_elements >= 8));
+      int general_mode = (nn_morse_get_beam_mode() == NN_BEAM_MODE_GENERAL);
       int kw_ok = is_strong_verify_abbrev(corrected) &&
                   (st->valid_elements >= 4 ||
                    (st->early_redecoded && strcmp(corrected, "CQ") == 0));
-      if (call_ok || kw_ok)
+      int ragchew_ok = general_mode && !short_non_abbrev &&
+                      (st->valid_elements >= 8 ||
+                       (is_abbrev && wlen >= 2 && st->valid_elements >= 4));
+      if (call_ok || kw_ok || ragchew_ok)
         st->verified = 1;
     }
     append_char_display(st, corrected[i]);

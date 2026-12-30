@@ -306,12 +306,18 @@ void process_station_morse(DecoderState *state, StationTracker *st,
       flush_station_log(state, st);
   }
 
+  int general_mode = (nn_morse_get_beam_mode() == NN_BEAM_MODE_GENERAL);
   static const double k_verified_timeout_ms =
       (TRACKER_TIMEOUT_MS > 9000.0) ? TRACKER_TIMEOUT_MS : 9000.0;
+  double ver_to = general_mode
+                      ? ((k_verified_timeout_ms > 16000.0) ? k_verified_timeout_ms
+                                                           : 16000.0)
+                      : k_verified_timeout_ms;
+  double cand_to = general_mode ? 5500.0 : 2400.0;
   double timeout_ms = st->verified
-                          ? k_verified_timeout_ms
+                          ? ver_to
                           : ((st->early_redecoded && st->valid_elements >= 2)
-                                 ? 2400.0
+                                 ? cand_to
                                  : CANDIDATE_TIMEOUT_MS);
   if (st->time_since_last_tone >= timeout_ms) {
     flush_station_log(state, st);
