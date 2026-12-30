@@ -15,10 +15,10 @@
 #define MON_IN_MASK (MON_IN_RING - 1)
 #define MON_DECIM (SAMPLE_RATE / MON_RATE)
 #define MON_PITCH_HZ 650.0
-#define MON_PREFILL 48000    /* 1.0 s initial jitter buffer at 48 kHz */
-#define MON_REBUFFER 2400    /* 50 ms quick recovery cushion after underrun */
-#define MON_LOW_WATER 21600  /* 450 ms: gently expand to prevent drain */
-#define MON_HIGH_WATER 43200 /* 900 ms: gently contract to prevent lag */
+#define MON_PREFILL 12000    /* 250 ms initial jitter buffer at 48 kHz */
+#define MON_REBUFFER 3600    /* 75 ms quick recovery cushion after underrun */
+#define MON_LOW_WATER 6000   /* 125 ms: gently expand to prevent drain */
+#define MON_HIGH_WATER 18000 /* 375 ms: gently contract to prevent lag */
 
 static pthread_mutex_t g_mon_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_in_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -280,7 +280,7 @@ static void mon_process_block(const float *samples, unsigned int frame_count) {
       unsigned int used = h - t;
       double rate_step = 1.0;
       if (started == 1) {
-        double target = 96000.0;
+        double target = 12000.0;
         double err = (target - (double)used) / target;
         if (err > 1.0)
           err = 1.0;
@@ -317,12 +317,12 @@ static void *mon_worker(void *arg) {
     unsigned int t = atomic_load_explicit(&g_in_tail, memory_order_relaxed);
     unsigned int avail = h - t;
 
-    if (avail < 960u) {
+    if (avail < 480u) {
       pthread_mutex_lock(&g_in_lock);
       while (!atomic_load_explicit(&g_thread_stop, memory_order_acquire)) {
         h = atomic_load_explicit(&g_in_head, memory_order_acquire);
         t = atomic_load_explicit(&g_in_tail, memory_order_relaxed);
-        if ((h - t) >= 960u)
+        if ((h - t) >= 480u)
           break;
         struct timespec ts;
         clock_gettime(CLOCK_REALTIME, &ts);
@@ -379,8 +379,8 @@ static void mon_out_start_locked(DecoderState *state) {
   cfg.playback.format = ma_format_f32;
   cfg.playback.channels = 1;
   cfg.sampleRate = MON_RATE;
-  cfg.periodSizeInMilliseconds = 40;
-  cfg.periods = 4;
+  cfg.periodSizeInMilliseconds = 30;
+  cfg.periods = 3;
   cfg.performanceProfile = ma_performance_profile_conservative;
   cfg.dataCallback = mon_cb;
   if (ma_device_init(NULL, &cfg, &g_dev) != MA_SUCCESS) {
