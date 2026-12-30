@@ -404,6 +404,7 @@ static int find_best_peak_bin(const DecoderState *state,
   const double far_r2 = 11.0;
   const double side5_r = 1.25;
   const double sens = 0.98;
+  int is_dx_mode = (strstr(state->profile_script, "dx.lua") != NULL);
   int use_nn_acq = (state->use_nn_decoder && nn_acq_weights_loaded() &&
                     state->frame_count >= NN_ACQ_FRAMES);
   int edge_bins =
@@ -421,10 +422,13 @@ static int find_best_peak_bin(const DecoderState *state,
                         state->acq_accum[b] >= (3.10 * sens * sql_scale));
     int weak_sustained = (inst_snr >= (4.50 * sens * sql_scale) &&
                           state->acq_accum[b] >= (4.20 * sens * sql_scale));
-    int deep_dx = (inst_snr >= (3.85 * sens * sql_scale) &&
-                   state->acq_accum[b] >= (5.60 * sens * sql_scale));
-    int nn_dx = (use_nn_acq && inst_snr >= (3.85 * sens * sql_scale) &&
-                 state->acq_accum[b] >= (4.80 * sens * sql_scale));
+    double dx_snr_m = is_dx_mode ? 3.10 : 3.85;
+    double dx_acc_m = is_dx_mode ? 4.40 : 5.60;
+    double nn_acc_m = is_dx_mode ? 3.80 : 4.80;
+    int deep_dx = (inst_snr >= (dx_snr_m * sens * sql_scale) &&
+                   state->acq_accum[b] >= (dx_acc_m * sens * sql_scale));
+    int nn_dx = (use_nn_acq && inst_snr >= (dx_snr_m * sens * sql_scale) &&
+                 state->acq_accum[b] >= (nn_acc_m * sens * sql_scale));
     if (!strong_onset && !weak_sustained && !deep_dx && !nn_dx)
       continue;
 
@@ -504,7 +508,8 @@ static int find_best_peak_bin(const DecoderState *state,
               (bi >= 0 && bi < nbins) ? state->acq_tf_ring[row][bi] : 0.0f;
         }
       }
-      if (nn_acq_eval_patch(patch) < 0.90f)
+      float acq_min_p = is_dx_mode ? 0.74f : 0.90f;
+      if (nn_acq_eval_patch(patch) < acq_min_p)
         continue;
     }
 
