@@ -54,7 +54,14 @@ function extract_spots(ctx)
   local out = {}
 
   local function in_scp(tok)
-    return has_db and cw.in_scp(tok)
+    if not has_db then
+      return false
+    end
+    if cw.in_scp(tok) then
+      return true
+    end
+    local base = common.split_portable(tok)
+    return base ~= tok and cw.in_scp(base)
   end
 
   local function count_hits(tok)

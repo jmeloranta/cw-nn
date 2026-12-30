@@ -62,7 +62,7 @@ local VALID_PORTABLE_SUF = {
   FF = true, S = true, I = true,
 }
 
-local function is_valid_portable(tok)
+local function is_valid_portable(tok, allow_ext)
   if not tok:find("/", 1, true) then
     return true
   end
@@ -79,21 +79,24 @@ local function is_valid_portable(tok)
   if VALID_PORTABLE_SUF[p2] then
     return true
   end
+  if allow_ext and cw.has_call_shape(p1) and p2:match("^%d[A-Z][A-Z]?$") ~= nil then
+    return true
+  end
   -- Country-prefix portable (e.g. EA8/DL1ABC or VK6/K3LR)
   return #p1 >= 2 and #p1 <= 4 and #p2 >= 4 and cw.has_call_shape(p2)
 end
 
-local function is_spot_call(tok)
+local function is_spot_call(tok, allow_ext)
   if not tok or tok == "" or NON_CALL_WORDS[tok] then
     return false
   end
-  if not is_valid_portable(tok) then
+  if not is_valid_portable(tok, allow_ext) then
     return false
   end
-  return cw.is_spot_call(tok)
+  return cw.is_spot_call(tok, allow_ext)
 end
 
-local function default_parse_exchange(tokens, idx, rst_set)
+local function default_parse_exchange(tokens, idx, rst_set, allow_ext)
   local t1 = tokens[idx + 1]
   if not t1 then return "QSO" end
   local pfx = t1:sub(1, 3)
@@ -103,7 +106,7 @@ local function default_parse_exchange(tokens, idx, rst_set)
   end
   local t2 = tokens[idx + 2]
   if t2 and #t2 >= 1 and #t2 <= 5 and t2 ~= "TU" and t2 ~= "R"
-      and not is_spot_call(t2) then
+      and not is_spot_call(t2, allow_ext) then
     return pfx .. " " .. t2
   end
   return "QSO"
@@ -116,9 +119,10 @@ function M.extract_spots(ctx, opts)
   local cq_start = opts.cq_start or DEFAULT_CQ_START
   local allow_qso = opts.allow_qso_spots == true
   local allow_hq = opts.allow_hq_calls == true
+  local allow_ext = opts.allow_extended_portable == true
   local ex_fallback = allow_qso and (opts.exchange_fallback == true)
   local parse_ex = opts.parse_exchange or function(toks, idx)
-    return default_parse_exchange(toks, idx, rst_set)
+    return default_parse_exchange(toks, idx, rst_set, allow_ext)
   end
 
   local tokens = ctx.tokens or {}
@@ -144,7 +148,7 @@ function M.extract_spots(ctx, opts)
     return c
   end
 
-  if allow_hq and n == s and ended_space and is_spot_call(tokens[s])
+  if allow_hq and n == s and ended_space and is_spot_call(tokens[s], allow_ext)
       and #tokens[s] >= 4 and #tokens[s] <= 6
       and tokens[s]:match("^[A-Z0-9]*[A-Z][A-Z0-9]*%dHQ$") then
     emit(tokens[s], "TEST", true, false)
@@ -155,7 +159,7 @@ function M.extract_spots(ctx, opts)
     local nxt = tokens[i + 1]
     local next_done = (i + 1 < n) or ended_space
 
-    if is_spot_call(tok) then
+    if is_spot_call(tok, allow_ext) then
       local in_db = in_scp_or_base(tok)
       local hits = count_hits(tok)
       local is_hq = allow_hq and (#tok >= 4 and #tok <= 6 and tok:match("^[A-Z0-9]*[A-Z][A-Z0-9]*%dHQ$") ~= nil)
@@ -171,7 +175,7 @@ function M.extract_spots(ctx, opts)
           and (i == s or tokens[i - 1] ~= "DE") then
         emit(tok, "QSO", true, true)
       elseif allow_qso and in_db and next_done and rst_set[nxt:sub(1, 3)]
-          and not (function() for k = s, i - 1 do if is_spot_call(tokens[k]) and tokens[k] ~= tok then return true end end return false end)()
+          and not (function() for k = s, i - 1 do if is_spot_call(tokens[k], allow_ext) and tokens[k] ~= tok then return true end end return false end)()
           and (i == s or tokens[i - 1] ~= "DE")
           and parse_ex(tokens, i) ~= "QSO" then
         emit(tok, "QSO", true, true)
@@ -182,13 +186,13 @@ function M.extract_spots(ctx, opts)
           emit(tok, ex_tag, true, true)
         end
       end
-    elseif next_done and tok == "TU" and is_spot_call(nxt)
+    elseif next_done and tok == "TU" and is_spot_call(nxt, allow_ext)
         and in_scp_or_base(nxt)
         and (i + 2 > n or not rst_set[tokens[i + 2]:sub(1, 3)]) then
       emit(nxt, allow_qso and "TEST" or "S&P", true, true)
     elseif allow_qso and next_done and tok == "DE"
-        and (i == s or is_spot_call(tokens[i - 1]))
-        and is_spot_call(nxt) then
+        and (i == s or is_spot_call(tokens[i - 1], allow_ext))
+        and is_spot_call(nxt, allow_ext) then
       local nxt_in_db = in_scp_or_base(nxt)
       if nxt_in_db then
         emit(nxt, "QSO", true, false)
@@ -203,13 +207,13 @@ function M.extract_spots(ctx, opts)
       local tag = (tok == "TEST") and "TEST" or "CQ"
       while cand_idx <= n and skipped < 6 do
         local ct = tokens[cand_idx]
-        if ct == "DE" or (not is_spot_call(ct) and #ct >= 3
+        if ct == "DE" or (not is_spot_call(ct, allow_ext) and #ct >= 3
                           and ct:sub(-2) == "DE") then
           has_de = true
           cand_idx = cand_idx + 1
           break
         elseif ct == "CQ" or ct == "TEST"
-            or (not is_spot_call(ct) and ct:sub(1, 2) == "CQ")
+            or (not is_spot_call(ct, allow_ext) and ct:sub(1, 2) == "CQ")
             or cw.is_cq_mod(ct) then
           if prog_tags[ct] then tag = ct end
           cand_idx = cand_idx + 1
@@ -221,7 +225,7 @@ function M.extract_spots(ctx, opts)
       local cand = tokens[cand_idx]
       local cand_nxt = tokens[cand_idx + 1]
       local is_rst_reply = cand_nxt ~= nil and rst_set[cand_nxt:sub(1, 3)] == true
-      if cand and is_spot_call(cand) and not is_rst_reply then
+      if cand and is_spot_call(cand, allow_ext) and not is_rst_reply then
         local confirmed, has_end = false, false
         local prog = prog_tags[tag] == true
         local at_end = (cand_idx < n) or ended_space
@@ -251,7 +255,7 @@ function M.extract_spots(ctx, opts)
         if confirmed then
           emit(cand, tag, (has_de and has_end) or (prog and at_end) or cand_is_hq, sub_near)
         elseif cand_idx + 2 <= n
-            and is_spot_call(tokens[cand_idx + 1])
+            and is_spot_call(tokens[cand_idx + 1], allow_ext)
             and (cq_end[tokens[cand_idx + 2]]
                  or (tokens[cand_idx + 2] == tokens[cand_idx + 1]
                      and in_scp_or_base(tokens[cand_idx + 1])))
