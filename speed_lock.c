@@ -276,8 +276,8 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
     double hop_ms = (HOP_SIZE * 1000.0) / SAMPLE_RATE;
     int est_hops =
         (int)llround((double)wlen * (st->est_dot_ms / hop_ms) * 3.0) + 20;
-    if (est_hops < 32)
-      est_hops = 32;
+    if (est_hops < 64)
+      est_hops = 64;
     if (st->nn.ctc_len > est_hops) {
       memmove(st->nn.ctc_frames[0],
               st->nn.ctc_frames[st->nn.ctc_len - est_hops],
@@ -878,6 +878,7 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
         (!st->verified && decoded_word[0] == 'T'))) ||
       has_bad_qmark(decoded_word) || is_sidelobe_dit_chatter(decoded_word)) {
     st->viterbi_len = 0;
+    nn_morse_ctc_reset(&st->nn);
     return;
   }
   emit_word_and_space(state, st, decoded_word, add_word_space);

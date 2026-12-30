@@ -323,10 +323,15 @@ static void iq_ring_push(SpyServerSession *spy, const uint8_t *data,
                          uint32_t len, uint32_t fmt) {
   if (!data || len == 0 || len > SPYSERVER_IQ_RING_BYTES)
     return;
-  atomic_store_explicit(&spy->ring_fmt, fmt, memory_order_relaxed);
   uint32_t h = atomic_load_explicit(&spy->ring_head, memory_order_relaxed);
   uint32_t t = atomic_load_explicit(&spy->ring_tail, memory_order_acquire);
   uint32_t used = h - t;
+  uint32_t cur_fmt = atomic_load_explicit(&spy->ring_fmt, memory_order_relaxed);
+  if (fmt != cur_fmt) {
+    if (used != 0)
+      return;
+    atomic_store_explicit(&spy->ring_fmt, fmt, memory_order_relaxed);
+  }
   if (used + len > SPYSERVER_IQ_RING_BYTES) {
     static time_t last_ovf = 0;
     time_t now = time(NULL);
@@ -637,8 +642,10 @@ static int spyserver_connect_and_init(SpyServerSession *spy) {
   pthread_mutex_unlock(&spy->tx_lock);
   pthread_mutex_unlock(&spy->ring_lock);
 
+  ma_mutex_lock(&spy->state->state_mutex);
   snprintf(spy->state->source_name, sizeof(spy->state->source_name),
            "SpyServer %.96s (%.0f kSPS)", spy->host_spec, spy->fs_hz / 1000.0);
+  ma_mutex_unlock(&spy->state->state_mutex);
   spy_set_setting(spy, SPYSERVER_SETTING_STREAMING_MODE,
                   SPYSERVER_STREAM_MODE_IQ_ONLY);
   spy_set_setting(spy, SPYSERVER_SETTING_IQ_FORMAT, spy->iq_format);
