@@ -44,11 +44,11 @@ hybrid neural network + Viterbi decoding pipeline.
 - **DX Cluster & Logging:** Built-in Telnet DX spot server, CSV spot logging,
   and `MASTER.SCP` callsign validation.
 - **Zero Python Dependencies:** Synthetic training data generation (including
-  Watterson HF fading, QSB troughs, and overlapping multi-caller pileups) and
-  model training are implemented in pure OpenMP-accelerated C, with centralized
-  tuning constants in `nn_config.h`, validation `CER` early stopping,
-  `--finetune` / `--mix` checkpoint adaptation, and `--dump-ctc-data`
-  real-capture dataset export.
+  Watterson HF fading, QSB troughs, asymmetric bug/hand-key element clipping, and
+  overlapping multi-caller pileups) and model training are implemented in pure
+  OpenMP-accelerated C, with centralized tuning constants in `nn_config.h`,
+  validation `CER` early stopping, `--finetune` / `--hard-focus` / `--mix`
+  checkpoint adaptation, and `--dump-ctc-data` real-capture dataset export.
 
 ## CTC v10 Neural Architecture (`CtcNetV10`, 309,616 Parameters)
 
@@ -158,8 +158,12 @@ make USE_GGML=1 train-ctc
 make real_iaru.bin
 make USE_GGML=1 finetune-ctc
 
-# Or invoke train_nn_ctc directly with custom off-air mixing ratio
+# Fine-tune existing nn_ctc_weights.h on a fresh hard-curriculum dataset (pileups, QSB, clipped-dit bug keying)
+make USE_GGML=1 finetune-ctc-hard
+
+# Or invoke train_nn_ctc directly with custom off-air mixing or --hard-focus sampling
 ./train_nn_ctc nn_ctc_data.bin 12 --finetune --mix real_iaru.bin --mix-pct 15
+./train_nn_ctc nn_ctc_hard.bin 10 --finetune --hard-focus
 make USE_GGML=1
 
 # Retrain only the 2D Acquisition CNN
@@ -218,8 +222,8 @@ CWSKIMMER_NO_ONLINE_VERIFY=1 ./skimmer -q --nn tests/test_contest.wav
 ## Lua Profiles
 - `scripts/contest.lua` (default): Contest token arbitration across Viterbi,
   CTC, and `MASTER.SCP` candidates, post-`TU` sign-off recovery, QSK-clipped
-  callsign/exchange rescue, run-station spot extraction (with S&P separation
-  for pileup callers), and HamDB hooks.
+  callsign/exchange rescue, strict run-station spot extraction (with S&P
+  separation for pileup callers), and HamDB hooks.
 - `scripts/iaru.lua`: Wraps `scripts/contest.lua` with `*HQ` callsign handling
   (including unlisted HQ stations), ITU zone (`1`–`90`) cut-digit parsing, and
   IARU member-society abbreviations.
