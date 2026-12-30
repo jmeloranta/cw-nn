@@ -26,6 +26,7 @@ const char *audio_session_get_gain_label(AudioSession *sess, int index,
                                          int *is_selected);
 void audio_session_set_gain_index(AudioSession *sess, int index);
 void audio_session_stop(AudioSession *sess);
+void drain_and_flush_all_stations(DecoderState *state);
 void audio_session_destroy(AudioSession *sess);
 
 #endif // AUDIO_H

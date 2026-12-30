@@ -701,19 +701,9 @@ int main(int argc, char **argv) {
   }
   wav_rec_stop(state);
   ma_mutex_lock(&state->state_mutex);
-  for (int i = 0; i < MAX_STATIONS; i++) {
-    StationTracker *st = &state->stations[i];
-    if (st->active) {
-      for (int f = 0; f < 160 && st->active; f++) {
-        st->prev_p_tone = st->p_tone;
-        st->p_tone = 0.01;
-        process_station_morse(state, st, 0, 5.0);
-      }
-      if (st->active)
-        flush_station_log(state, st);
-    }
-    cw_lua_tracker_close(&st->lua_vm);
-  }
+  drain_and_flush_all_stations(state);
+  for (int i = 0; i < MAX_STATIONS; i++)
+    cw_lua_tracker_close(&state->stations[i].lua_vm);
   ma_mutex_unlock(&state->state_mutex);
   online_verify_shutdown();
   telnet_spot_stop();
