@@ -642,6 +642,23 @@ static int export_ctc_binary(const CtcNetV10 *m, const char *path,
   return 1;
 }
 
+static int load_ctc_binary(CtcNetV10 *m, const char *path) {
+  FILE *fp = fopen(path, "rb");
+  if (!fp)
+    return 0;
+  CtcBinHeader hdr;
+  int ok = (fread(&hdr, sizeof(hdr), 1, fp) == 1 &&
+            memcmp(hdr.magic, "CWSKCTC\0", 8) == 0 && hdr.version == 10 &&
+            hdr.n_params == (uint32_t)CTC10_N_PARAMS &&
+            fread(m, sizeof(float), (size_t)CTC10_N_PARAMS, fp) ==
+                (size_t)CTC10_N_PARAMS);
+  fclose(fp);
+  if (ok)
+    printf("[TRAIN-CTC] Loaded initial weights from %s (val_acc=%.2f%%, CER=%.2f%%)\n",
+           path, hdr.val_acc, hdr.cer);
+  return ok;
+}
+
 static int edit_distance(const int *a, int la, const int *b, int lb) {
   int dp[CTC_MAX_LABEL + 1];
   for (int j = 0; j <= lb; j++)
@@ -858,12 +875,16 @@ static int rec_is_hard_or_noisy(const CtcRec *r) {
 
 int main(int argc, char **argv) {
   const char *data_path = "nn_ctc_data.bin", *mix_path = NULL,
-             *export_ctc_path = NULL;
+             *export_ctc_path = NULL, *in_ctc_path = NULL, *out_ctc_path = NULL;
   int epochs = 28, bs = NN_CFG_CTC_BATCH_SIZE, max_recs = 0, finetune = 0;
   int hard_focus = 0, mix_pct = 15, pos_arg = 0;
   for (int a = 1; a < argc; a++) {
     if (strcmp(argv[a], "--export-ctc") == 0 && a + 1 < argc) {
       export_ctc_path = argv[++a];
+    } else if (strcmp(argv[a], "--in-ctc") == 0 && a + 1 < argc) {
+      in_ctc_path = argv[++a];
+    } else if (strcmp(argv[a], "--out-ctc") == 0 && a + 1 < argc) {
+      out_ctc_path = argv[++a];
     } else if (strcmp(argv[a], "--finetune") == 0) {
       finetune = 1;
     } else if (strcmp(argv[a], "--hard-focus") == 0) {
@@ -934,8 +955,10 @@ int main(int argc, char **argv) {
   }
   for (int i = 0; i < ds.n_b_virtual; i++)
     perm[ds.n_a + i] = ds.n_a + i;
-  int use_ft = (finetune && TRAIN_HAS_EXISTING_CTC &&
-                sizeof(NN_CTC_BLOB) == sizeof(CtcNetV10));
+  int use_ft = (finetune &&
+                ((in_ctc_path != NULL) ||
+                 (TRAIN_HAS_EXISTING_CTC &&
+                  sizeof(NN_CTC_BLOB) == sizeof(CtcNetV10))));
   if (finetune && !use_ft)
     printf("[TRAIN-CTC] Warning: --finetune requested but matching v10 weights "
            "not found; training from scratch\n");
@@ -984,7 +1007,12 @@ int main(int argc, char **argv) {
     memset(bk->bf2, 0, sizeof(bk->bf2));
   }
   const float *wd_mask = (const float *)wd_net;
-  if (use_ft)
+  if (use_ft && in_ctc_path) {
+    if (!load_ctc_binary(net, in_ctc_path)) {
+      fprintf(stderr, "[TRAIN-CTC] Failed loading --in-ctc %s\n", in_ctc_path);
+      return 1;
+    }
+  } else if (use_ft)
     memcpy(net, NN_CTC_BLOB, sizeof(CtcNetV10));
   else
     init_ctc_net(net, &rng);
@@ -1215,8 +1243,12 @@ int main(int argc, char **argv) {
       break;
     }
   }
-  int exp_ok = export_ctc_header(best_net, "nn_ctc_weights.h", n_tot, epochs_ran, best_wacc) &&
-               export_ctc_binary(best_net, "nn_ctc_weights.ctc", best_wacc, best_cer);
+  int exp_ok = out_ctc_path
+                   ? export_ctc_binary(best_net, out_ctc_path, best_wacc, best_cer)
+                   : (export_ctc_header(best_net, "nn_ctc_weights.h", n_tot,
+                                        epochs_ran, best_wacc) &&
+                      export_ctc_binary(best_net, "nn_ctc_weights.ctc",
+                                        best_wacc, best_cer));
 #ifdef USE_GGML
   nn_ggml_shutdown();
 #endif

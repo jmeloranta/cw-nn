@@ -678,6 +678,56 @@ static void pick_phrase(uint32_t *rng, char out[CTC_MAX_LABEL + 1]) {
   }
 }
 
+static void pick_dx_phrase(uint32_t *rng, char out[CTC_MAX_LABEL + 1]) {
+  char c1[16], c2[16], tmp[64];
+  pick_call(rng, c1);
+  pick_call(rng, c2);
+  uint32_t r = rng_next(rng);
+  unsigned up_khz = 1u + ((r >> 6) % 9u);
+  switch (r % 10u) {
+  case 0:
+    snprintf(tmp, sizeof(tmp), "CQ DX DE %s %s K", c1, c1);
+    break;
+  case 1:
+    snprintf(tmp, sizeof(tmp), "CQ DX %s %s", c1, c1);
+    break;
+  case 2:
+    snprintf(tmp, sizeof(tmp), "DE %s %s K", c1, c1);
+    break;
+  case 3:
+    snprintf(tmp, sizeof(tmp), "DE %s UP %u", c1, up_khz);
+    break;
+  case 4:
+    snprintf(tmp, sizeof(tmp), "QSX UP %u DE %s", up_khz, c1);
+    break;
+  case 5:
+    snprintf(tmp, sizeof(tmp), "%s 599 599 BK", c1);
+    break;
+  case 6:
+    snprintf(tmp, sizeof(tmp), "%s TU 599 %s", c1, c2);
+    break;
+  case 7:
+    snprintf(tmp, sizeof(tmp), "CQ IOTA DE %s K", c1);
+    break;
+  case 8:
+    snprintf(tmp, sizeof(tmp), "AGN DE %s %s", c1, c1);
+    break;
+  default:
+    snprintf(tmp, sizeof(tmp), "R TU 73 DE %s SK", c1);
+    break;
+  }
+  size_t tlen = strlen(tmp);
+  if (tlen <= CTC_MAX_LABEL) {
+    memcpy(out, tmp, tlen + 1);
+  } else {
+    size_t n = strlen(c1);
+    if (n > CTC_MAX_LABEL)
+      n = CTC_MAX_LABEL;
+    memcpy(out, c1, n);
+    out[n] = '\0';
+  }
+}
+
 static int is_rubber_stamp_word(const char *phrase, int start, int end) {
   int wlen = end - start;
   if (wlen == 2 && (memcmp(phrase + start, "TU", 2) == 0 ||
@@ -699,12 +749,24 @@ static int is_rubber_stamp_word(const char *phrase, int start, int end) {
 }
 
 int main(int argc, char **argv) {
-  int total = (argc > 1) ? atoi(argv[1]) : 180000;
+  int dx_mode = 0, pos = 0;
+  int total = 180000;
+  const char *out_path = "nn_ctc_data.bin";
+  for (int a = 1; a < argc; a++) {
+    if (strcmp(argv[a], "--dx") == 0) {
+      dx_mode = 1;
+    } else if (pos == 0) {
+      total = atoi(argv[a]);
+      pos++;
+    } else if (pos == 1) {
+      out_path = argv[a];
+      pos++;
+    } else {
+      append_real_noise_wav(argv[a]);
+    }
+  }
   if (total < 100)
     total = 100;
-  const char *out_path = (argc > 2) ? argv[2] : "nn_ctc_data.bin";
-  for (int a = 3; a < argc; a++)
-    append_real_noise_wav(argv[a]);
   load_scp_vocab("MASTER.SCP");
   CtcRec *recs = malloc((size_t)total * sizeof(CtcRec));
   FILE *fp = fopen(out_path, "wb");
@@ -746,10 +808,17 @@ int main(int argc, char **argv) {
       for (int attempt = 0; attempt < 6; attempt++) {
         memset(&recs[n], 0, sizeof(CtcRec));
         char phrase[CTC_MAX_LABEL + 1];
-        uint32_t mode_r = rng_next(&rng) % 10u;
-        if (attempt >= 3 || mode_r < 4u)
+        uint32_t mode_r = rng_next(&rng) % 20u;
+        if (dx_mode) {
+          if (attempt >= 3 || mode_r < 7u)
+            pick_random_soup(&rng, phrase);
+          else if (mode_r < 10u)
+            pick_call(&rng, phrase);
+          else
+            pick_dx_phrase(&rng, phrase);
+        } else if (attempt >= 3 || mode_r < 8u)
           pick_random_soup(&rng, phrase);
-        else if (mode_r < 6u)
+        else if (mode_r < 12u)
           pick_word(&rng, phrase);
         else
           pick_phrase(&rng, phrase);
@@ -780,20 +849,22 @@ int main(int argc, char **argv) {
             (hard && rand_u(&rng) < 0.45) ? rand_range(&rng, 0.15, 0.55) : 0.0;
         double front_att =
             (hard && rand_u(&rng) < 0.35) ? rand_range(&rng, 0.40, 0.78) : 1.0;
-        int has_qsb = (rand_u(&rng) < 0.45);
+        int has_qsb = (rand_u(&rng) < (dx_mode ? 0.75 : 0.45));
         double fhz = rand_range(&rng, 240.0, 2600.0);
-        double snr = rand_range(&rng, 6.0, 48.0);
+        double snr = dx_mode ? rand_range(&rng, -6.0, 14.0)
+                             : rand_range(&rng, 6.0, 48.0);
         int use_real = (g_real_buf != NULL && g_real_len > 0 && rand_u(&rng) < 0.70);
-        int use_watt = (rand_u(&rng) < 0.45),
-            close_pileup = (rand_u(&rng) < NN_CFG_CLOSE_PILEUP_PROB);
+        int use_watt = (rand_u(&rng) < (dx_mode ? 0.75 : 0.45)),
+            close_pileup = (!dx_mode && rand_u(&rng) < NN_CFG_CLOSE_PILEUP_PROB);
         double qrm_off = close_pileup
                              ? rand_range(&rng, NN_CFG_CLOSE_PILEUP_OFF_MIN,
                                           NN_CFG_CLOSE_PILEUP_OFF_MAX)
-                             : rand_range(&rng, 50.0, 210.0);
+                             : rand_range(&rng, 90.0, 240.0);
         double qrm_ratio = close_pileup
                                ? rand_range(&rng, NN_CFG_CLOSE_PILEUP_RATIO_MIN,
                                             NN_CFG_CLOSE_PILEUP_RATIO_MAX)
-                               : rand_range(&rng, 0.35, hard ? 1.15 : 0.85);
+                               : (dx_mode ? rand_range(&rng, 0.15, 0.45)
+                                          : rand_range(&rng, 0.35, hard ? 1.15 : 0.85));
         double qrm_wpm = rand_range(&rng, 16.0, 42.0);
         int has_qrm2 = (close_pileup && rand_u(&rng) < 0.25);
         double qrm2_off = rand_range(&rng, 22.0, 95.0);
@@ -819,8 +890,8 @@ int main(int argc, char **argv) {
             .phase = rand_range(&rng, 0.0, 6.28),
             .real_gain = rand_range(&rng, 0.5, 1.2),
             .qsb_hz = has_qsb ? rand_range(&rng, 0.4, 3.8) : 0.2,
-            .qsb_depth = has_qsb ? rand_range(&rng, 0.25, 0.68) : 0.0,
-            .qrm1 = {.active = close_pileup || (rand_u(&rng) < 0.30),
+            .qsb_depth = has_qsb ? rand_range(&rng, dx_mode ? 0.40 : 0.25, dx_mode ? 0.82 : 0.68) : 0.0,
+            .qrm1 = {.active = close_pileup || (rand_u(&rng) < (dx_mode ? 0.08 : 0.30)),
                      .hz = fhz + ((rand_u(&rng) < 0.5) ? -1.0 : 1.0) * qrm_off,
                      .ratio = qrm_ratio,
                      .phase = rand_range(&rng, 0.0, 6.28),

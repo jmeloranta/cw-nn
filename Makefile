@@ -137,6 +137,13 @@ finetune-ctc-hard: gen_ctc_data train_nn_ctc $(NOISE_WAV)
 	./gen_ctc_data 96000 nn_ctc_hard.bin.tmp $(NOISE_WAV) && mv -f nn_ctc_hard.bin.tmp nn_ctc_hard.bin; \
 	cp -f nn_ctc_weights.h nn_ctc_weights_pre_ft.h && ./train_nn_ctc nn_ctc_hard.bin 10 --finetune --hard-focus
 	$(MAKE) $(TARGET)
+
+finetune-ctc-dx: gen_ctc_data train_nn_ctc $(NOISE_WAV)
+	@set -e; \
+	mkdir -p weights; \
+	echo "=== Generating Weak-DX CTC set & fine-tuning -> weights/dx.ctc ==="; \
+	./gen_ctc_data --dx 96000 nn_ctc_dx.bin.tmp $(NOISE_WAV) && mv -f nn_ctc_dx.bin.tmp nn_ctc_dx.bin; \
+	./train_nn_ctc nn_ctc_dx.bin 8 --finetune --in-ctc weights/general.ctc --out-ctc weights/dx.ctc
 # --- Other Neural Network Data & Training (Manual Only) ---
 
 ifneq ($(filter train train-acq $(filter-out gen_ctc_data train_nn_ctc,$(NN_TOOLS)) $(NN_HEADERS),$(MAKECMDGOALS)),)
