@@ -41,5 +41,7 @@ real_iaru.bin
 /tests/gen_test5
 /tests/gen_test6
 /tests/gen_test7
+/tests/gen_dx_test
 *.zip
 *.ann
+*.bin
