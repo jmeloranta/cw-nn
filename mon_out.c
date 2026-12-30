@@ -130,7 +130,7 @@ static void mon_process_block(const float *samples, unsigned int frame_count) {
     atomic_store_explicit(&g_flush_req, 1, memory_order_release);
     t = h;
     g_drift_div = 0;
-    g_agc = 0.004;
+    g_agc = 0.024;
     g_bq1_z1_i = g_bq1_z2_i = g_bq1_z1_q = g_bq1_z2_q = 0.0;
     g_bq2_z1_i = g_bq2_z2_i = g_bq2_z1_q = g_bq2_z2_q = 0.0;
     g_acc_i = g_acc_q = 0.0;
@@ -269,7 +269,7 @@ static void mon_process_block(const float *samples, unsigned int frame_count) {
         if (aa > g_agc)
           g_agc = 0.992 * g_agc + 0.008 * aa;
         else
-          g_agc *= 0.9995;
+          g_agc *= 0.999965;
         if (g_agc < 0.024)
           g_agc = 0.024;
       }
