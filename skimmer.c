@@ -1,6 +1,7 @@
 #define _DEFAULT_SOURCE
 #include "skimmer.h"
 #include "audio.h"
+#include "ann_extract.h"
 #include "audio_internal.h"
 #include "calldb.h"
 #include "config.h"
@@ -107,6 +108,7 @@ static int prescan_cli_flags(int argc, char **argv, DecoderState *state,
            strcmp(argv[i], "--ppm") == 0 ||
            strcmp(argv[i], "--upconverter") == 0 ||
            strcmp(argv[i], "--dump-ctc-data") == 0 ||
+           strcmp(argv[i], "--out-bin") == 0 ||
            strcmp(argv[i], "-l") == 0 || strcmp(argv[i], "--log") == 0 ||
            strcmp(argv[i], "-c") == 0 || strcmp(argv[i], "--csv") == 0) &&
           i + 1 < argc) {
@@ -174,6 +176,10 @@ static void print_usage(const char *prog) {
          "omitted)\n");
   printf("      --dump-ctc-data <f>  Dump verified CTC training records to "
          ".bin\n");
+  printf("      --extract-ann        Extract <file.wav>.ann windows into "
+         "real_manual.bin\n");
+  printf("      --out-bin <path>     Output .bin path for --extract-ann "
+         "(default: real_manual.bin)\n");
   printf("  -l, --log <path>         Decoded text log file\n");
   printf("  -c, --csv <path>         DX spot CSV log file\n");
   printf("  -q, --quiet              Headless mode (no GUI)\n");
@@ -392,6 +398,12 @@ static int parse_args(int argc, char **argv, DecoderState *state,
     } else if (strncmp(a, "--dump-ctc-data=", 16) == 0) {
       snprintf(state->ctc_dump_path, sizeof(state->ctc_dump_path), "%s",
                a + 16);
+    } else if (strcmp(a, "--extract-ann") == 0) {
+      state->extract_ann_mode = 1;
+      state->quiet_mode = 1;
+    } else if (strcmp(a, "--out-bin") == 0 && has_val) {
+      snprintf(state->extract_ann_out_path, sizeof(state->extract_ann_out_path),
+               "%s", argv[++i]);
     } else if ((strcmp(a, "-l") == 0 || strcmp(a, "--log") == 0) && has_val) {
       snprintf(state->log_path, sizeof(state->log_path), "%s", argv[++i]);
     } else if ((strcmp(a, "-c") == 0 || strcmp(a, "--csv") == 0) && has_val) {
@@ -634,7 +646,9 @@ int main(int argc, char **argv) {
   if (auto_rec && wav_path == NULL)
     wav_rec_start(state, state->record_path, NULL, 0);
   int ok = 0;
-  if (state->quiet_mode) {
+  if (state->extract_ann_mode) {
+    ok = (wav_path != NULL) ? ann_extract_wav(state, wav_path, state->extract_ann_out_path) : 0;
+  } else if (state->quiet_mode) {
     if (state->spyserver_mode)
       ok = run_spyserver_quiet(state, &keep_running);
     else if (state->kiwisdr_mode)

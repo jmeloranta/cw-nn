@@ -33,11 +33,14 @@ struct AudioSession {
   char switched_wav[4096];
 };
 
+void mix_iq_to_if(const float *iq, float *out_if, ma_uint32 frame_count,
+                  double offset_khz, double *iq_phase, double *agc_peak);
 void audio_process_chunk(DecoderState *state, const float *samples,
                          ma_uint32 frame_count, double step_ms);
 int wav_worker_prepare(AudioSession *sess);
 void wav_worker_run(AudioSession *sess);
 int wav_name_is_iq(const char *wav_path);
+void detect_iq_wav_width(DecoderState *state, const char *wav_path);
 void autodetect_iq_wav_filename(DecoderState *state, const char *wav_path,
                                 int freq_explicit, int offset_explicit);
 

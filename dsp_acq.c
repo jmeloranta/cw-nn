@@ -404,7 +404,7 @@ static int find_best_peak_bin(const DecoderState *state,
   const double far_r2 = 11.0;
   const double side5_r = 1.25;
   const double sens = 0.98;
-  int is_dx_mode = (strstr(state->profile_script, "dx.lua") != NULL);
+  int is_dx_mode = (strstr(state->lua_path, "dx.lua") != NULL);
   int use_nn_acq = (state->use_nn_decoder && nn_acq_weights_loaded() &&
                     state->frame_count >= NN_ACQ_FRAMES);
   int edge_bins =

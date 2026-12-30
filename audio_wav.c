@@ -9,7 +9,7 @@
 #include <time.h>
 #include <unistd.h>
 
-static void detect_iq_wav_width(DecoderState *state, const char *wav_path) {
+void detect_iq_wav_width(DecoderState *state, const char *wav_path) {
   if (!state || !state->iq_mode || state->active_bins > 0 || !wav_path)
     return;
   ma_decoder_config probe_cfg = ma_decoder_config_init(ma_format_f32, 0, 0);

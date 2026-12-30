@@ -212,6 +212,8 @@ typedef struct {
   FILE *ctc_dump_file;
   uint32_t ctc_dump_count;
   char ctc_dump_path[512];
+  int extract_ann_mode;
+  char extract_ann_out_path[512];
   DxSpot spots[MAX_SPOTS];
   int spot_count;
   char last_spot_banner[96];

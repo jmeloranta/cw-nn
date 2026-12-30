@@ -11,10 +11,11 @@ hybrid neural network + Viterbi decoding pipeline.
   streams, or KiwiSDR receivers up to 48 kHz spans, with center-of-spectrum
   VFO alignment, mouse-wheel spectrum zoom/pan, wheel VFO/monitor/passband
   tuning, and automatic channel-row centering and passband highlighting.
-- **Live Stream WAV Recorder:** Captures pre-DSP 192 kHz 16-bit PCM `.wav`
-  recordings (stereo I/Q for SDRs, mono audio for sound cards) via the GTK4
-  `Rec` button or `--record`, automatically tagging SpyServer recordings with
-  the tuned LO frequency for one-command playback.
+- **Live Stream WAV Recorder & Annotation Logger:** Captures pre-DSP 192 kHz
+  16-bit PCM `.wav` recordings (stereo I/Q for SDRs, mono audio for sound cards)
+  via the GTK4 `Rec` button or `--record`, automatically tagging SDR recordings
+  with the tuned center frequency and logging live callsign/frequency annotations
+  to `<recording>.ann` (`--extract-ann` converts `.ann` windows to `real_manual.bin`).
 - **Airspy SpyServer & KiwiSDR Browsers:** Connects to local or remote
   SpyServer nodes (`--spyserver`) and discovers public KiwiSDR receivers with
   local caching, `/status` availability probing, and one-click auto-connect.
@@ -172,8 +173,13 @@ make USE_GGML=1 export-ctc
 # 3. Fine-tune weights/general.ctc on the Weak-DX curriculum (-6..+14 dB SNR, Watterson QSB) -> weights/dx.ctc
 make USE_GGML=1 finetune-ctc-dx
 
+# Extract manual .wav.ann annotations into real_manual.bin and fine-tune with --mix
+./skimmer --extract-ann cwcap_spyserver_iq_7020kHz_20261219_061323Z.wav
+make extract-ann WAV=cwcap_spyserver_iq_7020kHz_20261219_061323Z.wav
+
 # Or invoke train_nn_ctc directly with custom off-air mixing or --hard-focus sampling
 ./train_nn_ctc nn_ctc_data.bin 12 --finetune --mix real_iaru.bin --mix-pct 15
+./train_nn_ctc nn_ctc_dx.bin 8 --finetune --in-ctc weights/dx.ctc --out-ctc weights/dx.ctc --mix real_manual.bin --mix-pct 20
 ./train_nn_ctc nn_ctc_hard.bin 10 --finetune --hard-focus
 make USE_GGML=1
 
@@ -218,8 +224,9 @@ make tests
 ./skimmer -q --nn --iq cwcap_kiwisdr_iq_7020kHz_20261218_020000Z.wav
 ./skimmer -q --nn audio_capture.wav
 
-# Export verified off-air CTC training sequences from a capture
+# Export verified off-air CTC training sequences or extract .wav.ann annotations
 ./skimmer -q --no-nb --nn --hybrid-spots --iq --iq-offset -24 --lua scripts/iaru.lua --dump-ctc-data real_iaru.bin tests/Winrad_20090913_202519Z_7020kHz.wav
+./skimmer --extract-ann cwcap_spyserver_iq_7020kHz_20261219_061323Z.wav --out-bin real_manual.bin
 
 # Customize or disable the broadband QRN impulse noise blanker at launch
 ./skimmer --nb --nb-level 4.0
