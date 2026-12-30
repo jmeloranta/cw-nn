@@ -245,6 +245,8 @@ void process_station_morse(DecoderState *state, StationTracker *st,
       min_valid_dur = 15.0;
     if (raw_dur >= min_valid_dur)
       handle_element_end(state, st, raw_dur, gap);
+    else
+      st->silence_ms += gap + raw_dur;
   } else {
     st->silence_ms += step_ms;
     st->time_since_last_tone += step_ms;
@@ -277,8 +279,21 @@ void process_station_morse(DecoderState *state, StationTracker *st,
         st->viterbi_lead_gap_ms += st->viterbi_durs[0] + st->viterbi_gaps[1];
         memmove(st->viterbi_durs, st->viterbi_durs + 1, rem * sizeof(double));
         memmove(st->viterbi_gaps, st->viterbi_gaps + 1, rem * sizeof(double));
+        memmove(st->nn.elem_valid, st->nn.elem_valid + 1, rem * sizeof(int));
+        memmove(st->nn.gap_valid, st->nn.gap_valid + 1, rem * sizeof(int));
+        memmove(st->nn.char_valid, st->nn.char_valid + 1, rem * sizeof(int));
+        memmove(st->nn.elem_wgap_prob, st->nn.elem_wgap_prob + 1,
+                rem * sizeof(float));
+        memmove(st->nn.elem_mark_logp, st->nn.elem_mark_logp + 1,
+                rem * sizeof(st->nn.elem_mark_logp[0]));
+        memmove(st->nn.elem_gap_logp, st->nn.elem_gap_logp + 1,
+                rem * sizeof(st->nn.elem_gap_logp[0]));
+        memmove(st->nn.elem_logp, st->nn.elem_logp + 1,
+                rem * sizeof(st->nn.elem_logp[0]));
         st->viterbi_len--;
-        clear_nn_valid(&st->nn);
+        st->nn.elem_valid[st->viterbi_len] = 0;
+        st->nn.gap_valid[st->viterbi_len] = 0;
+        st->nn.char_valid[st->viterbi_len] = 0;
       }
       if (st->viterbi_len > 1 || (st->verified && st->viterbi_len == 1 &&
                                   st->viterbi_durs[0] >= st->est_dot_ms * 0.65))

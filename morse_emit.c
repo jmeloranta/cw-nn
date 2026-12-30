@@ -220,10 +220,10 @@ static int rejoin_split_tokens(StationTracker *st, const char *corrected,
         st->log_buf[p - 1] = prev[0];
         st->log_buf[p] = '\0';
         st->log_idx = p;
-        if (st->text_len >= 2 && st->rolling_text[st->text_len - 1] == ' ') {
-          st->rolling_text[st->text_len - 2] = prev[0];
-          st->rolling_text[st->text_len - 1] = '\0';
-          st->text_len--;
+        if (st->text_len >= 3 && st->rolling_text[st->text_len - 1] == ' ') {
+          st->rolling_text[st->text_len - 3] = prev[0];
+          st->rolling_text[st->text_len - 2] = '\0';
+          st->text_len -= 2;
         }
         snprintf(st->last_callsign, sizeof(st->last_callsign), "%.*s",
                  (int)sizeof(st->last_callsign) - 1, joined3);

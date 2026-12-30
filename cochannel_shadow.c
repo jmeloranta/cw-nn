@@ -12,7 +12,9 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st);
 
 typedef struct {
   int track_id;
+  uint64_t last_frame;
   int tone_active;
+  int last_stored;
   int hist[3];
   double active_ms;
   double silence_ms;
@@ -84,29 +86,12 @@ static void shadow_flush_word(DecoderState *state, StationTracker *st,
            (int)sizeof(sh->last_spotted) - 1, word);
   double saved_dot = st->est_dot_ms;
   st->est_dot_ms = sh->dot_ms;
-  if (st->runner_callsign[0] != '\0') {
-    for (int rep = 0; rep < 2; rep++) {
-      for (size_t i = 0; word[i]; i++) {
-        append_char_display(st, word[i]);
-        append_char_log(st, word[i]);
-      }
-      append_char_display(st, ' ');
-      append_char_log(st, ' ');
-    }
-  } else {
-    const char *prefix = "CQ DE ";
-    for (size_t i = 0; prefix[i]; i++) {
-      append_char_display(st, prefix[i]);
-      append_char_log(st, prefix[i]);
-    }
-    for (size_t i = 0; word[i]; i++) {
-      append_char_display(st, word[i]);
-      append_char_log(st, word[i]);
-    }
-    append_char_display(st, ' ');
-    append_char_log(st, ' ');
+  for (size_t i = 0; word[i]; i++) {
+    append_char_display(st, word[i]);
+    append_char_log(st, word[i]);
   }
-
+  append_char_display(st, ' ');
+  append_char_log(st, ' ');
   spotter_process_station_text(state, st);
   st->est_dot_ms = saved_dot;
 }
@@ -120,8 +105,10 @@ static void shadow_step_signal(DecoderState *state, StationTracker *st,
 
   if (tone_on) {
     if (!sh->tone_active) {
-      if (sh->len > 0 && sh->silence_ms > 0.0 && sh->silence_ms <= 6.5) {
+      if (sh->last_stored && sh->len > 0 && sh->silence_ms > 0.0 &&
+          sh->silence_ms <= 6.5) {
         sh->tone_active = 1;
+        sh->last_stored = 0;
         sh->len--;
         sh->active_ms = sh->durs[sh->len] + sh->silence_ms + step_ms;
         sh->pending_gap_ms = sh->gaps[sh->len];
@@ -129,13 +116,16 @@ static void shadow_step_signal(DecoderState *state, StationTracker *st,
         return;
       }
       sh->tone_active = 1;
+      sh->last_stored = 0;
       sh->pending_gap_ms = sh->silence_ms;
       sh->silence_ms = 0.0;
       sh->active_ms = step_ms;
     } else {
       sh->active_ms += step_ms;
-      if (sh->active_ms > 650.0)
+      if (sh->active_ms > 650.0) {
         sh->len = 0;
+        sh->last_stored = 0;
+      }
     }
   } else {
     if (sh->tone_active) {
@@ -144,6 +134,7 @@ static void shadow_step_signal(DecoderState *state, StationTracker *st,
       double gap = sh->pending_gap_ms;
       sh->silence_ms = step_ms;
       sh->active_ms = 0.0;
+      sh->last_stored = 0;
 
       if (dur >= 18.0 && dur <= 420.0) {
         double wgap = (sh->dot_ms > 1.0) ? (sh->dot_ms * 4.4) : 185.0;
@@ -155,7 +146,10 @@ static void shadow_step_signal(DecoderState *state, StationTracker *st,
           sh->durs[sh->len] = dur;
           sh->gaps[sh->len] = gap;
           sh->len++;
+          sh->last_stored = 1;
         }
+      } else if (dur > 0.0) {
+        sh->silence_ms += gap + dur;
       }
     } else {
       sh->silence_ms += step_ms;
@@ -185,7 +179,15 @@ void cochannel_shadow_step(DecoderState *state, StationTracker *st,
                        ? (st->est_dot_ms * 1.25)
                        : ((c == 1) ? (st->est_dot_ms * 0.82) : st->est_dot_ms);
       sh->dah_ms = sh->dot_ms * 3.0;
+    } else if (state->frame_count > sh->last_frame + 1) {
+      sh->len = 0;
+      sh->tone_active = 0;
+      sh->last_stored = 0;
+      sh->active_ms = 0.0;
+      sh->silence_ms = 0.0;
+      sh->hist[0] = sh->hist[1] = sh->hist[2] = 0;
     }
+    sh->last_frame = state->frame_count;
   }
 
   double contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
