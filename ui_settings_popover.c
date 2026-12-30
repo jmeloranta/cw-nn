@@ -189,7 +189,7 @@ typedef struct {
 } OperatingModeDef;
 
 static const OperatingModeDef k_op_modes[] = {
-    {"contest", "Contest (General)", "scripts/contest.lua", "weights/contest.ctc"},
+    {"contest", "Contest", "scripts/contest.lua", "weights/contest.ctc"},
     {"iaru", "IARU HF", "scripts/iaru.lua", "weights/contest.ctc"},
     {"cqww", "CQ WW CW", "scripts/cqww.lua", "weights/contest.ctc"},
     {"general", "General / Ragchew", "scripts/general.lua", "weights/general.ctc"},
@@ -199,7 +199,7 @@ static const OperatingModeDef k_op_modes[] = {
 };
 
 static const char *k_op_mode_labels[] = {
-    "Contest (General)", "IARU HF", "CQ WW CW", "General / Ragchew",
+    "Contest", "IARU HF", "CQ WW CW", "General / Ragchew",
     "CQ Only",           "Weak DX", "Raw (Pass-Through)", NULL};
 
 static guint find_mode_index(const DecoderState *st) {
