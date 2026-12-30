@@ -5,6 +5,15 @@
 #include "rtlsdr_in.h"
 #include "wav_rec.h"
 #include "window.h"
+#include "dsp.h"
+
+static inline double sdr_vis_center_khz(const DecoderState *st) {
+  int ab = (st && st->active_bins >= 160 && st->active_bins <= NUM_BINS)
+               ? st->active_bins
+               : 413;
+  return 0.5 * (bin_to_hz(0) + bin_to_hz(ab - 1)) / 1000.0;
+}
+
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -161,7 +170,7 @@ void rtltcp_in_set_freq_khz(RtlTcpSession *tcp, double user_khz) {
   }
   memset(tcp->state->acq_accum, 0, sizeof(tcp->state->acq_accum));
   tcp->state->spot_count = 0;
-  tcp->state->dial_khz = user_khz + tcp->state->iq_offset_khz - 1.5;
+  tcp->state->dial_khz = user_khz + tcp->state->iq_offset_khz - sdr_vis_center_khz(tcp->state);
   double up_khz = tcp->state->upconverter_khz;
   ma_mutex_unlock(&tcp->state->state_mutex);
   wav_rec_set_center_khz(tcp->state, user_khz);
@@ -282,7 +291,7 @@ static int rtltcp_connect_and_init(RtlTcpSession *tcp) {
   DecoderState *state = tcp->state;
   ma_mutex_lock(&state->state_mutex);
   double user_khz = (state->dial_khz > 0.0)
-                        ? (state->dial_khz - state->iq_offset_khz + 1.5)
+                        ? (state->dial_khz - state->iq_offset_khz + sdr_vis_center_khz(state))
                         : 7020.0;
   double up_khz = state->upconverter_khz;
   int init_gain = state->rtlsdr_gain_tenths;

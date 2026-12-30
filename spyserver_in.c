@@ -4,6 +4,15 @@
 #include "morse.h"
 #include "wav_rec.h"
 #include "window.h"
+#include "dsp.h"
+
+static inline double sdr_vis_center_khz(const DecoderState *st) {
+  int ab = (st && st->active_bins >= 160 && st->active_bins <= NUM_BINS)
+               ? st->active_bins
+               : 413;
+  return 0.5 * (bin_to_hz(0) + bin_to_hz(ab - 1)) / 1000.0;
+}
+
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -315,7 +324,7 @@ void spyserver_in_set_freq_khz(SpyServerSession *spy, double user_khz) {
   }
   memset(spy->state->acq_accum, 0, sizeof(spy->state->acq_accum));
   spy->state->spot_count = 0;
-  spy->state->dial_khz = user_khz + iq_off_khz - 1.5;
+  spy->state->dial_khz = user_khz + iq_off_khz - sdr_vis_center_khz(spy->state);
   ma_mutex_unlock(&spy->state->state_mutex);
 }
 
@@ -653,7 +662,7 @@ static int spyserver_connect_and_init(SpyServerSession *spy) {
   ma_mutex_lock(&spy->state->state_mutex);
   double user_khz =
       (spy->state->dial_khz > 0.0)
-          ? (spy->state->dial_khz - spy->state->iq_offset_khz + 1.5)
+          ? (spy->state->dial_khz - spy->state->iq_offset_khz + sdr_vis_center_khz(spy->state))
           : 7020.0;
   int init_gain = spy->state->spyserver_gain;
   ma_mutex_unlock(&spy->state->state_mutex);
@@ -771,7 +780,7 @@ static void *spyserver_net_worker(void *p) {
               has_server_upconv ? wanted_edge : (actual_iq_khz - applied_shift);
           ma_mutex_lock(&spy->state->state_mutex);
           spy->state->dial_khz = actual_edge_khz - spy->state->upconverter_khz +
-                                 spy->state->iq_offset_khz - 1.5;
+                                 spy->state->iq_offset_khz - sdr_vis_center_khz(spy->state);
           if (!has_server_upconv && !can_pan &&
               ((!sync->CanControl && !in_range) ||
                (diff_hz > 1000 && retries >= 3))) {

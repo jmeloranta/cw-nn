@@ -5,6 +5,15 @@
 #include "ui_kiwisdr.h"
 #include "wav_rec.h"
 #include "window.h"
+#include "dsp.h"
+
+static inline double sdr_vis_center_khz(const DecoderState *st) {
+  int ab = (st && st->active_bins >= 160 && st->active_bins <= NUM_BINS)
+               ? st->active_bins
+               : 413;
+  return 0.5 * (bin_to_hz(0) + bin_to_hz(ab - 1)) / 1000.0;
+}
+
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
@@ -242,7 +251,7 @@ static double get_user_khz_locked(KiwiSdrSession *k) {
   DecoderState *st = k->state;
   ma_mutex_lock(&st->state_mutex);
   double u = (st->dial_khz > 0.0)
-                 ? (st->dial_khz - st->iq_offset_khz + KIWI_AUDIO_IF_KHZ)
+                 ? (st->dial_khz - st->iq_offset_khz + sdr_vis_center_khz(st))
                  : DEFAULT_USER_KHZ;
   ma_mutex_unlock(&st->state_mutex);
   return u;
@@ -261,7 +270,7 @@ void kiwisdr_in_set_freq_khz(KiwiSdrSession *kiwi, double user_khz) {
       kiwi->state->active_bins <= 0) {
     kiwi->state->active_bins = max_kiwi_bins;
   }
-  double new_dial = user_khz + kiwi->state->iq_offset_khz - KIWI_AUDIO_IF_KHZ;
+  double new_dial = user_khz + kiwi->state->iq_offset_khz - sdr_vis_center_khz(kiwi->state);
   int changed = fabs(new_dial - kiwi->state->dial_khz) > 0.01;
   double rf_khz = center_khz + kiwi->state->upconverter_khz;
   if (changed) {

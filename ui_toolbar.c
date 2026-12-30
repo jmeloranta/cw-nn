@@ -336,6 +336,9 @@ static void on_width_changed(GObject *obj, GParamSpec *pspec,
   guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(obj));
   if (tb && !tb->updating && tb->state && sel < G_N_ELEMENTS(k_width_khz)) {
     ui_toolbar_apply_width_khz(tb->state, k_width_khz[sel]);
+    if (tb->session && tb->freq_spin)
+      audio_session_set_freq_khz(tb->session,
+                                 gtk_spin_button_get_value(GTK_SPIN_BUTTON(tb->freq_spin)));
     save_toolbar_config(tb);
   }
 }
@@ -459,8 +462,12 @@ UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
                    G_CALLBACK(on_device_changed), tb);
   gtk_box_append(GTK_BOX(bar_top), tb->device_dropdown);
 
+  int init_ab = (state->active_bins >= 160 && state->active_bins <= NUM_BINS)
+                    ? state->active_bins
+                    : 413;
+  double init_center = 0.5 * (bin_to_hz(0) + bin_to_hz(init_ab - 1)) / 1000.0;
   double init_khz = (state->dial_khz > 1.5)
-                        ? (state->dial_khz - state->iq_offset_khz + 1.5)
+                        ? (state->dial_khz - state->iq_offset_khz + init_center)
                         : 7020.0;
   guint init_band = 2;
   for (guint b = 0; b < G_N_ELEMENTS(k_band_khz); b++)
@@ -622,9 +629,13 @@ void ui_toolbar_update(UiToolbar *tb) {
     sync_gain_options(tb);
 
   if ((tb->state->rtlsdr_mode || tb->state->spyserver_mode) && tb->freq_spin) {
+    int u_ab = (tb->state->active_bins >= 160 && tb->state->active_bins <= NUM_BINS)
+                   ? tb->state->active_bins
+                   : 413;
+    double u_center = 0.5 * (bin_to_hz(0) + bin_to_hz(u_ab - 1)) / 1000.0;
     double cur_khz =
         (tb->state->dial_khz > 1.5)
-            ? (tb->state->dial_khz - tb->state->iq_offset_khz + 1.5)
+            ? (tb->state->dial_khz - tb->state->iq_offset_khz + u_center)
             : 0.0;
     double spin_khz = gtk_spin_button_get_value(GTK_SPIN_BUTTON(tb->freq_spin));
     if (cur_khz > 10.0 && fabs(spin_khz - cur_khz) > 0.25) {

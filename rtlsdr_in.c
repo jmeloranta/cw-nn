@@ -4,6 +4,15 @@
 #include "morse.h"
 #include "wav_rec.h"
 #include "window.h"
+#include "dsp.h"
+
+static inline double sdr_vis_center_khz(const DecoderState *st) {
+  int ab = (st && st->active_bins >= 160 && st->active_bins <= NUM_BINS)
+               ? st->active_bins
+               : 413;
+  return 0.5 * (bin_to_hz(0) + bin_to_hz(ab - 1)) / 1000.0;
+}
+
 #include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -106,7 +115,7 @@ void rtlsdr_in_set_freq_khz(RtlSdrSession *rtl, double user_khz) {
   }
   memset(rtl->state->acq_accum, 0, sizeof(rtl->state->acq_accum));
   rtl->state->spot_count = 0;
-  rtl->state->dial_khz = user_khz + rtl->state->iq_offset_khz - 1.5;
+  rtl->state->dial_khz = user_khz + rtl->state->iq_offset_khz - sdr_vis_center_khz(rtl->state);
   double up_khz = rtl->state->upconverter_khz;
   ma_mutex_unlock(&rtl->state->state_mutex);
   wav_rec_set_center_khz(rtl->state, user_khz);
@@ -182,7 +191,7 @@ RtlSdrSession *rtlsdr_in_start(DecoderState *state, int rate_index) {
 
   ma_mutex_lock(&state->state_mutex);
   double user_khz = (state->dial_khz > 0.0)
-                        ? (state->dial_khz - state->iq_offset_khz + 1.5)
+                        ? (state->dial_khz - state->iq_offset_khz + sdr_vis_center_khz(state))
                         : 7020.0;
   int init_gain = state->rtlsdr_gain_tenths;
   ma_mutex_unlock(&state->state_mutex);
