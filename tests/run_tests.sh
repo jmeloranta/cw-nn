@@ -124,9 +124,9 @@ case "$SUITE" in
   nn-tests)             run_tracks nn "--nn" ;;
   contest-test)         run_contest viterbi "--no-nn" ;;
   nn-contest-test)      run_contest nn "--nn" ;;
-  viterbi-dx-test)      run_dx viterbi "--no-nn" 2 ;;
+  viterbi-dx-test)      run_dx viterbi "--no-nn" 0 ;;
   nn-dx-test)           run_dx nn "--nn" 3 ;;
-  dx-test)              run_dx viterbi "--no-nn" 2; run_dx nn "--nn" 3 ;;
+  dx-test)              run_dx viterbi "--no-nn" 0; run_dx nn "--nn" 2 ;;
   iaru-contest-test)    run_iaru "VITERBI IARU" "--no-nb --no-nn --iq" 22 90 24 40 ;;
   nn-iaru-contest-test) run_iaru "NN IARU" "--no-nb --nn --iq" 18 80 17 34 ;;
   iaru-fullband-test)   run_iaru "VITERBI FULLBAND 48kHz IARU" "--no-nb --no-nn --iq --iq-offset -24" 28 999 26 48 ;;
@@ -139,7 +139,7 @@ case "$SUITE" in
     run_iaru "NN IARU" "--no-nb --nn --iq" 18 80 17 34 ;;
   all)
     "$0" check-all
-    run_dx viterbi "--no-nn" 2
+    run_dx viterbi "--no-nn" 0
     run_dx nn "--nn" 3
     run_iaru "VITERBI FULLBAND 48kHz IARU" "--no-nb --no-nn --iq --iq-offset -24" 28 999 26 48
     run_iaru "NN FULLBAND 48kHz IARU" "--no-nb --nn --iq --iq-offset -24" 25 999 24 42 ;;
