@@ -4,6 +4,7 @@
 #include "mon_out.h"
 #include "nn_acq.h"
 #include "online_verify.h"
+#include "spotter.h"
 #include "telnet_spot.h"
 #include "ui_toolbar_internal.h"
 #include <math.h>
@@ -256,6 +257,7 @@ static void on_mode_changed(GObject *obj, GParamSpec *pspec, gpointer user_data)
   snprintf(tb->state->lua_path, sizeof(tb->state->lua_path), "%s", m->lua_path);
   snprintf(tb->state->ctc_weights_path, sizeof(tb->state->ctc_weights_path),
            "%s", m->ctc_path);
+  spotter_clear_history();
   config_save(tb->state);
   ma_mutex_unlock(&tb->state->state_mutex);
   update_mode_status_label(tb);

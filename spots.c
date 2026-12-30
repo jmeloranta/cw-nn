@@ -176,6 +176,14 @@ static int call_in_db_or_base(const char *call) {
   return 0;
 }
 
+void spotter_clear_history(void) {
+  memset(spot_times, 0, sizeof(spot_times));
+  memset(recent_hist, 0, sizeof(recent_hist));
+  recent_hist_head = 0;
+  memset(recent_sp_hist, 0, sizeof(recent_sp_hist));
+  recent_sp_head = 0;
+}
+
 static time_t spotter_now(const DecoderState *state) {
   if (state && state->is_wav_mode)
     return (time_t)(1000000 + (state->frame_count / 200));
@@ -397,8 +405,12 @@ static void record_spot(DecoderState *state, const StationTracker *st,
     }
     int both_distinct_db = (in_db && state->spots[i].in_db &&
                             strcmp(state->spots[i].callsign, call) != 0);
-    if (both_distinct_db && df < 5.0 &&
+    if (both_distinct_db && df < 8.0 &&
         call_char_dist(state->spots[i].callsign, call) == 1) {
+      if (strcmp(st->runner_callsign, call) == 0) {
+        upgrade_slot = i;
+        break;
+      }
       return;
     }
     if ((!both_distinct_db && df < 45.0 && near_dup) ||

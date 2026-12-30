@@ -1,5 +1,6 @@
 #include "ui_channels.h"
 #include "morse.h"
+#include "spotter.h"
 #include "ui_markup.h"
 #include <math.h>
 #include <stdio.h>
@@ -94,6 +95,7 @@ static void on_clear_spots_clicked(GtkButton *btn, gpointer user_data) {
   ma_mutex_lock(&ch->state->state_mutex);
   ch->state->spot_count = 0;
   memset(ch->state->spots, 0, sizeof(ch->state->spots));
+  spotter_clear_history();
   ma_mutex_unlock(&ch->state->state_mutex);
   ch->last_spot_sig = -1;
 }
