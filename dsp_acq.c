@@ -143,27 +143,33 @@ static double eval_ring_subhop_on_frac(const DecoderState *state, int start_idx,
 static void eval_ring_5probe_iq(const DecoderState *state, int start_idx,
                                 const StationTracker *st, double hop_phase,
                                 float out_probe5_iq[10]) {
-  static const double offsets[5] = {-18.0, -9.0, 0.0, 9.0, 18.0};
+  static const double offsets[5] = {-2.0 * NN_CFG_PROBE_DF_HZ,
+                                    -NN_CFG_PROBE_DF_HZ, 0.0,
+                                    NN_CFG_PROBE_DF_HZ,
+                                    2.0 * NN_CFG_PROBE_DF_HZ};
   double nl = (st->env_low > 1e-6) ? st->env_low : 1e-4;
-  double nh = (st->env_high > nl * 2.1) ? st->env_high : (nl * 2.1);
+  double nh = (st->env_high > nl * (double)NN_CFG_ENV_HIGH_MIN_RATIO)
+                  ? st->env_high
+                  : (nl * (double)NN_CFG_ENV_HIGH_MIN_RATIO);
   double span = nh - nl;
   if (span < 1e-4)
     span = 1e-4;
 
+  const double clamp = (double)NN_CFG_PROBE5_IQ_CLAMP;
   for (int k = 0; k < 5; k++) {
     double dp = (2.0 * M_PI * (st->kf_freq_hz + offsets[k])) / SAMPLE_RATE;
     double si = 0.0, sq = 0.0;
     eval_ring_hop_iq(state, start_idx, dp, hop_phase, &si, &sq);
     double norm_i = si / span;
     double norm_q = sq / span;
-    if (norm_i < -1.5)
-      norm_i = -1.5;
-    else if (norm_i > 1.5)
-      norm_i = 1.5;
-    if (norm_q < -1.5)
-      norm_q = -1.5;
-    else if (norm_q > 1.5)
-      norm_q = 1.5;
+    if (norm_i < -clamp)
+      norm_i = -clamp;
+    else if (norm_i > clamp)
+      norm_i = clamp;
+    if (norm_q < -clamp)
+      norm_q = -clamp;
+    else if (norm_q > clamp)
+      norm_q = clamp;
     out_probe5_iq[2 * k] = (float)norm_i;
     out_probe5_iq[2 * k + 1] = (float)norm_q;
   }
@@ -207,8 +213,10 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
   }
 
   double dphi = (2.0 * M_PI * st->kf_freq_hz) / SAMPLE_RATE;
-  double dphi_l = (2.0 * M_PI * (st->kf_freq_hz - 9.0)) / SAMPLE_RATE;
-  double dphi_r = (2.0 * M_PI * (st->kf_freq_hz + 9.0)) / SAMPLE_RATE;
+  double dphi_l =
+      (2.0 * M_PI * (st->kf_freq_hz - NN_CFG_PROBE_DF_HZ)) / SAMPLE_RATE;
+  double dphi_r =
+      (2.0 * M_PI * (st->kf_freq_hz + NN_CFG_PROBE_DF_HZ)) / SAMPLE_RATE;
   double band_noise_floor = state->local_noise_floor[st->tracked_bin];
   if (band_noise_floor < 1e-4)
     band_noise_floor = state->avg_noise_floor;
