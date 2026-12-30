@@ -22,6 +22,7 @@ struct UiChannels {
       *tx[MAX_UI_ROWS], *cond[MAX_UI_ROWS];
   GtkWidget *sym[MAX_UI_ROWS], *text[MAX_UI_ROWS], *drop[MAX_UI_ROWS];
   int station_idx[MAX_UI_ROWS];
+  int station_track_id[MAX_UI_ROWS];
   DropSlotCtx slot_ctx[MAX_UI_ROWS];
   RowCache cache[MAX_UI_ROWS];
 
@@ -43,7 +44,9 @@ static void on_drop_track_clicked(GtkButton *btn, gpointer user_data) {
   UiChannels *ch = ctx->owner;
   ma_mutex_lock(&ch->state->state_mutex);
   int idx = ch->station_idx[ctx->row];
-  if (idx >= 0 && idx < MAX_STATIONS && ch->state->stations[idx].active) {
+  int tid = ch->station_track_id[ctx->row];
+  if (idx >= 0 && idx < MAX_STATIONS && ch->state->stations[idx].active &&
+      ch->state->stations[idx].track_id == tid) {
     flush_station_log(ch->state, &ch->state->stations[idx]);
     ch->state->stations[idx].active = 0;
   }
@@ -202,6 +205,7 @@ UiChannels *ui_channels_create(GtkWidget *parent, DecoderState *state) {
 
   for (int i = 0; i < MAX_UI_ROWS; i++) {
     ch->station_idx[i] = -1;
+    ch->station_track_id[i] = -1;
     ch->cache[i].was_active = -1;
     ch->slot_ctx[i].owner = ch;
     ch->slot_ctx[i].row = i;
@@ -314,8 +318,9 @@ void ui_channels_update(UiChannels *ch) {
     RowCache *rc = &ch->cache[i];
     if (i < active_count) {
       int st_idx = sorted_idx[i];
-      ch->station_idx[i] = st_idx;
       const StationTracker *st = &state->stations[st_idx];
+      ch->station_idx[i] = st_idx;
+      ch->station_track_id[i] = st->track_id;
       int ver = st->verified ? 1 : 0;
       double rf_khz = state->dial_khz + (st->kf_freq_hz / 1000.0);
       long long freq_key =
@@ -421,6 +426,7 @@ void ui_channels_update(UiChannels *ch) {
       }
     } else if (rc->was_active != 0 || rc->last_has_rf != has_rf) {
       ch->station_idx[i] = -1;
+    ch->station_track_id[i] = -1;
       char fbuf[40];
       snprintf(fbuf, sizeof(fbuf),
                has_rf ? "[%d]  ----.-- kHz" : "[%d]  ---.- Hz", i + 1);

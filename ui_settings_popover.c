@@ -119,6 +119,10 @@ static void on_telnet_port_changed(GtkSpinButton *spin, gpointer user_data) {
   if (!tb || tb->updating || !tb->state)
     return;
   int port = gtk_spin_button_get_value_as_int(spin);
+  int running = (tb->telnet_toggle &&
+                 gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(tb->telnet_toggle)));
+  if (running && telnet_spot_start(port) != 0)
+    return;
   ma_mutex_lock(&tb->state->state_mutex);
   tb->state->telnet_port = port;
   config_save(tb->state);
