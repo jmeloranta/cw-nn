@@ -92,7 +92,9 @@ static int prescan_cli_flags(int argc, char **argv, DecoderState *state,
            strcmp(argv[i], "--nb-thresh") == 0 || strcmp(argv[i], "-f") == 0 ||
            strcmp(argv[i], "--freq") == 0 || strcmp(argv[i], "-w") == 0 ||
            strcmp(argv[i], "--width") == 0 || strcmp(argv[i], "-d") == 0 ||
-           strcmp(argv[i], "--db") == 0 || strcmp(argv[i], "--lua") == 0 ||
+           strcmp(argv[i], "--db") == 0 || strcmp(argv[i], "--mode") == 0 ||
+           strcmp(argv[i], "--lua") == 0 ||
+           strcmp(argv[i], "--ctc-weights") == 0 ||
            strcmp(argv[i], "--iq-offset") == 0 ||
            strcmp(argv[i], "--spyserver") == 0 ||
            strcmp(argv[i], "--spyserver-gain") == 0 ||
@@ -145,7 +147,9 @@ static void print_usage(const char *prog) {
   printf("      --nb-level <snr>     Noise blanker SNR threshold 2.0..8.0 "
          "(default: 3.5)\n");
   printf("      --strict-db          Only spot calls in callsign DB\n");
-  printf("      --lua <script>       Lua token post-processing profile\n");
+  printf("      --mode <name>        Operating mode: contest, iaru, cqww, general, cqonly, dx, raw\n");
+  printf("      --lua <script>       Override Lua post-processing script\n");
+  printf("      --ctc-weights <file> Override external .ctc weight file\n");
   printf("      --telnet [port]      Start Telnet DX server (default: 7300)\n");
   printf("      --nn / --no-nn       Enable/disable neural decoder + WPM\n");
   printf("      --hybrid-spots       Rescue MASTER.SCP spots from shadow "
@@ -174,6 +178,35 @@ static void print_usage(const char *prog) {
   printf("  -q, --quiet              Headless mode (no GUI)\n");
   printf("      --debug-elements     Print element timings on speed lock\n");
   printf("  -h, --help               Show this help message\n");
+}
+
+static int apply_operating_mode(DecoderState *state, const char *mode,
+                              int override_lua, int override_ctc) {
+  static const struct {
+    const char *id;
+    const char *lua;
+    const char *ctc;
+  } k_modes[] = {
+      {"contest", "scripts/contest.lua", "weights/contest.ctc"},
+      {"iaru", "scripts/iaru.lua", "weights/contest.ctc"},
+      {"cqww", "scripts/cqww.lua", "weights/contest.ctc"},
+      {"general", "scripts/general.lua", "weights/general.ctc"},
+      {"cqonly", "scripts/cqonly.lua", "weights/general.ctc"},
+      {"dx", "scripts/dx.lua", "weights/dx.ctc"},
+      {"raw", "scripts/raw.lua", ""},
+  };
+  for (size_t i = 0; i < sizeof(k_modes) / sizeof(k_modes[0]); i++) {
+    if (strcmp(mode, k_modes[i].id) == 0) {
+      snprintf(state->mode_name, sizeof(state->mode_name), "%s", k_modes[i].id);
+      if (!override_lua)
+        snprintf(state->lua_path, sizeof(state->lua_path), "%s", k_modes[i].lua);
+      if (!override_ctc)
+        snprintf(state->ctc_weights_path, sizeof(state->ctc_weights_path), "%s",
+                 k_modes[i].ctc);
+      return 0;
+    }
+  }
+  return -1;
 }
 
 static int parse_args(int argc, char **argv, DecoderState *state,
@@ -222,10 +255,28 @@ static int parse_args(int argc, char **argv, DecoderState *state,
       snprintf(state->db_path, sizeof(state->db_path), "%s", argv[++i]);
     } else if (strcmp(a, "--strict-db") == 0) {
       state->strict_db = 1;
+    } else if (strcmp(a, "--mode") == 0 && has_val) {
+      if (apply_operating_mode(state, argv[++i], 0, 0) != 0) {
+        fprintf(stderr, "Error: Unknown mode '%s'\n", argv[i]);
+        return -1;
+      }
+    } else if (strncmp(a, "--mode=", 7) == 0) {
+      if (apply_operating_mode(state, a + 7, 0, 0) != 0) {
+        fprintf(stderr, "Error: Unknown mode '%s'\n", a + 7);
+        return -1;
+      }
     } else if (strcmp(a, "--lua") == 0 && has_val) {
       snprintf(state->lua_path, sizeof(state->lua_path), "%s", argv[++i]);
+      state->mode_name[0] = '\0';
     } else if (strncmp(a, "--lua=", 6) == 0) {
       snprintf(state->lua_path, sizeof(state->lua_path), "%s", a + 6);
+      state->mode_name[0] = '\0';
+    } else if (strcmp(a, "--ctc-weights") == 0 && has_val) {
+      snprintf(state->ctc_weights_path, sizeof(state->ctc_weights_path), "%s",
+               argv[++i]);
+    } else if (strncmp(a, "--ctc-weights=", 14) == 0) {
+      snprintf(state->ctc_weights_path, sizeof(state->ctc_weights_path), "%s",
+               a + 14);
     } else if (strcmp(a, "--telnet") == 0) {
       if (has_val && isdigit((unsigned char)argv[i + 1][0])) {
         if (!parse_int_arg(argv[++i], &iv) || iv <= 0 || iv > 65535)
@@ -490,7 +541,9 @@ int main(int argc, char **argv) {
   snprintf(state->db_path, sizeof(state->db_path), "MASTER.SCP");
   snprintf(state->log_path, sizeof(state->log_path), "cw_skimmer_log.txt");
   snprintf(state->csv_path, sizeof(state->csv_path), "cw_spots.csv");
+  snprintf(state->mode_name, sizeof(state->mode_name), "contest");
   snprintf(state->lua_path, sizeof(state->lua_path), "scripts/contest.lua");
+  snprintf(state->ctc_weights_path, sizeof(state->ctc_weights_path), "weights/contest.ctc");
   snprintf(state->last_spot_banner, sizeof(state->last_spot_banner),
            "Listening for CQ / QRZ / Callsigns...");
 
@@ -536,6 +589,13 @@ int main(int argc, char **argv) {
   omp_set_num_threads(max_threads);
 #endif
 
+  if (state->ctc_weights_path[0] != '\0') {
+    if (!nn_morse_load_ctc_weights(state->ctc_weights_path) && state->quiet_mode)
+      fprintf(stderr, "[CTC] Using built-in weights (%s not found)\n",
+              state->ctc_weights_path);
+  } else {
+    nn_morse_reset_ctc_weights();
+  }
   if (cw_lua_set_script(state->lua_path) != 0 ||
       cw_lua_validate_script(state->lua_path) != 0) {
     online_verify_shutdown();

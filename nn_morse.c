@@ -4,6 +4,7 @@
 #include <math.h>
 #include <stdatomic.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 const char *encode_symbol(char c);
@@ -108,7 +109,80 @@ void nn_morse_set_probe5_iq(NNMorseState *nn, const float probe5_iq[10]) {
 }
 
 int nn_morse_weights_loaded(void) { return NN_HAS_WEIGHTS; }
-int nn_morse_ctc_weights_loaded(void) { return NN_CTC_HAVE_WEIGHTS; }
+typedef struct {
+  char magic[8];
+  uint32_t version;
+  uint32_t n_params;
+  float val_acc;
+  float cer;
+  uint64_t reserved;
+} CtcFileHeader;
+
+static CtcNetV10 g_ext_ctc_net;
+static _Atomic int g_ext_ctc_active = 0;
+static _Atomic uint32_t g_ctc_weights_gen = 1;
+static char g_active_ctc_path[512] = "built-in";
+
+static const float *get_active_ctc_blob(void) {
+  return atomic_load(&g_ext_ctc_active) ? (const float *)&g_ext_ctc_net
+                                        : NN_CTC_BLOB;
+}
+
+int nn_morse_ctc_weights_loaded(void) {
+  return atomic_load(&g_ext_ctc_active) ? 1 : NN_CTC_HAVE_WEIGHTS;
+}
+
+const char *nn_morse_active_ctc_path(void) { return g_active_ctc_path; }
+
+void nn_morse_reset_ctc_weights(void) {
+  if (atomic_exchange(&g_ext_ctc_active, 0) != 0) {
+    atomic_fetch_add(&g_ctc_weights_gen, 1);
+    snprintf(g_active_ctc_path, sizeof(g_active_ctc_path), "built-in");
+    if (nn_ggml_available() && NN_CTC_HAVE_WEIGHTS)
+      nn_ggml_upload_weights(NN_CTC_BLOB, (size_t)CTC10_N_PARAMS);
+  }
+}
+
+int nn_morse_load_ctc_weights(const char *path) {
+  if (!path || !path[0]) {
+    nn_morse_reset_ctc_weights();
+    return NN_CTC_HAVE_WEIGHTS;
+  }
+  FILE *fp = fopen(path, "rb");
+  if (!fp)
+    return 0;
+  CtcFileHeader hdr;
+  if (fread(&hdr, sizeof(hdr), 1, fp) != 1 ||
+      memcmp(hdr.magic, "CWSKCTC\0", 8) != 0 ||
+      hdr.version != NN_CTC_WEIGHTS_VERSION ||
+      hdr.n_params != (uint32_t)CTC10_N_PARAMS) {
+    fprintf(stderr, "[CTC] Invalid or incompatible weight file: %s\n", path);
+    fclose(fp);
+    return 0;
+  }
+  CtcNetV10 *tmp = calloc(1, sizeof(CtcNetV10));
+  if (!tmp) {
+    fclose(fp);
+    return 0;
+  }
+  size_t got = fread(tmp, sizeof(float), (size_t)CTC10_N_PARAMS, fp);
+  fclose(fp);
+  if (got != (size_t)CTC10_N_PARAMS) {
+    fprintf(stderr, "[CTC] Truncated weight file: %s\n", path);
+    free(tmp);
+    return 0;
+  }
+  memcpy(&g_ext_ctc_net, tmp, sizeof(CtcNetV10));
+  free(tmp);
+  atomic_store(&g_ext_ctc_active, 1);
+  atomic_fetch_add(&g_ctc_weights_gen, 1);
+  snprintf(g_active_ctc_path, sizeof(g_active_ctc_path), "%s", path);
+  if (nn_ggml_available())
+    nn_ggml_upload_weights((const float *)&g_ext_ctc_net, (size_t)CTC10_N_PARAMS);
+  fprintf(stderr, "[CTC] Loaded %s (val_acc=%.2f%%, CER=%.2f%%)\n", path,
+          hdr.val_acc, hdr.cer);
+  return 1;
+}
 void nn_morse_set_phase_coh(NNMorseState *nn, double coh) {
   if (nn)
     nn->cur_coh = clampf((float)coh, -1.0f, 1.0f);
@@ -1146,19 +1220,20 @@ int nn_morse_ctc_decode_scaled(const NNMorseState *nn, double target_dot_ms,
     out_word[0] = '\0';
   if (out_conf)
     *out_conf = 0.0f;
-  if (!nn || !nn->enabled || !NN_CTC_HAVE_WEIGHTS || nn->ctc_len < 16 ||
+  if (!nn || !nn->enabled || !nn_morse_ctc_weights_loaded() || nn->ctc_len < 16 ||
       !out_word || out_cap < 2)
     return 0;
   static _Thread_local CtcNetV10 m_cache;
-  static _Thread_local int m_loaded = 0;
-  if (!m_loaded) {
-    memcpy(&m_cache, NN_CTC_BLOB, sizeof(m_cache));
-    m_loaded = 1;
+  static _Thread_local uint32_t m_gen = 0;
+  uint32_t cur_gen = atomic_load(&g_ctc_weights_gen);
+  if (m_gen != cur_gen) {
+    memcpy(&m_cache, get_active_ctc_blob(), sizeof(m_cache));
+    m_gen = cur_gen;
   }
   static _Atomic int g_ggml_booted = 0;
   if (atomic_exchange(&g_ggml_booted, 1) == 0) {
     nn_ggml_init();
-    nn_ggml_upload_weights(NN_CTC_BLOB, (size_t)CTC10_N_PARAMS);
+    nn_ggml_upload_weights(get_active_ctc_blob(), (size_t)CTC10_N_PARAMS);
   }
   static _Thread_local float frames_in[1][NN_GGML_T][NN_GGML_FEAT_DIM];
   static _Thread_local float all_logp[1][CTC10_T][NN_GGML_CLASSES];
@@ -1188,21 +1263,22 @@ int nn_morse_ctc_decode_dual(const NNMorseState *nn, double dot_a, double dot_b,
     *conf_a = 0.0f;
   if (conf_b)
     *conf_b = 0.0f;
-  if (!nn || !nn->enabled || !NN_CTC_HAVE_WEIGHTS || nn->ctc_len < 16)
+  if (!nn || !nn->enabled || !nn_morse_ctc_weights_loaded() || nn->ctc_len < 16)
     return 0;
   if (dot_b <= 20.0)
     return nn_morse_ctc_decode_scaled(nn, dot_a, out_a, cap_a, conf_a);
 
   static _Thread_local CtcNetV10 m_cache;
-  static _Thread_local int m_loaded = 0;
-  if (!m_loaded) {
-    memcpy(&m_cache, NN_CTC_BLOB, sizeof(m_cache));
-    m_loaded = 1;
+  static _Thread_local uint32_t m_gen = 0;
+  uint32_t cur_gen = atomic_load(&g_ctc_weights_gen);
+  if (m_gen != cur_gen) {
+    memcpy(&m_cache, get_active_ctc_blob(), sizeof(m_cache));
+    m_gen = cur_gen;
   }
   static _Atomic int g_ggml_booted = 0;
   if (atomic_exchange(&g_ggml_booted, 1) == 0) {
     nn_ggml_init();
-    nn_ggml_upload_weights(NN_CTC_BLOB, (size_t)CTC10_N_PARAMS);
+    nn_ggml_upload_weights(get_active_ctc_blob(), (size_t)CTC10_N_PARAMS);
   }
   static _Thread_local float f_batch[2][NN_GGML_T][NN_GGML_FEAT_DIM];
   static _Thread_local float lp_batch[2][CTC10_T][CTC10_CLASSES];

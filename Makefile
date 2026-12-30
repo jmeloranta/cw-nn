@@ -64,6 +64,10 @@ TARGET = skimmer
 
 all: $(TARGET)
 
+export-ctc: train_nn_ctc
+	mkdir -p weights
+	./train_nn_ctc --export-ctc weights/contest.ctc
+
 $(TARGET): $(OBJS)
 	$(CC) -o $@ $(OBJS) $(LDFLAGS)
 

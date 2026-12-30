@@ -107,8 +107,12 @@ int config_load(DecoderState *state) {
       online_verify_set_enabled(iv ? 1 : 0);
     } else if (strcmp(key, "db_path") == 0 && val[0]) {
       snprintf(state->db_path, sizeof(state->db_path), "%s", val);
+    } else if (strcmp(key, "mode") == 0 && val[0]) {
+      snprintf(state->mode_name, sizeof(state->mode_name), "%s", val);
     } else if (strcmp(key, "lua_path") == 0 && val[0]) {
       snprintf(state->lua_path, sizeof(state->lua_path), "%s", val);
+    } else if (strcmp(key, "ctc_weights") == 0 && val[0]) {
+      snprintf(state->ctc_weights_path, sizeof(state->ctc_weights_path), "%s", val);
     } else if (strcmp(key, "log_path") == 0 && val[0]) {
       snprintf(state->log_path, sizeof(state->log_path), "%s", val);
     } else if (strcmp(key, "csv_path") == 0 && val[0]) {
@@ -245,7 +249,9 @@ int config_save(const DecoderState *state) {
   fprintf(fp, "strict_db=%d\n", state->strict_db ? 1 : 0);
   fprintf(fp, "hamdb_verify=%d\n", online_verify_is_enabled() ? 1 : 0);
   fprintf(fp, "db_path=%s\n", state->db_path);
+  fprintf(fp, "mode=%s\n", state->mode_name);
   fprintf(fp, "lua_path=%s\n", state->lua_path);
+  fprintf(fp, "ctc_weights=%s\n", state->ctc_weights_path);
   fprintf(fp, "log_path=%s\n", state->log_path);
   fprintf(fp, "csv_path=%s\n", state->csv_path);
 

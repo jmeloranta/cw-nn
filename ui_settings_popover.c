@@ -181,112 +181,77 @@ static void on_db_reload_clicked(GtkButton *btn, gpointer user_data) {
   gtk_label_set_text(GTK_LABEL(tb->db_status), sbuf);
 }
 
-static void show_lua_error_popup(GtkWidget *anchor, const char *title,
-                                 const char *detail) {
-  GtkRoot *r = anchor ? gtk_widget_get_root(anchor) : NULL;
-  GtkAlertDialog *dlg = gtk_alert_dialog_new("%s", title);
-  gtk_alert_dialog_set_detail(dlg, detail);
-  gtk_alert_dialog_show(dlg, GTK_IS_WINDOW(r) ? GTK_WINDOW(r) : NULL);
-  g_object_unref(dlg);
-}
+typedef struct {
+  const char *id;
+  const char *label;
+  const char *lua_path;
+  const char *ctc_path;
+} OperatingModeDef;
 
-static const char *lua_basename(const char *path) {
-  if (!path)
-    return "";
-  const char *slash = strrchr(path, '/');
-  const char *bslash = strrchr(path, '\\');
-  if (bslash && (!slash || bslash > slash))
-    slash = bslash;
-  return slash ? (slash + 1) : path;
-}
+static const OperatingModeDef k_op_modes[] = {
+    {"contest", "Contest (General)", "scripts/contest.lua", "weights/contest.ctc"},
+    {"iaru", "IARU HF", "scripts/iaru.lua", "weights/contest.ctc"},
+    {"cqww", "CQ WW CW", "scripts/cqww.lua", "weights/contest.ctc"},
+    {"general", "General / Ragchew", "scripts/general.lua", "weights/general.ctc"},
+    {"cqonly", "CQ Only", "scripts/cqonly.lua", "weights/general.ctc"},
+    {"dx", "Weak DX", "scripts/dx.lua", "weights/dx.ctc"},
+    {"raw", "Raw (Pass-Through)", "scripts/raw.lua", ""},
+};
 
-static void set_lua_entry_display(UiToolbar *tb, const char *full_path) {
-  if (!tb || !tb->lua_entry)
-    return;
-  const char *name = lua_basename(full_path);
-  gtk_editable_set_text(GTK_EDITABLE(tb->lua_entry), name);
-  gtk_widget_set_tooltip_text(tb->lua_entry,
-                              (full_path && full_path[0]) ? full_path : NULL);
-}
+static const char *k_op_mode_labels[] = {
+    "Contest (General)", "IARU HF", "CQ WW CW", "General / Ragchew",
+    "CQ Only",           "Weak DX", "Raw (Pass-Through)", NULL};
 
-static void apply_lua_script_path(UiToolbar *tb, const char *path) {
-  if (!tb || !tb->state || !tb->lua_status || !path || path[0] == '\0')
-    return;
-  char resolved[sizeof(tb->state->lua_path)];
-  if (!strchr(path, '/') && !strchr(path, '\\')) {
-    if (strcmp(path, lua_basename(tb->state->lua_path)) == 0 &&
-        tb->state->lua_path[0] != '\0')
-      snprintf(resolved, sizeof(resolved), "%s", tb->state->lua_path);
-    else
-      snprintf(resolved, sizeof(resolved), "scripts/%s", path);
-    path = resolved;
+static guint find_mode_index(const DecoderState *st) {
+  if (!st)
+    return 0;
+  for (guint i = 0; i < G_N_ELEMENTS(k_op_modes); i++) {
+    if (st->mode_name[0] && strcmp(st->mode_name, k_op_modes[i].id) == 0)
+      return i;
   }
-  const char *base = lua_basename(path);
-  if (strcmp(base, "common.lua") == 0) {
-    gtk_label_set_text(GTK_LABEL(tb->lua_status),
-                       "Helper module (not a rule set)");
-    set_lua_entry_display(tb, tb->state->lua_path);
-    show_lua_error_popup(
-        tb->lua_entry, "Cannot Select common.lua",
-        "scripts/common.lua is a shared helper module and not a standalone "
-        "rule set. Please select a profile such as contest.lua, general.lua, "
-        "iaru.lua, cqww.lua, or cqonly.lua.");
+  for (guint i = 0; i < G_N_ELEMENTS(k_op_modes); i++) {
+    if (st->lua_path[0] && strcmp(st->lua_path, k_op_modes[i].lua_path) == 0)
+      return i;
+  }
+  return 0;
+}
+
+static void update_mode_status_label(UiToolbar *tb) {
+  if (!tb || !tb->mode_status || !tb->state)
+    return;
+  const char *w_act = nn_morse_active_ctc_path();
+  const char *w_disp = (w_act && strcmp(w_act, "built-in") != 0) ? w_act : "built-in";
+  char buf[160];
+  snprintf(buf, sizeof(buf), "%s | %s", tb->state->lua_path, w_disp);
+  gtk_label_set_text(GTK_LABEL(tb->mode_status), buf);
+}
+
+static void on_mode_changed(GObject *obj, GParamSpec *pspec, gpointer user_data) {
+  (void)pspec;
+  UiToolbar *tb = (UiToolbar *)user_data;
+  guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(obj));
+  if (!tb || tb->updating || !tb->state || sel >= G_N_ELEMENTS(k_op_modes))
+    return;
+  const OperatingModeDef *m = &k_op_modes[sel];
+  if (cw_lua_switch_script(m->lua_path) != 0) {
+    if (tb->mode_status)
+      gtk_label_set_text(GTK_LABEL(tb->mode_status), "Failed loading mode script");
     return;
   }
-  if (cw_lua_switch_script(path) == 0) {
-    ma_mutex_lock(&tb->state->state_mutex);
-    snprintf(tb->state->lua_path, sizeof(tb->state->lua_path), "%s", path);
-    config_save(tb->state);
-    ma_mutex_unlock(&tb->state->state_mutex);
-    set_lua_entry_display(tb, path);
-    gtk_label_set_text(GTK_LABEL(tb->lua_status), "Loaded");
+  if (m->ctc_path[0]) {
+    if (!nn_morse_load_ctc_weights(m->ctc_path))
+      nn_morse_reset_ctc_weights();
   } else {
-    gtk_label_set_text(GTK_LABEL(tb->lua_status), "Invalid Lua script");
-    show_lua_error_popup(
-        tb->lua_entry, "Invalid Lua Script",
-        "The selected Lua file failed syntax validation or does not define "
-        "extract_spots / pick_token.");
+    nn_morse_reset_ctc_weights();
   }
-}
-
-static void on_lua_reload_clicked(GtkButton *btn, gpointer user_data) {
-  (void)btn;
-  UiToolbar *tb = (UiToolbar *)user_data;
-  if (!tb || !tb->lua_entry)
-    return;
-  apply_lua_script_path(tb, gtk_editable_get_text(GTK_EDITABLE(tb->lua_entry)));
-}
-
-static void on_lua_file_selected(GObject *src, GAsyncResult *res,
-                                 gpointer user_data) {
-  UiToolbar *tb = (UiToolbar *)user_data;
-  GFile *file = gtk_file_dialog_open_finish(GTK_FILE_DIALOG(src), res, NULL);
-  if (file) {
-    char *path = g_file_get_path(file);
-    if (path && tb && tb->lua_entry) {
-      apply_lua_script_path(tb, path);
-    }
-    g_free(path);
-    g_object_unref(file);
-  }
-}
-
-static void on_lua_browse_clicked(GtkButton *btn, gpointer user_data) {
-  UiToolbar *tb = (UiToolbar *)user_data;
-  GtkFileDialog *dlg = gtk_file_dialog_new();
-  gtk_file_dialog_set_title(dlg, "Select Lua Post-Processing Script");
-  GtkFileFilter *flt = gtk_file_filter_new();
-  gtk_file_filter_set_name(flt, "Lua Scripts (*.lua)");
-  gtk_file_filter_add_pattern(flt, "*.lua");
-  GListStore *filters = g_list_store_new(GTK_TYPE_FILE_FILTER);
-  g_list_store_append(filters, flt);
-  gtk_file_dialog_set_filters(dlg, G_LIST_MODEL(filters));
-  g_object_unref(flt);
-  g_object_unref(filters);
-  GtkRoot *r = gtk_widget_get_root(GTK_WIDGET(btn));
-  gtk_file_dialog_open(dlg, GTK_IS_WINDOW(r) ? GTK_WINDOW(r) : NULL, NULL,
-                       on_lua_file_selected, tb);
-  g_object_unref(dlg);
+  ma_mutex_lock(&tb->state->state_mutex);
+  snprintf(tb->state->mode_name, sizeof(tb->state->mode_name), "%s", m->id);
+  snprintf(tb->state->lua_path, sizeof(tb->state->lua_path), "%s", m->lua_path);
+  snprintf(tb->state->ctc_weights_path, sizeof(tb->state->ctc_weights_path),
+           "%s", m->ctc_path);
+  config_save(tb->state);
+  ma_mutex_unlock(&tb->state->state_mutex);
+  update_mode_status_label(tb);
 }
 static void update_hamdb_status(UiToolbar *tb) {
   if (!tb || !tb->hamdb_status)
@@ -388,8 +353,14 @@ static void sync_settings_popover(UiToolbar *tb) {
   gtk_button_set_label(GTK_BUTTON(tb->telnet_toggle),
                        (tport > 0) ? "Running" : "Start");
   gtk_widget_set_sensitive(tb->telnet_port_spin, tport <= 0);
-  if (tb->lua_entry && lua_copy[0] != '\0')
-    set_lua_entry_display(tb, lua_copy);
+  (void)lua_copy;
+  if (tb->mode_dd) {
+    guint msel = find_mode_index(st);
+    g_signal_handlers_block_by_func(tb->mode_dd, G_CALLBACK(on_mode_changed), tb);
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(tb->mode_dd), msel);
+    g_signal_handlers_unblock_by_func(tb->mode_dd, G_CALLBACK(on_mode_changed), tb);
+    update_mode_status_label(tb);
+  }
   if (tb->hamdb_check)
     gtk_check_button_set_active(GTK_CHECK_BUTTON(tb->hamdb_check),
                                 online_verify_is_enabled());
@@ -518,25 +489,16 @@ GtkWidget *ui_toolbar_build_settings_button(UiToolbar *tb) {
   gtk_label_set_xalign(GTK_LABEL(tb->db_status), 0.0f);
   gtk_grid_attach(GTK_GRID(grid), tb->db_status, 1, row++, 2, 1);
 
-  GtkWidget *lua_lbl = gtk_label_new("Lua Script:");
-  gtk_label_set_xalign(GTK_LABEL(lua_lbl), 0.0f);
-  gtk_grid_attach(GTK_GRID(grid), lua_lbl, 0, row, 1, 1);
-  tb->lua_entry = gtk_entry_new();
-  set_lua_entry_display(tb, tb->state->lua_path);
-  gtk_widget_set_size_request(tb->lua_entry, 120, -1);
-  gtk_grid_attach(GTK_GRID(grid), tb->lua_entry, 1, row, 1, 1);
-  GtkWidget *lua_btns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
-  GtkWidget *lua_browse = gtk_button_new_with_label("Browse...");
-  g_signal_connect(lua_browse, "clicked", G_CALLBACK(on_lua_browse_clicked),
+  GtkWidget *mode_lbl = gtk_label_new("Operating Mode:");
+  gtk_label_set_xalign(GTK_LABEL(mode_lbl), 0.0f);
+  gtk_grid_attach(GTK_GRID(grid), mode_lbl, 0, row, 1, 1);
+  tb->mode_dd = gtk_drop_down_new_from_strings(k_op_mode_labels);
+  g_signal_connect(tb->mode_dd, "notify::selected", G_CALLBACK(on_mode_changed),
                    tb);
-  GtkWidget *lua_load = gtk_button_new_with_label("Load");
-  g_signal_connect(lua_load, "clicked", G_CALLBACK(on_lua_reload_clicked), tb);
-  gtk_box_append(GTK_BOX(lua_btns), lua_browse);
-  gtk_box_append(GTK_BOX(lua_btns), lua_load);
-  gtk_grid_attach(GTK_GRID(grid), lua_btns, 2, row++, 1, 1);
-  tb->lua_status = gtk_label_new(tb->state->lua_path[0] ? "Active" : "None");
-  gtk_label_set_xalign(GTK_LABEL(tb->lua_status), 0.0f);
-  gtk_grid_attach(GTK_GRID(grid), tb->lua_status, 1, row++, 2, 1);
+  gtk_grid_attach(GTK_GRID(grid), tb->mode_dd, 1, row++, 2, 1);
+  tb->mode_status = gtk_label_new("");
+  gtk_label_set_xalign(GTK_LABEL(tb->mode_status), 0.0f);
+  gtk_grid_attach(GTK_GRID(grid), tb->mode_status, 1, row++, 2, 1);
   tb->hamdb_check =
       gtk_check_button_new_with_label("Verify non-SCP spots via HamDB");
   g_signal_connect(tb->hamdb_check, "toggled", G_CALLBACK(on_hamdb_toggled),

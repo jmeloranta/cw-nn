@@ -68,6 +68,9 @@ void nn_morse_reset(NNMorseState *nn);
 void nn_morse_ctc_reset(NNMorseState *nn);
 int nn_morse_weights_loaded(void);
 int nn_morse_ctc_weights_loaded(void);
+int nn_morse_load_ctc_weights(const char *path);
+void nn_morse_reset_ctc_weights(void);
+const char *nn_morse_active_ctc_path(void);
 void nn_morse_set_phase_coh(NNMorseState *nn, double coh);
 void nn_morse_set_qrm(NNMorseState *nn, int qrm);
 void nn_morse_set_probes(NNMorseState *nn, double mag_l, double mag_c,

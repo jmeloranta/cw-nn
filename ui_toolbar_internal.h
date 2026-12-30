@@ -19,7 +19,7 @@ struct UiToolbar {
   /* Settings popover widgets */
   GtkWidget *mon_check, *mon_hz_spin, *mon_bw_dd, *strict_check, *nb_level_spin,
       *vfo_spin, *width_spin, *iq_off_spin, *telnet_port_spin, *telnet_toggle,
-      *db_entry, *db_status, *lua_entry, *lua_status, *hamdb_check,
+      *db_entry, *db_status, *mode_dd, *mode_status, *hamdb_check,
       *hamdb_status;
   int updating, gains_synced;
   GtkWidget *call_entry;

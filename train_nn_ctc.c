@@ -600,6 +600,48 @@ static int export_ctc_header(const CtcNetV10 *m, const char *path, int n_tot,
   return 1;
 }
 
+typedef struct {
+  char magic[8];
+  uint32_t version;
+  uint32_t n_params;
+  float val_acc;
+  float cer;
+  uint64_t reserved;
+} CtcBinHeader;
+
+static int export_ctc_binary(const CtcNetV10 *m, const char *path,
+                             double phrase_acc, double cer) {
+  char tmp_path[512];
+  snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", path);
+  FILE *fp = fopen(tmp_path, "wb");
+  if (!fp) {
+    perror("[TRAIN-CTC] fopen binary export failed");
+    return 0;
+  }
+  CtcBinHeader hdr = {0};
+  memcpy(hdr.magic, "CWSKCTC\0", 8);
+  hdr.version = 10;
+  hdr.n_params = (uint32_t)CTC10_N_PARAMS;
+  hdr.val_acc = (float)phrase_acc;
+  hdr.cer = (float)cer;
+  int ok = (fwrite(&hdr, sizeof(hdr), 1, fp) == 1 &&
+            fwrite(m, sizeof(float), (size_t)CTC10_N_PARAMS, fp) ==
+                (size_t)CTC10_N_PARAMS);
+  if (!ok || ferror(fp) != 0 || fclose(fp) != 0) {
+    fprintf(stderr, "[TRAIN-CTC] Failed writing %s\n", tmp_path);
+    remove(tmp_path);
+    return 0;
+  }
+  if (rename(tmp_path, path) != 0) {
+    perror("[TRAIN-CTC] rename binary export failed");
+    remove(tmp_path);
+    return 0;
+  }
+  printf("[TRAIN-CTC] Exported %d params (v10 binary) to %s\n", CTC10_N_PARAMS,
+         path);
+  return 1;
+}
+
 static int edit_distance(const int *a, int la, const int *b, int lb) {
   int dp[CTC_MAX_LABEL + 1];
   for (int j = 0; j <= lb; j++)
@@ -815,11 +857,14 @@ static int rec_is_hard_or_noisy(const CtcRec *r) {
 }
 
 int main(int argc, char **argv) {
-  const char *data_path = "nn_ctc_data.bin", *mix_path = NULL;
+  const char *data_path = "nn_ctc_data.bin", *mix_path = NULL,
+             *export_ctc_path = NULL;
   int epochs = 28, bs = NN_CFG_CTC_BATCH_SIZE, max_recs = 0, finetune = 0;
   int hard_focus = 0, mix_pct = 15, pos_arg = 0;
   for (int a = 1; a < argc; a++) {
-    if (strcmp(argv[a], "--finetune") == 0) {
+    if (strcmp(argv[a], "--export-ctc") == 0 && a + 1 < argc) {
+      export_ctc_path = argv[++a];
+    } else if (strcmp(argv[a], "--finetune") == 0) {
       finetune = 1;
     } else if (strcmp(argv[a], "--hard-focus") == 0) {
       hard_focus = 1;
@@ -841,6 +886,16 @@ int main(int argc, char **argv) {
       max_recs = atoi(argv[a]);
       pos_arg++;
     }
+  }
+  if (export_ctc_path) {
+    if (!TRAIN_HAS_EXISTING_CTC || sizeof(NN_CTC_BLOB) != sizeof(CtcNetV10)) {
+      fprintf(stderr, "[TRAIN-CTC] No compiled-in v10 nn_ctc_weights.h to export\n");
+      return 1;
+    }
+    return export_ctc_binary((const CtcNetV10 *)NN_CTC_BLOB, export_ctc_path,
+                             0.0, 0.0)
+               ? 0
+               : 1;
   }
   CtcDataset ds = {0};
   ds.n_a = open_ctc_bin(data_path, &ds.fp_a);
@@ -1160,7 +1215,8 @@ int main(int argc, char **argv) {
       break;
     }
   }
-  int exp_ok = export_ctc_header(best_net, "nn_ctc_weights.h", n_tot, epochs_ran, best_wacc);
+  int exp_ok = export_ctc_header(best_net, "nn_ctc_weights.h", n_tot, epochs_ran, best_wacc) &&
+               export_ctc_binary(best_net, "nn_ctc_weights.ctc", best_wacc, best_cer);
 #ifdef USE_GGML
   nn_ggml_shutdown();
 #endif
