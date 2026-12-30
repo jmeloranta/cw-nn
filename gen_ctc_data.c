@@ -219,7 +219,8 @@ typedef struct {
 
 typedef struct {
   double freq_hz, true_freq_hz, anchor_hz, drift_hz_s, sig_amp, phase,
-      real_gain, elapsed_s, qrn_imp_amp, qsb_hz, qsb_depth;
+      real_gain, elapsed_s, qrn_imp_amp, qsb_hz, qsb_depth,
+      flutter_hz, flutter_d;
   CwInterferer qrm1, qrm2;
   int use_watterson, delay_taps, d_head;
   double watt_alpha, watt_beta, path2_gain;
@@ -484,8 +485,17 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
       }
     }
     double qsb = 1.0 - sc->qsb_depth * 0.5 * (1.0 - qsb_wr);
-    double bb_i = sc->sig_amp * qsb * env * wr;
-    double bb_q = sc->sig_amp * qsb * env * wi;
+    double flt = 1.0, flt_c = 1.0, flt_s = 0.0;
+    if (sc->flutter_d > 0.0) {
+      double fph = 2.0 * M_PI * sc->flutter_hz * sc->elapsed_s;
+      flt = 1.0 - sc->flutter_d * 0.5 * (1.0 - sin(fph));
+      double pjit = 0.45 * sc->flutter_d * cos(fph);
+      flt_c = cos(pjit);
+      flt_s = sin(pjit);
+    }
+    double scale = sc->sig_amp * qsb * flt * env;
+    double bb_i = scale * (wr * flt_c - wi * flt_s);
+    double bb_q = scale * (wi * flt_c + wr * flt_s);
     if (sc->use_watterson) {
       sc->g1_i = sc->watt_alpha * sc->g1_i + sc->watt_beta * rand_gauss(rng);
       sc->g1_q = sc->watt_alpha * sc->g1_q + sc->watt_beta * rand_gauss(rng);
@@ -851,7 +861,7 @@ int main(int argc, char **argv) {
             (hard && rand_u(&rng) < 0.35) ? rand_range(&rng, 0.40, 0.78) : 1.0;
         int has_qsb = (rand_u(&rng) < (dx_mode ? 0.75 : 0.45));
         double fhz = rand_range(&rng, 240.0, 2600.0);
-        double snr = dx_mode ? rand_range(&rng, -6.0, 14.0)
+        double snr = dx_mode ? rand_range(&rng, -1.5, 16.0)
                              : rand_range(&rng, 6.0, 48.0);
         int use_real = (g_real_buf != NULL && g_real_len > 0 && rand_u(&rng) < 0.70);
         int use_watt = (rand_u(&rng) < (dx_mode ? 0.75 : 0.45)),
@@ -890,7 +900,9 @@ int main(int argc, char **argv) {
             .phase = rand_range(&rng, 0.0, 6.28),
             .real_gain = rand_range(&rng, 0.5, 1.2),
             .qsb_hz = has_qsb ? rand_range(&rng, 0.4, 3.8) : 0.2,
-            .qsb_depth = has_qsb ? rand_range(&rng, dx_mode ? 0.40 : 0.25, dx_mode ? 0.82 : 0.68) : 0.0,
+            .qsb_depth = has_qsb ? rand_range(&rng, dx_mode ? 0.30 : 0.25, 0.68) : 0.0,
+            .flutter_hz = (dx_mode && rand_u(&rng) < 0.55) ? rand_range(&rng, 1.5, 7.5) : 0.0,
+            .flutter_d = dx_mode ? rand_range(&rng, 0.20, 0.55) : 0.0,
             .qrm1 = {.active = close_pileup || (rand_u(&rng) < (dx_mode ? 0.08 : 0.30)),
                      .hz = fhz + ((rand_u(&rng) < 0.5) ? -1.0 : 1.0) * qrm_off,
                      .ratio = qrm_ratio,
