@@ -1,4 +1,5 @@
 #include "config.h"
+#include "dsp.h"
 #include "morse.h"
 #include "nn_wpm.h"
 #include "ui_export.h"
@@ -251,6 +252,48 @@ static void on_freq_changed(GtkSpinButton *spin, gpointer user_data) {
   }
 }
 
+static gboolean on_freq_spin_scroll(GtkEventControllerScroll *ctrl, double dx,
+                                    double dy, gpointer user_data) {
+  (void)dx;
+  UiToolbar *tb = (UiToolbar *)user_data;
+  if (!tb || !tb->freq_spin || dy == 0.0)
+    return FALSE;
+  GdkModifierType mods =
+      gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(ctrl));
+  double step = (mods & (GDK_SHIFT_MASK | GDK_CONTROL_MASK)) ? 0.1 : 0.5;
+  double val = gtk_spin_button_get_value(GTK_SPIN_BUTTON(tb->freq_spin));
+  gtk_spin_button_set_value(GTK_SPIN_BUTTON(tb->freq_spin),
+                            val + ((dy < 0.0) ? step : -step));
+  return TRUE;
+}
+
+static gboolean on_rx_label_scroll(GtkEventControllerScroll *ctrl, double dx,
+                                   double dy, gpointer user_data) {
+  (void)dx;
+  UiToolbar *tb = (UiToolbar *)user_data;
+  if (!tb || !tb->state || dy == 0.0)
+    return FALSE;
+  GdkModifierType mods =
+      gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(ctrl));
+  double step = (mods & (GDK_SHIFT_MASK | GDK_CONTROL_MASK)) ? 10.0 : 50.0;
+  ma_mutex_lock(&tb->state->state_mutex);
+  int abins = tb->state->active_bins;
+  if (abins < 160)
+    abins = 160;
+  if (abins > NUM_BINS)
+    abins = NUM_BINS;
+  double min_hz = bin_to_hz(0);
+  double max_hz = bin_to_hz(abins - 1);
+  double hz = tb->state->monitor_hz + ((dy < 0.0) ? step : -step);
+  if (hz < min_hz)
+    hz = min_hz;
+  if (hz > max_hz)
+    hz = max_hz;
+  tb->state->monitor_hz = hz;
+  ma_mutex_unlock(&tb->state->state_mutex);
+  return TRUE;
+}
+
 static void on_gain_changed(GObject *obj, GParamSpec *pspec,
                             gpointer user_data) {
   (void)pspec;
@@ -410,8 +453,15 @@ UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
   tb->freq_spin = gtk_spin_button_new_with_range(100.0, 1700000.0, 1.0);
   gtk_spin_button_set_digits(GTK_SPIN_BUTTON(tb->freq_spin), 1);
   gtk_spin_button_set_value(GTK_SPIN_BUTTON(tb->freq_spin), init_khz);
+  gtk_widget_set_tooltip_text(
+      tb->freq_spin,
+      "VFO frequency in kHz (scroll wheel: ±0.5 kHz, Shift/Ctrl+scroll: ±0.1 kHz)");
   g_signal_connect(tb->freq_spin, "value-changed", G_CALLBACK(on_freq_changed),
                    tb);
+  GtkEventController *fscroll =
+      gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_VERTICAL);
+  g_signal_connect(fscroll, "scroll", G_CALLBACK(on_freq_spin_scroll), tb);
+  gtk_widget_add_controller(tb->freq_spin, fscroll);
   gtk_box_append(GTK_BOX(bar_top), tb->freq_spin);
 
   tb->gain_dropdown = gtk_drop_down_new(NULL, NULL);
@@ -441,6 +491,13 @@ UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
   tb->rx_label = gtk_label_new("RX 7020.00 kHz | 7018.7-7042.5 kHz");
   gtk_widget_set_hexpand(tb->rx_label, TRUE);
   gtk_label_set_xalign(GTK_LABEL(tb->rx_label), 1.0f);
+  gtk_widget_set_tooltip_text(
+      tb->rx_label,
+      "RX passband readout (scroll wheel: scan monitor ±50 Hz, Shift/Ctrl+scroll: ±10 Hz)");
+  GtkEventController *rxscroll =
+      gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_VERTICAL);
+  g_signal_connect(rxscroll, "scroll", G_CALLBACK(on_rx_label_scroll), tb);
+  gtk_widget_add_controller(tb->rx_label, rxscroll);
   gtk_box_append(GTK_BOX(bar_top), tb->rx_label);
 
   /* --- Row 2: Squelch, Decoder Toggles, Actions, Settings --- */

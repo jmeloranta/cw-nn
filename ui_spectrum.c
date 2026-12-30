@@ -14,6 +14,7 @@ struct UiSpectrum {
   double smooth_spec[NUM_BINS];
   double smooth_peak;
   int initialized;
+  double view_min_hz, view_span_hz, hover_x;
 };
 
 static void on_destroy_spectrum(gpointer data) {
@@ -43,6 +44,7 @@ void ui_spectrum_tick(UiSpectrum *sp) {
     memset(sp->smooth_spec, 0, sizeof(sp->smooth_spec));
     sp->nbins = target_nb;
     sp->initialized = 0;
+    sp->view_span_hz = 0.0;
   }
   int nb = sp->nbins;
   memcpy(sp->raw_spec, sp->state->display_spectrum,
@@ -131,26 +133,24 @@ static void draw_grid_and_curve(UiSpectrum *sp, cairo_t *cr, int width,
   cairo_line_to(cr, width, spec_h);
   cairo_stroke(cr);
 
-  int max_pts = width * 2;
-  if (max_pts < 2)
-    max_pts = 2;
-  int step = (nb > max_pts) ? (nb / max_pts) : 1;
+  int b0 = (int)floor((min_hz - bin_to_hz(0)) / BIN_HZ) - 1;
+  int b1 = (int)ceil(((min_hz + span_hz) - bin_to_hz(0)) / BIN_HZ) + 1;
+  b0 = (b0 < 0) ? 0 : b0;
+  b1 = (b1 > nb) ? nb : b1;
+  int vis = (b1 - b0 < 2) ? 2 : (b1 - b0);
+  int max_pts = (width * 2 < 2) ? 2 : (width * 2);
+  int step = (vis > max_pts) ? (vis / max_pts) : 1;
 
   cairo_new_path(cr);
   cairo_move_to(cr, 0, spec_h);
-  for (int b = 0; b < nb; b += step) {
-    int end = b + step;
-    if (end > nb)
-      end = nb;
+  for (int b = b0; b < b1; b += step) {
+    int end = (b + step > b1) ? b1 : (b + step);
     double val = sp->smooth_spec[b];
     int peak_b = b;
     for (int k = b + 1; k < end; k++) {
-      if (sp->smooth_spec[k] > val) {
-        val = sp->smooth_spec[k];
-        peak_b = k;
-      }
+      if (sp->smooth_spec[k] > val) { val = sp->smooth_spec[k]; peak_b = k; }
     }
-    double x = ((double)peak_b / (nb - 1)) * width;
+    double x = ((bin_to_hz(peak_b) - min_hz) / span_hz) * width;
     double norm = val / peak;
     if (!isfinite(norm) || norm < 0.0)
       norm = 0.0;
@@ -211,22 +211,36 @@ static void on_draw_spectrum(GtkDrawingArea *area, cairo_t *cr, int width,
   cairo_rectangle(cr, 0, 0, width, height);
   cairo_fill(cr);
 
-  double min_hz = bin_to_hz(0), span_hz = bin_to_hz(sp->nbins - 1) - min_hz;
+  double fmin = bin_to_hz(0), fspan = bin_to_hz(sp->nbins - 1) - fmin;
+  if (fspan < 500.0) fspan = 500.0;
+  if (sp->view_span_hz <= 0.0 || sp->view_span_hz > fspan) {
+    sp->view_min_hz = fmin; sp->view_span_hz = fspan;
+  }
+  if (sp->view_min_hz < fmin) sp->view_min_hz = fmin;
+  if (sp->view_min_hz + sp->view_span_hz > fmin + fspan)
+    sp->view_min_hz = fmin + fspan - sp->view_span_hz;
+  double min_hz = sp->view_min_hz, span_hz = sp->view_span_hz;
   draw_grid_and_curve(sp, cr, width, spec_h, min_hz, span_hz, dial_khz, peak);
-  draw_spot_callsigns(cr, spots_copy, spot_count, width, spec_h, min_hz,
-                      span_hz);
-
+  draw_spot_callsigns(cr, spots_copy, spot_count, width, spec_h, min_hz, span_hz);
   if (wf_h > 4 && sp->wf_surface) {
     cairo_save(cr);
     cairo_rectangle(cr, 0, wf_y, width, wf_h);
     cairo_clip(cr);
-    cairo_translate(cr, 0, wf_y);
-    cairo_scale(cr, (double)width / sp->nbins, (double)wf_h / WF_ROWS);
+    cairo_translate(cr, -((min_hz - fmin) / span_hz) * width, wf_y);
+    cairo_scale(cr, ((double)width * (fspan / span_hz)) / sp->nbins, (double)wf_h / WF_ROWS);
     cairo_set_source_surface(cr, sp->wf_surface, 0, 0);
     cairo_pattern_set_extend(cairo_get_source(cr), CAIRO_EXTEND_PAD);
     cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_FAST);
     cairo_paint(cr);
     cairo_restore(cr);
+  }
+  if (fspan / span_hz > 1.05) {
+    char zlbl[24];
+    snprintf(zlbl, sizeof(zlbl), "ZOOM %.1fx", fspan / span_hz);
+    cairo_set_source_rgb(cr, 0.45, 0.88, 1.0);
+    cairo_set_font_size(cr, 9.5);
+    cairo_move_to(cr, width - 74.0, 14.5);
+    cairo_show_text(cr, zlbl);
   }
 
   draw_monitor_cursor(cr, mon_hz, mon_bw_hz, dial_khz, width, height, spec_h,
@@ -257,22 +271,57 @@ static void on_draw_spectrum(GtkDrawingArea *area, cairo_t *cr, int width,
   }
 }
 
+static void on_motion_spectrum(GtkEventControllerMotion *c, double x, double y, gpointer d) {
+  (void)c; (void)y;
+  if (d) ((UiSpectrum *)d)->hover_x = x;
+}
+
+static gboolean on_scroll_spectrum(GtkEventControllerScroll *c, double dx, double dy, gpointer d) {
+  (void)c;
+  UiSpectrum *sp = (UiSpectrum *)d;
+  int w = (sp && sp->area) ? gtk_widget_get_width(sp->area) : 0;
+  if (w <= 0) return FALSE;
+  double fmin = bin_to_hz(0), fspan = bin_to_hz(sp->nbins - 1) - fmin;
+  if (fspan <= 2500.0) return FALSE;
+  if (sp->view_span_hz <= 0.0 || sp->view_span_hz > fspan) {
+    sp->view_min_hz = fmin; sp->view_span_hz = fspan;
+  }
+  if (fabs(dx) > fabs(dy) && sp->view_span_hz < fspan) {
+    sp->view_min_hz += dx * sp->view_span_hz * 0.12;
+  } else if (dy != 0.0) {
+    double frac = (sp->hover_x >= 0.0 && sp->hover_x <= w) ? (sp->hover_x / w) : 0.5;
+    double anchor = sp->view_min_hz + frac * sp->view_span_hz;
+    double nspan = sp->view_span_hz * ((dy < 0.0) ? 0.75 : (1.0 / 0.75));
+    if (nspan < 2500.0) nspan = 2500.0;
+    if (nspan >= fspan * 0.96) { sp->view_min_hz = fmin; sp->view_span_hz = fspan; }
+    else { sp->view_span_hz = nspan; sp->view_min_hz = anchor - frac * nspan; }
+  } else return FALSE;
+  if (sp->view_min_hz < fmin) sp->view_min_hz = fmin;
+  if (sp->view_min_hz + sp->view_span_hz > fmin + fspan)
+    sp->view_min_hz = fmin + fspan - sp->view_span_hz;
+  gtk_widget_queue_draw(sp->area);
+  return TRUE;
+}
+
 static void on_click_spectrum(GtkGestureClick *g, int n_press, double x,
                               double y, gpointer user_data) {
-  (void)g;
   (void)y;
   UiSpectrum *sp = (UiSpectrum *)user_data;
   int w = gtk_widget_get_width(sp->area);
-  if (!sp || !sp->state || w <= 0)
+  if (!sp || !sp->state || w <= 0) return;
+  double fmin = bin_to_hz(0), fspan = bin_to_hz(sp->nbins - 1) - fmin;
+  if (gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(g)) == 2) {
+    sp->view_min_hz = fmin; sp->view_span_hz = fspan;
+    gtk_widget_queue_draw(sp->area);
     return;
-  double min_hz = bin_to_hz(0), span_hz = bin_to_hz(sp->nbins - 1) - min_hz;
+  }
+  double min_hz = (sp->view_span_hz > 0.0) ? sp->view_min_hz : fmin;
+  double span_hz = (sp->view_span_hz > 0.0) ? sp->view_span_hz : fspan;
   double hz = min_hz + (x / (double)w) * span_hz;
-  if (hz < 200.0)
-    hz = 200.0;
+  if (hz < 200.0) hz = 200.0;
   ma_mutex_lock(&sp->state->state_mutex);
   sp->state->monitor_hz = hz;
-  if (n_press >= 2)
-    dsp_lock_station_hz(sp->state, hz);
+  if (n_press >= 2) dsp_lock_station_hz(sp->state, hz);
   ma_mutex_unlock(&sp->state->state_mutex);
   gtk_widget_queue_draw(sp->area);
 }
@@ -294,8 +343,15 @@ UiSpectrum *ui_spectrum_create(GtkWidget *parent, DecoderState *state) {
   gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(sp->area), on_draw_spectrum,
                                  sp, on_destroy_spectrum);
   GtkGesture *click = gtk_gesture_click_new();
+  gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), 0);
   g_signal_connect(click, "pressed", G_CALLBACK(on_click_spectrum), sp);
   gtk_widget_add_controller(sp->area, GTK_EVENT_CONTROLLER(click));
+  GtkEventController *mot = gtk_event_controller_motion_new();
+  g_signal_connect(mot, "motion", G_CALLBACK(on_motion_spectrum), sp);
+  gtk_widget_add_controller(sp->area, mot);
+  GtkEventController *scr = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
+  g_signal_connect(scr, "scroll", G_CALLBACK(on_scroll_spectrum), sp);
+  gtk_widget_add_controller(sp->area, scr);
   gtk_box_append(GTK_BOX(parent), sp->area);
   return sp;
 }
