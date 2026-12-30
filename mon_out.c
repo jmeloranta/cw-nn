@@ -9,16 +9,16 @@
 #include <time.h>
 
 #define MON_RATE 48000
-#define MON_RING 131072
+#define MON_RING 262144
 #define MON_MASK (MON_RING - 1)
-#define MON_IN_RING 262144
+#define MON_IN_RING 524288
 #define MON_IN_MASK (MON_IN_RING - 1)
 #define MON_DECIM (SAMPLE_RATE / MON_RATE)
 #define MON_PITCH_HZ 650.0
-#define MON_PREFILL 12000    /* 250 ms initial jitter buffer at 48 kHz */
-#define MON_REBUFFER 3600    /* 75 ms quick recovery cushion after underrun */
-#define MON_LOW_WATER 6000   /* 125 ms: gently expand to prevent drain */
-#define MON_HIGH_WATER 18000 /* 375 ms: gently contract to prevent lag */
+#define MON_PREFILL 24000    /* 500 ms initial jitter buffer at 48 kHz */
+#define MON_REBUFFER 4800    /* 100 ms recovery cushion after underrun */
+#define MON_LOW_WATER 12000  /* 250 ms: gently expand to prevent drain */
+#define MON_HIGH_WATER 36000 /* 750 ms: gently contract to prevent lag */
 
 static pthread_mutex_t g_mon_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_in_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -86,8 +86,9 @@ static void mon_cb(ma_device *dev, void *pOut, const void *pIn,
   unsigned int avail = h - t;
   int st = atomic_load_explicit(&g_started, memory_order_relaxed);
 
-  if (st == 0) {
-    if (avail < MON_PREFILL) {
+  if (st != 1) {
+    unsigned int need = (st == 2) ? MON_REBUFFER : MON_PREFILL;
+    if (avail < need) {
       memset(out, 0, frameCount * sizeof(float));
       return;
     }
@@ -104,6 +105,7 @@ static void mon_cb(ma_device *dev, void *pOut, const void *pIn,
       out[i] = g_last_sample;
     }
     atomic_store_explicit(&g_tail, t + avail, memory_order_release);
+    atomic_store_explicit(&g_started, 2, memory_order_relaxed);
     return;
   }
 
@@ -280,13 +282,13 @@ static void mon_process_block(const float *samples, unsigned int frame_count) {
       unsigned int used = h - t;
       double rate_step = 1.0;
       if (started == 1) {
-        double target = 12000.0;
+        double target = 24000.0;
         double err = (target - (double)used) / target;
         if (err > 1.0)
           err = 1.0;
         if (err < -1.0)
           err = -1.0;
-        rate_step = 1.0 - (0.0015 * err);
+        rate_step = 1.0 - ((err > 0.0 ? 0.004 : 0.002) * err);
       }
 
       while (resamp_phase < 1.0) {
@@ -379,8 +381,8 @@ static void mon_out_start_locked(DecoderState *state) {
   cfg.playback.format = ma_format_f32;
   cfg.playback.channels = 1;
   cfg.sampleRate = MON_RATE;
-  cfg.periodSizeInMilliseconds = 30;
-  cfg.periods = 3;
+  cfg.periodSizeInMilliseconds = 40;
+  cfg.periods = 4;
   cfg.performanceProfile = ma_performance_profile_conservative;
   cfg.dataCallback = mon_cb;
   if (ma_device_init(NULL, &cfg, &g_dev) != MA_SUCCESS) {
@@ -446,7 +448,7 @@ void mon_out_push(const DecoderState *state, const float *samples,
     memcpy(g_in_ring, samples + first, (frame_count - first) * sizeof(float));
   }
   atomic_store_explicit(&g_in_head, h + frame_count, memory_order_release);
-  if (used < 4096u) {
+  if (used < 16384u) {
     pthread_mutex_lock(&g_in_lock);
     pthread_cond_signal(&g_in_cond);
     pthread_mutex_unlock(&g_in_lock);
