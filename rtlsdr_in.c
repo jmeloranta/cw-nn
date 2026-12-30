@@ -203,9 +203,11 @@ RtlSdrSession *rtlsdr_in_start(DecoderState *state, int rate_index) {
   rtlsdr_in_set_gain_index(rtl, g_idx);
   rtlsdr_reset_buffer(rtl->dev);
 
+  ma_mutex_lock(&state->state_mutex);
   snprintf(state->source_name, sizeof(state->source_name),
            "RTL-SDR #%d (%.0f kSPS)", state->rtlsdr_dev_index,
            rtl->fs_hz / 1000.0);
+  ma_mutex_unlock(&state->state_mutex);
   if (pthread_create(&rtl->thread, NULL, rtlsdr_worker, rtl) != 0) {
     rtlsdr_close(rtl->dev);
     free(rtl);

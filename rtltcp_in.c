@@ -202,7 +202,8 @@ static int connect_host(const char *spec, atomic_int *stop_flag) {
   char host[128], port[16] = "1234";
   snprintf(host, sizeof(host), "%s", spec);
   char *colon = strrchr(host, ':');
-  if (colon && !strchr(colon, ']')) {
+  char *first_colon = strchr(host, ':');
+  if (colon && (colon == first_colon || host[0] == '[') && !strchr(colon, ']')) {
     *colon = '\0';
     snprintf(port, sizeof(port), "%s", colon + 1);
   }
@@ -404,9 +405,11 @@ RtlTcpSession *rtltcp_in_start(DecoderState *state, int rate_index) {
   sdr_decim_init(&tcp->decim, tcp->fs_hz, SAMPLE_RATE);
   populate_tuner_gains(tcp, 0);
 
+  ma_mutex_lock(&state->state_mutex);
   snprintf(state->source_name, sizeof(state->source_name),
            "RTL-TCP %.100s (%.0f kSPS)", state->rtltcp_host,
            tcp->fs_hz / 1000.0);
+  ma_mutex_unlock(&state->state_mutex);
   rtltcp_set_status(tcp, "Connecting to rtl_tcp %s...", tcp->host_spec);
 
   if (pthread_create(&tcp->thread, NULL, rtltcp_worker, tcp) != 0) {

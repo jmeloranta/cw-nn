@@ -198,7 +198,12 @@ const char *kiwisdr_in_get_gain_label(KiwiSdrSession *kiwi, int index,
                                       char *buf, size_t sz, int *is_selected) {
   if (is_selected)
     *is_selected = 0;
-  int sel = kiwi ? kiwi->gain_idx : 3;
+  int sel = 3;
+  if (kiwi) {
+    pthread_mutex_lock(&kiwi->tx_lock);
+    sel = kiwi->gain_idx;
+    pthread_mutex_unlock(&kiwi->tx_lock);
+  }
   if (sel < 0)
     sel = 0;
   else if (sel > 10)
@@ -217,7 +222,9 @@ void kiwisdr_in_set_gain_index(KiwiSdrSession *kiwi, int index) {
   else if (index > 10)
     index = 10;
   int db = 50 + index * 5;
+  pthread_mutex_lock(&kiwi->tx_lock);
   kiwi->gain_idx = index;
+  pthread_mutex_unlock(&kiwi->tx_lock);
   char cmd[96];
   snprintf(cmd, sizeof(cmd),
            "SET agc=0 hang=0 thresh=-100 slope=6 decay=1000 manGain=%d", db);
@@ -359,12 +366,7 @@ static void ring_push(KiwiSdrSession *k, float *s, uint32_t n) {
 static void push_kiwi_iq(KiwiSdrSession *k, const uint8_t *pkt, size_t len) {
   if (!(pkt[3] & 0x08u) || len <= 20 || ((len - 20) & 3u) != 0)
     return;
-#ifdef TCP_QUICKACK
-  {
-    int one = 1;
-    setsockopt(k->sock_fd, IPPROTO_TCP, TCP_QUICKACK, &one, sizeof(one));
-  }
-#endif
+
   if (atomic_exchange(&k->reset_dsp, 0)) {
     memset(k->i_hist, 0, sizeof(k->i_hist));
     memset(k->q_hist, 0, sizeof(k->q_hist));
