@@ -8,7 +8,9 @@ hybrid neural network + Viterbi decoding pipeline.
 - **Wideband Multi-Channel Tracking:** Simultaneously acquires, tracks, and
   decodes dozens of CW signals across audio WAV files, Airspy / Airspy HF+
   receivers via SpyServer (with automatic DDC panning), RTL-SDR / `rtl_tcp`
-  streams, or KiwiSDR receivers up to 48 kHz spans.
+  streams, or KiwiSDR receivers up to 48 kHz spans, with center-of-spectrum
+  VFO alignment, mouse-wheel spectrum zoom/pan, wheel VFO/monitor/passband
+  tuning, and automatic channel-row centering and passband highlighting.
 - **Live Stream WAV Recorder:** Captures pre-DSP 192 kHz 16-bit PCM `.wav`
   recordings (stereo I/Q for SDRs, mono audio for sound cards) via the GTK4
   `Rec` button or `--record`, automatically tagging SpyServer recordings with
@@ -244,14 +246,15 @@ Regression tests and fixtures live in `tests/` (driven by `tests/run_tests.sh`):
 # Run all 6 standard regression and contest capture suites
 make check-all
 
-# Run full-band 48 kHz IARU contest capture check (--iq-offset -24)
+# Run full-band 48 kHz IARU contest capture checks (--iq-offset -24)
 make iaru-fullband-test
+make USE_GGML=1 nn-iaru-fullband-test
 
 # Run every suite including full-band IARU in one pass
 bash tests/run_tests.sh all
 
 # Run individual test suites
-make test nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test
+make test nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test iaru-fullband-test nn-iaru-fullband-test
 
 # Build and run ThreadSanitizer data-race verification (with OpenMP enabled)
 make tsan-test
@@ -268,7 +271,7 @@ make clean
 make distclean
 ```
 
-*(Note: `iaru-contest-test`, `nn-iaru-contest-test`, `iaru-fullband-test`, and `check-all` require `tests/Winrad_20090913_202519Z_7020kHz.wav`; run `make test nn-tests contest-test nn-contest-test` if testing without the Winrad I/Q capture.)*
+*(Note: `iaru-contest-test`, `nn-iaru-contest-test`, `iaru-fullband-test`, `nn-iaru-fullband-test`, and `check-all` require `tests/Winrad_20090913_202519Z_7020kHz.wav`; run `make test nn-tests contest-test nn-contest-test` if testing without the Winrad I/Q capture.)*
 
 ## Acknowledgments
 - `tests/Winrad_20090913_202519Z_7020kHz.wav` (48 kHz I/Q recording centered
