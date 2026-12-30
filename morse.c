@@ -245,8 +245,6 @@ void process_station_morse(DecoderState *state, StationTracker *st,
       min_valid_dur = 15.0;
     if (raw_dur >= min_valid_dur)
       handle_element_end(state, st, raw_dur, gap);
-    else
-      st->silence_ms += gap + raw_dur;
   } else {
     st->silence_ms += step_ms;
     st->time_since_last_tone += step_ms;

@@ -148,8 +148,6 @@ static void shadow_step_signal(DecoderState *state, StationTracker *st,
           sh->len++;
           sh->last_stored = 1;
         }
-      } else if (dur > 0.0) {
-        sh->silence_ms += gap + dur;
       }
     } else {
       sh->silence_ms += step_ms;

@@ -276,8 +276,8 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
     double hop_ms = (HOP_SIZE * 1000.0) / SAMPLE_RATE;
     int est_hops =
         (int)llround((double)wlen * (st->est_dot_ms / hop_ms) * 3.0) + 20;
-    if (est_hops < 64)
-      est_hops = 64;
+    if (est_hops < 32)
+      est_hops = 32;
     if (st->nn.ctc_len > est_hops) {
       memmove(st->nn.ctc_frames[0],
               st->nn.ctc_frames[st->nn.ctc_len - est_hops],

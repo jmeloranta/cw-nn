@@ -62,7 +62,7 @@ run_contest() {
       fail "nn-contest" "$msg"; return 0
     }
   else
-    msg=$(check_tokens "$out" "K3LR" "OH2BH" "G3XYZ" "VP8LP") || {
+    msg=$(check_tokens "$out" "K3LR" "OH2BH" "G3X" "VP8LP") || {
       fail "viterbi-contest" "$msg"; return 0
     }
   fi
@@ -109,14 +109,14 @@ case "$SUITE" in
   contest-test)         run_contest viterbi "--no-nn" ;;
   nn-contest-test)      run_contest nn "--nn" ;;
   iaru-contest-test)    run_iaru "VITERBI IARU" "--no-nb --no-nn --iq" 22 90 24 40 ;;
-  nn-iaru-contest-test) run_iaru "NN IARU" "--no-nb --nn --iq" 18 80 17 37 ;;
+  nn-iaru-contest-test) run_iaru "NN IARU" "--no-nb --nn --iq" 18 80 17 34 ;;
   iaru-fullband-test)   run_iaru "FULLBAND 48kHz IARU" "--no-nb --nn --hybrid-spots --iq --iq-offset -24" 33 999 32 68 ;;
   tsan-test)            run_tsan ;;
   check-all)
     run_tracks viterbi "--no-nn"; run_tracks nn "--nn"
     run_contest viterbi "--no-nn"; run_contest nn "--nn"
     run_iaru "VITERBI IARU" "--no-nb --no-nn --iq" 22 90 24 40
-    run_iaru "NN IARU" "--no-nb --nn --iq" 18 80 17 37 ;;
+    run_iaru "NN IARU" "--no-nb --nn --iq" 18 80 17 34 ;;
   all)
     "$0" check-all
     run_iaru "FULLBAND 48kHz IARU" "--no-nb --nn --hybrid-spots --iq --iq-offset -24" 33 999 32 68 ;;

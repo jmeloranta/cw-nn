@@ -318,9 +318,7 @@ void online_verify_enqueue(DecoderState *state, const DxSpot *sp,
                            int decode_hits) {
   if (!state || !sp)
     return;
-  ma_mutex_lock(&state->state_mutex);
   double dial_snap = state->dial_khz;
-  ma_mutex_unlock(&state->state_mutex);
   if (!atomic_load(&g_enabled)) {
     telnet_spot_broadcast(state, sp);
     return;

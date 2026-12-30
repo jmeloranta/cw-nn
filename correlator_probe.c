@@ -135,7 +135,7 @@ static void subtract_long_win_qrm(const DecoderState *state,
     double delta_dphi = q_dphi - target_dphi;
     double step_phi = delta_dphi * tls_corr_stride;
     double c_step_r = cos(step_phi), c_step_i = sin(step_phi);
-    double cr = cos(target_p0 - q_p0), ci = sin(target_p0 - q_p0);
+    double cr = cos(q_p0 - target_p0), ci = sin(q_p0 - target_p0);
     double kr = 0.0, ki = 0.0;
     for (int n = 0; n < CORR_WIN_SIZE; n += tls_corr_stride) {
       double w = state->corr_hann_window[n];
