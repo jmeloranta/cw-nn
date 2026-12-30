@@ -132,6 +132,8 @@ struct SpyServerSession {
   atomic_uint ring_head;
   atomic_uint ring_tail;
   atomic_uint ring_fmt;
+  atomic_uint gain_flags;
+  double gain_smooth;
   SpyDeviceInfo dev;
   uint32_t fs_hz;
   uint32_t decim_stage;
@@ -164,11 +166,10 @@ static void spy_set_status(SpyServerSession *spy, const char *fmt, ...) {
 
 static inline double spy_center_shift_khz(uint32_t fs_hz) {
   if (fs_hz == 0)
-    return 20.0;
-  double half_khz = ((double)fs_hz / 1000.0) * 0.25;
-  if (half_khz > 20.0)
-    half_khz = 20.0;
-  return (half_khz >= 5.0) ? half_khz : 0.0;
+    return IF_CENTER_KHZ;
+  double max_khz = ((double)fs_hz / 1000.0) * 0.42;
+  double shift = (max_khz < IF_CENTER_KHZ) ? max_khz : IF_CENTER_KHZ;
+  return (shift >= 5.0) ? shift : 0.0;
 }
 
 static inline double spy_max_pan_khz(uint32_t fs_hz) {
@@ -324,7 +325,7 @@ void spyserver_in_set_freq_khz(SpyServerSession *spy, double user_khz) {
   }
   memset(spy->state->acq_accum, 0, sizeof(spy->state->acq_accum));
   spy->state->spot_count = 0;
-  spy->state->dial_khz = user_khz + iq_off_khz - sdr_vis_center_khz(spy->state);
+  spy->state->dial_khz = user_khz + iq_off_khz - IF_CENTER_KHZ;
   ma_mutex_unlock(&spy->state->state_mutex);
 }
 
@@ -430,13 +431,36 @@ static void *spyserver_dsp_worker(void *p) {
     double offset_khz = spy->state->iq_offset_khz - shift_khz;
     ma_mutex_unlock(&spy->state->state_mutex);
 
+    uint32_t gf = atomic_load_explicit(&spy->gain_flags, memory_order_relaxed);
+    double target_g = (gf > 0 && gf < 31u) ? (double)(1u << gf) : 1.0;
+    if (target_g > 32.0) target_g = 32.0;
+    spy->gain_smooth = 0.96 * spy->gain_smooth + 0.04 * target_g;
+    float gs = (float)spy->gain_smooth;
     if (fmt == SPYSERVER_MSG_FLOAT_IQ) {
-      sdr_decim_process_f32(&spy->decim, spy->state, (const float *)chunk,
+      float *fp = (float *)chunk;
+      uint32_t nf = take / 4u;
+      if (fabsf(gs - 1.0f) > 0.005f)
+        for (uint32_t j = 0; j < nf; j++) fp[j] *= gs;
+      sdr_decim_process_f32(&spy->decim, spy->state, fp,
                             take / 8u, offset_khz, step_ms);
     } else if (fmt == SPYSERVER_MSG_INT16_IQ) {
-      sdr_decim_process_s16(&spy->decim, spy->state, (const int16_t *)chunk,
+      int16_t *sp = (int16_t *)chunk;
+      uint32_t ns = take / 2u;
+      if (fabsf(gs - 1.0f) > 0.005f) {
+        for (uint32_t j = 0; j < ns; j++) {
+          float v = (float)sp[j] * gs;
+          sp[j] = (v > 32767.0f) ? 32767 : ((v < -32768.0f) ? -32768 : (int16_t)v);
+        }
+      }
+      sdr_decim_process_s16(&spy->decim, spy->state, sp,
                             take / 4u, offset_khz, step_ms);
     } else {
+      if (fabsf(gs - 1.0f) > 0.005f) {
+        for (uint32_t j = 0; j < take; j++) {
+          float v = ((float)chunk[j] - 127.5f) * gs + 127.5f;
+          chunk[j] = (v > 255.0f) ? 255u : ((v < 0.0f) ? 0u : (uint8_t)v);
+        }
+      }
       sdr_decim_process_u8(&spy->decim, spy->state, chunk, take / 2u,
                            offset_khz, step_ms);
     }
@@ -651,7 +675,13 @@ static int spyserver_connect_and_init(SpyServerSession *spy) {
   pthread_mutex_unlock(&spy->tx_lock);
   pthread_mutex_unlock(&spy->ring_lock);
 
+  double max_usable_hz = (spy->dynamic_shift_khz + ((double)spy->fs_hz / 1000.0) * 0.38) * 1000.0;
+  int max_spy_bins = (int)llround(max_usable_hz / BIN_HZ) - MIN_BIN + 1;
+  if (max_spy_bins < 160) max_spy_bins = 160;
+  if (max_spy_bins > NUM_BINS) max_spy_bins = NUM_BINS;
   ma_mutex_lock(&spy->state->state_mutex);
+  if (spy->state->active_bins > max_spy_bins || spy->state->active_bins <= 0)
+    spy->state->active_bins = max_spy_bins;
   snprintf(spy->state->source_name, sizeof(spy->state->source_name),
            "SpyServer %.96s (%.0f kSPS)", spy->host_spec, spy->fs_hz / 1000.0);
   ma_mutex_unlock(&spy->state->state_mutex);
@@ -662,7 +692,7 @@ static int spyserver_connect_and_init(SpyServerSession *spy) {
   ma_mutex_lock(&spy->state->state_mutex);
   double user_khz =
       (spy->state->dial_khz > 0.0)
-          ? (spy->state->dial_khz - spy->state->iq_offset_khz + sdr_vis_center_khz(spy->state))
+          ? (spy->state->dial_khz - spy->state->iq_offset_khz + IF_CENTER_KHZ)
           : 7020.0;
   int init_gain = spy->state->spyserver_gain;
   ma_mutex_unlock(&spy->state->state_mutex);
@@ -780,7 +810,7 @@ static void *spyserver_net_worker(void *p) {
               has_server_upconv ? wanted_edge : (actual_iq_khz - applied_shift);
           ma_mutex_lock(&spy->state->state_mutex);
           spy->state->dial_khz = actual_edge_khz - spy->state->upconverter_khz +
-                                 spy->state->iq_offset_khz - sdr_vis_center_khz(spy->state);
+                                 spy->state->iq_offset_khz - IF_CENTER_KHZ;
           if (!has_server_upconv && !can_pan &&
               ((!sync->CanControl && !in_range) ||
                (diff_hz > 1000 && retries >= 3))) {
@@ -808,22 +838,8 @@ static void *spyserver_net_worker(void *p) {
                 ? 8u
                 : ((msg_type == SPYSERVER_MSG_INT16_IQ) ? 4u : 2u);
         uint32_t aligned = hdr.BodySize & ~(align - 1u);
-        if (gain_flags > 0 && gain_flags < 31u) {
-          float gscale = (float)(1u << gain_flags);
-          if (msg_type == SPYSERVER_MSG_FLOAT_IQ) {
-            float *fp = (float *)body;
-            uint32_t nf = aligned / 4u;
-            for (uint32_t j = 0; j < nf; j++)
-              fp[j] *= gscale;
-          } else if (msg_type == SPYSERVER_MSG_INT16_IQ) {
-            int16_t *sp = (int16_t *)body;
-            uint32_t ns = aligned / 2u;
-            for (uint32_t j = 0; j < ns; j++) {
-              int32_t v = (int32_t)sp[j] << gain_flags;
-              sp[j] = (v > 32767) ? 32767 : ((v < -32768) ? -32768 : (int16_t)v);
-            }
-          }
-        }
+        if (gain_flags < 31u)
+          atomic_store_explicit(&spy->gain_flags, gain_flags, memory_order_relaxed);
         iq_ring_push(spy, body, aligned, msg_type);
       }
     }
@@ -858,6 +874,8 @@ SpyServerSession *spyserver_in_start(DecoderState *state) {
   atomic_init(&spy->ring_head, 0);
   atomic_init(&spy->ring_tail, 0);
   atomic_init(&spy->ring_fmt, SPYSERVER_MSG_INT16_IQ);
+  atomic_init(&spy->gain_flags, 0);
+  spy->gain_smooth = 1.0;
   spy->state = state;
   spy->sock_fd = -1;
   snprintf(spy->host_spec, sizeof(spy->host_spec), "%s", state->spyserver_host);
