@@ -8,7 +8,7 @@ struct UiToolbar {
   AudioSession *session;
   GtkWidget *source_btn, *device_dropdown, *band_dropdown, *freq_spin,
       *gain_dropdown, *width_dropdown;
-  GtkWidget *level_bar, *level_label, *rx_label, *sql_scale, *sql_value_label,
+  GtkWidget *level_bar, *level_label, *rx_label, *rx_bw_label, *sql_scale, *sql_value_label,
       *auto_toggle, *nb_toggle, *nn_toggle, *wpm_toggle, *rec_toggle;
   /* Source popover widgets */
   GtkWidget *source_popover, *wav_path_entry, *wav_iq_check, *rtl_idx_spin,

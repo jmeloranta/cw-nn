@@ -294,6 +294,30 @@ static gboolean on_rx_label_scroll(GtkEventControllerScroll *ctrl, double dx,
   return TRUE;
 }
 
+static gboolean on_rx_bw_scroll(GtkEventControllerScroll *ctrl, double dx,
+                                double dy, gpointer user_data) {
+  (void)dx;
+  UiToolbar *tb = (UiToolbar *)user_data;
+  if (!tb || !tb->state || dy == 0.0)
+    return FALSE;
+  GdkModifierType mods =
+      gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(ctrl));
+  double step = (mods & (GDK_SHIFT_MASK | GDK_CONTROL_MASK)) ? 10.0 : 25.0;
+  ma_mutex_lock(&tb->state->state_mutex);
+  double bw = tb->state->monitor_bw_hz;
+  if (bw < 40.0 || bw > 1000.0)
+    bw = 150.0;
+  bw += (dy < 0.0) ? step : -step;
+  if (bw < 40.0)
+    bw = 40.0;
+  if (bw > 1000.0)
+    bw = 1000.0;
+  tb->state->monitor_bw_hz = bw;
+  config_save(tb->state);
+  ma_mutex_unlock(&tb->state->state_mutex);
+  return TRUE;
+}
+
 static void on_gain_changed(GObject *obj, GParamSpec *pspec,
                             gpointer user_data) {
   (void)pspec;
@@ -488,17 +512,31 @@ UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
   gtk_label_set_xalign(GTK_LABEL(tb->level_label), 0.5f);
   gtk_box_append(GTK_BOX(bar_top), tb->level_label);
 
-  tb->rx_label = gtk_label_new("RX 7020.00 kHz | 7018.7-7042.5 kHz");
-  gtk_widget_set_hexpand(tb->rx_label, TRUE);
-  gtk_label_set_xalign(GTK_LABEL(tb->rx_label), 1.0f);
+  GtkWidget *rx_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+  gtk_widget_set_hexpand(rx_box, TRUE);
+  gtk_widget_set_halign(rx_box, GTK_ALIGN_END);
+
+  tb->rx_label = gtk_label_new("RX 7020.00 kHz");
   gtk_widget_set_tooltip_text(
       tb->rx_label,
-      "RX passband readout (scroll wheel: scan monitor ±50 Hz, Shift/Ctrl+scroll: ±10 Hz)");
+      "RX frequency (scroll wheel: scan monitor ±50 Hz, Shift/Ctrl+scroll: ±10 Hz)");
   GtkEventController *rxscroll =
       gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_VERTICAL);
   g_signal_connect(rxscroll, "scroll", G_CALLBACK(on_rx_label_scroll), tb);
   gtk_widget_add_controller(tb->rx_label, rxscroll);
-  gtk_box_append(GTK_BOX(bar_top), tb->rx_label);
+  gtk_box_append(GTK_BOX(rx_box), tb->rx_label);
+
+  tb->rx_bw_label = gtk_label_new("| BW 150 Hz");
+  gtk_widget_set_tooltip_text(
+      tb->rx_bw_label,
+      "RX CW passband width (scroll wheel: ±25 Hz, Shift/Ctrl+scroll: ±10 Hz)");
+  GtkEventController *bwscroll =
+      gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_VERTICAL);
+  g_signal_connect(bwscroll, "scroll", G_CALLBACK(on_rx_bw_scroll), tb);
+  gtk_widget_add_controller(tb->rx_bw_label, bwscroll);
+  gtk_box_append(GTK_BOX(rx_box), tb->rx_bw_label);
+
+  gtk_box_append(GTK_BOX(bar_top), rx_box);
 
   /* --- Row 2: Squelch, Decoder Toggles, Actions, Settings --- */
   tb->sql_scale =
@@ -639,14 +677,16 @@ void ui_toolbar_update(UiToolbar *tb) {
       abins = NUM_BINS;
     (void)abins;
     double bw_hz = state->monitor_bw_hz;
-    char rx_buf[96];
+    char rx_buf[64], bw_buf[32];
     if (dial > 0.0) {
-      snprintf(rx_buf, sizeof(rx_buf), "RX %.2f kHz | BW %.0f Hz",
-               dial + (mon_hz / 1000.0), bw_hz);
+      snprintf(rx_buf, sizeof(rx_buf), "RX %.2f kHz",
+               dial + (mon_hz / 1000.0));
     } else {
-      snprintf(rx_buf, sizeof(rx_buf), "RX %.0f Hz | BW %.0f Hz", mon_hz,
-               bw_hz);
+      snprintf(rx_buf, sizeof(rx_buf), "RX %.0f Hz", mon_hz);
     }
+    snprintf(bw_buf, sizeof(bw_buf), "| BW %.0f Hz", bw_hz);
     gtk_label_set_text(GTK_LABEL(tb->rx_label), rx_buf);
+    if (tb->rx_bw_label)
+      gtk_label_set_text(GTK_LABEL(tb->rx_bw_label), bw_buf);
   }
 }
