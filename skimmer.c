@@ -1,6 +1,7 @@
 #define _DEFAULT_SOURCE
 #include "skimmer.h"
 #include "audio.h"
+#include "audio_internal.h"
 #include "calldb.h"
 #include "config.h"
 #include "kiwisdr_in.h"
