@@ -104,21 +104,17 @@ void mix_iq_to_if(const float *iq_in, float *mono_out, uint32_t frames,
       y += hist_r[idx] * fir_r[m] - hist_i[idx] * fir_i[m];
     }
 
-    /* Slow wideband AGC (~350 ms attack) so individual CW dits/dahs across
-     * a 48 kHz span do not pump the amplitude of weaker stations */
-    double ay = fabs(y);
-    if (ay * 0.28 > peak * 0.85)
-      peak = ay * (0.28 / 0.85);
-    else if (ay > peak)
-      peak = 0.999985 * peak + 0.000015 * ay;
+    /* Fixed nominal IF gain (4.0x) with anti-clipping limiter above 0.85
+     * so strong stations or QRN in the wide passband never pump audio */
+    double ay = fabs(y) * 4.0;
+    if (ay > peak)
+      peak = 0.98 * peak + 0.02 * ay;
     else
-      peak *= 0.9999995;
-    if (peak < 0.0035)
-      peak = 0.0035;
+      peak = 0.99995 * peak + 0.00005 * ay;
+    if (peak < 0.85)
+      peak = 0.85;
 
-    double gain = 0.28 / peak;
-    if (gain > 80.0)
-      gain = 80.0;
+    double gain = 4.0 * (0.85 / peak);
     double out = y * gain;
     if (out > 1.0)
       out = 1.0;
