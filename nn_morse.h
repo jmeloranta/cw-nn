@@ -21,7 +21,7 @@
 #define NN_CTC_CLASSES 40
 #define NN_TONE_WIN 16
 #define NN_TONE_CH 16
-#define NN_CTC_BUF_FRAMES 640
+#define NN_CTC_BUF_FRAMES 2048
 #define NN_MAX_SLOTS 64
 
 typedef struct {
