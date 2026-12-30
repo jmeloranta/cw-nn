@@ -31,7 +31,10 @@ local RAGCHEW = {
   DIPOLE = true, YAGI = true, VERT = true, EFHW = true, INV = true, VEE = true,
   LOOP = true, BEAM = true, WATTS = true, SUN = true, RAIN = true, SNOW = true,
   CLDY = true, CLR = true, WIND = true, WARM = true, COLD = true, COOL = true,
-  DEG = true,
+  DEG = true, CUL = true, CU = true, B4 = true, HPE = true, HRD = true,
+  INFO = true, MSG = true, NIL = true, OK = true, RCVD = true, RPRT = true,
+  SN = true, STN = true, TMW = true, U = true, URS = true, WKD = true,
+  WKG = true, WL = true, WRK = true, XMAS = true,
 }
 
 local SHORT_CW = {
@@ -41,8 +44,9 @@ local SHORT_CW = {
   ES = true, NR = true, NW = true, HW = true, R = true, RR = true,
   K = true, TU = true, ["73"] = true, ["88"] = true, ["599"] = true,
   ["589"] = true, ["579"] = true, ["569"] = true, ["559"] = true,
-  ["449"] = true, ["339"] = true, ["5NN"] = true, ["57N"] = true,
-  ["55N"] = true,
+  ["449"] = true, ["339"] = true, ["5NN"] = true, ["58N"] = true,
+  ["57N"] = true, ["56N"] = true, ["55N"] = true, ["44N"] = true,
+  ["33N"] = true, ENN = true,
 }
 
 local function is_general_cw(tok)
