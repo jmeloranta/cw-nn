@@ -160,11 +160,17 @@ make USE_GGML=1 train-ctc
 make real_iaru.bin
 make USE_GGML=1 finetune-ctc
 
-# Fine-tune existing nn_ctc_weights.h on a fresh hard-curriculum dataset (pileups, QSB, clipped-dit bug keying)
-make USE_GGML=1 finetune-ctc-hard
+# Build all 3 runtime .ctc weight profiles (general.ctc, contest.ctc, dx.ctc):
+# 1. Train base general/clean CTC weights and save as weights/general.ctc
+make USE_GGML=1 train-ctc
+mkdir -p weights && ./train_nn_ctc --export-ctc weights/general.ctc
 
-# Export compiled-in nn_ctc_weights.h to a runtime .ctc file (weights/contest.ctc)
+# 2. Fine-tune on hard pileups/QSB/QRM and save as weights/contest.ctc
+make USE_GGML=1 finetune-ctc-hard
 make USE_GGML=1 export-ctc
+
+# 3. Fine-tune weights/general.ctc on the Weak-DX curriculum (-6..+14 dB SNR, Watterson QSB) -> weights/dx.ctc
+make USE_GGML=1 finetune-ctc-dx
 
 # Or invoke train_nn_ctc directly with custom off-air mixing or --hard-focus sampling
 ./train_nn_ctc nn_ctc_data.bin 12 --finetune --mix real_iaru.bin --mix-pct 15
