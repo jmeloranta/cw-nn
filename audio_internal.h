@@ -20,15 +20,8 @@ struct AudioSession {
   ma_uint32 capture_count;
   ma_device device;
   int device_open;
-  ma_pcm_rb cap_rb;
-  int cap_rb_init;
-  ma_semaphore cap_sem;
-  int cap_sem_init;
-  ma_thread cap_thread;
-  int cap_thread_running;
   ma_thread wav_thread;
   int wav_thread_running;
-  char switched_wav[4096];
   atomic_int stop_flag;
 };
 

@@ -241,7 +241,7 @@ int config_save(const DecoderState *state) {
 
   double user_vfo = state->dial_khz;
   if (state->iq_mode && user_vfo > 1.5)
-    user_vfo = user_vfo - state->iq_offset_khz + 1.5;
+    user_vfo = user_vfo - state->iq_offset_khz + IF_CENTER_KHZ;
 
   fprintf(fp, "# CWSkimmer configuration\n");
   fprintf(fp, "call=%s\n", state->my_call);

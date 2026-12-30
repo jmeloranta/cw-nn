@@ -91,7 +91,7 @@ static void build_auto_filename(DecoderState *state, int is_iq,
   else if (state->rtlsdr_mode)
     src = "rtlsdr";
   if (state->dial_khz > 0.0)
-    center_khz = state->dial_khz - state->iq_offset_khz + 1.5;
+    center_khz = state->dial_khz - state->iq_offset_khz + IF_CENTER_KHZ;
   ma_mutex_unlock(&state->state_mutex);
 
   snprintf(r->src_tag, sizeof(r->src_tag), "%s", src);

@@ -145,7 +145,7 @@ static void on_src_rtlsdr_clicked(GtkButton *btn, gpointer user_data) {
       tb->freq_spin ? gtk_spin_button_get_value(GTK_SPIN_BUTTON(tb->freq_spin))
                     : 7020.0;
   ma_mutex_lock(&st->state_mutex);
-  st->dial_khz = tune_khz + st->iq_offset_khz - 1.5;
+  st->dial_khz = tune_khz + st->iq_offset_khz - IF_CENTER_KHZ;
   st->spot_count = 0;
   ma_mutex_unlock(&st->state_mutex);
   ui_toolbar_apply_width_khz(st, 80.0);
@@ -180,7 +180,7 @@ static void on_src_rtltcp_clicked(GtkButton *btn, gpointer user_data) {
       tb->freq_spin ? gtk_spin_button_get_value(GTK_SPIN_BUTTON(tb->freq_spin))
                     : 7020.0;
   ma_mutex_lock(&st->state_mutex);
-  st->dial_khz = tune_khz + st->iq_offset_khz - 1.5;
+  st->dial_khz = tune_khz + st->iq_offset_khz - IF_CENTER_KHZ;
   st->spot_count = 0;
   ma_mutex_unlock(&st->state_mutex);
   ui_toolbar_apply_width_khz(st, 80.0);
@@ -220,7 +220,7 @@ static void on_src_kiwisdr_clicked(GtkButton *btn, gpointer user_data) {
       tb->freq_spin ? gtk_spin_button_get_value(GTK_SPIN_BUTTON(tb->freq_spin))
                     : 7020.0;
   ma_mutex_lock(&st->state_mutex);
-  st->dial_khz = tune_khz + st->iq_offset_khz - 1.5;
+  st->dial_khz = tune_khz + st->iq_offset_khz - IF_CENTER_KHZ;
   st->spot_count = 0;
   ma_mutex_unlock(&st->state_mutex);
   ui_toolbar_apply_width_khz(st, 10.0);
@@ -266,7 +266,7 @@ static void on_src_spyserver_clicked(GtkButton *btn, gpointer user_data) {
       tb->freq_spin ? gtk_spin_button_get_value(GTK_SPIN_BUTTON(tb->freq_spin))
                     : 7020.0;
   ma_mutex_lock(&st->state_mutex);
-  st->dial_khz = tune_khz + st->iq_offset_khz - 1.5;
+  st->dial_khz = tune_khz + st->iq_offset_khz - IF_CENTER_KHZ;
   st->spot_count = 0;
   ma_mutex_unlock(&st->state_mutex);
   ui_toolbar_apply_width_khz(st, 80.0);

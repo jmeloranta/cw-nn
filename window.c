@@ -40,7 +40,7 @@ void compute_sinc_weights(double frac, double fc, double *weights, int taps) {
 
 void mix_iq_to_if(const float *iq_in, float *mono_out, uint32_t frames,
                   double offset_khz, double *phase, double *agc_peak) {
-  const double shift_hz = 1500.0 - (offset_khz * 1000.0);
+  const double shift_hz = IF_CENTER_HZ - (offset_khz * 1000.0);
   const double dphi = (2.0 * M_PI * shift_hz) / SAMPLE_RATE;
   double step_r = cos(dphi), step_i = sin(dphi);
   double wr = cos(*phase), wi = sin(*phase);

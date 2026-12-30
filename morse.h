@@ -15,4 +15,7 @@ char bayesian_classify_element(StationTracker *st, double duration_ms);
 void process_station_morse(DecoderState *state, StationTracker *st,
                            int tone_detected, double step_ms);
 
+/* Caller must hold state->state_mutex. */
+void drain_and_flush_stations(DecoderState *state);
+
 #endif // MORSE_H

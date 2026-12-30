@@ -4,13 +4,13 @@
 #include "audio_internal.h"
 #include "dsp.h"
 #include "mon_out.h"
-#include "morse.h"
-#include "morse_internal.h"
 #include "wav_rec.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static char g_switched_wav[4096];
 
 void audio_process_chunk(DecoderState *state, const float *samples,
                          ma_uint32 frame_count, double step_ms) {
@@ -54,55 +54,22 @@ void audio_process_chunk(DecoderState *state, const float *samples,
 static void capture_data_callback(ma_device *pDevice, void *pOutput,
                                   const void *pInput, ma_uint32 frameCount) {
   (void)pOutput;
-  AudioSession *sess = (AudioSession *)pDevice->pUserData;
-  if (!pInput || !sess || !sess->cap_rb_init)
+  DecoderState *state = (DecoderState *)pDevice->pUserData;
+  if (!pInput || !state)
     return;
   const float *in = (const float *)pInput;
-  ma_uint32 offset = 0;
-  int wrote_any = 0;
-  while (offset < frameCount) {
-    ma_uint32 avail = frameCount - offset;
-    void *dst = NULL;
-    if (ma_pcm_rb_acquire_write(&sess->cap_rb, &avail, &dst) != MA_SUCCESS ||
-        avail == 0 || !dst)
-      break;
-    float *out = (float *)dst;
-    for (ma_uint32 i = 0; i < avail; i++)
-      out[i] = in[offset + i] * INPUT_SCALE;
-    ma_pcm_rb_commit_write(&sess->cap_rb, avail);
-    offset += avail;
-    wrote_any = 1;
-  }
-  if (wrote_any && sess->cap_sem_init)
-    ma_semaphore_release(&sess->cap_sem);
-}
-
-static ma_thread_result MA_THREADCALL capture_worker_thread(void *pUserData) {
-  AudioSession *sess = (AudioSession *)pUserData;
-  if (!sess || !sess->state)
-    return (ma_thread_result)0;
+  float scaled[4096];
   double step_ms = ((double)HOP_SIZE / SAMPLE_RATE) * 1000.0;
-  float buf[4096];
-  while (!atomic_load(&sess->stop_flag)) {
-    ma_uint32 avail = ma_pcm_rb_available_read(&sess->cap_rb);
-    if (avail == 0) {
-      if (sess->cap_sem_init)
-        ma_semaphore_wait(&sess->cap_sem);
-      continue;
-    }
-    while (avail > 0 && !atomic_load(&sess->stop_flag)) {
-      ma_uint32 take = (avail > 4096) ? 4096 : avail;
-      void *src = NULL;
-      if (ma_pcm_rb_acquire_read(&sess->cap_rb, &take, &src) != MA_SUCCESS ||
-          take == 0 || !src)
-        break;
-      memcpy(buf, src, (size_t)take * sizeof(float));
-      ma_pcm_rb_commit_read(&sess->cap_rb, take);
-      audio_process_chunk(sess->state, buf, take, step_ms);
-      avail = ma_pcm_rb_available_read(&sess->cap_rb);
-    }
+  ma_uint32 offset = 0;
+  while (offset < frameCount) {
+    ma_uint32 chunk = frameCount - offset;
+    if (chunk > 4096)
+      chunk = 4096;
+    for (ma_uint32 i = 0; i < chunk; i++)
+      scaled[i] = in[offset + i] * INPUT_SCALE;
+    audio_process_chunk(state, scaled, chunk, step_ms);
+    offset += chunk;
   }
-  return (ma_thread_result)0;
 }
 
 static void ensure_capture_context(AudioSession *sess) {
@@ -233,32 +200,12 @@ int audio_session_start(AudioSession *sess, int device_index) {
       device_index = 0;
   }
 
-  if (ma_pcm_rb_init(ma_format_f32, 1, SAMPLE_RATE, NULL, NULL,
-                     &sess->cap_rb) != MA_SUCCESS)
-    return 0;
-  sess->cap_rb_init = 1;
-  if (ma_semaphore_init(0, &sess->cap_sem) != MA_SUCCESS) {
-    ma_pcm_rb_uninit(&sess->cap_rb);
-    sess->cap_rb_init = 0;
-    return 0;
-  }
-  sess->cap_sem_init = 1;
-  if (ma_thread_create(&sess->cap_thread, ma_thread_priority_normal, 0,
-                       capture_worker_thread, sess, NULL) != MA_SUCCESS) {
-    ma_semaphore_uninit(&sess->cap_sem);
-    sess->cap_sem_init = 0;
-    ma_pcm_rb_uninit(&sess->cap_rb);
-    sess->cap_rb_init = 0;
-    return 0;
-  }
-  sess->cap_thread_running = 1;
-
   ma_device_config dev_cfg = ma_device_config_init(ma_device_type_capture);
   dev_cfg.capture.format = ma_format_f32;
   dev_cfg.capture.channels = 1;
   dev_cfg.sampleRate = SAMPLE_RATE;
   dev_cfg.dataCallback = capture_data_callback;
-  dev_cfg.pUserData = sess;
+  dev_cfg.pUserData = sess->state;
   if (device_index >= 0 && (ma_uint32)device_index < sess->capture_count) {
     dev_cfg.capture.pDeviceID = &sess->capture_infos[device_index].id;
     snprintf(sess->state->source_name, sizeof(sess->state->source_name), "%.*s",
@@ -272,44 +219,10 @@ int audio_session_start(AudioSession *sess, int device_index) {
     return 0;
   if (ma_device_start(&sess->device) != MA_SUCCESS) {
     ma_device_uninit(&sess->device);
-    atomic_store(&sess->stop_flag, 1);
-    if (sess->cap_sem_init)
-      ma_semaphore_release(&sess->cap_sem);
-    if (sess->cap_thread_running) {
-      ma_thread_wait(&sess->cap_thread);
-      sess->cap_thread_running = 0;
-    }
-    if (sess->cap_sem_init) {
-      ma_semaphore_uninit(&sess->cap_sem);
-      sess->cap_sem_init = 0;
-    }
-    if (sess->cap_rb_init) {
-      ma_pcm_rb_uninit(&sess->cap_rb);
-      sess->cap_rb_init = 0;
-    }
     return 0;
   }
   sess->device_open = 1;
   return 1;
-}
-
-void drain_and_flush_all_stations(DecoderState *state) {
-  if (!state)
-    return;
-  for (int i = 0; i < MAX_STATIONS; i++) {
-    StationTracker *st = &state->stations[i];
-    if (st->active) {
-      for (int f = 0; f < 160 && st->active; f++) {
-        st->prev_p_tone = st->p_tone;
-        st->p_tone = 0.01;
-        process_station_morse(state, st, 0, 5.0);
-      }
-      if (st->active) {
-        flush_station_log(state, st);
-        st->active = 0;
-      }
-    }
-  }
 }
 
 int audio_session_switch_source(AudioSession *sess, const char *wav_path,
@@ -320,16 +233,13 @@ int audio_session_switch_source(AudioSession *sess, const char *wav_path,
   wav_rec_stop(sess->state);
 
   DecoderState *st = sess->state;
-  const char *base = NULL;
-  if (wav_path != NULL && wav_path[0] != '\0') {
-    base = strrchr(wav_path, '/');
-    base = base ? (base + 1) : wav_path;
-    if (strstr(base, "_iq_") != NULL)
-      st->iq_mode = 1;
-  }
-
   ma_mutex_lock(&st->state_mutex);
-  drain_and_flush_all_stations(st);
+  for (int i = 0; i < MAX_STATIONS; i++) {
+    if (st->stations[i].active) {
+      flush_station_log(st, &st->stations[i]);
+      st->stations[i].active = 0;
+    }
+  }
   st->next_track_id = 1;
   st->ring_fill = WIN_SIZE / 2;
   st->corr_head = 0;
@@ -337,18 +247,18 @@ int audio_session_switch_source(AudioSession *sess, const char *wav_path,
   memset(st->corr_ring, 0, sizeof(st->corr_ring));
   memset(st->acq_accum, 0, sizeof(st->acq_accum));
   memset(st->bin_cooldown, 0, sizeof(st->bin_cooldown));
-  memset(st->fail_count, 0, sizeof(st->fail_count));
   if (wav_path != NULL && wav_path[0] != '\0' && st->iq_mode) {
     st->active_bins = 0;
-    if (base && strncmp(base, "cwcap_", 6) == 0)
-      st->iq_offset_khz = 0.0;
+    st->iq_offset_khz = 0.0;
   }
   ma_mutex_unlock(&st->state_mutex);
 
   if (wav_path != NULL && wav_path[0] != '\0') {
-    snprintf(sess->switched_wav, sizeof(sess->switched_wav), "%s", wav_path);
-    sess->wav_path = sess->switched_wav;
+    snprintf(g_switched_wav, sizeof(g_switched_wav), "%s", wav_path);
+    sess->wav_path = g_switched_wav;
     st->is_wav_mode = 1;
+    const char *base = strrchr(g_switched_wav, '/');
+    base = base ? (base + 1) : g_switched_wav;
     snprintf(st->source_name, sizeof(st->source_name), "%s: %.118s",
              st->iq_mode ? "IQ WAV" : "WAV", base);
     return audio_session_start(sess, -1);
@@ -460,20 +370,6 @@ void audio_session_stop(AudioSession *sess) {
   if (sess->device_open) {
     ma_device_uninit(&sess->device);
     sess->device_open = 0;
-  }
-  if (sess->cap_sem_init)
-    ma_semaphore_release(&sess->cap_sem);
-  if (sess->cap_thread_running) {
-    ma_thread_wait(&sess->cap_thread);
-    sess->cap_thread_running = 0;
-  }
-  if (sess->cap_sem_init) {
-    ma_semaphore_uninit(&sess->cap_sem);
-    sess->cap_sem_init = 0;
-  }
-  if (sess->cap_rb_init) {
-    ma_pcm_rb_uninit(&sess->cap_rb);
-    sess->cap_rb_init = 0;
   }
   mon_out_stop();
 }

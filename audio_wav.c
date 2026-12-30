@@ -105,13 +105,18 @@ static int session_active(void *ctx) {
 
 static int flag_active(void *ctx) { return *(volatile sig_atomic_t *)ctx != 0; }
 
+int wav_name_is_iq(const char *wav_path) {
+  const char *base = strrchr(wav_path, '/');
+  return strstr(base ? (base + 1) : wav_path, "_iq_") != NULL;
+}
+
 void wav_worker_run(AudioSession *sess) {
   if (!sess || !sess->state || !sess->wav_path)
     return;
   const char *base = strrchr(sess->wav_path, '/');
   base = base ? (base + 1) : sess->wav_path;
   int is_kiwi_cap = (strncmp(base, "cwcap_kiwisdr_", 14) == 0);
-  if (strstr(base, "_iq_") != NULL) {
+  if (wav_name_is_iq(sess->wav_path)) {
     ma_mutex_lock(&sess->state->state_mutex);
     sess->state->iq_mode = 1;
     const char *p = base;
@@ -133,7 +138,7 @@ void wav_worker_run(AudioSession *sess) {
       sess->state->iq_offset_khz = 0.0;
       if (is_kiwi_cap) {
         sess->state->iq_offset_khz = -3.5;
-        sess->state->dial_khz = center_khz - 1.5;
+        sess->state->dial_khz = center_khz - IF_CENTER_KHZ;
       } else {
         static const double cw_edges[] = {1800.0,  3500.0,  7000.0,
                                           10100.0, 14000.0, 18068.0,
@@ -143,7 +148,7 @@ void wav_worker_run(AudioSession *sess) {
           if (delta >= 5.0 && delta <= 105.0) {
             sess->state->iq_offset_khz = -delta;
             sess->state->dial_khz =
-                center_khz + sess->state->iq_offset_khz - 1.5;
+                center_khz + sess->state->iq_offset_khz - IF_CENTER_KHZ;
             break;
           }
         }

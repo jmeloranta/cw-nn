@@ -23,6 +23,8 @@
 #define MAX_BIN 7254 // ~85.0 kHz ceiling (clean SDR anti-aliasing passband)
 #define NUM_BINS (MAX_BIN - MIN_BIN + 1) // 7240 max bins
 
+#define IF_CENTER_HZ 1500.0 // Audio IF that the dial frequency maps to
+#define IF_CENTER_KHZ (IF_CENTER_HZ / 1000.0)
 #define INPUT_SCALE 1.0f // Scale factor for live mic/radio input
 #define MIN_ABS_MAG                                                            \
   0.25 // Minimum raw FFT magnitude floor to reject dead-air silence
@@ -149,7 +151,7 @@ typedef struct {
   _Atomic double nb_thresh;
   double dial_khz;
   int quiet_mode;
-  int monitor_audio;
+  atomic_int monitor_audio;
   _Atomic double monitor_hz;
   _Atomic double monitor_bw_hz;
   int debug_elements;
@@ -158,12 +160,12 @@ typedef struct {
   int use_nn_decoder;
   int use_nn_wpm;
   int hybrid_spots;
-  int iq_mode;
+  atomic_int iq_mode;
   double iq_offset_khz;
-  int rtlsdr_mode;
-  int rtltcp_mode;
+  atomic_int rtlsdr_mode;
+  atomic_int rtltcp_mode;
   char rtltcp_host[128];
-  int kiwisdr_mode;
+  atomic_int kiwisdr_mode;
   char kiwisdr_host[128];
   char my_call[24];
   char kiwisdr_pwd[64];
@@ -199,7 +201,7 @@ typedef struct {
   double corr_hann_window[CORR_WIN_SIZE];
 
   char source_name[128];
-  int is_wav_mode;
+  atomic_int is_wav_mode;
   int is_recording;
   char record_path[512];
   atomic_int playback_finished;
@@ -218,7 +220,7 @@ typedef struct {
   unsigned long frame_count;
   int bin_cooldown[NUM_BINS];
   uint8_t fail_count[NUM_BINS];
-  int spyserver_mode;
+  atomic_int spyserver_mode;
   int spyserver_gain;
   int spyserver_int16;
   char spyserver_host[256];

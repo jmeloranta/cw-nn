@@ -612,7 +612,7 @@ int main(int argc, char **argv) {
   if (state->rtlsdr_mode && state->dial_khz <= 0.0)
     state->dial_khz = 7020.0;
   if (state->iq_mode && state->dial_khz > 1.5)
-    state->dial_khz += state->iq_offset_khz - 1.5;
+    state->dial_khz += state->iq_offset_khz - IF_CENTER_KHZ;
   if (!skip_cfg && !state->quiet_mode && (explicit_cfg || argc > 1))
     config_save(state);
   if (state->use_nn_decoder && !nn_morse_weights_loaded())
@@ -701,9 +701,11 @@ int main(int argc, char **argv) {
   }
   wav_rec_stop(state);
   ma_mutex_lock(&state->state_mutex);
-  drain_and_flush_all_stations(state);
-  for (int i = 0; i < MAX_STATIONS; i++)
-    cw_lua_tracker_close(&state->stations[i].lua_vm);
+  drain_and_flush_stations(state);
+  for (int i = 0; i < MAX_STATIONS; i++) {
+    StationTracker *st = &state->stations[i];
+    cw_lua_tracker_close(&st->lua_vm);
+  }
   ma_mutex_unlock(&state->state_mutex);
   online_verify_shutdown();
   telnet_spot_stop();

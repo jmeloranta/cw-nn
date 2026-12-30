@@ -214,6 +214,23 @@ static void handle_element_end(DecoderState *state, StationTracker *st,
   }
 }
 
+void drain_and_flush_stations(DecoderState *state) {
+  for (int i = 0; i < MAX_STATIONS; i++) {
+    StationTracker *st = &state->stations[i];
+    if (!st->active)
+      continue;
+    /* Feed key-up frames so pending symbols and words get decoded. */
+    for (int f = 0; f < 160 && st->active; f++) {
+      st->prev_p_tone = st->p_tone;
+      st->p_tone = 0.01;
+      process_station_morse(state, st, 0, 5.0);
+    }
+    if (st->active)
+      flush_station_log(state, st);
+    st->active = 0;
+  }
+}
+
 void process_station_morse(DecoderState *state, StationTracker *st,
                            int tone_detected, double step_ms) {
   if (!st || !st->active)
