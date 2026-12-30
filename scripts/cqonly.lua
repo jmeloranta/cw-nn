@@ -31,7 +31,16 @@ local function is_spot_call(tok)
   if not tok or tok == "" or NON_CALL_WORDS[tok] then
     return false
   end
-  return cw.is_spot_call(tok)
+  if tok:find("/", 1, true) then
+    local p1, p2, extra = tok:match("^([^/]+)/([^/]+)(.*)$")
+    if not p1 or extra ~= "" then
+      return false
+    end
+    if cw.has_call_shape(p1) and p2:match("^%d[A-Z][A-Z]?$") ~= nil then
+      return cw.is_spot_call(tok, true)
+    end
+  end
+  return cw.is_spot_call(tok, true)
 end
 
 local function is_contest_token(tok)
