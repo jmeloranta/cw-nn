@@ -30,12 +30,12 @@ hybrid neural network + Viterbi decoding pipeline.
   search, multi-hypothesis speed locking, 8–42 WPM slow-CW & hand-key/Farnsworth timing tolerance,
   neural WPM estimation, cross-word reranking, and optional shadow-Viterbi
   `MASTER.SCP` spot rescue (`--hybrid-spots`).
-- **Lua Post-Processing & Spot Extraction:** Isolates per-tracker Lua VMs with
-  live hot-reload switching from the CLI (`--lua <script>`) or the GTK4
-  `Settings` popover. Delegates token arbitration, spot-trigger extraction, and
-  online verification rules to Lua (`contest.lua`, `iaru.lua`, `cqww.lua`,
-  `general.lua`, `raw.lua`) while keeping `MASTER.SCP` substitution disabled in
-  general/raw modes.
+- **Operating Modes & Runtime `.ctc` Weights:** Selects among 7 built-in
+  operating modes (`--mode <name>` or the GTK4 `Settings` popover) that pair
+  per-tracker Lua post-processing profiles (`contest.lua`, `iaru.lua`,
+  `cqww.lua`, `general.lua`, `cqonly.lua`, `dx.lua`, `raw.lua`) with loadable
+  `.ctc` CTC weight files (`weights/contest.ctc`, `weights/general.ctc`,
+  `weights/dx.ctc`), falling back cleanly to compiled-in `nn_ctc_weights.h`.
 - **Background HamDB Verification:** Sends `MASTER.SCP`-verified run spots
   directly to Telnet while verifying non-SCP spots and S&P candidates in the
   background via HamDB (`libcurl`) with a 7-day local cache.
@@ -163,6 +163,9 @@ make USE_GGML=1 finetune-ctc
 # Fine-tune existing nn_ctc_weights.h on a fresh hard-curriculum dataset (pileups, QSB, clipped-dit bug keying)
 make USE_GGML=1 finetune-ctc-hard
 
+# Export compiled-in nn_ctc_weights.h to a runtime .ctc file (weights/contest.ctc)
+make USE_GGML=1 export-ctc
+
 # Or invoke train_nn_ctc directly with custom off-air mixing or --hard-focus sampling
 ./train_nn_ctc nn_ctc_data.bin 12 --finetune --mix real_iaru.bin --mix-pct 15
 ./train_nn_ctc nn_ctc_hard.bin 10 --finetune --hard-focus
@@ -178,8 +181,10 @@ make train-acq
 # Generate all 8 synthetic regression WAVs in tests/ (including 9–11 WPM & Farnsworth track 8)
 make tests
 
-# Headless mode with default contest profile (scripts/contest.lua)
-./skimmer -q --nn tests/test_contest.wav
+# Select an operating mode (pairs Lua rules + .ctc weights automatically)
+./skimmer -q --nn --mode contest tests/test_contest.wav
+./skimmer -q --nn --mode dx tests/test_track2.wav
+./skimmer -q --nn --mode general --ctc-weights weights/general.ctc tests/test_track1.wav
 
 # Headless mode with IARU HF Championship or CQ WW CW contest profiles
 ./skimmer -q --nn --iq --lua scripts/iaru.lua tests/Winrad_20090913_202519Z_7020kHz.wav
@@ -233,6 +238,10 @@ CWSKIMMER_NO_ONLINE_VERIFY=1 ./skimmer -q --nn tests/test_contest.wav
   prefix cross-checks and run-station-only spot triggers.
 - `scripts/general.lua`: Preserves Q-codes, ragchew vocabulary, and prosigns
   with general QSO spotting while disabling `MASTER.SCP` callsign substitution.
+- `scripts/cqonly.lua`: Spots only stations actively calling `CQ` (ignoring S&P
+  callers), verifying base callsigns against `MASTER.SCP` without rewriting.
+- `scripts/dx.lua`: Weak-DX profile focused on `CQ DX`, `DE`, and split
+  (`UP`/`QSX`) calls with relaxed repeat rules and HamDB verification.
 - `scripts/raw.lua`: Pass-through profile that disables Lua token rewriting,
   spot extraction, HamDB lookups, and `MASTER.SCP` callsign substitution.
 - `scripts/common.lua`: Shared callsign, portable suffix validation, spot
