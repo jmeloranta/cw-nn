@@ -1,5 +1,7 @@
 #include "nn_acq.h"
 #include <math.h>
+#include <stdatomic.h>
+#include <stdio.h>
 #include <string.h>
 
 #if __has_include("nn_acq_weights.h")
@@ -34,19 +36,80 @@ _Static_assert(sizeof(NN_ACQ_BLOB) == sizeof(NNAcqView),
                "NN_ACQ_BLOB size mismatch with NNAcqView");
 #endif
 
+typedef struct {
+  char magic[8];
+  uint32_t version;
+  uint32_t n_params;
+  float val_acc;
+  float f1_score;
+  uint32_t reserved[2];
+} AcqFileHeader;
+
+static NNAcqView g_ext_acq;
+static atomic_int g_has_ext_acq = 0;
+static atomic_uint g_acq_gen = 1;
+static char g_ext_acq_path[512] = "built-in";
+
 static inline float lrelu(float x) { return (x > 0.0f) ? x : (0.05f * x); }
 
-int nn_acq_weights_loaded(void) { return NN_ACQ_HAS_WEIGHTS; }
+int nn_acq_weights_loaded(void) {
+  return atomic_load_explicit(&g_has_ext_acq, memory_order_acquire) ||
+         NN_ACQ_HAS_WEIGHTS;
+}
+
+const char *nn_acq_active_path(void) { return g_ext_acq_path; }
+
+void nn_acq_reset_weights(void) {
+  if (atomic_exchange_explicit(&g_has_ext_acq, 0, memory_order_acq_rel) != 0) {
+    atomic_fetch_add_explicit(&g_acq_gen, 1, memory_order_acq_rel);
+  }
+  snprintf(g_ext_acq_path, sizeof(g_ext_acq_path), "built-in");
+}
+
+int nn_acq_load_weights(const char *path) {
+  if (!path || !path[0])
+    return 0;
+  FILE *fp = fopen(path, "rb");
+  if (!fp)
+    return 0;
+  AcqFileHeader hdr;
+  const uint32_t expected_params = (uint32_t)(sizeof(NNAcqView) / sizeof(float));
+  if (fread(&hdr, sizeof(hdr), 1, fp) != 1 ||
+      memcmp(hdr.magic, "CWSKACQ\0", 8) != 0 || hdr.version != 1u ||
+      hdr.n_params != expected_params) {
+    fclose(fp);
+    return 0;
+  }
+  NNAcqView tmp;
+  if (fread(&tmp, sizeof(tmp), 1, fp) != 1) {
+    fclose(fp);
+    return 0;
+  }
+  fclose(fp);
+  atomic_store_explicit(&g_has_ext_acq, 0, memory_order_release);
+  memcpy(&g_ext_acq, &tmp, sizeof(tmp));
+  snprintf(g_ext_acq_path, sizeof(g_ext_acq_path), "%s", path);
+  atomic_store_explicit(&g_has_ext_acq, 1, memory_order_release);
+  atomic_fetch_add_explicit(&g_acq_gen, 1, memory_order_acq_rel);
+  return 1;
+}
 
 float nn_acq_eval_patch(const float patch[NN_ACQ_FRAMES][NN_ACQ_BINS]) {
-  if (!NN_ACQ_HAS_WEIGHTS || !patch)
+  if (!patch)
+    return 0.0f;
+  int has_ext = atomic_load_explicit(&g_has_ext_acq, memory_order_acquire);
+  if (!has_ext && !NN_ACQ_HAS_WEIGHTS)
     return 0.0f;
 
   static _Thread_local NNAcqView m_cache;
-  static _Thread_local int m_loaded = 0;
-  if (!m_loaded) {
-    memcpy(&m_cache, NN_ACQ_BLOB, sizeof(m_cache));
-    m_loaded = 1;
+  static _Thread_local unsigned int m_cached_gen = 0;
+  unsigned int cur_gen = atomic_load_explicit(&g_acq_gen, memory_order_acquire);
+  if (m_cached_gen != cur_gen) {
+    if (has_ext)
+      memcpy(&m_cache, &g_ext_acq, sizeof(m_cache));
+    else if (NN_ACQ_HAS_WEIGHTS)
+      memcpy(&m_cache, NN_ACQ_BLOB, sizeof(m_cache));
+    m_cached_gen = cur_gen;
   }
   const NNAcqView *m = &m_cache;
 

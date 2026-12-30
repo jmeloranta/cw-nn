@@ -2,6 +2,7 @@
 #include "config.h"
 #include "lua_post.h"
 #include "mon_out.h"
+#include "nn_acq.h"
 #include "online_verify.h"
 #include "telnet_spot.h"
 #include "ui_toolbar_internal.h"
@@ -243,6 +244,12 @@ static void on_mode_changed(GObject *obj, GParamSpec *pspec, gpointer user_data)
       nn_morse_reset_ctc_weights();
   } else {
     nn_morse_reset_ctc_weights();
+  }
+  if (strstr(m->lua_path, "dx.lua") != NULL) {
+    if (!nn_acq_load_weights("weights/dx.acq"))
+      nn_acq_reset_weights();
+  } else {
+    nn_acq_reset_weights();
   }
   ma_mutex_lock(&tb->state->state_mutex);
   snprintf(tb->state->mode_name, sizeof(tb->state->mode_name), "%s", m->id);

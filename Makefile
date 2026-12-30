@@ -146,7 +146,7 @@ finetune-ctc-dx: gen_ctc_data train_nn_ctc $(NOISE_WAV)
 	./train_nn_ctc nn_ctc_dx.bin 8 --finetune --in-ctc weights/general.ctc --out-ctc weights/dx.ctc
 # --- Other Neural Network Data & Training (Manual Only) ---
 
-ifneq ($(filter train train-acq $(filter-out gen_ctc_data train_nn_ctc,$(NN_TOOLS)) $(NN_HEADERS),$(MAKECMDGOALS)),)
+ifneq ($(filter train train-acq train-acq-dx $(filter-out gen_ctc_data train_nn_ctc,$(NN_TOOLS)) $(NN_HEADERS),$(MAKECMDGOALS)),)
 
 gen_nn_data: gen_nn_data.c nn_morse.c nn_ggml.c morse_table.c tracker.c fft.c nn_morse.h nn_ggml.h nn_config.h nn_ctc_v10.h
 	$(CC) $(TRAIN_CFLAGS) -o $@ $(filter %.c,$^) -lm -lpthread -ldl
@@ -195,6 +195,13 @@ endif
 train-acq:
 	$(MAKE) nn_acq_weights.h
 	$(MAKE) $(TARGET)
+
+train-acq-dx: gen_acq_data train_nn_acq $(NOISE_WAV)
+	@set -e; \
+	mkdir -p weights; \
+	echo "=== Generating Weak-DX AcqNet patches & training -> weights/dx.acq ==="; \
+	./gen_acq_data --dx 96000 nn_acq_dx.bin.tmp $(NOISE_WAV) && mv -f nn_acq_dx.bin.tmp nn_acq_dx.bin; \
+	./train_nn_acq nn_acq_dx.bin 16 --dx --out-acq weights/dx.acq
 
 train: clean-weights
 	$(MAKE) $(NN_HEADERS) nn_ctc_weights.h

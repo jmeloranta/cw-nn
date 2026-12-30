@@ -12,6 +12,15 @@ typedef struct {
 } AcqRec;
 
 typedef struct {
+  char magic[8];
+  uint32_t version;
+  uint32_t n_params;
+  float val_acc;
+  float f1_score;
+  uint32_t reserved[2];
+} AcqFileHeader;
+
+typedef struct {
   float wc1[NN_ACQ_C1][3][3];
   float bc1[NN_ACQ_C1];
   float wc2[NN_ACQ_C2][NN_ACQ_C1][3][3];
@@ -232,6 +241,16 @@ static void export_acq_header(const AcqNet *m, const char *path, int n_tot,
 int main(int argc, char **argv) {
   const char *data_path = (argc > 1) ? argv[1] : "nn_acq_data.bin";
   int epochs = (argc > 2) ? atoi(argv[2]) : 16, bs = 64;
+  const char *out_acq_path = "", *in_acq_path = "";
+  float gate_thr = 0.90f;
+  for (int a = 3; a < argc; a++) {
+    if (strcmp(argv[a], "--out-acq") == 0 && a + 1 < argc)
+      out_acq_path = argv[++a];
+    else if (strcmp(argv[a], "--in-acq") == 0 && a + 1 < argc)
+      in_acq_path = argv[++a];
+    else if (strcmp(argv[a], "--dx") == 0)
+      gate_thr = 0.74f;
+  }
   FILE *fp = fopen(data_path, "rb");
   uint32_t hdr[3];
   if (!fp || fread(hdr, sizeof(uint32_t), 3, fp) != 3)
@@ -267,6 +286,17 @@ int main(int argc, char **argv) {
   memset(net.bc2, 0, sizeof(net.bc2));
   memset(net.bh, 0, sizeof(net.bh));
   net.bo = 0.0f;
+  if (in_acq_path[0]) {
+    FILE *ifp = fopen(in_acq_path, "rb");
+    AcqFileHeader ihdr;
+    if (ifp && fread(&ihdr, sizeof(ihdr), 1, ifp) == 1 &&
+        memcmp(ihdr.magic, "CWSKACQ\0", 8) == 0 &&
+        ihdr.n_params == (uint32_t)ACQ_N_PARAMS) {
+      fread(&net, sizeof(net), 1, ifp);
+      printf("[TRAIN-ACQ] Loaded checkpoint %s\n", in_acq_path);
+    }
+    if (ifp) fclose(ifp);
+  }
   best_net = net;
 
   float *m1 = calloc(ACQ_N_PARAMS, sizeof(float));
@@ -321,7 +351,7 @@ int main(int argc, char **argv) {
       int is_p = (r->label >= 0.5f);
       if ((ca.prob >= 0.5f) == is_p)
         ok++;
-      if (ca.prob >= 0.90f) {
+      if (ca.prob >= gate_thr) {
         if (is_p)
           tp90++;
         else
@@ -341,10 +371,28 @@ int main(int argc, char **argv) {
       best_acc = vacc;
       best_net = net;
     }
-    printf("Epoch %2d/%d | loss=%.4f | val_acc@0.5=%.2f%% | P@0.9=%.2f%% R@0.9=%.2f%% F1@0.9=%.2f%%\n",
-           ep, epochs, tr_loss / n_tr, vacc, prec90, rec90, f1_90);
+    printf("Epoch %2d/%d | loss=%.4f | val_acc@0.5=%.2f%% | P@%.2f=%.2f%% R@%.2f=%.2f%% F1@%.2f=%.2f%%\n",
+           ep, epochs, tr_loss / n_tr, vacc, gate_thr, prec90, gate_thr, rec90, gate_thr, f1_90);
   }
-  export_acq_header(&best_net, "nn_acq_weights.h", n_tot, epochs, best_acc);
+  if (out_acq_path[0]) {
+    FILE *bfp = fopen(out_acq_path, "wb");
+    if (bfp) {
+      AcqFileHeader bhdr;
+      memset(&bhdr, 0, sizeof(bhdr));
+      memcpy(bhdr.magic, "CWSKACQ\0", 8);
+      bhdr.version = 1u;
+      bhdr.n_params = (uint32_t)ACQ_N_PARAMS;
+      bhdr.val_acc = (float)best_acc;
+      bhdr.f1_score = (float)best_score;
+      fwrite(&bhdr, sizeof(bhdr), 1, bfp);
+      fwrite(&best_net, sizeof(best_net), 1, bfp);
+      fclose(bfp);
+      printf("[TRAIN-ACQ] Exported %d params to %s (val_acc=%.2f%% F1=%.2f%%)\n",
+             ACQ_N_PARAMS, out_acq_path, best_acc, best_score);
+    }
+  } else {
+    export_acq_header(&best_net, "nn_acq_weights.h", n_tot, epochs, best_acc);
+  }
   free(m1);
   free(m2);
   free(perm);

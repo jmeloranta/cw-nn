@@ -8,6 +8,7 @@
 #include "kiwisdr_in.h"
 #include "morse.h"
 #include "morse_internal.h"
+#include "nn_acq.h"
 #include "nn_wpm.h"
 #include "online_verify.h"
 #include "rtlsdr_in.h"
@@ -562,6 +563,12 @@ int main(int argc, char **argv) {
               state->ctc_weights_path);
   } else {
     nn_morse_reset_ctc_weights();
+  }
+  if (strstr(state->lua_path, "dx.lua") != NULL) {
+    if (!nn_acq_load_weights("weights/dx.acq"))
+      nn_acq_reset_weights();
+  } else {
+    nn_acq_reset_weights();
   }
   if (cw_lua_set_script(state->lua_path) != 0 ||
       cw_lua_validate_script(state->lua_path) != 0) {

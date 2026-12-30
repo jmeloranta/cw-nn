@@ -99,7 +99,8 @@ static void append_real_noise_wav(const char *path) {
 
 static int render_cw_track(float *buf, int total_samples, double freq_hz,
                            double amp, double wpm, double qsb_depth,
-                           double qsb_hz, uint32_t *rng) {
+                           double qsb_hz, double flutter_hz, double flutter_d,
+                           uint32_t *rng) {
   double dot_s = 1.2 / wpm;
   int ramp = (int)(0.004 * SAMPLE_RATE);
   double dphi = (2.0 * M_PI * freq_hz) / SAMPLE_RATE;
@@ -129,7 +130,11 @@ static int render_cw_track(float *buf, int total_samples, double freq_hz,
       double t_s = (double)idx / SAMPLE_RATE;
       double qsb =
           1.0 - qsb_depth * 0.5 * (1.0 - cos(2.0 * M_PI * qsb_hz * t_s));
-      buf[idx] += (float)(amp * qsb * env * sin(ph + dphi * idx));
+      double flt = (flutter_d > 0.0)
+                       ? (1.0 - flutter_d * 0.5 * (1.0 - sin(2.0 * M_PI * flutter_hz * t_s)))
+                       : 1.0;
+      double ph_jit = (flutter_d > 0.0) ? (0.45 * flutter_d * cos(2.0 * M_PI * flutter_hz * t_s)) : 0.0;
+      buf[idx] += (float)(amp * qsb * flt * env * sin(ph + ph_jit + dphi * idx));
     }
     pos += seg;
     if (pos < total_samples)
@@ -139,11 +144,16 @@ static int render_cw_track(float *buf, int total_samples, double freq_hz,
   return transitions;
 }
 int main(int argc, char **argv) {
-  int total = (argc > 1) ? atoi(argv[1]) : 96000;
+  int dx_mode = 0, argi = 1;
+  if (argi < argc && strcmp(argv[argi], "--dx") == 0) {
+    dx_mode = 1;
+    argi++;
+  }
+  int total = (argi < argc) ? atoi(argv[argi++]) : 96000;
   if (total < 200)
     total = 200;
-  const char *out_path = (argc > 2) ? argv[2] : "nn_acq_data.bin";
-  for (int a = 3; a < argc; a++)
+  const char *out_path = (argi < argc) ? argv[argi++] : "nn_acq_data.bin";
+  for (int a = argi; a < argc; a++)
     append_real_noise_wav(argv[a]);
 
   AcqRec *recs = calloc((size_t)total, sizeof(AcqRec));
@@ -189,12 +199,15 @@ int main(int argc, char **argv) {
       }
 
       if (is_pos) {
-        double snr_db = rand_range(&rng, 3.2, 24.0);
+        double snr_db = dx_mode ? rand_range(&rng, -2.0, 12.0) : rand_range(&rng, 3.2, 24.0);
         double amp = 0.04 * pow(10.0, snr_db / 20.0) * 0.30;
         double f_off = rand_range(&rng, -5.5, 5.5);
-        double wpm = rand_range(&rng, 14.0, 44.0);
-        double qsb_d =
-            (rand_u(&rng) < 0.50) ? rand_range(&rng, 0.25, 0.70) : 0.0;
+        double wpm = dx_mode ? rand_range(&rng, 9.0, 34.0) : rand_range(&rng, 14.0, 44.0);
+        double qsb_d = dx_mode
+            ? ((rand_u(&rng) < 0.80) ? rand_range(&rng, 0.30, 0.70) : 0.0)
+            : ((rand_u(&rng) < 0.50) ? rand_range(&rng, 0.25, 0.70) : 0.0);
+        double flt_hz = (dx_mode && rand_u(&rng) < 0.55) ? rand_range(&rng, 1.5, 7.5) : 0.0;
+        double flt_d = (flt_hz > 0.0) ? rand_range(&rng, 0.20, 0.55) : 0.0;
         float *bg_save = malloc((size_t)total_samples * sizeof(float));
         if (bg_save)
           memcpy(bg_save, buf, (size_t)total_samples * sizeof(float));
@@ -202,13 +215,15 @@ int main(int argc, char **argv) {
           if (tries > 0 && bg_save)
             memcpy(buf, bg_save, (size_t)total_samples * sizeof(float));
           int tr = render_cw_track(buf, total_samples, center_hz + f_off, amp,
-                                   wpm, qsb_d, rand_range(&rng, 0.5, 3.8), &rng);
+                                   wpm, qsb_d, rand_range(&rng, 0.5, 3.8),
+                                   flt_hz, flt_d, &rng);
           if (tr >= 1 || !bg_save)
             break;
         }
         free(bg_save);
         /* 55% of positives have 1..2 adjacent contest pileup signals */
-        int n_qrm = (rand_u(&rng) < 0.55) ? ((rand_u(&rng) < 0.35) ? 2 : 1) : 0;
+        double qrm_p = dx_mode ? 0.22 : 0.55;
+        int n_qrm = (rand_u(&rng) < qrm_p) ? ((rand_u(&rng) < 0.35) ? 2 : 1) : 0;
         for (int q = 0; q < n_qrm; q++) {
           int side = (rng_next(&rng) & 1u) ? 1 : -1;
           int q_bins = 4 + (int)(rng_next(&rng) % 12u);
@@ -216,7 +231,7 @@ int main(int argc, char **argv) {
           double q_amp = 0.04 * pow(10.0, q_snr / 20.0) * 0.30;
           render_cw_track(buf, total_samples,
                           center_hz + side * q_bins * BIN_HZ, q_amp,
-                          rand_range(&rng, 18.0, 42.0), 0.0, 1.0, &rng);
+                          rand_range(&rng, 18.0, 42.0), 0.0, 1.0, 0.0, 0.0, &rng);
         }
       } else {
         uint32_t neg_mode = rng_next(&rng) % 20u;
@@ -229,7 +244,7 @@ int main(int argc, char **argv) {
           double q_amp = 0.04 * pow(10.0, q_snr / 20.0) * 0.30;
           render_cw_track(buf, total_samples,
                           center_hz + side * q_bins * BIN_HZ, q_amp,
-                          rand_range(&rng, 16.0, 42.0), 0.0, 1.0, &rng);
+                          rand_range(&rng, 16.0, 42.0), 0.0, 1.0, 0.0, 0.0, &rng);
         } else if (neg_mode < 14u) {
           /* Broadband QRN / key-click impulse across 1..3 frames */
           int click_f = (int)(rng_next(&rng) % (uint32_t)(NN_ACQ_FRAMES - 2));

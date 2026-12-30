@@ -31,12 +31,13 @@ hybrid neural network + Viterbi decoding pipeline.
   search, multi-hypothesis speed locking, 8–42 WPM slow-CW & hand-key/Farnsworth timing tolerance,
   neural WPM estimation, cross-word reranking, and optional shadow-Viterbi
   `MASTER.SCP` spot rescue (`--hybrid-spots`).
-- **Operating Modes & Runtime `.ctc` Weights:** Selects among 7 built-in
+- **Operating Modes & Runtime `.ctc`/`.acq` Weights:** Selects among 7 built-in
   operating modes (`--mode <name>` or the GTK4 `Settings` popover) that pair
   per-tracker Lua post-processing profiles (`contest.lua`, `iaru.lua`,
   `cqww.lua`, `general.lua`, `cqonly.lua`, `dx.lua`, `raw.lua`) with loadable
   `.ctc` CTC weight files (`weights/contest.ctc`, `weights/general.ctc`,
-  `weights/dx.ctc`), falling back cleanly to compiled-in `nn_ctc_weights.h`.
+  `weights/dx.ctc`) and Weak-DX acquisition weights (`weights/dx.acq`),
+  falling back cleanly to compiled-in `nn_ctc_weights.h` and `nn_acq_weights.h`.
 - **Background HamDB Verification:** Sends `MASTER.SCP`-verified run spots
   directly to Telnet while verifying non-SCP spots and S&P candidates in the
   background via HamDB (`libcurl`) with a 7-day local cache.
@@ -183,8 +184,9 @@ make extract-ann WAV=cwcap_spyserver_iq_7020kHz_20261219_061323Z.wav
 ./train_nn_ctc nn_ctc_hard.bin 10 --finetune --hard-focus
 make USE_GGML=1
 
-# Retrain only the 2D Acquisition CNN
+# Retrain only the 2D Acquisition CNN (or build Weak-DX weights/dx.acq)
 make train-acq
+make train-acq-dx
 ```
 
 ### Manual Annotation & Fine-Tuning Workflow
