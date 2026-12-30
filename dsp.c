@@ -308,8 +308,17 @@ void process_fft_frame(DecoderState *state, double step_ms) {
 
   /* Decimate FFT rate to 100 Hz on ultra-wide (> 24 kHz) spans or when
    * live WAV monitor buffer dips below 400 ms on slower CPUs */
-  int mon_starving = (state->is_wav_mode && state->monitor_audio &&
-                      mon_out_buffered() > 0 && mon_out_buffered() < 19200);
+  static int mon_relief_active = 0;
+  if (state->is_wav_mode && state->monitor_audio) {
+    unsigned int mb = mon_out_buffered();
+    if (mb > 0 && mb < 24000)
+      mon_relief_active = 1;
+    else if (mb == 0 || mb >= 48000)
+      mon_relief_active = 0;
+  } else {
+    mon_relief_active = 0;
+  }
+  int mon_starving = mon_relief_active;
   int run_fft = ((span_hz <= 48000.0 && !mon_starving) ||
                  (state->frame_count & 1u) == 0);
 
@@ -468,8 +477,9 @@ void process_fft_frame(DecoderState *state, double step_ms) {
   double dt_s = step_ms / 1000.0;
   step_station_group(state, mags, residual_mags, state->bin_cooldown,
                      state->fail_count, nbins, 1, effective_sql, step_ms, dt_s);
-  step_station_group(state, mags, residual_mags, state->bin_cooldown,
-                     state->fail_count, nbins, 0, effective_sql, step_ms, dt_s);
+  if (!mon_starving)
+    step_station_group(state, mags, residual_mags, state->bin_cooldown,
+                       state->fail_count, nbins, 0, effective_sql, step_ms, dt_s);
 
   for (int b = 0; b < nbins; b++) {
     double safe_nf = (state->local_noise_floor[b] > 1e-6)

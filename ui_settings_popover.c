@@ -230,7 +230,7 @@ static void apply_lua_script_path(UiToolbar *tb, const char *path) {
         tb->lua_entry, "Cannot Select common.lua",
         "scripts/common.lua is a shared helper module and not a standalone "
         "rule set. Please select a profile such as contest.lua, general.lua, "
-        "iaru.lua, cqww.lua, or cq_only.lua.");
+        "iaru.lua, cqww.lua, or cqonly.lua.");
     return;
   }
   if (cw_lua_switch_script(path) == 0) {

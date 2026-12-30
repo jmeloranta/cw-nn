@@ -89,7 +89,12 @@ static void on_wav_file_selected(GObject *src, GAsyncResult *res,
     char *path = g_file_get_path(file);
     if (path && tb && tb->wav_path_entry) {
       gtk_editable_set_text(GTK_EDITABLE(tb->wav_path_entry), path);
-      if (strstr(path, "Winrad") || strstr(path, "iq") || strstr(path, "IQ"))
+      const char *base = strrchr(path, '/');
+      base = base ? (base + 1) : path;
+      if (strstr(base, "Winrad") || strstr(base, "_iq") || strstr(base, "_IQ") ||
+          strstr(base, "-iq") || strstr(base, "-IQ") || strstr(base, ".iq") ||
+          strstr(base, ".IQ") || strncmp(base, "iq_", 3) == 0 ||
+          strncmp(base, "IQ_", 3) == 0)
         gtk_check_button_set_active(GTK_CHECK_BUTTON(tb->wav_iq_check), TRUE);
       on_src_wav_open_clicked(NULL, tb);
     }

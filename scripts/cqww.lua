@@ -38,6 +38,16 @@ local PREFIX_ZONES = {
   N = { [3] = true, [4] = true, [5] = true },
   W = { [3] = true, [4] = true, [5] = true },
   AA = { [3] = true, [4] = true, [5] = true },
+  AB = { [3] = true, [4] = true, [5] = true },
+  AC = { [3] = true, [4] = true, [5] = true },
+  AD = { [3] = true, [4] = true, [5] = true },
+  AE = { [3] = true, [4] = true, [5] = true },
+  AF = { [3] = true, [4] = true, [5] = true },
+  AG = { [3] = true, [4] = true, [5] = true },
+  AH = { [3] = true, [4] = true, [5] = true },
+  AI = { [3] = true, [4] = true, [5] = true },
+  AJ = { [3] = true, [4] = true, [5] = true },
+  AK = { [3] = true, [4] = true, [5] = true },
   XE = { [6] = true }, XF = { [6] = true }, ["6D"] = { [6] = true },
   OX = { [40] = true }, TF = { [40] = true }, JW = { [40] = true },
 
@@ -154,6 +164,12 @@ local PREFIX_ZONES = {
 }
 
 local function lookup_exact_prefix(seg)
+  local ru_dig = seg:match("^R([0-9])") or seg:match("^R[A-Z]([0-9])") or seg:match("^U[A-I]([0-9])")
+  if ru_dig then
+    if ru_dig == "8" or ru_dig == "9" then return { [17] = true, [18] = true } end
+    if ru_dig == "0" then return { [18] = true, [19] = true } end
+    return { [16] = true }
+  end
   for len = math.min(3, #seg), 1, -1 do
     local z = PREFIX_ZONES[seg:sub(1, len)]
     if z then return z end

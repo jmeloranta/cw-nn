@@ -83,7 +83,7 @@ function pick_token(ctx)
 
   local log_buf = ctx.log_buf or ""
   local after_de = log_buf:match("DE%s*$") ~= nil
-  local after_tu = log_buf:match("TU%s*$") ~= nil or log_buf:find(" TU ", 1, true) ~= nil
+  local after_tu = log_buf:match("TU%s*$") ~= nil
   local defer_short_de = after_de and v_call and #v_base == 4
 
   -- Snap corrupted post-TU or glued TU<call> sign-off callsigns using CTC substring or runner_call/log_buf
@@ -119,14 +119,15 @@ function pick_token(ctx)
         call_w = core_w
         rest = " " .. tail_d .. (rest or "")
       end
-      if #call_w >= 4 and #call_w <= 7 and not cw.is_abbrev(call_w) and call_w:match("^[A-Z0-9/]+$") then
+      local call_in_scp = has_db and cw.has_call_shape(call_w) and cw.in_scp(call_w)
+      if not call_in_scp and #call_w >= 4 and #call_w <= 7 and not cw.is_abbrev(call_w) and call_w:match("^[A-Z0-9/]+$") then
         if has_db and ctc ~= "" and conf >= 0.85 then
           for len = 6, 4, -1 do
             for i = 1, #ctc - len + 1 do
               local sub = ctc:sub(i, i + len - 1)
               if sub ~= call_w and cw.has_call_shape(sub) and cw.in_scp(sub)
                   and math.abs(#sub - #call_w) <= 1
-                  and cw.morse_dist(call_w, sub) <= 8 then
+                  and cw.morse_dist(call_w, sub) <= 2 then
                 return tu_pfx .. sub .. (rest or "")
               end
             end
@@ -136,7 +137,7 @@ function pick_token(ctx)
           local r_base = split_portable(rcall)
           if r_base ~= "" and r_base ~= call_w and cw.has_call_shape(r_base) then
             local ctc_has_ref = (ctc ~= "" and conf >= 0.80 and ctc:find(r_base, 1, true) ~= nil)
-            local dist_ok = (math.abs(#r_base - #call_w) <= 1 and cw.morse_dist(call_w, r_base) <= 8)
+            local dist_ok = (math.abs(#r_base - #call_w) <= 1 and cw.morse_dist(call_w, r_base) <= 2)
             if ctc_has_ref or dist_ok then
               return tu_pfx .. r_base .. (rest or "")
             end

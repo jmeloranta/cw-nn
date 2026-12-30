@@ -36,12 +36,18 @@ local IARU_SOCIETIES = {
   NARS = true,
 }
 
+local IARU_SOCIETY_LIST = {}
+for soc, _ in pairs(IARU_SOCIETIES) do
+  IARU_SOCIETY_LIST[#IARU_SOCIETY_LIST + 1] = soc
+end
+table.sort(IARU_SOCIETY_LIST)
+
 local function match_iaru_society(tok)
   if not tok or tok == "" then return nil end
   if IARU_SOCIETIES[tok] then return tok end
   if #tok >= 3 and #tok <= 6 and tok:match("^[A-Z0-9]+$") then
     local best_soc, best_d = nil, 2
-    for soc, _ in pairs(IARU_SOCIETIES) do
+    for _, soc in ipairs(IARU_SOCIETY_LIST) do
       if math.abs(#soc - #tok) <= 1 then
         local d = cw.morse_dist(tok, soc)
         if d < best_d then

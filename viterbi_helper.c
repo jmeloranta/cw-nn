@@ -1,5 +1,7 @@
 #include "calldb.h"
+#include "morse_emit_internal.h"
 #include "viterbi_grid.h"
+#include <ctype.h>
 #include <string.h>
 
 static const char *KNOWN_TOKENS[] = {
@@ -18,7 +20,12 @@ int is_known_token(const char *w) {
     if (strcmp(w, KNOWN_TOKENS[i]) == 0)
       return 1;
   }
-  if (strlen(w) >= 4 && calldb_exists(w)) {
+  size_t len = strlen(w);
+  if (len >= 4 && calldb_exists(w)) {
+    return 1;
+  }
+  if (len >= 4 && len <= 6 && strcmp(w + len - 2, "HQ") == 0 &&
+      isdigit((unsigned char)w[len - 3]) && has_callsign_shape(w)) {
     return 1;
   }
   return 0;

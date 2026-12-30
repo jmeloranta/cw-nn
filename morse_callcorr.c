@@ -515,7 +515,11 @@ void correct_callsign_with_db(StationTracker *st, const char *in_word,
     update_last_callsign(st, out_word);
     return;
   }
-  if (in_ctx && (weak_or_qrm || !valid_shape) &&
+  size_t clen = strlen(cand);
+  int cand_is_hq = (valid_shape && clen >= 4 && clen <= 6 &&
+                    strcmp(cand + clen - 2, "HQ") == 0 &&
+                    isdigit((unsigned char)cand[clen - 3]));
+  if (!cand_is_hq && in_ctx && (weak_or_qrm || !valid_shape) &&
       (calldb_suggest_morse(cand, best, sizeof(best)) ||
        (st && st->qrm_collision &&
         try_morse_2char_db_rescue(cand, best, sizeof(best))))) {

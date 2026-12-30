@@ -552,10 +552,13 @@ static void parse_spyserver_json(const char *text, size_t len, SpyList *out) {
     return;
   const char *p = skip_ws(br + 1, end);
   while (p < end && *p != ']') {
+    const char *outer_prev = p;
     if (*p != '{') {
       p = skip_json_value(p, end);
       p = skip_ws(p, end);
       if (p < end && *p == ',')
+        p++;
+      else if (p == outer_prev)
         p++;
       p = skip_ws(p, end);
       continue;
@@ -664,6 +667,8 @@ static void parse_spyserver_json(const char *text, size_t len, SpyList *out) {
     }
     if (p < end && *p == '}')
       p++;
+    else if (p <= outer_prev)
+      p = outer_prev + 1;
 
     if ((!e.host || !e.host[0]) && ip_fallback && ip_fallback[0]) {
       free(e.host);

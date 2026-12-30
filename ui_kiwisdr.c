@@ -22,7 +22,8 @@
 #include <curl/curl.h>
 #endif
 
-#define KIWISDR_LIST_URL "http://linkfanel.net"
+#define KIWISDR_LIST_URL "https://linkfanel.net"
+#define KIWISDR_LIST_URL_FALLBACK "http://linkfanel.net"
 #define KIWISDR_CACHE_REL "/.cache/cwskimmer_kiwisdr.js"
 #define KIWISDR_BLOCKED_REL "/.cache/cwskimmer_kiwi_blocked.txt"
 #define KIWISDR_CACHE_TTL_SEC 1800
@@ -459,10 +460,13 @@ static void parse_kiwisdr_js(const char *text, size_t len, KiwiList *out) {
     return;
   const char *p = skip_ws(start + 1, end);
   while (p < end && *p != ']') {
+    const char *outer_prev = p;
     if (*p != '{') {
       p = skip_json_value(p, end);
       p = skip_ws(p, end);
       if (p < end && *p == ',')
+        p++;
+      else if (p == outer_prev)
         p++;
       p = skip_ws(p, end);
       continue;
@@ -550,6 +554,8 @@ static void parse_kiwisdr_js(const char *text, size_t len, KiwiList *out) {
     }
     if (p < end && *p == '}')
       p++;
+    else if (p <= outer_prev)
+      p = outer_prev + 1;
     if (raw_url && parse_host_port(raw_url, &e.host, &e.port)) {
       if (!e.no_api && is_host_blocked(e.host, e.port))
         e.no_api = 1;
@@ -910,6 +916,13 @@ static void *fetch_worker(void *arg) {
     CURLcode rc = curl_easy_perform(curl);
     long code = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
+    if (rc != CURLE_OK || code < 200 || code >= 300 || !cb.data || cb.len <= 64) {
+      free(cb.data);
+      memset(&cb, 0, sizeof(cb));
+      curl_easy_setopt(curl, CURLOPT_URL, KIWISDR_LIST_URL_FALLBACK);
+      rc = curl_easy_perform(curl);
+      curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
+    }
     if (rc == CURLE_OK && code >= 200 && code < 300 && cb.data && cb.len > 64) {
       body = cb.data;
       blen = cb.len;

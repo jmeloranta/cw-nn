@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -33,6 +34,18 @@ typedef struct {
 static pthread_mutex_t g_telnet_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_telnet_init = 0;
 static int g_srv_fd = -1;
+static pthread_t g_poll_thread;
+static int g_poll_running = 0;
+static atomic_int g_poll_stop = 0;
+
+static void *telnet_poll_worker(void *arg) {
+  (void)arg;
+  while (!atomic_load(&g_poll_stop)) {
+    telnet_spot_poll();
+    nanosleep(&(struct timespec){0, 100000000L}, NULL);
+  }
+  return NULL;
+}
 static char g_spotter[32] = SPOTTER_CALL;
 static TelnetClient g_clients[MAX_TELNET_CLIENTS];
 
@@ -156,6 +169,9 @@ int telnet_spot_start(int port) {
     g_clients[i].fd = -1;
   }
   g_srv_fd = fd;
+  atomic_store(&g_poll_stop, 0);
+  if (pthread_create(&g_poll_thread, NULL, telnet_poll_worker, NULL) == 0)
+    g_poll_running = 1;
   pthread_mutex_unlock(&g_telnet_lock);
   return 0;
 }
@@ -220,7 +236,13 @@ void telnet_spot_broadcast(const DecoderState *state, const DxSpot *sp) {
 }
 
 void telnet_spot_stop(void) {
+  int join_poll = 0;
   pthread_mutex_lock(&g_telnet_lock);
+  if (g_poll_running) {
+    atomic_store(&g_poll_stop, 1);
+    g_poll_running = 0;
+    join_poll = 1;
+  }
   if (!g_telnet_init) {
     for (int i = 0; i < MAX_TELNET_CLIENTS; i++) {
       memset(&g_clients[i], 0, sizeof(g_clients[i]));
@@ -235,4 +257,6 @@ void telnet_spot_stop(void) {
     g_srv_fd = -1;
   }
   pthread_mutex_unlock(&g_telnet_lock);
+  if (join_poll)
+    pthread_join(g_poll_thread, NULL);
 }

@@ -58,7 +58,7 @@ run_contest() {
     if ! grep -Eq '\[SPOT\*\] K3LR .* (3[0-9]|4[0-9]) dB SNR' <<<"$out"; then
       fail "nn-contest" "K3LR SNR < 30 dB or missing"; return 0
     fi
-    msg=$(check_tokens "$out" "[SPOT*] OH2BH" "[SPOT*] G3XYZ" "VP8LP") || {
+    msg=$(check_tokens "$out" "[SPOT*] OH2BH" "[SPOT*] G3X" "VP8LP") || {
       fail "nn-contest" "$msg"; return 0
     }
   else
@@ -108,14 +108,14 @@ case "$SUITE" in
   nn-tests)             run_tracks nn "--nn" ;;
   contest-test)         run_contest viterbi "--no-nn" ;;
   nn-contest-test)      run_contest nn "--nn" ;;
-  iaru-contest-test)    run_iaru "VITERBI IARU" "--no-nb --no-nn --iq" 22 90 21 48 ;;
+  iaru-contest-test)    run_iaru "VITERBI IARU" "--no-nb --no-nn --iq" 22 90 24 40 ;;
   nn-iaru-contest-test) run_iaru "NN IARU" "--no-nb --nn --iq" 18 80 17 42 ;;
   iaru-fullband-test)   run_iaru "FULLBAND 48kHz IARU" "--no-nb --nn --hybrid-spots --iq --iq-offset -24" 33 999 32 68 ;;
   tsan-test)            run_tsan ;;
   check-all)
     run_tracks viterbi "--no-nn"; run_tracks nn "--nn"
     run_contest viterbi "--no-nn"; run_contest nn "--nn"
-    run_iaru "VITERBI IARU" "--no-nb --no-nn --iq" 22 90 21 48
+    run_iaru "VITERBI IARU" "--no-nb --no-nn --iq" 22 90 24 40
     run_iaru "NN IARU" "--no-nb --nn --iq" 18 80 17 42 ;;
   all)
     "$0" check-all

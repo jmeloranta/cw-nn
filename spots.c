@@ -186,12 +186,25 @@ static int has_nearby_spot(const DecoderState *state, double freq_hz,
                            double tol_hz, int cand_in_db, const char *call) {
   time_t now = spotter_now(state);
   int limit = (state->spot_count < MAX_SPOTS) ? state->spot_count : MAX_SPOTS;
+  size_t clen = call ? strlen(call) : 0;
+  int cand_is_hq = (clen >= 4 && strcmp(call + clen - 2, "HQ") == 0);
   for (int i = 0; i < limit; i++) {
     if (spot_times[i] > 0 && (now - spot_times[i]) > SPOT_EXPIRY_SEC)
       continue;
+    if (cand_is_hq && clen >= 4 && fabs(state->spots[i].freq_hz - freq_hz) <= 3500.0) {
+      size_t plen = strlen(state->spots[i].callsign);
+      if (plen >= 4 && strcmp(state->spots[i].callsign + plen - 3, call + clen - 3) == 0 &&
+          strcmp(state->spots[i].callsign, call) != 0 &&
+          state->spots[i].snr_db >= 18)
+        return 1;
+    }
     if (cand_in_db && !state->spots[i].in_db)
       continue;
     if (fabs(state->spots[i].freq_hz - freq_hz) < tol_hz) {
+      size_t plen = strlen(state->spots[i].callsign);
+      int prev_is_hq = (plen >= 4 && strcmp(state->spots[i].callsign + plen - 2, "HQ") == 0);
+      if (cand_is_hq && !prev_is_hq)
+        continue;
       if (cand_in_db && call && state->spots[i].in_db &&
           strcmp(state->spots[i].callsign, call) != 0 &&
           !is_near_duplicate_call(state->spots[i].callsign, call) &&
@@ -257,9 +270,11 @@ static void record_spot(DecoderState *state, const StationTracker *st,
                         const char *call, const char *mode_tag, int strong_ctx,
                         int near_check) {
   int in_db = call_in_db_or_base(call);
-  if (state->strict_db && calldb_count() > 0 && !in_db)
+  size_t hq_len = strlen(call);
+  int cand_is_hq = (hq_len >= 4 && strcmp(call + hq_len - 2, "HQ") == 0);
+  if (state->strict_db && calldb_count() > 0 && !in_db && !cand_is_hq)
     return;
-  if (!in_db && calldb_count() > 0 && !strong_ctx) {
+  if (!in_db && !cand_is_hq && calldb_count() > 0 && !strong_ctx) {
     if (strlen(call) < 4)
       return;
     int seen = 0;
@@ -302,6 +317,13 @@ static void record_spot(DecoderState *state, const StationTracker *st,
     if (spot_times[i] > 0 && (now - spot_times[i]) > SPOT_EXPIRY_SEC)
       continue;
     double df = fabs(state->spots[i].freq_hz - freq_hz);
+    if (cand_is_hq && hq_len >= 4 && df <= 3500.0) {
+      size_t plen = strlen(state->spots[i].callsign);
+      int same_hq_num = (plen >= 4 && strcmp(state->spots[i].callsign + plen - 3, call + hq_len - 3) == 0);
+      if (same_hq_num && strcmp(state->spots[i].callsign, call) != 0 &&
+          state->spots[i].snr_db >= 18)
+        return;
+    }
     if (strcmp(state->spots[i].callsign, call) == 0 && df < 260.0) {
       state->spots[i].snr_db = snr_db;
       state->spots[i].wpm = wpm;
@@ -354,12 +376,17 @@ static void record_spot(DecoderState *state, const StationTracker *st,
     if (!is_general_profile && df < sp_radius && state->spots[i].in_db &&
         strcmp(state->spots[i].callsign, call) != 0 &&
         (now - spot_times[i]) <= 180) {
-      if (in_db && df < 18.0 &&
-          ((!is_sp_caller && !near_dup && state->spots[i].snr_db < 22 &&
+      if ((cand_is_hq && strcmp(mode_tag, "S&P") != 0 && df < 25.0) ||
+          (in_db && df < 18.0 &&
+           (!is_sp_caller && !near_dup && state->spots[i].snr_db < 22 &&
             (strcmp(st->runner_callsign, call) == 0 ||
-             (now - spot_times[i]) > 60)) ||
-           (near_dup && call_char_dist(state->spots[i].callsign, call) == 1 &&
-            strcmp(st->runner_callsign, call) == 0))) {
+             (now - spot_times[i]) > 60)))) {
+        if (!near_dup && strcmp(state->spots[i].callsign, call) != 0) {
+          log_sp_spot(state, state->spots[i].callsign, state->spots[i].freq_hz,
+                      spot_rf_khz(state, state->spots[i].freq_hz),
+                      state->spots[i].wpm, state->spots[i].snr_db,
+                      state->spots[i].in_db, "S&P", ts, now);
+        }
         upgrade_slot = i;
         break;
       }
@@ -370,6 +397,10 @@ static void record_spot(DecoderState *state, const StationTracker *st,
     }
     int both_distinct_db = (in_db && state->spots[i].in_db &&
                             strcmp(state->spots[i].callsign, call) != 0);
+    if (both_distinct_db && df < 5.0 &&
+        call_char_dist(state->spots[i].callsign, call) == 1) {
+      return;
+    }
     if ((!both_distinct_db && df < 45.0 && near_dup) ||
         (!both_distinct_db && same_pfx) || (!both_distinct_db && df < 18.0)) {
       if (in_db && ((!state->spots[i].in_db && new_l >= old_l) ||
@@ -379,8 +410,13 @@ static void record_spot(DecoderState *state, const StationTracker *st,
       }
       return;
     }
-    if (df < 45.0 && !in_db && state->spots[i].in_db)
+    if (df < 45.0 && !in_db && state->spots[i].in_db) {
+      if (cand_is_hq && strcmp(mode_tag, "S&P") != 0) {
+        upgrade_slot = i;
+        break;
+      }
       return;
+    }
   }
   if (upgrade_slot < 0 && was_recently_spotted(call, rf_khz, snr_db, now)) {
     return;
@@ -476,7 +512,11 @@ void spotter_process_station_text(DecoderState *state, StationTracker *st) {
         has_nearby_spot(state, st->kf_freq_hz, near_tol, in_db,
                         hits[i].callsign))
       continue;
-    record_spot(state, st, hits[i].callsign, hits[i].mode_tag,
+    const char *tag = hits[i].mode_tag;
+    if (strcmp(st->runner_callsign, hits[i].callsign) == 0 &&
+        strcmp(tag, "S&P") == 0)
+      tag = "CQ";
+    record_spot(state, st, hits[i].callsign, tag,
                 hits[i].strong_ctx, hits[i].near_check);
   }
 }
@@ -506,7 +546,11 @@ void spotter_process_shadow_viterbi(DecoderState *state, StationTracker *st) {
     /* Only rescue MASTER.SCP-verified callsigns in hybrid shadow mode */
     if (!in_db)
       continue;
-    record_spot(state, st, hits[i].callsign, hits[i].mode_tag,
+    const char *tag = hits[i].mode_tag;
+    if (strcmp(st->runner_callsign, hits[i].callsign) == 0 &&
+        strcmp(tag, "S&P") == 0)
+      tag = "CQ";
+    record_spot(state, st, hits[i].callsign, tag,
                 hits[i].strong_ctx, hits[i].near_check);
   }
 }
