@@ -14,18 +14,21 @@
 
 typedef struct {
   FILE *fp;
+  FILE *ann_fp;
   ma_rb rb;
   pthread_t writer_thread;
   atomic_int active;
   atomic_int stop_req;
   atomic_int writers_in_flight;
   atomic_ullong dropped_bytes;
+  atomic_ullong frames_pushed;
   int thread_started;
   int auto_named;
   uint32_t sample_rate;
   uint16_t channels;
   uint64_t data_bytes;
   char path[512];
+  char ann_path[520];
   char ts_tag[32];
   char src_tag[24];
 } WavRecorder;
@@ -120,6 +123,10 @@ void wav_rec_set_center_khz(DecoderState *state, double center_khz) {
   format_rec_filename(g_rec.src_tag, g_rec.channels == 2, center_khz,
                       g_rec.ts_tag, new_path, sizeof(new_path));
   if (strcmp(new_path, g_rec.path) != 0 && rename(g_rec.path, new_path) == 0) {
+    char new_ann[520];
+    snprintf(new_ann, sizeof(new_ann), "%s.ann", new_path);
+    if (g_rec.ann_path[0] && rename(g_rec.ann_path, new_ann) == 0)
+      snprintf(g_rec.ann_path, sizeof(g_rec.ann_path), "%s", new_ann);
     snprintf(g_rec.path, sizeof(g_rec.path), "%s", new_path);
     ma_mutex_lock(&state->state_mutex);
     snprintf(state->record_path, sizeof(state->record_path), "%s", g_rec.path);
@@ -212,10 +219,14 @@ int wav_rec_start(DecoderState *state, const char *custom_path, char *out_path,
     return 0;
   }
 
+  snprintf(g_rec.ann_path, sizeof(g_rec.ann_path), "%s.ann", g_rec.path);
+  g_rec.ann_fp = fopen(g_rec.ann_path, "a");
+
   write_wav_header(g_rec.fp, g_rec.sample_rate, g_rec.channels, 0);
   atomic_init(&g_rec.stop_req, 0);
   atomic_init(&g_rec.writers_in_flight, 0);
   atomic_init(&g_rec.dropped_bytes, 0);
+  atomic_init(&g_rec.frames_pushed, 0);
   atomic_init(&g_rec.active, 1);
 
   if (pthread_create(&g_rec.writer_thread, NULL, rec_writer_main, &g_rec) !=
@@ -257,6 +268,10 @@ void wav_rec_stop(DecoderState *state) {
   if (g_rec.thread_started) {
     pthread_join(g_rec.writer_thread, NULL);
     g_rec.thread_started = 0;
+  }
+  if (g_rec.ann_fp) {
+    fclose(g_rec.ann_fp);
+    g_rec.ann_fp = NULL;
   }
   if (g_rec.fp) {
     uint32_t clamped = (g_rec.data_bytes > 0xFFFFFFFFULL - 36ULL)
@@ -326,7 +341,75 @@ void wav_rec_push_f32(DecoderState *state, const float *samples,
     }
     off += chunk;
   }
+  atomic_fetch_add_explicit(&g_rec.frames_pushed,
+                            (unsigned long long)frame_count,
+                            memory_order_relaxed);
   atomic_fetch_sub_explicit(&g_rec.writers_in_flight, 1, memory_order_release);
+}
+
+int wav_rec_log_annotation(DecoderState *state, const char *text) {
+  if (!state || !text)
+    return 0;
+  char clean[128];
+  size_t n = 0;
+  for (const char *p = text; *p && n + 1 < sizeof(clean); p++) {
+    char c = *p;
+    if (c == '\r' || c == '\n')
+      continue;
+    if (c >= 'a' && c <= 'z')
+      c = (char)(c - 'a' + 'A');
+    clean[n++] = c;
+  }
+  while (n > 0 && clean[n - 1] == ' ')
+    n--;
+  clean[n] = '\0';
+  const char *s = clean;
+  while (*s == ' ')
+    s++;
+  if (!s[0])
+    return 0;
+
+  pthread_mutex_lock(&g_rec_lock);
+  if (!atomic_load_explicit(&g_rec.active, memory_order_acquire) ||
+      !g_rec.ann_fp) {
+    pthread_mutex_unlock(&g_rec_lock);
+    return 0;
+  }
+  unsigned long long frame_end =
+      atomic_load_explicit(&g_rec.frames_pushed, memory_order_relaxed);
+  double sec = (g_rec.sample_rate > 0)
+                   ? ((double)frame_end / (double)g_rec.sample_rate)
+                   : 0.0;
+
+  ma_mutex_lock(&state->state_mutex);
+  double audio_hz = state->monitor_hz;
+  double dial_khz = state->dial_khz;
+  double rf_khz = (dial_khz > 0.0) ? (dial_khz + (audio_hz / 1000.0)) : 0.0;
+  ma_mutex_unlock(&state->state_mutex);
+
+  time_t now = time(NULL);
+  struct tm utc;
+  gmtime_r(&now, &utc);
+  char utc_buf[32];
+  strftime(utc_buf, sizeof(utc_buf), "%Y-%m-%dT%H:%M:%SZ", &utc);
+
+  fprintf(g_rec.ann_fp,
+          "frame_end=%llu sec=%.3f utc=%s audio_hz=%.1f rf_khz=%.3f text=%s\n",
+          frame_end, sec, utc_buf, audio_hz, rf_khz, s);
+  fflush(g_rec.ann_fp);
+  pthread_mutex_unlock(&g_rec_lock);
+
+  ma_mutex_lock(&state->state_mutex);
+  if (rf_khz > 0.0)
+    snprintf(state->last_spot_banner, sizeof(state->last_spot_banner),
+             "Logged %.48s @ %.2f kHz (%.1fs)", s, rf_khz, sec);
+  else
+    snprintf(state->last_spot_banner, sizeof(state->last_spot_banner),
+             "Logged %.48s @ %.0f Hz (%.1fs)", s, audio_hz, sec);
+  ma_mutex_unlock(&state->state_mutex);
+  fprintf(stderr, "[REC-ANN] %s @ %.1f Hz (%.3f kHz, %.1fs)\n", s, audio_hz,
+          rf_khz, sec);
+  return 1;
 }
 
 int wav_rec_is_active(DecoderState *state) {

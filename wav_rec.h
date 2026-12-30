@@ -24,4 +24,8 @@ int wav_rec_is_active(DecoderState *state);
 
 void wav_rec_set_center_khz(DecoderState *state, double center_khz);
 
+/* Logs a manual ground-truth callsign/text annotation at the current RX
+ * frequency and WAV frame offset into <recording_path>.ann. Returns 1 on success. */
+int wav_rec_log_annotation(DecoderState *state, const char *text);
+
 #endif // WAV_REC_H

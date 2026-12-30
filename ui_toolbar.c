@@ -40,6 +40,10 @@ static void on_rec_toggled(GtkToggleButton *btn, gpointer user_data) {
     if (wav_rec_start(tb->state, NULL, path, sizeof(path))) {
       gtk_button_set_label(GTK_BUTTON(btn), "Stop Rec");
       gtk_widget_add_css_class(GTK_WIDGET(btn), "destructive-action");
+      if (tb->ann_box)
+        gtk_widget_set_visible(tb->ann_box, TRUE);
+      if (tb->ann_entry)
+        gtk_widget_grab_focus(tb->ann_entry);
     } else {
       tb->updating = 1;
       gtk_toggle_button_set_active(btn, FALSE);
@@ -49,7 +53,27 @@ static void on_rec_toggled(GtkToggleButton *btn, gpointer user_data) {
     wav_rec_stop(tb->state);
     gtk_button_set_label(GTK_BUTTON(btn), "Rec");
     gtk_widget_remove_css_class(GTK_WIDGET(btn), "destructive-action");
+    if (tb->ann_box)
+      gtk_widget_set_visible(tb->ann_box, FALSE);
   }
+}
+
+static void submit_rec_annotation(UiToolbar *tb) {
+  if (!tb || !tb->state || !tb->ann_entry)
+    return;
+  const char *txt = gtk_editable_get_text(GTK_EDITABLE(tb->ann_entry));
+  if (wav_rec_log_annotation(tb->state, txt))
+    gtk_editable_set_text(GTK_EDITABLE(tb->ann_entry), "");
+}
+
+static void on_ann_entry_activate(GtkEntry *entry, gpointer user_data) {
+  (void)entry;
+  submit_rec_annotation((UiToolbar *)user_data);
+}
+
+static void on_ann_log_clicked(GtkButton *btn, gpointer user_data) {
+  (void)btn;
+  submit_rec_annotation((UiToolbar *)user_data);
 }
 
 void ui_toolbar_apply_width_khz(DecoderState *state, double w_khz) {
@@ -200,6 +224,8 @@ void ui_toolbar_refresh_source_bar(UiToolbar *tb, int default_dev) {
     else
       gtk_widget_remove_css_class(tb->rec_toggle, "destructive-action");
     gtk_widget_set_sensitive(tb->rec_toggle, !state->is_wav_mode);
+    if (tb->ann_box)
+      gtk_widget_set_visible(tb->ann_box, rec != 0);
   }
 }
 
@@ -611,6 +637,22 @@ UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
   gtk_widget_set_sensitive(tb->rec_toggle, !state->is_wav_mode);
   g_signal_connect(tb->rec_toggle, "toggled", G_CALLBACK(on_rec_toggled), tb);
   gtk_box_append(GTK_BOX(bar_bot), tb->rec_toggle);
+
+  tb->ann_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);
+  tb->ann_entry = gtk_entry_new();
+  gtk_entry_set_placeholder_text(GTK_ENTRY(tb->ann_entry), "Call @ RX...");
+  gtk_widget_set_size_request(tb->ann_entry, 105, -1);
+  gtk_widget_set_tooltip_text(
+      tb->ann_entry,
+      "Type callsign heard at current RX frequency and press Enter to log to .ann");
+  g_signal_connect(tb->ann_entry, "activate",
+                   G_CALLBACK(on_ann_entry_activate), tb);
+  GtkWidget *ann_btn = gtk_button_new_with_label("Log");
+  g_signal_connect(ann_btn, "clicked", G_CALLBACK(on_ann_log_clicked), tb);
+  gtk_box_append(GTK_BOX(tb->ann_box), tb->ann_entry);
+  gtk_box_append(GTK_BOX(tb->ann_box), ann_btn);
+  gtk_widget_set_visible(tb->ann_box, wav_rec_is_active(state) != 0);
+  gtk_box_append(GTK_BOX(bar_bot), tb->ann_box);
 
   GtkWidget *export_btn = gtk_button_new_with_label("Export");
   g_signal_connect(export_btn, "clicked", G_CALLBACK(on_export_clicked), tb);
