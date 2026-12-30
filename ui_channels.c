@@ -11,7 +11,8 @@ typedef struct {
 } DropSlotCtx;
 
 typedef struct {
-  int was_active, last_has_rf, last_wpm, last_snr, last_tx, last_cond, last_ver;
+  int was_active, last_has_rf, last_wpm, last_snr, last_tx, last_cond, last_ver,
+      last_monitored;
   long long last_freq_key;
   char last_sym[16], last_text[TEXT_VIEW_LEN + 1];
 } RowCache;
@@ -187,6 +188,20 @@ UiChannels *ui_channels_create(GtkWidget *parent, DecoderState *state) {
   ch->last_spot_has_rf = -1;
   ch->last_mon_hz = -1.0;
 
+  GtkCssProvider *mon_css = gtk_css_provider_new();
+  gtk_css_provider_load_from_string(
+      mon_css,
+      ".channel-row-monitored {"
+      "  background-color: rgba(255, 158, 44, 0.16);"
+      "  border-left: 3px solid #ff9e2c;"
+      "  border-radius: 4px;"
+      "  padding-left: 5px;"
+      "}");
+  gtk_style_context_add_provider_for_display(
+      gdk_display_get_default(), GTK_STYLE_PROVIDER(mon_css),
+      GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+  g_object_unref(mon_css);
+
   GtkWidget *paned = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
   gtk_widget_set_vexpand(paned, TRUE);
   gtk_widget_set_margin_start(paned, 8);
@@ -214,6 +229,7 @@ UiChannels *ui_channels_create(GtkWidget *parent, DecoderState *state) {
     ch->station_idx[i] = -1;
     ch->station_track_id[i] = -1;
     ch->cache[i].was_active = -1;
+    ch->cache[i].last_monitored = -1;
     ch->slot_ctx[i].owner = ch;
     ch->slot_ctx[i].row = i;
 
@@ -322,6 +338,11 @@ void ui_channels_update(UiChannels *ch) {
   DecoderState *state = ch->state;
   int has_rf = (state->dial_khz > 0.0), sorted_idx[MAX_STATIONS];
   int active_count = get_sorted_verified_stations(state, sorted_idx);
+  double mon_hz = state->monitor_hz;
+  double bw_hz = (state->monitor_bw_hz >= 40.0 && state->monitor_bw_hz <= 1000.0)
+                     ? state->monitor_bw_hz
+                     : 150.0;
+  double half_bw = bw_hz * 0.5;
   for (int i = 0; i < MAX_UI_ROWS; i++) {
     RowCache *rc = &ch->cache[i];
     if (i < active_count) {
@@ -428,6 +449,16 @@ void ui_channels_update(UiChannels *ch) {
         snprintf(rc->last_text, sizeof(rc->last_text), "%s", st->rolling_text);
       }
       rc->last_ver = ver;
+      int in_passband =
+          (isfinite(mon_hz) && fabs(st->kf_freq_hz - mon_hz) <= half_bw) ? 1
+                                                                        : 0;
+      if (rc->last_monitored != in_passband && ch->row_box[i]) {
+        if (in_passband)
+          gtk_widget_add_css_class(ch->row_box[i], "channel-row-monitored");
+        else
+          gtk_widget_remove_css_class(ch->row_box[i], "channel-row-monitored");
+        rc->last_monitored = in_passband;
+      }
       if (rc->was_active != 1) {
         gtk_widget_set_sensitive(ch->drop[i], TRUE);
         rc->was_active = 1;
@@ -449,11 +480,14 @@ void ui_channels_update(UiChannels *ch) {
       rc->last_sym[0] = '\0';
       rc->last_text[0] = '\0';
       rc->last_has_rf = has_rf;
+      if (rc->last_monitored != 0 && ch->row_box[i]) {
+        gtk_widget_remove_css_class(ch->row_box[i], "channel-row-monitored");
+        rc->last_monitored = 0;
+      }
       rc->last_ver = -1;
       rc->was_active = 0;
     }
   }
-  double mon_hz = state->monitor_hz;
   if (isfinite(mon_hz) && fabs(mon_hz - ch->last_mon_hz) > 0.5) {
     int best_row = -1;
     double best_df = 120.0;
