@@ -128,12 +128,18 @@ static void load_scp_vocab(const char *path) {
       continue;
     char norm[16] = {0};
     size_t j = 0;
-    for (size_t i = 0; p[i] && j < 8; i++) {
+    int too_long = 0;
+    for (size_t i = 0; p[i]; i++) {
       unsigned char c = (unsigned char)p[i];
-      if (isalnum(c) || c == '/')
+      if (isalnum(c) || c == '/') {
+        if (j >= 8) {
+          too_long = 1;
+          break;
+        }
         norm[j++] = (char)toupper(c);
+      }
     }
-    if (j >= 3 && j <= 8) {
+    if (!too_long && j >= 3 && j <= 8) {
       if (g_scp_count >= cap) {
         cap *= 2;
         char (*tmp)[16] = realloc(g_scp_calls, (size_t)cap * 16);
@@ -922,8 +928,7 @@ int main(int argc, char **argv) {
   {
     DecoderState *dec = calloc(1, sizeof(DecoderState));
     float *ntbl = malloc(NOISE_TBL_SIZE * sizeof(float));
-    uint32_t ir =
-        0x517CC1B7u ^ ((uint32_t)(omp_get_thread_num() + 1) * 2654435761u);
+    uint32_t ir = 0x517CC1B7u;
     for (int i = 0; i < NOISE_TBL_SIZE; i++)
       ntbl[i] = (float)(rand_u(&ir) + rand_u(&ir) + rand_u(&ir) - 1.5) * 2.0f;
     for (int i = 0; i < WIN_SIZE; i++)

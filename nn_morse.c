@@ -1032,8 +1032,12 @@ static int ctc_beam_search_logp(const float all_logp[CTC10_T][CTC10_CLASSES],
         char ch = (logp[c] >= NN_CFG_CTC_MIN_CONF_LOGP) ? id_to_char(c) : '\0';
         if (ch == ' ')
           space_handled = 1;
-        if (ch == '\0' ||
-            (ch == ' ' && (b->len == 0 || b->seq[b->len - 1] == ' ')))
+        if (ch == ' ' && b->len > 0 && b->seq[b->len - 1] == ' ') {
+          ctc_beam_insert(next_beams, &n_next, 96, b->seq, b->len, -1e30f,
+                          p_tot + logp[c], b->lm);
+          continue;
+        }
+        if (ch == '\0' || (ch == ' ' && b->len == 0))
           continue;
         if (b->len > 0 && b->seq[b->len - 1] == ch) {
           ctc_beam_insert(next_beams, &n_next, 96, b->seq, b->len, -1e30f,

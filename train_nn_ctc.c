@@ -561,11 +561,15 @@ static int greedy_decode(const CtcCacheV10 *ca, int T, int out[CTC_MAX_LABEL]) {
   return len;
 }
 
-static void export_ctc_header(const CtcNetV10 *m, const char *path, int n_tot,
-                              int epochs, double phrase_acc) {
-  FILE *fp = fopen(path, "w");
-  if (!fp)
-    return;
+static int export_ctc_header(const CtcNetV10 *m, const char *path, int n_tot,
+                             int epochs, double phrase_acc) {
+  char tmp_path[512];
+  snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", path);
+  FILE *fp = fopen(tmp_path, "w");
+  if (!fp) {
+    perror("[TRAIN-CTC] fopen export failed");
+    return 0;
+  }
   fprintf(fp,
           "// CTC v10 Dilated-Conv1D+MHSA trained on %d phrases (%d epochs) | "
           "val phrase_acc=%.2f%%\n"
@@ -582,8 +586,18 @@ static void export_ctc_header(const CtcNetV10 *m, const char *path, int n_tot,
   for (int i = 0; i < CTC10_N_PARAMS; i++)
     fprintf(fp, "%.8ef%s", p[i], (i + 1 < CTC10_N_PARAMS) ? "," : "");
   fprintf(fp, "};\n\n#pragma GCC diagnostic pop\n#endif\n");
-  fclose(fp);
+  if (ferror(fp) != 0 || fclose(fp) != 0) {
+    fprintf(stderr, "[TRAIN-CTC] Failed writing %s\n", tmp_path);
+    remove(tmp_path);
+    return 0;
+  }
+  if (rename(tmp_path, path) != 0) {
+    perror("[TRAIN-CTC] rename export failed");
+    remove(tmp_path);
+    return 0;
+  }
   printf("[TRAIN-CTC] Exported %d params (v10) to %s\n", CTC10_N_PARAMS, path);
+  return 1;
 }
 
 static int edit_distance(const int *a, int la, const int *b, int lb) {
@@ -666,7 +680,7 @@ static void eval_val_set(const CtcNetV10 *net, const CtcRec *buf, int n_val,
   int w_ok = 0, n_valid = 0, clean_ok = 0, clean_tot = 0, pileup_ok = 0,
       pileup_tot = 0, char_edits = 0, char_tot = 0;
 #ifdef USE_GGML
-  int checked_parity = 0;
+  int checked_parity = 0, gpu_bad = 0;
 #endif
   for (int base = 0; base < n_val; base += NN_GGML_MAX_BATCH) {
     int bsz =
@@ -687,14 +701,16 @@ static void eval_val_set(const CtcNetV10 *net, const CtcRec *buf, int n_val,
     }
     int gpu_ok = 0;
 #ifdef USE_GGML
-    if (nn_ggml_available())
+    if (!gpu_bad && nn_ggml_available())
       gpu_ok = nn_ggml_ctc_eval_batch(bsz, b_nf, b_frames, b_logp);
     if (gpu_ok && !checked_parity) {
-      for (int i = 0; i < bsz; i++) {
+      CtcCacheV10 *ref = calloc(1, sizeof(CtcCacheV10));
+      float max_diff = 0.0f;
+      int any_checked = 0;
+      for (int i = 0; i < bsz && ref; i++) {
         if (b_nf[i] > 0) {
-          CtcCacheV10 *ref = calloc(1, sizeof(CtcCacheV10));
+          any_checked = 1;
           int Tref = ctc_fwd(net, b_frames[i], b_nf[i], ref, NULL);
-          float max_diff = 0.0f;
           for (int t = 0; t < Tref; t++)
             for (int c = 0; c < CTC_CLASSES; c++)
               if (ref->logp[t][c] > -15.0f) {
@@ -702,16 +718,18 @@ static void eval_val_set(const CtcNetV10 *net, const CtcRec *buf, int n_val,
                 if (d > max_diff)
                   max_diff = d;
               }
-          free(ref);
-          if (max_diff > 0.15f) {
-            printf("  [GGML-WARN] GPU vs CPU max logp diff = %.4f (falling "
-                   "back to CPU)\n",
-                   max_diff);
-            gpu_ok = 0;
-          }
-          checked_parity = 1;
-          break;
         }
+      }
+      free(ref);
+      if (any_checked) {
+        if (max_diff > 0.15f) {
+          printf("  [GGML-WARN] GPU vs CPU max logp diff = %.4f (falling "
+                 "back to CPU)\n",
+                 max_diff);
+          gpu_ok = 0;
+          gpu_bad = 1;
+        }
+        checked_parity = 1;
       }
     }
 #endif
@@ -1103,8 +1121,7 @@ int main(int argc, char **argv) {
     if (full_alpha &&
         (cer < best_cer || (cer <= best_cer + 0.05 && wacc > best_wacc))) {
       best_cer = cer;
-      if (wacc > best_wacc)
-        best_wacc = wacc;
+      best_wacc = wacc;
       *best_net = *net;
     } else if (!full_alpha && (wacc > best_wacc || cer < best_cer)) {
       if (wacc > best_wacc)
@@ -1143,7 +1160,7 @@ int main(int argc, char **argv) {
       break;
     }
   }
-  export_ctc_header(best_net, "nn_ctc_weights.h", n_tot, epochs_ran, best_wacc);
+  int exp_ok = export_ctc_header(best_net, "nn_ctc_weights.h", n_tot, epochs_ran, best_wacc);
 #ifdef USE_GGML
   nn_ggml_shutdown();
 #endif
@@ -1159,5 +1176,5 @@ int main(int argc, char **argv) {
   free(net);
   free(perm);
   free(chunk_buf);
-  return 0;
+  return exp_ok ? 0 : 1;
 }

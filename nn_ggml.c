@@ -82,7 +82,23 @@ int nn_ggml_init(void) {
     chosen = ggml_backend_dev_get(0);
     g_is_gpu = 0;
   }
-  if (chosen && (g_backend = ggml_backend_dev_init(chosen, NULL))) {
+  if (chosen) {
+    g_backend = ggml_backend_dev_init(chosen, NULL);
+    if (!g_backend && g_is_gpu) {
+      g_is_gpu = 0;
+      for (size_t i = 0; i < n_dev; i++) {
+        ggml_backend_dev_t dev = ggml_backend_dev_get(i);
+        enum ggml_backend_dev_type dt = ggml_backend_dev_type(dev);
+        if (dt != GGML_BACKEND_DEVICE_TYPE_GPU &&
+            dt != GGML_BACKEND_DEVICE_TYPE_IGPU &&
+            (g_backend = ggml_backend_dev_init(dev, NULL))) {
+          chosen = dev;
+          break;
+        }
+      }
+    }
+  }
+  if (g_backend) {
     snprintf(g_dev_name, sizeof(g_dev_name), "%s (%s)",
              ggml_backend_name(g_backend),
              ggml_backend_dev_description(chosen));
@@ -307,9 +323,10 @@ int nn_ggml_upload_weights(const float *blob, size_t n_floats) {
     g_weight_ctx = NULL;
   }
 
-  struct ggml_init_params p = {.mem_size = ggml_tensor_overhead() * 144,
-                               .mem_buffer = NULL,
-                               .no_alloc = true};
+  struct ggml_init_params p = {
+      .mem_size = ggml_tensor_overhead() * (size_t)(16 + 32 * CTC10_BLOCKS),
+      .mem_buffer = NULL,
+      .no_alloc = true};
   g_weight_ctx = ggml_init(p);
   if (!g_weight_ctx) {
     pthread_mutex_unlock(&g_ggml_lock);
