@@ -93,7 +93,8 @@ static void handle_tone_onset(DecoderState *state, StationTracker *st,
       flush_viterbi_window(state, st, 1);
       clear_nn_valid(&st->nn);
     }
-    if (gap >= 8000.0) {
+    double fade_reset_ms = (strstr(state->lua_path, "dx.lua") != NULL) ? 15000.0 : 8000.0;
+    if (gap >= fade_reset_ms) {
       st->last_callsign[0] = '\0';
       st->runner_callsign[0] = '\0';
       st->peak_mag = 0.0;
@@ -322,18 +323,22 @@ void process_station_morse(DecoderState *state, StationTracker *st,
   }
 
   int general_mode = (nn_morse_get_beam_mode() == NN_BEAM_MODE_GENERAL);
+  int is_dx_mode = (strstr(state->lua_path, "dx.lua") != NULL);
   static const double k_verified_timeout_ms =
       (TRACKER_TIMEOUT_MS > 9000.0) ? TRACKER_TIMEOUT_MS : 9000.0;
-  double ver_to = general_mode
+  double ver_to = (general_mode || is_dx_mode)
                       ? ((k_verified_timeout_ms > 16000.0) ? k_verified_timeout_ms
                                                            : 16000.0)
                       : k_verified_timeout_ms;
-  double cand_to = general_mode ? 5500.0 : 2400.0;
+  double cand_to = is_dx_mode ? 6500.0 : (general_mode ? 5500.0 : 2400.0);
+  double init_to = (is_dx_mode && CANDIDATE_TIMEOUT_MS < 3200.0)
+                       ? 3200.0
+                       : CANDIDATE_TIMEOUT_MS;
   double timeout_ms = st->verified
                           ? ver_to
                           : ((st->early_redecoded && st->valid_elements >= 2)
                                  ? cand_to
-                                 : CANDIDATE_TIMEOUT_MS);
+                                 : init_to);
   if (st->time_since_last_tone >= timeout_ms) {
     flush_station_log(state, st);
     st->active = 0;

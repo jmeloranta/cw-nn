@@ -127,6 +127,7 @@ static void step_station_group(DecoderState *state, const double *raw_mags,
   if (active_cnt == 0)
     return;
 
+  int is_dx_mode = (strstr(state->lua_path, "dx.lua") != NULL);
   int nn_active = (state->use_nn_decoder && (nn_morse_weights_loaded() ||
                                              nn_morse_ctc_weights_loaded()));
   DspScratch *sc = get_dsp_scratch();
@@ -156,7 +157,10 @@ static void step_station_group(DecoderState *state, const double *raw_mags,
       nn_morse_push_frame(&st->nn, st->last_corr_mag, st->env_low, st->env_high,
                           &raw_mags[b0], step_ms, st->est_dot_ms);
     }
-    tone_det[i] = bayesian_tone_detect(st, corr_snr, effective_sql);
+    double st_sql = (is_dx_mode && st->verified)
+                        ? fmax(2.6, effective_sql * 0.85)
+                        : effective_sql;
+    tone_det[i] = bayesian_tone_detect(st, corr_snr, st_sql);
     if (tone_det[i] || st->last_frame_snr == 0.0)
       st->last_frame_snr = corr_snr;
   }
@@ -542,7 +546,8 @@ void process_fft_frame(DecoderState *state, double step_ms) {
           break;
         int has_cand = 0;
         for (int b = s0; b < send; b++) {
-          if (state->bin_cooldown[b] == 0 && state->acq_accum[b] >= 3.2) {
+          double cand_accum_min = (strstr(state->lua_path, "dx.lua") != NULL) ? 2.55 : 3.2;
+          if (state->bin_cooldown[b] == 0 && state->acq_accum[b] >= cand_accum_min) {
             has_cand = 1;
             break;
           }
