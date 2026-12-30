@@ -221,7 +221,7 @@ static void update_mode_status_label(UiToolbar *tb) {
     return;
   const char *w_act = nn_morse_active_ctc_path();
   const char *w_disp = (w_act && strcmp(w_act, "built-in") != 0) ? w_act : "built-in";
-  char buf[160];
+  char buf[800];
   snprintf(buf, sizeof(buf), "%s | %s", tb->state->lua_path, w_disp);
   gtk_label_set_text(GTK_LABEL(tb->mode_status), buf);
 }
