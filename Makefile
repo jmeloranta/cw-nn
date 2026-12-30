@@ -91,7 +91,7 @@ $(TEST_DIR)/test_contest.wav: $(TEST_DIR)/gen_contest_test
 
 # --- CTC Dataset, Training & Off-Air Fine-Tuning (Manual Only) ---
 
-gen_ctc_data: gen_ctc_data.c nn_morse.c nn_ggml.c morse_table.c tracker.c fft.c nn_morse.h nn_ggml.h nn_config.h nn_ctc_v10.h
+gen_ctc_data: gen_ctc_data.c correlator.c correlator_probe.c nn_morse.c nn_ggml.c morse_table.c tracker.c fft.c nn_morse.h nn_ggml.h nn_config.h nn_ctc_v10.h
 	$(CC) $(TRAIN_CFLAGS) -o $@ $(filter %.c,$^) -lm -lpthread -ldl
 
 TRAIN_GGML_C := $(if $(filter 1,$(USE_GGML)),nn_ggml.c,)

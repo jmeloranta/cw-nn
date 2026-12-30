@@ -209,156 +209,6 @@ static void append_real_noise_wav(const char *path) {
   }
 }
 
-static double probe_mag_at(const DecoderState *dec, int ws, double freq_hz,
-                           double phase, double *oi, double *oq) {
-  double dphi = (2.0 * M_PI * freq_hz) / SAMPLE_RATE, sp = dphi * SIM_STRIDE;
-  double wsr = cos(sp), wsi = -sin(sp), wr = cos(phase), wi = sin(phase);
-  double ci = 0.0, cq = 0.0;
-  int pos = ws;
-  for (int n = 0; n < WIN_SIZE; n += SIM_STRIDE) {
-    double x = (double)dec->corr_ring[pos] * dec->hann_window[n];
-    ci += x * wr;
-    cq += x * wi;
-    double nr = wr * wsr - wi * wsi;
-    wi = wr * wsi + wi * wsr;
-    wr = nr;
-    pos += SIM_STRIDE;
-    if (pos >= PRETRIG_RING_SIZE)
-      pos -= PRETRIG_RING_SIZE;
-  }
-  if (oi)
-    *oi = ci * SIM_STRIDE;
-  if (oq)
-    *oq = cq * SIM_STRIDE;
-  return hypot(ci * SIM_STRIDE, cq * SIM_STRIDE);
-}
-
-static double compute_subhop_iq_feats(const DecoderState *dec, int ws,
-                                      double freq_hz, double phase,
-                                      double env_low, double env_high,
-                                      float out_sub_iq[8]) {
-  const int sub_len = WIN_SIZE / 4;
-  double dphi = (2.0 * M_PI * freq_hz) / SAMPLE_RATE, sp = dphi * SIM_STRIDE;
-  double wsr = cos(sp), wsi = -sin(sp);
-  double max_m = 0.0, sum_m = 0.0, si_arr[4], sq_arr[4], tot_i = 0.0,
-         tot_q = 0.0;
-  for (int q = 0; q < 4; q++) {
-    int pos = (ws + q * sub_len) % PRETRIG_RING_SIZE;
-    double p0 = phase - dphi * (q * sub_len);
-    double wr = cos(p0), wi = sin(p0), ci = 0.0, cq = 0.0;
-    for (int n = 0; n < sub_len; n += SIM_STRIDE) {
-      double x = (double)dec->corr_ring[pos];
-      ci += x * wr;
-      cq += x * wi;
-      double nr = wr * wsr - wi * wsi;
-      wi = wr * wsi + wi * wsr;
-      wr = nr;
-      pos += SIM_STRIDE;
-      if (pos >= PRETRIG_RING_SIZE)
-        pos -= PRETRIG_RING_SIZE;
-    }
-    ci *= SIM_STRIDE;
-    cq *= SIM_STRIDE;
-    si_arr[q] = ci;
-    sq_arr[q] = cq;
-    tot_i += ci;
-    tot_q += cq;
-    double m = hypot(ci, cq);
-    if (m > max_m)
-      max_m = m;
-    sum_m += m;
-  }
-  if (out_sub_iq) {
-    double tot_m = hypot(tot_i, tot_q);
-    double ur = (tot_m > 1e-6) ? (tot_i / tot_m) : 1.0;
-    double ui = (tot_m > 1e-6) ? (tot_q / tot_m) : 0.0;
-    double nl = (env_low > 1e-6) ? env_low : 1e-4;
-    double nh = (env_high > nl * 2.1) ? env_high : (nl * 2.1);
-    double sub_span = (nh - nl) * 0.25;
-    if (sub_span < 1e-4)
-      sub_span = 1e-4;
-    for (int q = 0; q < 4; q++) {
-      double rot_i = si_arr[q] * ur + sq_arr[q] * ui;
-      double rot_q = sq_arr[q] * ur - si_arr[q] * ui;
-      out_sub_iq[2 * q] = (float)(rot_i / sub_span);
-      out_sub_iq[2 * q + 1] = (float)(rot_q / sub_span);
-    }
-  }
-  double mean_m = sum_m * 0.25;
-  return (mean_m > 1e-6) ? ((max_m / mean_m) - 1.0) : 0.0;
-}
-
-static double probe_mag_long_at(const DecoderState *dec, double freq_hz,
-                                double end_phase, double *oi, double *oq) {
-  double dphi = (2.0 * M_PI * freq_hz) / SAMPLE_RATE;
-  double start_phase = end_phase + dphi * (CORR_WIN_SIZE - WIN_SIZE);
-  double sp = dphi * SIM_STRIDE;
-  double wsr = cos(sp), wsi = -sin(sp);
-  double wr = cos(start_phase), wi = sin(start_phase);
-  double ci = 0.0, cq = 0.0;
-  int pos =
-      (dec->corr_head + PRETRIG_RING_SIZE - CORR_WIN_SIZE) % PRETRIG_RING_SIZE;
-  for (int n = 0; n < CORR_WIN_SIZE; n += SIM_STRIDE) {
-    double x = (double)dec->corr_ring[pos] * dec->corr_hann_window[n];
-    ci += x * wr;
-    cq += x * wi;
-    double nr = wr * wsr - wi * wsi;
-    wi = wr * wsi + wi * wsr;
-    wr = nr;
-    pos += SIM_STRIDE;
-    if (pos >= PRETRIG_RING_SIZE)
-      pos -= PRETRIG_RING_SIZE;
-  }
-  double scale =
-      (double)SIM_STRIDE * ((double)WIN_SIZE / (double)CORR_WIN_SIZE);
-  ci *= scale;
-  cq *= scale;
-  if (oi)
-    *oi = ci;
-  if (oq)
-    *oq = cq;
-  return hypot(ci, cq);
-}
-
-static void compute_probe5_all_sim(const DecoderState *dec, int ws,
-                                   const StationTracker *st, int use_long_win,
-                                   double *out_mag_l, double *out_mag_c,
-                                   double *out_mag_r, double *out_ci,
-                                   double *out_cq, float out_probe5_iq[10]) {
-  static const double offsets[5] = {
-      -2.0 * NN_CFG_PROBE_DF_HZ, -NN_CFG_PROBE_DF_HZ, 0.0, NN_CFG_PROBE_DF_HZ,
-      2.0 * NN_CFG_PROBE_DF_HZ};
-  double nl = (st->env_low > 1e-6) ? st->env_low : 1e-4;
-  double nh = (st->env_high > nl * (double)NN_CFG_ENV_HIGH_MIN_RATIO)
-                  ? st->env_high
-                  : (nl * (double)NN_CFG_ENV_HIGH_MIN_RATIO);
-  double span = (nh - nl > 1e-4) ? (nh - nl) : 1e-4;
-  double inv_span = 1.0 / span;
-  const double clamp = (double)NN_CFG_PROBE5_IQ_CLAMP;
-  for (int k = 0; k < 5; k++) {
-    double si = 0.0, sq = 0.0;
-    double f = st->kf_freq_hz + offsets[k];
-    double m = use_long_win ? probe_mag_long_at(dec, f, st->iq_phase, &si, &sq)
-                            : probe_mag_at(dec, ws, f, st->iq_phase, &si, &sq);
-    if (k == 1)
-      *out_mag_l = m;
-    else if (k == 2) {
-      *out_mag_c = m;
-      *out_ci = si;
-      *out_cq = sq;
-    } else if (k == 3)
-      *out_mag_r = m;
-    double norm_i = si * inv_span;
-    double norm_q = sq * inv_span;
-    out_probe5_iq[2 * k] =
-        (float)((norm_i < -clamp) ? -clamp
-                                  : ((norm_i > clamp) ? clamp : norm_i));
-    out_probe5_iq[2 * k + 1] =
-        (float)((norm_q < -clamp) ? -clamp
-                                  : ((norm_q > clamp) ? clamp : norm_q));
-  }
-}
-
 typedef struct {
   char text[32];
   const char *pat;
@@ -382,10 +232,19 @@ typedef struct {
 static void step_sim_frame(DecoderState *dec, StationTracker *st,
                            const SimChan *sc, double step_ms, CtcRec *rec,
                            int record, int frame_stride, int *tick_counter) {
-  int ws = (dec->corr_head + PRETRIG_RING_SIZE - WIN_SIZE) % PRETRIG_RING_SIZE,
-      b0 = st->tracked_bin - 2;
+  int ws = (dec->corr_head + PRETRIG_RING_SIZE - WIN_SIZE) % PRETRIG_RING_SIZE;
+  if (ws + WIN_SIZE <= PRETRIG_RING_SIZE) {
+    memcpy(dec->sample_ring, &dec->corr_ring[ws], sizeof(float) * WIN_SIZE);
+  } else {
+    int first = PRETRIG_RING_SIZE - ws;
+    memcpy(dec->sample_ring, &dec->corr_ring[ws], sizeof(float) * (size_t)first);
+    memcpy(dec->sample_ring + first, dec->corr_ring,
+           sizeof(float) * (size_t)(WIN_SIZE - first));
+  }
+
+  int b0 = st->tracked_bin - 2;
   b0 = (b0 < 0) ? 0 : ((b0 > NUM_BINS - 5) ? NUM_BINS - 5 : b0);
-  double bins5[5], dphi = (2.0 * M_PI * st->kf_freq_hz) / SAMPLE_RATE;
+  double bins5[5];
   for (int k = 0; k < 5; k++) {
     int idx = b0 + k, pos = ws;
     double coeff = g_gz_coeff[idx], s1 = 0.0, s2 = 0.0;
@@ -400,118 +259,57 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
     }
     bins5[k] = hypot(s1 - s2 * g_gz_cos[idx], s2 * g_gz_sin[idx]) * SIM_STRIDE;
   }
-  st->iq_phase = fmod(st->iq_phase - dphi * HOP_SIZE, 2.0 * M_PI);
 
-  double contrast = (st->env_low > 1e-6 && st->env_high > 0.0)
-                        ? (st->env_high / st->env_low)
-                        : 10.0;
-  int is_weak_sig = (contrast < 4.8 && st->est_dot_ms >= 42.0);
-  int use_long_win = (st->est_dot_ms >= 80.0 || is_weak_sig ||
-                      (st->qrm_collision && st->est_dot_ms >= 58.0));
-
-  double mag_l = 0.0, mag_c = 0.0, mag_r = 0.0, ci = 0.0, cq = 0.0;
-  float probe5_iq[10] = {0};
-  compute_probe5_all_sim(dec, ws, st, use_long_win, &mag_l, &mag_c, &mag_r, &ci,
-                         &cq, probe5_iq);
-
-  double mag = mag_c, nf = 2.5;
-  if (st->env_low <= 1e-6)
-    st->env_low = nf;
-  if (!st->is_tone_active && mag < nf * 1.6)
-    st->env_low = 0.94 * st->env_low + 0.06 * mag;
-  st->env_low = (st->env_low < nf * 0.92)
-                    ? nf * 0.92
-                    : ((st->env_low > nf * 2.35) ? nf * 2.35 : st->env_low);
-
-  /* Match update_envelope_slicer hold timer + word-pause QSB step-down */
-  int hold_target = (int)(st->est_dot_ms * 10.0 / step_ms);
-  if (hold_target < 48)
-    hold_target = 48;
-  if (hold_target > 220)
-    hold_target = 220;
-
-  if (st->env_high <= 1e-6 || mag > st->env_high) {
-    st->env_high =
-        (st->env_high <= 1e-6) ? mag : (0.45 * st->env_high + 0.55 * mag);
-    st->env_hold_frames = hold_target;
-  } else if (st->is_tone_active && mag > st->env_low * 2.1) {
-    double word_sil_gate = st->est_dot_ms * 5.2;
-    if (word_sil_gate < 180.0)
-      word_sil_gate = 180.0;
-    if (st->silence_ms >= word_sil_gate && mag < st->env_high * 0.65)
-      st->env_high = 0.40 * st->env_high + 0.60 * mag;
-    else
-      st->env_high = 0.90 * st->env_high + 0.10 * mag;
-    st->env_hold_frames = hold_target;
-  } else if (st->env_hold_frames > 0) {
-    st->env_hold_frames--;
-    st->env_high *= 0.9975;
-  } else {
-    st->env_high *= 0.990;
+  StationSnap snap[MAX_STATIONS] = {0};
+  snap[0].freq_hz = st->kf_freq_hz;
+  snap[0].iq_phase = st->iq_phase;
+  snap[0].env_high = st->env_high;
+  snap[0].env_low = st->env_low;
+  snap[0].active = 1;
+  snap[0].verified = 1;
+  snap[0].confirmed_sig = 1;
+  if (sc && sc->qrm1.active) {
+    snap[1].freq_hz = sc->qrm1.hz;
+    snap[1].iq_phase = sc->qrm1.phase;
+    snap[1].env_high = st->env_high * sc->qrm1.ratio;
+    snap[1].env_low = st->env_low;
+    snap[1].active = 1;
+    snap[1].verified = 1;
+    snap[1].confirmed_sig = 1;
   }
-  if (st->env_high < st->env_low * 2.45)
-    st->env_high = st->env_low * 2.45;
-
-  if (st->is_tone_active)
-    st->silence_ms = 0.0;
-  else
-    st->silence_ms += step_ms;
-
-  float sub_iq[8] = {0};
-  double subhop_par = compute_subhop_iq_feats(
-      dec, ws, st->kf_freq_hz, st->iq_phase, st->env_low, st->env_high, sub_iq);
-  double coh = (st->has_prev_iq && mag > 1e-6)
-                   ? ((ci * st->prev_iq_i + cq * st->prev_iq_q) /
-                      (mag * hypot(st->prev_iq_i, st->prev_iq_q) + 1e-9))
-                   : 0.0;
-  double dphi_norm = 0.0;
-  if (st->has_prev_iq && mag > 1e-6) {
-    double cross = st->prev_iq_i * cq - st->prev_iq_q * ci;
-    double dotp = st->prev_iq_i * ci + st->prev_iq_q * cq;
-    dphi_norm = atan2(cross, dotp) / M_PI;
+  if (sc && sc->qrm2.active) {
+    snap[2].freq_hz = sc->qrm2.hz;
+    snap[2].iq_phase = sc->qrm2.phase;
+    snap[2].env_high = st->env_high * sc->qrm2.ratio;
+    snap[2].env_low = st->env_low;
+    snap[2].active = 1;
+    snap[2].verified = 1;
+    snap[2].confirmed_sig = 1;
   }
-  if ((mag / st->env_low) > 3.6) {
-    if (!st->qrm_collision && (mag_l > 0.0 || mag_r > 0.0) && sc) {
-      double peak_m = mag_c, offset_hz = 0.0;
-      if (mag_l > peak_m) {
-        peak_m = mag_l;
-        offset_hz = -NN_CFG_PROBE_DF_HZ;
-      }
-      if (mag_r > peak_m) {
-        peak_m = mag_r;
-        offset_hz = NN_CFG_PROBE_DF_HZ;
-      }
-      if (offset_hz == 0.0) {
-        double denom = mag_l - 2.0 * mag_c + mag_r;
-        if (denom < -1e-6) {
-          double delta = 0.5 * (mag_l - mag_r) / denom;
-          if (delta < -0.5)
-            delta = -0.5;
-          if (delta > 0.5)
-            delta = 0.5;
-          offset_hz = delta * NN_CFG_PROBE_DF_HZ;
-        }
-      }
-      double target_hz = st->kf_freq_hz + offset_hz * 0.35;
-      if (fabs(target_hz - sc->anchor_hz) <= NN_CFG_SIM_AFC_MAX_PULL_HZ) {
-        st->kf_freq_hz += NN_CFG_SIM_AFC_GAIN * (target_hz - st->kf_freq_hz);
-        int nb = (int)llround((st->kf_freq_hz / BIN_HZ) - MIN_BIN);
-        if (nb >= 5 && nb < NUM_BINS - 5)
-          st->tracked_bin = nb;
-      }
+
+  double dt_s = step_ms / 1000.0;
+  double corr_snr = eval_station_correlator_snr(dec, snap, 0, st, dt_s);
+  nn_morse_push_frame(&st->nn, st->last_corr_mag, st->env_low, st->env_high,
+                      bins5, step_ms, st->est_dot_ms);
+  int tone_det = bayesian_tone_detect(st, corr_snr, 3.8);
+  if (tone_det) {
+    if (!st->is_tone_active) {
+      st->is_tone_active = 1;
+      st->active_ms = step_ms;
+      st->silence_ms = 0.0;
+    } else {
+      st->active_ms += step_ms;
     }
-    st->prev_iq_i = ci;
-    st->prev_iq_q = cq;
-    st->has_prev_iq = 1;
   } else {
-    st->has_prev_iq = 0;
+    if (st->is_tone_active) {
+      st->is_tone_active = 0;
+      st->silence_ms = step_ms;
+      st->active_ms = 0.0;
+    } else {
+      st->silence_ms += step_ms;
+    }
   }
-  nn_morse_set_phase_coh(&st->nn, coh);
-  nn_morse_set_probes(&st->nn, mag_l, mag_c, mag_r);
-  nn_morse_set_beat_feats(&st->nn, dphi_norm, subhop_par, sub_iq);
-  nn_morse_set_probe5_iq(&st->nn, probe5_iq);
-  nn_morse_push_frame(&st->nn, mag, st->env_low, st->env_high, bins5, step_ms,
-                      st->est_dot_ms);
+
   if (record && rec && rec->n_frames < CTC_MAX_FRAMES) {
     if (((*tick_counter)++ % frame_stride) == 0) {
       int last = (st->nn.ring_head + NN_WIN_TICKS - 1) % NN_WIN_TICKS;
@@ -637,7 +435,6 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
   int ramp = (int)(0.004 * SAMPLE_RATE);
   double inv_ramp = (ramp > 0) ? (1.0 / (double)ramp) : 0.0;
   uint32_t ni = rng_next(rng) & NOISE_TBL_MASK;
-  st->is_tone_active = down;
   double wr = cos(sc->phase), wi = sin(sc->phase);
   double base_dp =
       2.0 * M_PI * (sc->freq_hz + sc->drift_hz_s * sc->elapsed_s) * dt;
@@ -937,6 +734,10 @@ int main(int argc, char **argv) {
     for (int i = 0; i < CORR_WIN_SIZE; i++)
       dec->corr_hann_window[i] =
           0.5 * (1.0 - cos((2.0 * M_PI * i) / (CORR_WIN_SIZE - 1)));
+    dec->active_bins = 413;
+    dec->avg_noise_floor = 2.5;
+    for (int b = 0; b < NUM_BINS; b++)
+      dec->local_noise_floor[b] = 2.5;
 #pragma omp for schedule(dynamic, 16) reduction(+ : hist_wpm, hist_len, valid_total)
     for (int n = 0; n < total; n++) {
       uint32_t rng = 0xA5A51234u ^ (uint32_t)(n * 2654435761u);
