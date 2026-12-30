@@ -674,15 +674,13 @@ void ui_toolbar_update(UiToolbar *tb) {
     int u_ab = (tb->state->active_bins >= 160 && tb->state->active_bins <= NUM_BINS)
                    ? tb->state->active_bins
                    : 413;
-    double u_center = tb->state->spyserver_mode
-                          ? IF_CENTER_KHZ
-                          : (0.5 * (bin_to_hz(0) + bin_to_hz(u_ab - 1)) / 1000.0);
+    double u_center = 0.5 * (bin_to_hz(0) + bin_to_hz(u_ab - 1)) / 1000.0;
     double cur_khz =
         (tb->state->dial_khz > 1.5)
             ? (tb->state->dial_khz - tb->state->iq_offset_khz + u_center)
             : 0.0;
     double spin_khz = gtk_spin_button_get_value(GTK_SPIN_BUTTON(tb->freq_spin));
-    if (cur_khz > 10.0 && fabs(spin_khz - cur_khz) > 0.25) {
+    if (!gtk_widget_has_focus(tb->freq_spin) && cur_khz > 10.0 && fabs(spin_khz - cur_khz) > 0.25) {
       tb->updating = 1;
       gtk_spin_button_set_value(GTK_SPIN_BUTTON(tb->freq_spin), cur_khz);
       if (tb->band_dropdown) {
