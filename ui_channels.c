@@ -18,6 +18,9 @@ typedef struct {
 
 struct UiChannels {
   DecoderState *state;
+  GtkWidget *left_scroll;
+  GtkWidget *rows_box;
+  GtkWidget *row_box[MAX_UI_ROWS];
   GtkWidget *freq[MAX_UI_ROWS], *wpm[MAX_UI_ROWS], *snr[MAX_UI_ROWS],
       *tx[MAX_UI_ROWS], *cond[MAX_UI_ROWS];
   GtkWidget *sym[MAX_UI_ROWS], *text[MAX_UI_ROWS], *drop[MAX_UI_ROWS];
@@ -25,6 +28,7 @@ struct UiChannels {
   int station_track_id[MAX_UI_ROWS];
   DropSlotCtx slot_ctx[MAX_UI_ROWS];
   RowCache cache[MAX_UI_ROWS];
+  double last_mon_hz;
 
   GtkWidget *spots_list;
   GtkWidget *spots_count_lbl;
@@ -181,6 +185,7 @@ UiChannels *ui_channels_create(GtkWidget *parent, DecoderState *state) {
   ch->state = state;
   ch->last_spot_sig = -1;
   ch->last_spot_has_rf = -1;
+  ch->last_mon_hz = -1.0;
 
   GtkWidget *paned = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
   gtk_widget_set_vexpand(paned, TRUE);
@@ -191,6 +196,7 @@ UiChannels *ui_channels_create(GtkWidget *parent, DecoderState *state) {
   gtk_box_append(GTK_BOX(parent), paned);
 
   GtkWidget *left_scroll = gtk_scrolled_window_new();
+  ch->left_scroll = left_scroll;
   gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(left_scroll),
                                  GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
   gtk_widget_set_hexpand(left_scroll, TRUE);
@@ -200,6 +206,7 @@ UiChannels *ui_channels_create(GtkWidget *parent, DecoderState *state) {
   gtk_paned_set_shrink_start_child(GTK_PANED(paned), TRUE);
 
   GtkWidget *rows_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+  ch->rows_box = rows_box;
   gtk_widget_set_margin_end(rows_box, 6);
   gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(left_scroll), rows_box);
 
@@ -211,6 +218,7 @@ UiChannels *ui_channels_create(GtkWidget *parent, DecoderState *state) {
     ch->slot_ctx[i].row = i;
 
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    ch->row_box[i] = row;
     gtk_widget_add_css_class(row, "channel-row");
 
     ch->freq[i] = gtk_label_new("");
@@ -445,6 +453,48 @@ void ui_channels_update(UiChannels *ch) {
       rc->was_active = 0;
     }
   }
+  double mon_hz = state->monitor_hz;
+  if (isfinite(mon_hz) && fabs(mon_hz - ch->last_mon_hz) > 0.5) {
+    int best_row = -1;
+    double best_df = 120.0;
+    for (int i = 0; i < active_count && i < MAX_UI_ROWS; i++) {
+      double df = fabs(state->stations[sorted_idx[i]].kf_freq_hz - mon_hz);
+      if (df <= best_df) {
+        best_df = df;
+        best_row = i;
+      }
+    }
+    if (best_row >= 0 && ch->left_scroll && ch->rows_box &&
+        ch->row_box[best_row]) {
+      GtkAdjustment *vadj = gtk_scrolled_window_get_vadjustment(
+          GTK_SCROLLED_WINDOW(ch->left_scroll));
+      if (vadj) {
+        double lower = gtk_adjustment_get_lower(vadj);
+        double upper = gtk_adjustment_get_upper(vadj);
+        double page = gtk_adjustment_get_page_size(vadj);
+        graphene_rect_t bounds;
+        double row_mid = 0.0;
+        if (gtk_widget_compute_bounds(ch->row_box[best_row], ch->rows_box,
+                                      &bounds)) {
+          row_mid = (double)bounds.origin.y + (double)bounds.size.height * 0.5;
+        } else {
+          double row_h = (upper - lower) / (double)MAX_UI_ROWS;
+          row_mid = ((double)best_row + 0.5) * row_h;
+        }
+        double target = row_mid - page * 0.5;
+        double max_val = (upper > page) ? (upper - page) : lower;
+        if (target < lower)
+          target = lower;
+        if (target > max_val)
+          target = max_val;
+        gtk_adjustment_set_value(vadj, target);
+        ch->last_mon_hz = mon_hz;
+      }
+    } else if (active_count > 0) {
+      ch->last_mon_hz = mon_hz;
+    }
+  }
+
   int sig = compute_spots_sig(state);
   if (sig != ch->last_spot_sig || has_rf != ch->last_spot_has_rf) {
     rebuild_spots_panel(ch, has_rf);
