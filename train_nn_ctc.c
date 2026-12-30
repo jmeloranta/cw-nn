@@ -799,10 +799,12 @@ static int rec_is_hard_or_noisy(const CtcRec *r) {
 int main(int argc, char **argv) {
   const char *data_path = "nn_ctc_data.bin", *mix_path = NULL;
   int epochs = 28, bs = NN_CFG_CTC_BATCH_SIZE, max_recs = 0, finetune = 0;
-  int mix_pct = 15, pos_arg = 0;
+  int hard_focus = 0, mix_pct = 15, pos_arg = 0;
   for (int a = 1; a < argc; a++) {
     if (strcmp(argv[a], "--finetune") == 0) {
       finetune = 1;
+    } else if (strcmp(argv[a], "--hard-focus") == 0) {
+      hard_focus = 1;
     } else if (strcmp(argv[a], "--mix") == 0 && a + 1 < argc) {
       mix_path = argv[++a];
     } else if (strcmp(argv[a], "--mix-pct") == 0 && a + 1 < argc) {
@@ -975,6 +977,8 @@ int main(int argc, char **argv) {
               if (!use_ft && ep <= NN_CFG_CURRIC_CLEAN_EPOCHS &&
                   rec_is_hard_or_noisy(rk))
                 continue;
+              if (hard_focus && !rec_is_hard_or_noisy(rk) && (((s + k) & 3) != 0))
+                continue;
               active_in_batch++;
             }
             if (active_in_batch < 1)
@@ -996,6 +1000,8 @@ int main(int argc, char **argv) {
               continue;
             if (!use_ft && ep <= NN_CFG_CURRIC_CLEAN_EPOCHS &&
                 rec_is_hard_or_noisy(r))
+              continue;
+            if (hard_focus && !rec_is_hard_or_noisy(r) && (((s + i) & 3) != 0))
               continue;
             int nf =
                 (r->n_frames > CTC_MAX_FRAMES) ? CTC_MAX_FRAMES : r->n_frames;

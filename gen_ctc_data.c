@@ -1122,10 +1122,14 @@ int main(int argc, char **argv) {
           const char *pat = encode_symbol(phrase[c]);
           if (cid < 0 || !pat)
             continue;
+          int bug_clip = (hard && rand_u(&rng) < 0.45);
           double cur_eg =
-              fmax(cur_dot * 0.65, cur_dot * (2.0 - (dah_ratio / 3.0)));
+              fmax(cur_dot * (bug_clip ? 0.52 : 0.65), cur_dot * (2.0 - (dah_ratio / 3.0)));
           for (int k = 0; pat[k]; k++) {
-            double d = ((pat[k] == '-') ? (cur_dot * dah_ratio) : cur_dot) *
+            double elem_scale = (pat[k] == '-')
+                ? (dah_ratio * (bug_clip ? rand_range(&rng, 1.05, 1.25) : 1.0))
+                : (bug_clip && k > 0 && pat[k + 1] ? rand_range(&rng, 0.58, 0.85) : 1.0);
+            double d = cur_dot * elem_scale *
                        rand_range(&rng, 1.0 - jit, 1.0 + jit);
             sc.sig_amp = base_sig_amp;
             if (c == 0 && k == 0) {

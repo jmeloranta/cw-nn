@@ -126,6 +126,13 @@ finetune-ctc: train_nn_ctc real_iaru.bin | nn_ctc_data.bin
 	echo "=== Fine-tuning CTC weights (nn_ctc_data.bin + real_iaru.bin) ==="; \
 	cp -f nn_ctc_weights.h nn_ctc_weights_pre_ft.h && ./train_nn_ctc nn_ctc_data.bin 12 --finetune --mix real_iaru.bin --mix-pct 15
 	$(MAKE) $(TARGET)
+
+finetune-ctc-hard: gen_ctc_data train_nn_ctc $(NOISE_WAV)
+	@set -e; \
+	echo "=== Generating fresh hard-curriculum CTC set & fine-tuning ==="; \
+	./gen_ctc_data 96000 nn_ctc_hard.bin.tmp $(NOISE_WAV) && mv -f nn_ctc_hard.bin.tmp nn_ctc_hard.bin; \
+	cp -f nn_ctc_weights.h nn_ctc_weights_pre_ft.h && ./train_nn_ctc nn_ctc_hard.bin 10 --finetune --hard-focus
+	$(MAKE) $(TARGET)
 # --- Other Neural Network Data & Training (Manual Only) ---
 
 ifneq ($(filter train train-acq $(filter-out gen_ctc_data train_nn_ctc,$(NN_TOOLS)) $(NN_HEADERS),$(MAKECMDGOALS)),)
