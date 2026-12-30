@@ -201,16 +201,21 @@ int cw_lua_validate_script(const char *path) {
             path);
     return -1;
   }
+  int saved_mode = nn_morse_get_beam_mode();
   lua_State *L = luaL_newstate();
   if (!L)
     return -1;
   open_minimal_lua_libs(L);
   register_cw_lib(L);
   prepend_lua_package_path(L, path);
-  if (luaL_dofile(L, path) != LUA_OK) {
+  lua_sethook(L, lua_watchdog_hook, LUA_MASKCOUNT, 500000);
+  int do_rc = luaL_dofile(L, path);
+  lua_sethook(L, NULL, 0, 0);
+  if (do_rc != LUA_OK) {
     fprintf(stderr, "[LUA] invalid script (%s): %s\n", path,
             lua_tostring(L, -1));
     lua_close(L);
+    nn_morse_set_beam_mode(saved_mode);
     return -1;
   }
   lua_getglobal(L, "extract_spots");
@@ -219,13 +224,13 @@ int cw_lua_validate_script(const char *path) {
   lua_getglobal(L, "pick_token");
   int has_pick = lua_isfunction(L, -1);
   lua_pop(L, 1);
+  lua_close(L);
+  nn_morse_set_beam_mode(saved_mode);
   if (!has_extract && !has_pick) {
     fprintf(stderr, "[LUA] %s defines neither extract_spots nor pick_token\n",
             path);
-    lua_close(L);
     return -1;
   }
-  lua_close(L);
   return 0;
 }
 
@@ -470,7 +475,10 @@ int cw_lua_should_online_verify(const char *call) {
     return 1;
   }
   lua_pushstring(L, call);
-  if (lua_pcall(L, 1, 1, 0) != LUA_OK) {
+  lua_sethook(L, lua_watchdog_hook, LUA_MASKCOUNT, 500000);
+  int s_rc = lua_pcall(L, 1, 1, 0);
+  lua_sethook(L, NULL, 0, 0);
+  if (s_rc != LUA_OK) {
     fprintf(stderr, "[LUA] should_online_verify error: %s\n",
             lua_tostring(L, -1));
     lua_pop(L, 1);
@@ -517,7 +525,10 @@ int cw_lua_filter_online_spot(const char *call, const char *base_call,
   lua_setfield(L, -2, "mode_tag");
   lua_pushinteger(L, decode_hits);
   lua_setfield(L, -2, "decode_hits");
-  if (lua_pcall(L, 1, 1, 0) != LUA_OK) {
+  lua_sethook(L, lua_watchdog_hook, LUA_MASKCOUNT, 500000);
+  int f_rc = lua_pcall(L, 1, 1, 0);
+  lua_sethook(L, NULL, 0, 0);
+  if (f_rc != LUA_OK) {
     fprintf(stderr, "[LUA] filter_online_spot error: %s\n",
             lua_tostring(L, -1));
     lua_pop(L, 1);

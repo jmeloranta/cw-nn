@@ -229,8 +229,8 @@ int audio_session_switch_source(AudioSession *sess, const char *wav_path,
                                 int device_index) {
   if (!sess || !sess->state)
     return 0;
-  wav_rec_stop(sess->state);
   audio_session_stop(sess);
+  wav_rec_stop(sess->state);
 
   DecoderState *st = sess->state;
   ma_mutex_lock(&st->state_mutex);
@@ -377,8 +377,8 @@ void audio_session_stop(AudioSession *sess) {
 void audio_session_destroy(AudioSession *sess) {
   if (!sess)
     return;
-  wav_rec_stop(sess->state);
   audio_session_stop(sess);
+  wav_rec_stop(sess->state);
   if (sess->has_context) {
     ma_context_uninit(&sess->context);
     sess->has_context = 0;
