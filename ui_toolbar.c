@@ -674,7 +674,9 @@ void ui_toolbar_update(UiToolbar *tb) {
     int u_ab = (tb->state->active_bins >= 160 && tb->state->active_bins <= NUM_BINS)
                    ? tb->state->active_bins
                    : 413;
-    double u_center = 0.5 * (bin_to_hz(0) + bin_to_hz(u_ab - 1)) / 1000.0;
+    double u_center = tb->state->spyserver_mode
+                          ? IF_CENTER_KHZ
+                          : (0.5 * (bin_to_hz(0) + bin_to_hz(u_ab - 1)) / 1000.0);
     double cur_khz =
         (tb->state->dial_khz > 1.5)
             ? (tb->state->dial_khz - tb->state->iq_offset_khz + u_center)
