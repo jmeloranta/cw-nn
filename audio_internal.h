@@ -20,13 +20,25 @@ struct AudioSession {
   ma_uint32 capture_count;
   ma_device device;
   int device_open;
+  ma_decoder wav_dec;
+  int wav_dec_open;
   ma_thread wav_thread;
   int wav_thread_running;
   atomic_int stop_flag;
+  ma_pcm_rb cap_rb;
+  ma_thread cap_thread;
+  int cap_running;
+  atomic_int cap_stop;
+  atomic_uint cap_dropped;
+  char switched_wav[4096];
 };
 
 void audio_process_chunk(DecoderState *state, const float *samples,
                          ma_uint32 frame_count, double step_ms);
+int wav_worker_prepare(AudioSession *sess);
 void wav_worker_run(AudioSession *sess);
+int wav_name_is_iq(const char *wav_path);
+void autodetect_iq_wav_filename(DecoderState *state, const char *wav_path,
+                                int freq_explicit, int offset_explicit);
 
 #endif

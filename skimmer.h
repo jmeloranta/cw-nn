@@ -162,6 +162,7 @@ typedef struct {
   int hybrid_spots;
   atomic_int iq_mode;
   double iq_offset_khz;
+  int iq_offset_explicit;
   atomic_int rtlsdr_mode;
   atomic_int rtltcp_mode;
   char rtltcp_host[128];

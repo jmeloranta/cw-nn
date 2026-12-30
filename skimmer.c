@@ -435,56 +435,7 @@ static int parse_args(int argc, char **argv, DecoderState *state,
   return 0;
 }
 
-static void autodetect_iq_wav_filename(DecoderState *state,
-                                       const char *wav_path, int freq_explicit,
-                                       int offset_explicit) {
-  if (!state || !wav_path || !wav_path[0])
-    return;
-  const char *base = strrchr(wav_path, '/');
-  base = base ? (base + 1) : wav_path;
 
-  if (strstr(base, "_iq_") != NULL)
-    state->iq_mode = 1;
-
-  const char *p = base;
-  double center_khz = 0.0;
-  while ((p = strchr(p, '_')) != NULL) {
-    p++;
-    char *end = NULL;
-    double v = strtod(p, &end);
-    if (end > p && v > 10.0 &&
-        (strncmp(end, "kHz", 3) == 0 || strncmp(end, "khz", 3) == 0)) {
-      center_khz = v;
-      break;
-    }
-  }
-  if (center_khz <= 10.0)
-    return;
-
-  int is_kiwi_cap = (strncmp(base, "cwcap_kiwisdr_", 14) == 0);
-  int is_cwcap_sdr = (strncmp(base, "cwcap_spyserver_", 16) == 0 ||
-                      strncmp(base, "cwcap_rtlsdr_", 13) == 0 ||
-                      strncmp(base, "cwcap_rtltcp_", 13) == 0 || is_kiwi_cap);
-  if (!offset_explicit && state->iq_offset_khz == 0.0 && is_cwcap_sdr) {
-    if (is_kiwi_cap) {
-      state->iq_offset_khz = -3.5;
-    } else {
-      static const double cw_edges[] = {1800.0,  3500.0,  7000.0,
-                                        10100.0, 14000.0, 18068.0,
-                                        21000.0, 24890.0, 28000.0};
-      for (size_t i = 0; i < sizeof(cw_edges) / sizeof(cw_edges[0]); i++) {
-        double delta = center_khz - cw_edges[i];
-        if (delta >= 5.0 && delta <= 105.0) {
-          state->iq_offset_khz = -delta;
-          break;
-        }
-      }
-    }
-  }
-
-  if (!freq_explicit && state->dial_khz <= 0.0)
-    state->dial_khz = is_kiwi_cap ? (center_khz + 3.5) : center_khz;
-}
 
 #if defined(__has_feature)
 #if __has_feature(thread_sanitizer)
@@ -569,8 +520,11 @@ int main(int argc, char **argv) {
   }
   if (!wav_path && state->is_wav_mode && state->wav_path[0])
     wav_path = state->wav_path;
+  if (offset_explicit)
+    state->iq_offset_explicit = 1;
   if (wav_path)
-    autodetect_iq_wav_filename(state, wav_path, freq_explicit, offset_explicit);
+    autodetect_iq_wav_filename(state, wav_path, freq_explicit,
+                               state->iq_offset_explicit);
 
 #ifdef _OPENMP
   int max_threads = 1;

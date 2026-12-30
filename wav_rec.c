@@ -1,5 +1,6 @@
 #define _DEFAULT_SOURCE
 #include "wav_rec.h"
+#include "dsp.h"
 #include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -90,8 +91,15 @@ static void build_auto_filename(DecoderState *state, int is_iq,
     src = "rtltcp";
   else if (state->rtlsdr_mode)
     src = "rtlsdr";
-  if (state->dial_khz > 0.0)
-    center_khz = state->dial_khz - state->iq_offset_khz + IF_CENTER_KHZ;
+  if (state->dial_khz > 0.0) {
+    double vis_center_khz = IF_CENTER_KHZ;
+    if (state->iq_mode && state->active_bins >= 160 &&
+        state->active_bins <= NUM_BINS) {
+      vis_center_khz =
+          0.5 * (bin_to_hz(0) + bin_to_hz(state->active_bins - 1)) / 1000.0;
+    }
+    center_khz = state->dial_khz - state->iq_offset_khz + vis_center_khz;
+  }
   ma_mutex_unlock(&state->state_mutex);
 
   snprintf(r->src_tag, sizeof(r->src_tag), "%s", src);

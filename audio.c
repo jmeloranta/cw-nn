@@ -162,9 +162,16 @@ int audio_session_start(AudioSession *sess, int device_index) {
       !(sess->state &&
         (sess->state->rtlsdr_mode || sess->state->rtltcp_mode ||
          sess->state->kiwisdr_mode || sess->state->spyserver_mode))) {
-    if (ma_thread_create(&sess->wav_thread, ma_thread_priority_normal, 0,
-                         wav_worker_thread, sess, NULL) != MA_SUCCESS)
+    if (!wav_worker_prepare(sess))
       return 0;
+    if (ma_thread_create(&sess->wav_thread, ma_thread_priority_normal, 0,
+                         wav_worker_thread, sess, NULL) != MA_SUCCESS) {
+      if (sess->wav_dec_open) {
+        ma_decoder_uninit(&sess->wav_dec);
+        sess->wav_dec_open = 0;
+      }
+      return 0;
+    }
     sess->wav_thread_running = 1;
     return 1;
   }
@@ -249,7 +256,8 @@ int audio_session_switch_source(AudioSession *sess, const char *wav_path,
   memset(st->bin_cooldown, 0, sizeof(st->bin_cooldown));
   if (wav_path != NULL && wav_path[0] != '\0' && st->iq_mode) {
     st->active_bins = 0;
-    st->iq_offset_khz = 0.0;
+    if (!st->iq_offset_explicit)
+      st->iq_offset_khz = 0.0;
   }
   ma_mutex_unlock(&st->state_mutex);
 
