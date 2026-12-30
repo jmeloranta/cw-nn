@@ -24,9 +24,10 @@ static void update_envelope_slicer(StationTracker *st, double mag,
 
   double eff_mag = mag;
   if (st->env_high > st->env_low * 5.0 &&
-      (!st->is_tone_active || st->active_ms < 15.0) &&
-      eff_mag > st->env_high * 1.85) {
-    eff_mag = st->env_high * 1.85;
+      (!st->is_tone_active || st->active_ms < 15.0)) {
+    double max_click_mult = (st->is_tone_active && st->active_ms < 12.0) ? 1.15 : 1.85;
+    if (eff_mag > st->env_high * max_click_mult)
+      eff_mag = st->env_high * max_click_mult;
   }
 
   double word_sil_gate = (st->est_char_gap_ms * 1.25 > st->est_dot_ms * 4.5)

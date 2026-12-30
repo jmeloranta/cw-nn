@@ -220,7 +220,8 @@ typedef struct {
 typedef struct {
   double freq_hz, true_freq_hz, anchor_hz, drift_hz_s, sig_amp, phase,
       real_gain, elapsed_s, qrn_imp_amp, qsb_hz, qsb_depth,
-      flutter_hz, flutter_d;
+      flutter_hz, flutter_d, key_click_amp;
+  int ramp_ms_tenths;
   CwInterferer qrm1, qrm2;
   int use_watterson, delay_taps, d_head;
   double watt_alpha, watt_beta, path2_gain;
@@ -433,7 +434,8 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
                      CtcRec *rec, int record) {
   const double step_ms = (HOP_SIZE * 1000.0) / SAMPLE_RATE,
                dt = (double)SIM_STRIDE / SAMPLE_RATE;
-  int ramp = (int)(0.004 * SAMPLE_RATE);
+  double ramp_s = (sc->ramp_ms_tenths > 0) ? (sc->ramp_ms_tenths * 0.0001) : 0.004;
+  int ramp = (int)(ramp_s * SAMPLE_RATE);
   double inv_ramp = (ramp > 0) ? (1.0 / (double)ramp) : 0.0;
   uint32_t ni = rng_next(rng) & NOISE_TBL_MASK;
   double wr = cos(sc->phase), wi = sin(sc->phase);
@@ -518,6 +520,9 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
     double bg = (sc->use_real && g_real_buf)
                     ? (sc->real_gain * (double)g_real_buf[sc->real_pos])
                     : (0.04 * (double)ntbl[ni]);
+    if (down && sc->key_click_amp > 0.0 && (i < ramp + 16 || i >= nsamp - ramp - 16)) {
+      bg += sc->key_click_amp * (double)ntbl[(ni + 911u) & NOISE_TBL_MASK];
+    }
     if (sc->qrn_imp_rem > 0) {
       bg += sc->qrn_imp_amp * (double)ntbl[(ni + 317u) & NOISE_TBL_MASK];
       sc->qrn_imp_rem -= SIM_STRIDE;
@@ -903,6 +908,8 @@ int main(int argc, char **argv) {
             .qsb_depth = has_qsb ? rand_range(&rng, dx_mode ? 0.30 : 0.25, 0.68) : 0.0,
             .flutter_hz = (dx_mode && rand_u(&rng) < 0.55) ? rand_range(&rng, 1.5, 7.5) : 0.0,
             .flutter_d = dx_mode ? rand_range(&rng, 0.20, 0.55) : 0.0,
+            .ramp_ms_tenths = (hard && rand_u(&rng) < 0.35) ? (int)rand_range(&rng, 4.0, 12.0) : 40,
+            .key_click_amp = (hard && rand_u(&rng) < 0.35) ? rand_range(&rng, 0.12, 0.38) : 0.0,
             .qrm1 = {.active = close_pileup || (rand_u(&rng) < (dx_mode ? 0.08 : 0.30)),
                      .hz = fhz + ((rand_u(&rng) < 0.5) ? -1.0 : 1.0) * qrm_off,
                      .ratio = qrm_ratio,

@@ -127,6 +127,9 @@ static void handle_element_end(DecoderState *state, StationTracker *st,
   if (snr_scale > 1.0)
     snr_scale = 1.0;
   stretch *= snr_scale;
+  if (st->sub_edge_frac > 0.0 &&
+      (st->sub_edge_frac <= 0.28 || st->sub_edge_frac >= 0.72))
+    stretch *= 0.72;
 
   double dur = raw_dur - stretch;
   if (st->verified && gap >= 380.0) {
