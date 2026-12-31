@@ -577,6 +577,133 @@ static void append_shadow_viterbi_word(DecoderState *state, StationTracker *st,
   spotter_process_shadow_viterbi(state, st);
 }
 
+typedef struct {
+  int track_id;
+  int count;
+  char words[6][32];
+  float confs[6];
+} CtcRepeatHist;
+
+static CtcRepeatHist g_ctc_rep_hist[64];
+
+static CtcRepeatHist *get_ctc_rep_hist(int track_id) {
+  int empty = -1, oldest = 0;
+  for (int i = 0; i < 64; i++) {
+    if (g_ctc_rep_hist[i].track_id == track_id)
+      return &g_ctc_rep_hist[i];
+    if (g_ctc_rep_hist[i].track_id == 0 && empty < 0)
+      empty = i;
+    if (g_ctc_rep_hist[i].track_id < g_ctc_rep_hist[oldest].track_id)
+      oldest = i;
+  }
+  int slot = (empty >= 0) ? empty : oldest;
+  memset(&g_ctc_rep_hist[slot], 0, sizeof(g_ctc_rep_hist[slot]));
+  g_ctc_rep_hist[slot].track_id = track_id;
+  return &g_ctc_rep_hist[slot];
+}
+
+static int ctc_hamming_dist(const char *a, const char *b) {
+  size_t la = strlen(a), lb = strlen(b);
+  if (la != lb)
+    return 99;
+  int d = 0;
+  for (size_t i = 0; i < la; i++)
+    if (a[i] != b[i])
+      d++;
+  return d;
+}
+
+static void apply_ctc_repeat_consensus(int track_id, char *word, size_t cap,
+                                       float *conf) {
+  if (!word || word[0] == '\0' || !conf || *conf < 0.52f)
+    return;
+  char scan[64];
+  snprintf(scan, sizeof(scan), "%s", word);
+  char out[64] = {0};
+  int changed = 0, first = 1;
+  CtcRepeatHist *h = get_ctc_rep_hist(track_id);
+
+  char *sp = NULL, *tk = strtok_r(scan, " ", &sp);
+  while (tk) {
+    char chosen[32];
+    snprintf(chosen, sizeof(chosen), "%s", tk);
+    size_t tlen = strlen(tk);
+    if (tlen >= 4 && tlen < 20 && has_callsign_shape(tk) &&
+        !is_valid_cw_abbrev(tk)) {
+      int exact_hits = 0;
+      float best_exact_conf = *conf;
+      char best_cand[32] = {0};
+      float best_cand_score = 0.0f;
+
+      for (int i = 0; i < h->count; i++) {
+        const char *prev = h->words[i];
+        float pconf = h->confs[i];
+        if (strcmp(prev, tk) == 0) {
+          exact_hits++;
+          if (pconf > best_exact_conf)
+            best_exact_conf = pconf;
+          continue;
+        }
+        size_t plen = strlen(prev);
+        int dist = ctc_hamming_dist(prev, tk);
+        int is_sub = (plen == tlen + 1 &&
+                      (strncmp(prev, tk, tlen) == 0 ||
+                       strcmp(prev + 1, tk) == 0));
+        if (dist == 1 || is_sub) {
+          int prev_in_db = calldb_match_or_base(prev);
+          int cur_in_db = calldb_match_or_base(tk);
+          int prev_reps = 0;
+          for (int j = 0; j < h->count; j++)
+            if (strcmp(h->words[j], prev) == 0)
+              prev_reps++;
+          if ((prev_in_db && !cur_in_db) || prev_reps >= 2 ||
+              (pconf > *conf + 0.12f && !cur_in_db)) {
+            float sc = pconf + (prev_in_db ? 0.35f : 0.0f) +
+                       0.20f * (float)prev_reps;
+            if (sc > best_cand_score) {
+              best_cand_score = sc;
+              snprintf(best_cand, sizeof(best_cand), "%s", prev);
+            }
+          }
+        }
+      }
+
+      if (best_cand[0] != '\0' && *conf < 0.86f) {
+        snprintf(chosen, sizeof(chosen), "%s", best_cand);
+        if (*conf < 0.85f)
+          *conf = 0.85f;
+        changed = 1;
+      } else if (exact_hits >= 1) {
+        float boosted = best_exact_conf + 0.12f * (float)exact_hits;
+        if (boosted > 0.94f)
+          boosted = 0.94f;
+        if (boosted > *conf) {
+          *conf = boosted;
+          changed = 1;
+        }
+      }
+
+      if (h->count < 6) {
+        snprintf(h->words[h->count], sizeof(h->words[0]), "%s", chosen);
+        h->confs[h->count] = *conf;
+        h->count++;
+      } else {
+        memmove(h->words[0], h->words[1], 5 * sizeof(h->words[0]));
+        memmove(h->confs, h->confs + 1, 5 * sizeof(float));
+        snprintf(h->words[5], sizeof(h->words[0]), "%s", chosen);
+        h->confs[5] = *conf;
+      }
+    }
+    size_t cur_len = strlen(out);
+    snprintf(out + cur_len, sizeof(out) - cur_len, "%s%s", first ? "" : " ",
+             chosen);
+    first = 0;
+    tk = strtok_r(NULL, " ", &sp);
+  }
+  if (changed && out[0] != '\0')
+    snprintf(word, cap, "%s", out);
+}
+
 void flush_viterbi_window(DecoderState *state, StationTracker *st,
                           int add_word_space) {
   if (st->viterbi_len <= 0) {
@@ -781,6 +908,9 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
       }
       win_ctc_ok = (clen >= 2 && !has_bad_qmark(win_ctc_word) &&
                     !is_sidelobe_dit_chatter(win_ctc_word));
+      if (win_ctc_ok)
+        apply_ctc_repeat_consensus(st->track_id, win_ctc_word,
+                                   sizeof(win_ctc_word), &win_ctc_conf);
       char vit_tmp[64];
       win_vit_cost = viterbi_segment_elements(
           st->viterbi_durs, st->viterbi_gaps, st->viterbi_len, win_dot, win_dah,
