@@ -6,6 +6,7 @@
 #include "dsp_internal.h"
 #include "morse.h"
 #include <ctype.h>
+#include <errno.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,6 +22,7 @@ typedef struct {
   char text[25];
   int extracted;
   int seeded;
+  int track_id;
 } AnnItem;
 
 typedef struct {
@@ -68,10 +70,8 @@ static int parse_ann_file(const char *ann_path, AnnItem *items, int max_items) {
     size_t len = strlen(t);
     while (len > 0 && (t[len - 1] == '\r' || t[len - 1] == '\n' || t[len - 1] == ' '))
       t[--len] = '\0';
-    if (len == 0)
+    if (len == 0 || len > 24)
       continue;
-    if (len > 24)
-      len = 24;
     AnnItem *it = &items[count];
     memset(it, 0, sizeof(*it));
     memcpy(it->text, t, len);
@@ -161,7 +161,7 @@ static int build_ctc_rec(const StationTracker *st, const char *text, CtcRec *rec
 
   int max_raw = 256 * decimate;
   if (raw_span > max_raw)
-    s_idx = e_idx - max_raw + 1;
+    return 0;
   for (int i = s_idx; i <= e_idx && rec->n_frames < 256; i += decimate) {
     memcpy(rec->frames[rec->n_frames++], st->nn.ctc_frames[i],
            sizeof(float) * NN_CTC_FEAT_DIM);
@@ -188,13 +188,22 @@ static FILE *open_append_ctc_bin(const char *path, uint32_t *existing_count) {
   FILE *fp = fopen(path, "r+b");
   if (fp) {
     uint32_t hdr[3] = {0};
+    long target_off = 0;
     if (fread(hdr, sizeof(uint32_t), 3, fp) == 3 && hdr[1] == 256u &&
-        hdr[2] == (uint32_t)NN_CTC_FEAT_DIM && fseek(fp, 0L, SEEK_END) == 0) {
-      *existing_count = hdr[0];
-      return fp;
+        hdr[2] == (uint32_t)NN_CTC_FEAT_DIM) {
+      target_off = 12L + (long)((size_t)hdr[0] * sizeof(CtcRec));
+      if (fseek(fp, target_off, SEEK_SET) == 0) {
+        *existing_count = hdr[0];
+        return fp;
+      }
     }
+    fprintf(stderr, "[ANN-EXT] Refusing to overwrite incompatible/corrupt %s\n",
+            path);
     fclose(fp);
+    return NULL;
   }
+  if (errno != ENOENT)
+    return NULL;
   fp = fopen(path, "wb");
   if (!fp)
     return NULL;
@@ -265,15 +274,37 @@ int ann_extract_wav(DecoderState *state, const char *wav_path,
         if (cur_frame >= items[i].frame_start && cur_frame <= items[i].frame_end) {
           if (!items[i].seeded &&
               cur_frame >= items[i].frame_start + (SAMPLE_RATE / 2)) {
+            int overlap = 0;
+            for (int j = 0; j < n_items; j++) {
+              if (j != i && !items[j].extracted && items[j].seeded &&
+                  fabs(items[j].audio_hz - target_hz) < 42.0) {
+                items[j].extracted = 1;
+                overlap = 1;
+              }
+            }
+            if (overlap) {
+              items[i].extracted = 1;
+              continue;
+            }
             StationTracker *st = find_or_seed_tracker(state, target_hz, 1);
             if (st) {
               nn_morse_ctc_reset(&st->nn);
               items[i].seeded = 1;
+              items[i].track_id = st->track_id;
             }
           }
         } else if (cur_frame > items[i].frame_end) {
           items[i].extracted = 1;
-          StationTracker *st = find_or_seed_tracker(state, target_hz, 0);
+          StationTracker *st = NULL;
+          if (items[i].seeded) {
+            for (int s = 0; s < MAX_STATIONS; s++) {
+              if (state->stations[s].active &&
+                  state->stations[s].track_id == items[i].track_id) {
+                st = &state->stations[s];
+                break;
+              }
+            }
+          }
           CtcRec rec;
           if (st && build_ctc_rec(st, items[i].text, &rec) &&
               fwrite(&rec, sizeof(rec), 1, out_fp) == 1) {
@@ -292,6 +323,29 @@ int ann_extract_wav(DecoderState *state, const char *wav_path,
     }
     if (res != MA_SUCCESS || got == 0)
       break;
+  }
+
+  for (int i = 0; i < n_items; i++) {
+    if (items[i].extracted || !items[i].seeded)
+      continue;
+    items[i].extracted = 1;
+    StationTracker *st = NULL;
+    for (int s = 0; s < MAX_STATIONS; s++) {
+      if (state->stations[s].active &&
+          state->stations[s].track_id == items[i].track_id) {
+        st = &state->stations[s];
+        break;
+      }
+    }
+    CtcRec rec;
+    if (st && build_ctc_rec(st, items[i].text, &rec) &&
+        fwrite(&rec, sizeof(rec), 1, out_fp) == 1) {
+      total_count++;
+      added++;
+      fprintf(stderr,
+              "[ANN-EXT] Flushed '%s' @ %.1f Hz (%d frames, SNR=%.1f dB)\n",
+              items[i].text, items[i].audio_hz, rec.n_frames, rec.snr_db);
+    }
   }
 
   ma_decoder_uninit(&dec);

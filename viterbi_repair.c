@@ -10,8 +10,9 @@ static void try_blip_skip(ViterbiGrid *g, const double *durs,
     for (int skip = 0; skip < len; skip++) {
       double blip_u = durs[i + skip] / dot_ms;
       double g_bonus =
-          (blip_u < 0.72) ? nn_morse_viterbi_glitch_cost(i + skip) : 0.0;
-      double max_blip = (skip == 0) ? 0.58 : ((len == 6) ? 1.60 : 0.78);
+          (blip_u < 0.85) ? nn_morse_viterbi_glitch_cost(i + skip) : 0.0;
+      double base_limit = (skip == 0) ? 0.58 : 0.78;
+      double max_blip = (len == 6 && skip > 0) ? 1.60 : base_limit;
       if (g_bonus < -0.25 && max_blip < 0.85)
         max_blip = 0.85;
       if (blip_u >= max_blip)
@@ -24,7 +25,8 @@ static void try_blip_skip(ViterbiGrid *g, const double *durs,
           continue;
         sub_durs[m] = durs[i + k];
         if (m == 0)
-          sub_gaps[m] = (skip == 0) ? gaps[i + 1] : gaps[i];
+          sub_gaps[m] =
+              (skip == 0) ? (gaps[i] + durs[i] + gaps[i + 1]) : gaps[i];
         else if (k == skip + 1) {
           double raw_comb =
               gaps[i + skip] + durs[i + skip] + gaps[i + skip + 1];
@@ -41,6 +43,8 @@ static void try_blip_skip(ViterbiGrid *g, const double *durs,
           sub_durs, sub_gaps, 0, len, dot_ms, dah_ms, char_gap_ms, eff_cs,
           eff_slash, eff_plen, eff_slen, eff_apunct, eff_rst, &ch);
       if (c_cost >= 1e8)
+        continue;
+      if (blip_u >= 0.78 && len == 6 && skip > 0 && ch != '?')
         continue;
 
       double skip_pen =
