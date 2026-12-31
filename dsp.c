@@ -97,6 +97,8 @@ static void prune_duplicate_stations(DecoderState *state, int *bin_cooldown) {
               break;
             }
           }
+          if (!state->stations[i].active)
+            break;
         }
       }
     }
@@ -146,7 +148,8 @@ static void step_station_group(DecoderState *state, const double *raw_mags,
                              &fft_snr);
     st->qrm_collision = detect_adjacent_station_qrm(snap, i);
     double corr_snr = eval_station_correlator_snr(state, snap, i, st, dt_s);
-    if (nn_active && (st->nn.enabled || st->env_high > st->env_low * 2.6)) {
+    double nn_init_ratio = is_dx_mode ? 1.85 : 2.6;
+    if (nn_active && (st->nn.enabled || st->env_high > st->env_low * nn_init_ratio)) {
       if (!st->nn.enabled)
         nn_morse_init(&st->nn);
       int b0 = st->tracked_bin - 2;
@@ -426,6 +429,10 @@ void process_fft_frame(DecoderState *state, double step_ms) {
       state->qrn_hold_frames = 120;
       for (int i = 0; i < MAX_STATIONS; i++) {
         if (state->stations[i].active) {
+          double dphi = (2.0 * M_PI * state->stations[i].kf_freq_hz) / SAMPLE_RATE;
+          state->stations[i].iq_phase = fmod(state->stations[i].iq_phase - dphi * HOP_SIZE, 2.0 * M_PI);
+          if (state->stations[i].iq_phase < 0.0) state->stations[i].iq_phase += 2.0 * M_PI;
+          state->stations[i].has_prev_iq = 0;
           state->stations[i].p_tone =
               0.75 * state->stations[i].p_tone + 0.25 * 0.5;
           process_station_morse(state, &state->stations[i], 0, step_ms);

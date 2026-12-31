@@ -1,4 +1,5 @@
 #include "nn_morse.h"
+#include "skimmer.h"
 #include "nn_ctc_v10.h"
 #include "nn_ggml.h"
 #include <math.h>
@@ -1061,7 +1062,8 @@ static int ctc_prepare_frames(const NNMorseState *nn, double target_dot_ms,
   for (int i = start_i; i < nn->ctc_len && T_in < CTC10_T_IN; i += decimate)
     memcpy(frames_out[T_in++], nn->ctc_frames[i], sizeof(float) * CTC10_FEAT);
   if (T_in > 0 && target_dot_ms > 10.0) {
-    float tpd = (float)(target_dot_ms / 5.0);
+    double hop_ms = ((double)HOP_SIZE * 1000.0) / (double)SAMPLE_RATE;
+    float tpd = (float)(target_dot_ms / hop_ms);
     float f11 = clampf((logf(tpd) - 2.1f) * 0.8f, -1.2f, 1.5f);
     for (int t = 0; t < T_in; t++)
       frames_out[t][11] = f11;

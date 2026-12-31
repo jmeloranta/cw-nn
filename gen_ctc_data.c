@@ -270,7 +270,7 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
   snap[0].active = 1;
   snap[0].verified = 1;
   snap[0].confirmed_sig = 1;
-  if (sc && sc->qrm1.active) {
+  if (sc && sc->qrm1.active && fabs(sc->qrm1.hz - st->kf_freq_hz) >= 150.0) {
     snap[1].freq_hz = sc->qrm1.hz;
     snap[1].iq_phase = sc->qrm1.phase;
     snap[1].env_high = st->env_high * sc->qrm1.ratio;
@@ -279,7 +279,7 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
     snap[1].verified = 1;
     snap[1].confirmed_sig = 1;
   }
-  if (sc && sc->qrm2.active) {
+  if (sc && sc->qrm2.active && fabs(sc->qrm2.hz - st->kf_freq_hz) >= 150.0) {
     snap[2].freq_hz = sc->qrm2.hz;
     snap[2].iq_phase = sc->qrm2.phase;
     snap[2].env_high = st->env_high * sc->qrm2.ratio;
