@@ -166,10 +166,10 @@ static void spy_set_status(SpyServerSession *spy, const char *fmt, ...) {
 
 static inline double spy_center_shift_khz(uint32_t fs_hz) {
   if (fs_hz == 0)
-    return 20.0;
-  double half_khz = ((double)fs_hz / 1000.0) * 0.25;
-  if (half_khz > 20.0)
-    half_khz = 20.0;
+    return 40.0;
+  double half_khz = ((double)fs_hz / 1000.0) * 0.36;
+  if (half_khz > 40.0)
+    half_khz = 40.0;
   return (half_khz >= 5.0) ? half_khz : 0.0;
 }
 
@@ -629,7 +629,7 @@ static int spyserver_connect_and_init(SpyServerSession *spy) {
   uint32_t decim_stage = dinfo.MinimumIQDecimation;
   if (decim_stage > dinfo.DecimationStages)
     decim_stage = dinfo.DecimationStages;
-  uint32_t min_target_rate = 90000u;
+  uint32_t min_target_rate = 110000u;
   for (uint32_t d = decim_stage; d <= dinfo.DecimationStages; d++) {
     uint32_t rate = dinfo.MaximumSampleRate >> d;
     if (rate >= min_target_rate)
@@ -774,9 +774,10 @@ static void *spyserver_net_worker(void *p) {
                        fabs(pan_delta) <= max_pan);
         double expected_iq_khz = wanted_edge + default_shift;
         int has_server_upconv =
-            (wanted_edge > 0.0 && wanted_edge < 30000.0 &&
-             actual_iq_khz > 30000.0 &&
-             fabs(actual_iq_khz - expected_iq_khz) > 5000.0);
+            (sync->CanControl != 0 && wanted_edge > 0.0 &&
+             wanted_edge < 30000.0 && actual_iq_khz >= 100000.0 &&
+             actual_iq_khz <= 150000.0 &&
+             fabs((actual_iq_khz - 120000.0) - expected_iq_khz) < 2000.0);
         double applied_shift = can_pan ? pan_delta : default_shift;
         if (!retry_tune && sync->IQCenterFrequency > 0) {
           spy->dynamic_shift_khz = applied_shift;
