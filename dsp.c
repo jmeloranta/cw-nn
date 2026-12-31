@@ -326,7 +326,8 @@ void process_fft_frame(DecoderState *state, double step_ms) {
     mon_relief_active = 0;
   }
   int mon_starving = mon_relief_active;
-  int run_fft = ((span_hz <= 48000.0 && !mon_starving) ||
+  int run_fft = (state->avg_noise_floor == 0.0 ||
+                 (span_hz <= 48000.0 && !mon_starving) ||
                  (state->frame_count & 1u) == 0);
 
   DspScratch *sc = get_dsp_scratch();
