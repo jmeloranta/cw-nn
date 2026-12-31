@@ -238,7 +238,14 @@ double viterbi_segment_elements(const double *durs, const double *gaps, int n,
         if (s == best_s || g.dp[n][s] > g.dp[n][best_s] + 1.85)
           continue;
         backtrack_state(&g, n, s, cands[n_cands], sizeof(cands[n_cands]));
-        if (strcmp(cands[n_cands], cands[0]) != 0) {
+        int dup = 0;
+        for (int k = 0; k < n_cands; k++) {
+          if (strcmp(cands[n_cands], cands[k]) == 0) {
+            dup = 1;
+            break;
+          }
+        }
+        if (!dup) {
           costs[n_cands] = g.dp[n][s];
           n_cands++;
         }

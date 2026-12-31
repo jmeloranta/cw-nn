@@ -192,7 +192,7 @@ void advance_callsign_state(char ch, int cur_cs, int cur_slash, int cur_pre,
     *next_cs = 0;
     *next_pre = 0;
     *next_suf = 0;
-  } else if (!cur_slash) {
+  } else {
     if (cur_cs == 0 && isalpha((unsigned char)ch)) {
       *next_cs = 1;
       *next_pre = 1;
