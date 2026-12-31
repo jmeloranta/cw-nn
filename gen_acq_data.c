@@ -176,6 +176,7 @@ int main(int argc, char **argv) {
 #pragma omp parallel
   {
     float *buf = malloc((size_t)total_samples * sizeof(float));
+    double (*raw_band)[2 * 64 + 1] = malloc((size_t)NN_ACQ_FRAMES * sizeof(*raw_band));
 #pragma omp for schedule(static, 64)
     for (int n = 0; n < total; n++) {
       uint32_t rng = 0x7A3195C3u ^ (uint32_t)(n * 2654435761u);
@@ -282,7 +283,7 @@ int main(int argc, char **argv) {
       /* Compute 16 x 129 band magnitudes and track noise identically to dsp.c */
       const int band_half = 64;
       const int band_bins = 2 * band_half + 1;
-      double raw_band[NN_ACQ_FRAMES][2 * 64 + 1];
+      if (!buf || !raw_band) continue;
       for (int t = 0; t < NN_ACQ_FRAMES; t++) {
         int s0 = t * HOP_SIZE;
         for (int db = -band_half; db <= band_half; db++) {
@@ -345,6 +346,7 @@ int main(int argc, char **argv) {
         }
       }
     }
+    free(raw_band);
     free(buf);
   }
 
