@@ -159,9 +159,21 @@ double eval_station_correlator_snr(const DecoderState *state,
   double local_snr = (det_mag > min_mag_gate) ? (det_mag / st->env_low) : 0.0;
 
   if ((st->verified || st->early_buf_len >= 4) && (mag / st->env_low) > 2.4) {
-    if ((mag / st->env_low) > 3.6)
-      correlator_pull_afc(st, close_qrm, mag_l, mag_c, mag_r, sum_i, sum_q,
-                          dt_s);
+    if ((mag / st->env_low) > 3.6) {
+      double prev_kf = st->kf_freq_hz;
+      double side_max = (mag_l > mag_r) ? mag_l : mag_r;
+      if (!st->verified) {
+        correlator_pull_afc(st, close_qrm, mag_l, mag_c, mag_r, sum_i, sum_q,
+                            dt_s);
+      } else if (!close_qrm && side_max <= mag_c * 0.72) {
+        correlator_pull_afc(st, 0, mag_l, mag_c, mag_r, sum_i, sum_q, dt_s);
+        double step = st->kf_freq_hz - prev_kf;
+        if (step > 0.12)
+          st->kf_freq_hz = prev_kf + 0.12;
+        else if (step < -0.12)
+          st->kf_freq_hz = prev_kf - 0.12;
+      }
+    }
     st->prev_iq_i = sum_i;
     st->prev_iq_q = sum_q;
     st->has_prev_iq = 1;
