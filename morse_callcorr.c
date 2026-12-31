@@ -132,14 +132,14 @@ static int try_itu_prefix_rescue(const char *w, char *out, size_t cap) {
     return 0;
   char cand[16], best[16] = {0};
   snprintf(cand, sizeof(cand), "%s", w);
-  int hits = 0, best_dist = 3;
+  int hits = 0, best_dist = 4;
   for (int pos = 0; pos < 2; pos++) {
     char orig = cand[pos];
     for (char c = 'A'; c <= 'Z'; c++) {
       if (c == orig)
         continue;
       int d = morse_char_dist(orig, c);
-      if (d > best_dist)
+      if (d > 3 || d > best_dist)
         continue;
       cand[pos] = c;
       char tpfx[4] = {cand[0], cand[1], cand[2], '\0'};
@@ -155,7 +155,7 @@ static int try_itu_prefix_rescue(const char *w, char *out, size_t cap) {
     }
     cand[pos] = orig;
   }
-  if (hits == 1) {
+  if (hits == 1 && best[0] != '\0') {
     snprintf(out, cap, "%s", best);
     return 1;
   }
@@ -247,7 +247,7 @@ static int resolve_repeat_callsign(const StationTracker *st, const char *w,
     int r_ldiff = (int)strlen(st->runner_callsign) - (int)strlen(w);
     if (r_ldiff < 0)
       r_ldiff = -r_ldiff;
-    int max_r_dist = after_tu ? 6 : ((r_in_db && !w_in_db) ? 3 : 1);
+    int max_r_dist = after_tu ? (w_in_db ? 2 : 6) : ((r_in_db && !w_in_db) ? 3 : 1);
     if (r_ldiff <= ((r_in_db && !w_in_db) ? 1 : 0) &&
         !(w_in_db && st->qrm_collision &&
           flat_morse_dist(st->runner_callsign, w) >= 2) &&
@@ -257,6 +257,8 @@ static int resolve_repeat_callsign(const StationTracker *st, const char *w,
     }
   }
   if (st->text_len >= 4 || st->log_idx >= 4) {
+    _Static_assert(TEXT_VIEW_LEN < (int)sizeof(((StationTracker *)0)->log_buf),
+                   "rolling_text exceeds log_buf");
     char buf[sizeof(st->log_buf)];
     if (st->log_idx >= 4) {
       memcpy(buf, st->log_buf, (size_t)st->log_idx);
@@ -281,7 +283,7 @@ static int resolve_repeat_callsign(const StationTracker *st, const char *w,
       if (len_diff < 0)
         len_diff = -len_diff;
       int max_len_diff = (tok_in_db && !w_in_db) ? 1 : 0;
-      int max_f = after_tu ? 6 : ((tok_in_db && !w_in_db) ? 3 : 2);
+      int max_f = after_tu ? (w_in_db ? 2 : 6) : ((tok_in_db && !w_in_db) ? 3 : 2);
       if (strcmp(tok, w) != 0 && has_callsign_shape(tok) &&
           len_diff <= max_len_diff &&
           (tok_in_db || morse_elem_count(tok) >= w_elems) &&

@@ -253,7 +253,8 @@ static void emit_single_token(DecoderState *state, StationTracker *st,
         ch == 'T' || ch == '?')
       noise_chars++;
   }
-  int is_noise = (wlen >= 1 && strcmp(corrected, "TEST") != 0 && strcmp(corrected, "RST") != 0 &&
+  int is_noise = (!rejoined_call && wlen >= 1 && strcmp(corrected, "TEST") != 0 &&
+                  strcmp(corrected, "RST") != 0 &&
                   (noise_chars * 100 >= wlen * 65));
   int is_call = has_callsign_shape(corrected),
       is_abbrev = is_valid_cw_abbrev(corrected);
