@@ -1,3 +1,4 @@
+#include <pthread.h>
 #include "calldb.h"
 #include "mon_out.h"
 #include "morse_emit_internal.h"
@@ -592,6 +593,7 @@ typedef struct {
 } CtcRepeatHist;
 
 static CtcRepeatHist g_ctc_rep_hist[64];
+static pthread_mutex_t g_ctc_rep_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static CtcRepeatHist *get_ctc_rep_hist(int track_id) {
   int empty = -1, oldest = 0;
@@ -628,6 +630,7 @@ static void apply_ctc_repeat_consensus(int track_id, char *word, size_t cap,
   snprintf(scan, sizeof(scan), "%s", word);
   char out[64] = {0};
   int changed = 0, first = 1;
+  pthread_mutex_lock(&g_ctc_rep_lock);
   CtcRepeatHist *h = get_ctc_rep_hist(track_id);
 
   char *sp = NULL, *tk = strtok_r(scan, " ", &sp);
@@ -707,6 +710,7 @@ static void apply_ctc_repeat_consensus(int track_id, char *word, size_t cap,
     first = 0;
     tk = strtok_r(NULL, " ", &sp);
   }
+  pthread_mutex_unlock(&g_ctc_rep_lock);
   if (changed && out[0] != '\0')
     snprintf(word, cap, "%s", out);
 }
