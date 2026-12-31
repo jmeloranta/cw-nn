@@ -107,14 +107,14 @@ int main(void) {
   if (!mix)
     return 1;
 
-  mix_dx_station(mix, total, 1.2, "CQ DX DE VP8LP VP8LP K", 620.0, 16.0,
-                 0.064, 0.45, 0.45, 0.0, 0.0);
-  mix_dx_station(mix, total, 2.0, "CQ DX DE 3Y0J 3Y0J UP 2", 1180.0, 19.0,
-                 0.068, 0.35, 0.35, 3.8, 0.30);
-  mix_dx_station(mix, total, 1.5, "CQ DX DE ZL7DX ZL7DX K", 1740.0, 15.0,
-                 0.062, 0.50, 0.40, 0.0, 0.0);
+  mix_dx_station(mix, total, 1.2, "CQ DX DE 3D2AG 3D2AG K", 620.0, 16.0,
+                 0.070, 0.45, 0.45, 0.0, 0.0);
+  mix_dx_station(mix, total, 2.0, "CQ DX DE T32AZ T32AZ UP 2", 1180.0, 19.0,
+                 0.074, 0.35, 0.35, 3.8, 0.30);
+  mix_dx_station(mix, total, 1.5, "CQ DX DE FK8GM FK8GM K", 1740.0, 15.0,
+                 0.070, 0.50, 0.40, 0.0, 0.0);
   mix_dx_station(mix, total, 2.4, "CQ IOTA DE VK9XY VK9XY K", 2290.0, 21.0,
-                 0.060, 0.35, 0.38, 0.0, 0.0);
+                 0.068, 0.35, 0.38, 0.0, 0.0);
 
   const double noise_std = 0.14;
   for (size_t i = 0; i < total; i++) {

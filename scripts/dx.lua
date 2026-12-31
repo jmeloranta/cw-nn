@@ -110,11 +110,16 @@ function extract_spots(ctx)
 
       local cand = tokens[idx]
       local nxt = tokens[idx + 1]
+      if cand and not in_scp(cand) and nxt and is_spot_call(nxt) and in_scp(nxt) then
+        idx = idx + 1
+        cand = nxt
+        nxt = tokens[idx + 1]
+      end
       local is_rst_reply = nxt ~= nil and RST_PREFIX[nxt:sub(1, 3)] == true
       if cand and is_spot_call(cand) and not is_rst_reply then
         local at_end = (idx < n) or ended_space
         local confirmed = (nxt == cand)
-            or (nxt ~= nil and DX_END[nxt] == true)
+            or (nxt ~= nil and (DX_END[nxt] == true or nxt:sub(1, 2) == "UP" or nxt:sub(1, 3) == "QSX"))
             or (idx > s and tokens[idx - 1] == cand)
             or (in_scp(cand) and (count_hits(cand) >= 2 or (idx == n and at_end)))
         if confirmed and meets_repeat_rule(cand) then

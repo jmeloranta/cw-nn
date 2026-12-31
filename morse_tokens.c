@@ -324,8 +324,8 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
       }
     }
   }
-  if (use_scp && len >= 6 && len <= 10 && !calldb_exists(in_word) &&
-      (isdigit((unsigned char)in_word[0]) || !has_callsign_shape(in_word))) {
+  if (use_scp && len >= 6 && len <= 12 && !calldb_exists(in_word) &&
+      (len >= 8 || isdigit((unsigned char)in_word[0]) || !has_callsign_shape(in_word))) {
     for (size_t clen = 6; clen >= 4; clen--) {
       if (len < clen + 2)
         continue;

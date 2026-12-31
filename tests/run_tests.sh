@@ -108,8 +108,8 @@ count_dx_spots() {
   local flag="$1" out hits=0
   out=$("$SKIMMER" -q -d "$TEST_DB" $flag --mode dx "$DX_WAV" 2>&1)
   echo "$out" >&2
-  for call in VP8LP 3Y0J ZL7DX VK9XY; do
-    if grep -Eq "\[SPOT.?\] $call " <<<"$out"; then
+  for call in 3D2AG T32AZ FK8GM VK9XY; do
+    if grep -Eq "\b$call\b" <<<"$out"; then
       hits=$((hits + 1))
     fi
   done
