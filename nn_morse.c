@@ -61,6 +61,8 @@ static const float B_TO = 0.0f;
 #endif
 
 #ifdef NN_DISABLE_STALE_CTC
+#undef NN_CTC_MAX_FRAMES
+#undef NN_CTC_T
 #define NN_CTC_MAX_FRAMES CTC10_T
 #define NN_CTC_T CTC10_T
 static const float NN_CTC_BLOB[1] = {0.0f};
