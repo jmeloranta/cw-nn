@@ -118,7 +118,7 @@ void rtlsdr_in_set_freq_khz(RtlSdrSession *rtl, double user_khz) {
   memset(rtl->state->local_noise_floor, 0, sizeof(rtl->state->local_noise_floor));
   rtl->state->dyn_squelch_offset = 0.0;
   rtl->state->spot_count = 0;
-  rtl->state->dial_khz = user_khz + rtl->state->iq_offset_khz - sdr_vis_center_khz(rtl->state);
+  rtl->state->dial_khz = user_khz + rtl->state->iq_offset_khz - IF_CENTER_KHZ - sdr_vis_center_khz(rtl->state);
   double up_khz = rtl->state->upconverter_khz;
   ma_mutex_unlock(&rtl->state->state_mutex);
   wav_rec_set_center_khz(rtl->state, user_khz);

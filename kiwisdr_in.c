@@ -309,14 +309,16 @@ void kiwisdr_in_set_freq_khz(KiwiSdrSession *kiwi, double user_khz) {
   if (user_khz < 10.0)
     user_khz = 10.0;
 
-  double center_khz = user_khz + KIWI_CENTER_OFFSET_KHZ;
   int max_kiwi_bins = (int)llround(10000.0 / BIN_HZ);
   ma_mutex_lock(&kiwi->state->state_mutex);
   if (kiwi->state->active_bins > max_kiwi_bins ||
       kiwi->state->active_bins <= 0) {
     kiwi->state->active_bins = max_kiwi_bins;
   }
-  double new_dial = user_khz + kiwi->state->iq_offset_khz - sdr_vis_center_khz(kiwi->state);
+  double vis_center_khz = sdr_vis_center_khz(kiwi->state);
+  double left_edge_khz = user_khz - vis_center_khz;
+  double center_khz = left_edge_khz + KIWI_CENTER_OFFSET_KHZ;
+  double new_dial = left_edge_khz + kiwi->state->iq_offset_khz;
   int changed = fabs(new_dial - kiwi->state->dial_khz) > 0.01;
   double rf_khz = center_khz + kiwi->state->upconverter_khz;
   if (changed) {
@@ -395,7 +397,7 @@ static void kiwi_send_wf_init(KiwiSdrSession *k, double user_khz) {
   snprintf(ident, sizeof(ident), "SET ident_user=%s",
            call[0] ? call : "CWSkimmer");
   snprintf(zcmd, sizeof(zcmd), "SET zoom=8 cf=%.3f",
-           user_khz + KIWI_CENTER_OFFSET_KHZ + up_khz);
+           user_khz - sdr_vis_center_khz(k->state) + KIWI_CENTER_OFFSET_KHZ + up_khz);
 
   ws_send_text(k, &k->wf_fd, "SET send_dB=1");
   ws_send_text(k, &k->wf_fd, ident);

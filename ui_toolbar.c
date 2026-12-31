@@ -147,6 +147,9 @@ static void sync_width_options(UiToolbar *tb, int rate_idx) {
   g_signal_handlers_unblock_by_func(tb->width_dropdown,
                                     G_CALLBACK(on_width_changed), tb);
   ui_toolbar_apply_width_khz(tb->state, k_width_khz[sel]);
+  if (tb->session && tb->freq_spin)
+    audio_session_set_freq_khz(
+        tb->session, gtk_spin_button_get_value(GTK_SPIN_BUTTON(tb->freq_spin)));
 }
 
 void ui_toolbar_refresh_source_bar(UiToolbar *tb, int default_dev) {
@@ -493,7 +496,7 @@ UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
                     : 413;
   double init_center = 0.5 * (bin_to_hz(0) + bin_to_hz(init_ab - 1)) / 1000.0;
   double init_khz = (state->dial_khz > 1.5)
-                        ? (state->dial_khz - state->iq_offset_khz + init_center)
+                        ? (state->dial_khz - state->iq_offset_khz + (state->kiwisdr_mode ? 0.0 : IF_CENTER_KHZ) + init_center)
                         : 7020.0;
   guint init_band = 2;
   for (guint b = 0; b < G_N_ELEMENTS(k_band_khz); b++)
@@ -676,14 +679,14 @@ void ui_toolbar_update(UiToolbar *tb) {
   if (sdr && !tb->gains_synced && audio_session_get_gain_count(tb->session) > 1)
     sync_gain_options(tb);
 
-  if ((tb->state->rtlsdr_mode || tb->state->spyserver_mode) && tb->freq_spin) {
+  if ((tb->state->rtlsdr_mode || tb->state->spyserver_mode || tb->state->kiwisdr_mode) && tb->freq_spin) {
     int u_ab = (tb->state->active_bins >= 160 && tb->state->active_bins <= NUM_BINS)
                    ? tb->state->active_bins
                    : 413;
     double u_center = 0.5 * (bin_to_hz(0) + bin_to_hz(u_ab - 1)) / 1000.0;
     double cur_khz =
         (tb->state->dial_khz > 1.5)
-            ? (tb->state->dial_khz - tb->state->iq_offset_khz + u_center)
+            ? (tb->state->dial_khz - tb->state->iq_offset_khz + (tb->state->kiwisdr_mode ? 0.0 : IF_CENTER_KHZ) + u_center)
             : 0.0;
     double spin_khz = gtk_spin_button_get_value(GTK_SPIN_BUTTON(tb->freq_spin));
     if (!gtk_widget_has_focus(tb->freq_spin) && cur_khz > 10.0 && fabs(spin_khz - cur_khz) > 0.25) {

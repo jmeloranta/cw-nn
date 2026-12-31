@@ -334,7 +334,7 @@ void spyserver_in_set_freq_khz(SpyServerSession *spy, double user_khz) {
   memset(spy->state->local_noise_floor, 0, sizeof(spy->state->local_noise_floor));
   spy->state->dyn_squelch_offset = 0.0;
   spy->state->spot_count = 0;
-  spy->state->dial_khz = left_edge_khz + iq_off_khz - (IF_CENTER_HZ / 1000.0);
+  spy->state->dial_khz = left_edge_khz + iq_off_khz - IF_CENTER_KHZ;
   ma_mutex_unlock(&spy->state->state_mutex);
 }
 
@@ -696,7 +696,7 @@ static int spyserver_connect_and_init(SpyServerSession *spy) {
   ma_mutex_lock(&spy->state->state_mutex);
   double user_khz =
       (spy->state->dial_khz > 0.0)
-          ? (spy->state->dial_khz - spy->state->iq_offset_khz + (IF_CENTER_HZ / 1000.0) + sdr_vis_center_khz(spy->state))
+          ? (spy->state->dial_khz - spy->state->iq_offset_khz + sdr_vis_center_khz(spy->state))
           : 7020.0;
   int init_gain = spy->state->spyserver_gain;
   ma_mutex_unlock(&spy->state->state_mutex);
@@ -842,7 +842,7 @@ static void *spyserver_net_worker(void *p) {
               has_server_upconv ? wanted_edge : (actual_iq_khz - applied_shift);
           ma_mutex_lock(&spy->state->state_mutex);
           spy->state->dial_khz = actual_edge_khz - spy->state->upconverter_khz +
-                                 spy->state->iq_offset_khz - (IF_CENTER_HZ / 1000.0) - sdr_vis_center_khz(spy->state);
+                                 spy->state->iq_offset_khz - IF_CENTER_KHZ - sdr_vis_center_khz(spy->state);
           if (!has_server_upconv && !can_pan &&
               ((!sync->CanControl && !in_range) ||
                (diff_hz > 1000 && retries >= 3))) {
