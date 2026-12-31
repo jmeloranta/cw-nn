@@ -581,6 +581,8 @@ static int is_itu_callsign_shape(const char *s, int len) {
 __attribute__((weak)) int calldb_has_prefix(const char *prefix);
 __attribute__((weak)) int calldb_exists(const char *callsign);
 __attribute__((weak)) int calldb_count(void);
+__attribute__((weak)) int calldb_suggest_1char(const char *call, char *out_call,
+                                               size_t cap);
 
 static inline float log_add_f(float a, float b) {
   if (a <= -1e20f)
@@ -661,6 +663,7 @@ typedef enum {
   CW_TOK_NONE = 0,
   CW_TOK_OTHER,
   CW_TOK_CQ_TEST,
+  CW_TOK_DE,
   CW_TOK_CALL,
   CW_TOK_RST,
   CW_TOK_EXCH,
@@ -670,14 +673,17 @@ typedef enum {
 static CwTokKind classify_cw_tok(const char *w, int len) {
   if (len <= 0)
     return CW_TOK_NONE;
+  if (strcmp(w, "DE") == 0)
+    return CW_TOK_DE;
   if (strcmp(w, "CQ") == 0 || strcmp(w, "TEST") == 0 ||
       strcmp(w, "CONTEST") == 0 || strcmp(w, "QRZ") == 0 ||
       strcmp(w, "QRZ?") == 0)
     return CW_TOK_CQ_TEST;
   if (strcmp(w, "5NN") == 0 || strcmp(w, "599") == 0 || strcmp(w, "579") == 0 ||
-      strcmp(w, "559") == 0)
+      strcmp(w, "559") == 0 || strcmp(w, "ENN") == 0)
     return CW_TOK_RST;
-  if (strcmp(w, "TU") == 0 || strcmp(w, "73") == 0 || strcmp(w, "R") == 0)
+  if (strcmp(w, "TU") == 0 || strcmp(w, "TNX") == 0 || strcmp(w, "73") == 0 ||
+      strcmp(w, "R") == 0 || strcmp(w, "RR") == 0)
     return CW_TOK_TU;
   if (is_itu_callsign_shape(w, len))
     return CW_TOK_CALL;
@@ -693,13 +699,17 @@ static CwTokKind classify_cw_tok(const char *w, int len) {
 
 static float contest_bigram_bonus(CwTokKind prev, CwTokKind cur) {
   int gen = (atomic_load(&g_ctc_beam_mode) == NN_BEAM_MODE_GENERAL);
-  if (prev == CW_TOK_CQ_TEST && cur == CW_TOK_CALL)
+  if (prev == CW_TOK_CQ_TEST && (cur == CW_TOK_CALL || cur == CW_TOK_DE))
     return gen ? 0.35f : 0.45f;
-  if (prev == CW_TOK_CALL && (cur == CW_TOK_CALL || cur == CW_TOK_RST))
+  if (prev == CW_TOK_DE && cur == CW_TOK_CALL)
+    return 0.45f;
+  if (prev == CW_TOK_CALL &&
+      (cur == CW_TOK_CALL || cur == CW_TOK_RST || cur == CW_TOK_DE))
     return 0.40f;
   if (prev == CW_TOK_RST && (cur == CW_TOK_EXCH || cur == CW_TOK_OTHER))
     return gen ? 0.40f : 0.50f;
-  if (prev == CW_TOK_TU && (cur == CW_TOK_CALL || cur == CW_TOK_CQ_TEST))
+  if (prev == CW_TOK_TU &&
+      (cur == CW_TOK_CALL || cur == CW_TOK_CQ_TEST || cur == CW_TOK_DE))
     return 0.35f;
   return 0.0f;
 }
@@ -767,11 +777,13 @@ static float ctc_prefix_lm_bonus(const char *s, int len) {
     }
     return 0.0f;
   }
-  if (use_scp && wlen >= 3 && calldb_count && calldb_has_prefix &&
-      calldb_count() > 0 && calldb_has_prefix(w))
-    return 0.35f;
+  if (use_scp && wlen >= 2 && calldb_count && calldb_has_prefix &&
+      calldb_count() > 0 && calldb_has_prefix(w)) {
+    int capped = (wlen > 6) ? 6 : wlen;
+    return 0.15f + 0.06f * (float)capped;
+  }
   if (wlen >= 3 && is_itu_callsign_shape(w, wlen))
-    return 0.20f;
+    return 0.22f;
   return 0.0f;
 }
 static float ctc_word_bonus(const char *w, int wlen) {
@@ -798,9 +810,14 @@ static float ctc_word_bonus(const char *w, int wlen) {
     return 0.0f;
   }
   if (use_scp && wlen >= 4 && calldb_exists_or_base(w, wlen))
-    return 1.65f;
-  if (wlen >= 4 && is_itu_callsign_shape(w, wlen))
-    return 0.90f;
+    return 1.70f;
+  if (wlen >= 4 && is_itu_callsign_shape(w, wlen)) {
+    char near_call[16];
+    if (use_scp && calldb_count && calldb_suggest_1char && calldb_count() > 0 &&
+        calldb_suggest_1char(w, near_call, sizeof(near_call)))
+      return 0.75f;
+    return 0.95f;
+  }
   if (wlen <= 4 && is_exchange_number(w, wlen))
     return 0.55f;
   return 0.0f;
