@@ -436,6 +436,7 @@ static void push_kiwi_iq(KiwiSdrSession *k, const uint8_t *pkt, size_t len) {
     k->hist_head = 0;
     k->resamp_pos = 0.0;
     k->iq_phase = 0.0;
+    k->agc_peak = 0.0035;
   }
   if (atomic_load(&k->skip_pkts) > 0) {
     atomic_fetch_sub(&k->skip_pkts, 1);
@@ -1147,6 +1148,7 @@ KiwiSdrSession *kiwisdr_in_start(DecoderState *state) {
   k->gain_idx = 3;
   int max_kiwi_bins = (int)llround(10000.0 / BIN_HZ);
   ma_mutex_lock(&state->state_mutex);
+  state->iq_offset_khz = 0.0;
   if (state->active_bins > max_kiwi_bins || state->active_bins <= 0)
     state->active_bins = max_kiwi_bins;
   snprintf(state->source_name, sizeof(state->source_name),
