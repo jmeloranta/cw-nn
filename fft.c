@@ -93,7 +93,7 @@ double interpolate_subbin_hz(const double *mags, int bin_idx) {
     return bin_to_hz(bin_idx);
   double y0 = log(m0), y1 = log(m1), y2 = log(m2);
   double denom = (y0 - 2.0 * y1 + y2), delta = 0.0;
-  if (fabs(denom) > 1e-9) {
+  if (denom < -1e-9) {
     delta = 0.5 * (y0 - y2) / denom;
     if (delta > 0.5)
       delta = 0.5;
@@ -104,7 +104,12 @@ double interpolate_subbin_hz(const double *mags, int bin_idx) {
 }
 
 double estimate_band_noise(const double *mags, int nbins, double *out_p75) {
-  if (nbins <= 0 || nbins > NUM_BINS)
+  if (!mags || nbins <= 0) {
+    if (out_p75)
+      *out_p75 = 1e-4;
+    return 1e-4;
+  }
+  if (nbins > NUM_BINS)
     nbins = NUM_BINS;
   int step = 2;
   double sorted[NUM_BINS];

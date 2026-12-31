@@ -175,8 +175,8 @@ nn_wpm_data.bin: gen_wpm_data
 train_nn_rerank: train_nn_rerank.c nn_rerank.h
 	$(CC) $(TRAIN_CFLAGS) -o $@ $< -lm
 
-gen_acq_data: gen_acq_data.c nn_acq.h skimmer.h
-	$(CC) $(TRAIN_CFLAGS) -o $@ gen_acq_data.c -lm -lpthread -ldl
+gen_acq_data: gen_acq_data.c fft.c nn_acq.h skimmer.h dsp.h
+	$(CC) $(TRAIN_CFLAGS) -o $@ $(filter %.c,$^) -lm -lpthread -ldl
 
 train_nn_acq: train_nn_acq.c nn_acq.h
 	$(CC) $(TRAIN_CFLAGS) -o $@ $< -lm

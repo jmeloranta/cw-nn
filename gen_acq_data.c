@@ -1,6 +1,7 @@
 #define MA_NO_ENGINE
 #define MINIAUDIO_IMPLEMENTATION
 #include "miniaudio.h"
+#include "dsp.h"
 #include "nn_acq.h"
 #include "skimmer.h"
 #include <math.h>
@@ -278,15 +279,14 @@ int main(int argc, char **argv) {
         }
       }
 
-      /* Compute 16 x 9 Hann-windowed FFT bin magnitudes and normalize by noise
-       * floor */
-      double nf_samples[NN_ACQ_FRAMES * NN_ACQ_BINS];
-      int nf_cnt = 0;
-      double raw_patch[NN_ACQ_FRAMES][NN_ACQ_BINS];
+      /* Compute 16 x 129 band magnitudes and track noise identically to dsp.c */
+      const int band_half = 64;
+      const int band_bins = 2 * band_half + 1;
+      double raw_band[NN_ACQ_FRAMES][2 * 64 + 1];
       for (int t = 0; t < NN_ACQ_FRAMES; t++) {
         int s0 = t * HOP_SIZE;
-        for (int df = -half_b; df <= half_b; df++) {
-          int fft_k = MIN_BIN + center_bin + df;
+        for (int db = -band_half; db <= band_half; db++) {
+          int fft_k = MIN_BIN + center_bin + db;
           double dphi = (2.0 * M_PI * fft_k * SIM_STRIDE) / FFT_SIZE;
           double wsr = cos(dphi), wsi = -sin(dphi), wr = 1.0, wi = 0.0;
           double re = 0.0, im = 0.0;
@@ -298,22 +298,38 @@ int main(int argc, char **argv) {
             wi = wr * wsi + wi * wsr;
             wr = nwr;
           }
-          double m = hypot(re, im) * SIM_STRIDE;
-          raw_patch[t][df + half_b] = m;
-          if (abs(df) >= 2)
-            nf_samples[nf_cnt++] = m;
+          raw_band[t][db + band_half] = hypot(re, im) * SIM_STRIDE;
         }
       }
-      qsort(nf_samples, (size_t)nf_cnt, sizeof(double), compare_doubles);
-      double nf = nf_samples[(nf_cnt * 45) / 100];
-      if (nf < 1e-4)
-        nf = 1e-4;
+
+      double avg_nf = 0.0;
+      double local_nf[2 * 64 + 1] = {0};
+      double inst_local[2 * 64 + 1] = {0};
       for (int t = 0; t < NN_ACQ_FRAMES; t++) {
-        for (int f = 0; f < NN_ACQ_BINS; f++) {
-          double snr = raw_patch[t][f] / nf;
+        double inst_nf = estimate_band_noise(raw_band[t], band_bins, NULL);
+        if ((t & 3) == 0)
+          estimate_local_band_noise(raw_band[t], inst_local, band_bins, inst_nf);
+        if (t == 0) {
+          avg_nf = inst_nf;
+          memcpy(local_nf, inst_local, sizeof(local_nf));
+        } else {
+          double g_alpha = (inst_nf < avg_nf) ? 0.15 : 0.015;
+          avg_nf = (1.0 - g_alpha) * avg_nf + g_alpha * inst_nf;
+          double max_local_nf = avg_nf * 2.2;
+          for (int b = 0; b < band_bins; b++) {
+            double alpha = (inst_local[b] < local_nf[b]) ? 0.15 : 0.015;
+            local_nf[b] = (1.0 - alpha) * local_nf[b] + alpha * inst_local[b];
+            if (local_nf[b] > max_local_nf)
+              local_nf[b] = max_local_nf;
+          }
+        }
+        for (int df = -half_b; df <= half_b; df++) {
+          int b = band_half + df;
+          double safe_nf = (local_nf[b] > 1e-6) ? local_nf[b] : 1e-6;
+          double snr = raw_band[t][b] / safe_nf;
           if (snr > 25.0)
             snr = 25.0;
-          recs[n].patch[t][f] = (float)log1p(snr);
+          recs[n].patch[t][df + half_b] = (float)log1p(snr);
         }
       }
       /* Simulate adjacent guard-band masking on outer columns in 35% of patches
