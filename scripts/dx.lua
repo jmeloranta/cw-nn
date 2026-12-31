@@ -110,7 +110,9 @@ function extract_spots(ctx)
 
       local cand = tokens[idx]
       local nxt = tokens[idx + 1]
-      if cand and not in_scp(cand) and nxt and is_spot_call(nxt) and in_scp(nxt) then
+      local nxt2 = tokens[idx + 2]
+      if cand and nxt and cand ~= nxt and is_spot_call(nxt) and in_scp(nxt) and
+          (not in_scp(cand) or (nxt2 ~= nil and (DX_END[nxt2] == true or nxt2 == nxt))) then
         idx = idx + 1
         cand = nxt
         nxt = tokens[idx + 1]
