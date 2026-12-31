@@ -71,7 +71,7 @@ all: $(TARGET)
 
 export-ctc: train_nn_ctc
 	mkdir -p weights
-	./train_nn_ctc --export-ctc weights/contest.ctc
+	if [ -f nn_ctc_weights.ctc ]; then cp -f nn_ctc_weights.ctc weights/contest.ctc; else ./train_nn_ctc --export-ctc weights/contest.ctc; fi
 
 $(TARGET): $(OBJS)
 	$(CC) -o $@ $(OBJS) $(LDFLAGS)

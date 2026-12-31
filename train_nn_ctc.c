@@ -1106,9 +1106,15 @@ int main(int argc, char **argv) {
               continue;
             int nf =
                 (r->n_frames > CTC_MAX_FRAMES) ? CTC_MAX_FRAMES : r->n_frames;
+            int shift = (nf + 4 <= CTC_MAX_FRAMES)
+                            ? (int)(rng_next(&lrng) % 5u)
+                            : 0;
+            if (shift > 0)
+              memset(jframes, 0, (size_t)shift * sizeof(jframes[0]));
             for (int t = 0; t < nf; t++)
               for (int c = 0; c < NN_CTC_FEAT_DIM; c++)
-                jframes[t][c] = r->frames[t][c] + rand_n(&lrng) * 0.008f;
+                jframes[t + shift][c] = r->frames[t][c] + rand_n(&lrng) * 0.008f;
+            nf += shift;
             float phi_c = ((float)(rng_next(&lrng) & 0xFFFFFFu) / 16777216.0f) *
                           6.2831853f;
             float cc = cosf(phi_c), sc_p = sinf(phi_c);
