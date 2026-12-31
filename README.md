@@ -289,9 +289,6 @@ make check-all
 # Run Weak-DX QSB/flutter benchmark (compares NN vs Viterbi on tests/test_dx.wav)
 make USE_GGML=1 dx-test
 
-# Run Weak-DX QSB/flutter benchmark (compares NN vs Viterbi on tests/test_dx.wav)
-make USE_GGML=1 dx-test
-
 # Run full-band 48 kHz IARU contest capture checks (--iq-offset -24)
 make iaru-fullband-test
 make USE_GGML=1 nn-iaru-fullband-test
