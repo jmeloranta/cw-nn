@@ -193,16 +193,8 @@ int wav_worker_prepare(AudioSession *sess) {
 
   ma_mutex_lock(&sess->state->state_mutex);
   if (sess->state->dial_khz > 0.0) {
-    if (sess->state->iq_mode && !is_kiwi_cap &&
-        sess->state->dial_khz > IF_CENTER_KHZ) {
-      int ab = (sess->state->active_bins >= 160 &&
-                sess->state->active_bins <= NUM_BINS)
-                   ? sess->state->active_bins
-                   : 413;
-      double vis_center_khz =
-          0.5 * (bin_to_hz(0) + bin_to_hz(ab - 1)) / 1000.0;
-      sess->state->dial_khz += sess->state->iq_offset_khz - vis_center_khz;
-    }
+    if (sess->state->iq_mode && sess->state->dial_khz > IF_CENTER_KHZ)
+      sess->state->dial_khz += sess->state->iq_offset_khz - IF_CENTER_KHZ;
   } else {
     sess->state->dial_khz = prev_dial;
   }

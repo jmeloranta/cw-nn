@@ -265,9 +265,10 @@ int ann_extract_wav(DecoderState *state, const char *wav_path,
       for (int i = 0; i < n_items; i++) {
         if (items[i].extracted)
           continue;
-        double target_hz = items[i].audio_hz;
-        if (target_hz <= 0.0 && items[i].rf_khz > 0.0 && state->dial_khz > 0.0)
-          target_hz = (items[i].rf_khz - state->dial_khz) * 1000.0;
+        double target_hz =
+            (items[i].rf_khz > 0.0 && state->dial_khz > 0.0)
+                ? ((items[i].rf_khz - state->dial_khz) * 1000.0)
+                : items[i].audio_hz;
         if (target_hz <= 0.0)
           continue;
 
