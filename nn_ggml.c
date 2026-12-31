@@ -376,6 +376,8 @@ int nn_ggml_upload_weights(const float *blob, size_t n_floats) {
 
   g_weight_buf = ggml_backend_alloc_ctx_tensors(g_weight_ctx, g_backend);
   if (!g_weight_buf) {
+    ggml_free(g_weight_ctx);
+    g_weight_ctx = NULL;
     fprintf(stderr, "[GGML] Weight tensor allocation failed — falling back to CPU\n");
     pthread_mutex_unlock(&g_ggml_lock);
     return 0;
@@ -417,9 +419,12 @@ int nn_ggml_upload_weights(const float *blob, size_t n_floats) {
   SET_T(w_wcls, net->wcls);
   SET_T(w_bcls, net->bcls);
 
-  g_weights_ready = build_eval_slot(&g_slot1, 1) &&
-                    build_eval_slot(&g_slot2, 2) &&
-                    build_eval_slot(&g_slot64, NN_GGML_MAX_BATCH);
+  int ok1 = build_eval_slot(&g_slot1, 1);
+  if (ok1) {
+    (void)build_eval_slot(&g_slot2, 2);
+    (void)build_eval_slot(&g_slot64, NN_GGML_MAX_BATCH);
+  }
+  g_weights_ready = ok1;
   if (!g_weights_ready)
     fprintf(stderr, "[GGML] Eval graph setup failed — falling back to CPU\n");
   pthread_mutex_unlock(&g_ggml_lock);
