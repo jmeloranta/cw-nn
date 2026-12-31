@@ -44,7 +44,7 @@ static inline double sdr_vis_center_khz(const DecoderState *st) {
 #define KIWI_CENTER_OFFSET_KHZ 5.0
 #define KIWI_AUDIO_IF_KHZ 1.5
 #define DEFAULT_USER_KHZ 7020.0
-#define SINC_TAPS 16
+#define SINC_TAPS 64
 #define SINC_HALF (SINC_TAPS / 2)
 
 struct KiwiSdrSession {
@@ -58,6 +58,8 @@ struct KiwiSdrSession {
   double fs_hz, resamp_pos, iq_phase, agc_peak;
   double i_hist[SINC_TAPS], q_hist[SINC_TAPS];
   int hist_head;
+  double poly_fs_hz;
+  float poly[64][SINC_TAPS];
   double last_user_khz;
   float ring[RING_CAP];
   atomic_uint r_head, r_tail;
@@ -394,9 +396,7 @@ static void push_kiwi_iq(KiwiSdrSession *k, const uint8_t *pkt, size_t len) {
   if (k->has_seq) {
     if (seq != k->last_seq + 1u) {
       k->pkt_drops++;
-      memset(k->i_hist, 0, sizeof(k->i_hist));
-      memset(k->q_hist, 0, sizeof(k->q_hist));
-      atomic_store(&k->fade_rem, 240);
+      atomic_store(&k->fade_rem, 1920);
       fprintf(stderr, "[KIWISDR] Seq drop: %u -> %u\n", k->last_seq, seq);
     }
     double gap_ms = (double)(t_ns - k->last_pkt_ns) * 1e-6;
@@ -419,8 +419,20 @@ static void push_kiwi_iq(KiwiSdrSession *k, const uint8_t *pkt, size_t len) {
   size_t pairs = (len - 20) / 4;
   float iq_up[2048], mono[1024];
   uint32_t out_n = 0;
-  double fc = 5200.0 / ((k->fs_hz > 1000.0) ? k->fs_hz : 12000.0);
-  double step = k->fs_hz / (double)SAMPLE_RATE;
+  double cur_fs = (k->fs_hz > 1000.0) ? k->fs_hz : 12000.0;
+  if (fabs(cur_fs - k->poly_fs_hz) > 0.01) {
+    double fc = 5200.0 / cur_fs;
+    if (fc > 0.45)
+      fc = 0.45;
+    double tmp[SINC_TAPS];
+    for (int ph = 0; ph < 64; ph++) {
+      compute_sinc_weights((double)ph / 64.0, fc, tmp, SINC_TAPS);
+      for (int m = 0; m < SINC_TAPS; m++)
+        k->poly[ph][m] = (float)tmp[m];
+    }
+    k->poly_fs_hz = cur_fs;
+  }
+  double step = cur_fs / (double)SAMPLE_RATE;
   for (size_t i = 0; i < pairs; i++) {
     int16_t ir =
         (int16_t)(((uint16_t)pcm[4 * i] << 8) | (uint16_t)pcm[4 * i + 1]);
@@ -430,12 +442,16 @@ static void push_kiwi_iq(KiwiSdrSession *k, const uint8_t *pkt, size_t len) {
     k->i_hist[k->hist_head] = (double)ir * (1.0 / 32768.0);
     k->q_hist[k->hist_head] = (double)qr * (1.0 / 32768.0);
     while (k->resamp_pos < 1.0) {
-      double weights[SINC_TAPS];
-      compute_sinc_weights(k->resamp_pos, fc, weights, SINC_TAPS);
+      int ph = (int)(k->resamp_pos * 64.0);
+      if (ph < 0)
+        ph = 0;
+      else if (ph >= 64)
+        ph = 63;
+      const float *weights = k->poly[ph];
       double i_acc = 0.0, q_acc = 0.0;
       for (int m = 0; m < SINC_TAPS; m++) {
         int idx = (k->hist_head - (SINC_TAPS - 1) + m) & (SINC_TAPS - 1);
-        double w = weights[m];
+        double w = (double)weights[m];
         i_acc += k->i_hist[idx] * w;
         q_acc += k->q_hist[idx] * w;
       }
@@ -459,13 +475,15 @@ static void push_kiwi_iq(KiwiSdrSession *k, const uint8_t *pkt, size_t len) {
 }
 
 static void *kiwisdr_playout(void *p) {
+  enum { PLAY_CHUNK = 2048 };
   KiwiSdrSession *k = (KiwiSdrSession *)p;
-  float blk[HOP_SIZE] = {0};
+  float blk[PLAY_CHUNK] = {0};
   double step_ms = ((double)HOP_SIZE / SAMPLE_RATE) * 1000.0;
   int primed = 0;
-  const unsigned int target_fill = (unsigned int)SAMPLE_RATE;
+  const unsigned int target_fill = (unsigned int)(SAMPLE_RATE * 55 / 100);
+  const unsigned int resume_fill = (unsigned int)(SAMPLE_RATE * 20 / 100);
   uint64_t next_ns = now_ns();
-  double base_dt_ns = (double)HOP_SIZE * 1e9 / SAMPLE_RATE;
+  double base_dt_ns = (double)PLAY_CHUNK * 1e9 / SAMPLE_RATE;
   while (!atomic_load(&k->stop_flag)) {
     unsigned int h = atomic_load_explicit(&k->r_head, memory_order_acquire),
                  t = atomic_load_explicit(&k->r_tail, memory_order_relaxed);
@@ -484,24 +502,29 @@ static void *kiwisdr_playout(void *p) {
       primed = 1;
       next_ns = now_ns();
     }
-    if (avail < HOP_SIZE) {
+    if (avail < PLAY_CHUNK) {
       k->underruns++;
-      primed = 0;
       atomic_store(&k->fade_rem, 1920);
-      usleep(2000);
+      while (!atomic_load(&k->stop_flag) && !atomic_load(&k->flush_req)) {
+        unsigned int h2 = atomic_load_explicit(&k->r_head, memory_order_acquire);
+        unsigned int t2 = atomic_load_explicit(&k->r_tail, memory_order_relaxed);
+        if ((h2 - t2) >= resume_fill)
+          break;
+        usleep(3000);
+      }
       next_ns = now_ns();
       continue;
     }
-    for (uint32_t i = 0; i < HOP_SIZE; i++)
+    for (uint32_t i = 0; i < PLAY_CHUNK; i++)
       blk[i] = k->ring[(t + i) & RING_MASK];
-    atomic_store_explicit(&k->r_tail, t + HOP_SIZE, memory_order_release);
-    audio_process_chunk(k->state, blk, HOP_SIZE, step_ms);
+    atomic_store_explicit(&k->r_tail, t + PLAY_CHUNK, memory_order_release);
+    audio_process_chunk(k->state, blk, PLAY_CHUNK, step_ms);
     double err = ((double)avail - (double)target_fill) / (double)target_fill;
     if (err > 1.0)
       err = 1.0;
     else if (err < -1.0)
       err = -1.0;
-    next_ns += (uint64_t)(base_dt_ns * (1.0 - 0.005 * err));
+    next_ns += (uint64_t)(base_dt_ns * (1.0 - 0.025 * err));
     uint64_t cur = now_ns();
     if (next_ns > cur)
       usleep((useconds_t)((next_ns - cur) / 1000ull));

@@ -16,7 +16,7 @@
 #define MON_DECIM (SAMPLE_RATE / MON_RATE)
 #define MON_PITCH_HZ 650.0
 #define MON_PREFILL 24000    /* 500 ms initial jitter buffer at 48 kHz */
-#define MON_REBUFFER 4800    /* 100 ms recovery cushion after underrun */
+#define MON_REBUFFER 1920    /* 40 ms (1 period) recovery cushion after underrun */
 #define MON_LOW_WATER 12000  /* 250 ms: gently expand to prevent drain */
 #define MON_HIGH_WATER 36000 /* 750 ms: gently contract to prevent lag */
 
@@ -281,14 +281,15 @@ static void mon_process_block(const float *samples, unsigned int frame_count) {
 
       unsigned int used = h - t;
       double rate_step = 1.0;
-      if (started == 1) {
+      if (started >= 1) {
         double target = 24000.0;
         double err = (target - (double)used) / target;
         if (err > 1.0)
           err = 1.0;
         if (err < -1.0)
           err = -1.0;
-        rate_step = 1.0 - ((err > 0.0 ? 0.004 : 0.002) * err);
+        double gain = (err > 0.35) ? 0.015 : ((err > 0.0) ? 0.006 : 0.004);
+        rate_step = 1.0 - (gain * err);
       }
 
       while (resamp_phase < 1.0) {
