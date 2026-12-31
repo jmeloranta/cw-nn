@@ -44,7 +44,7 @@ local PREFIX_ZONES = {
   AE = { [3] = true, [4] = true, [5] = true },
   AF = { [3] = true, [4] = true, [5] = true },
   AG = { [3] = true, [4] = true, [5] = true },
-  AH = { [3] = true, [4] = true, [5] = true },
+  AH = { [31] = true }, KH7 = { [31] = true }, NH7 = { [31] = true }, WH7 = { [31] = true },
   AI = { [3] = true, [4] = true, [5] = true },
   AJ = { [3] = true, [4] = true, [5] = true },
   AK = { [3] = true, [4] = true, [5] = true },

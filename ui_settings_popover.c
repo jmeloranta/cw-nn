@@ -1,3 +1,4 @@
+#include "dsp.h"
 #include "calldb.h"
 #include "config.h"
 #include "lua_post.h"
@@ -88,11 +89,19 @@ static void on_vfo_spin_changed(GtkSpinButton *spin, gpointer user_data) {
   if (!tb || tb->updating || !tb->state)
     return;
   double khz = gtk_spin_button_get_value(spin);
-  if (tb->state->rtlsdr_mode && tb->session) {
+  if ((tb->state->rtlsdr_mode || tb->state->rtltcp_mode ||
+       tb->state->kiwisdr_mode || tb->state->spyserver_mode) &&
+      tb->session) {
     audio_session_set_freq_khz(tb->session, khz);
   } else {
     ma_mutex_lock(&tb->state->state_mutex);
-    tb->state->dial_khz = khz;
+    int ab = (tb->state->active_bins >= 160 && tb->state->active_bins <= NUM_BINS)
+                 ? tb->state->active_bins
+                 : 413;
+    double vis_c = tb->state->iq_mode
+                       ? (0.5 * (bin_to_hz(0) + bin_to_hz(ab - 1)) / 1000.0)
+                       : IF_CENTER_KHZ;
+    tb->state->dial_khz = (khz > vis_c) ? (khz - vis_c) : khz;
     ma_mutex_unlock(&tb->state->state_mutex);
   }
   save_ui_config(tb);
@@ -350,7 +359,12 @@ static void sync_settings_popover(UiToolbar *tb) {
   gtk_check_button_set_active(GTK_CHECK_BUTTON(tb->strict_check), strict != 0);
   if (tb->nb_level_spin)
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(tb->nb_level_spin), nb_thr);
-  gtk_spin_button_set_value(GTK_SPIN_BUTTON(tb->vfo_spin), dial);
+  int vis_ab = (bins >= 160 && bins <= NUM_BINS) ? bins : 413;
+  double vis_c = st->iq_mode
+                     ? (0.5 * (bin_to_hz(0) + bin_to_hz(vis_ab - 1)) / 1000.0)
+                     : IF_CENTER_KHZ;
+  gtk_spin_button_set_value(GTK_SPIN_BUTTON(tb->vfo_spin),
+                            (dial > 0.0) ? (dial + vis_c) : 0.0);
   if (bins > 0)
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(tb->width_spin),
                               ((bins + MIN_BIN - 1) * BIN_HZ) / 1000.0);

@@ -69,7 +69,7 @@ static void write_wav_header(FILE *fp, uint32_t sample_rate, uint16_t channels,
 static void format_rec_filename(const char *src, int is_iq, double center_khz,
                                 const char *ts, char *buf, size_t sz) {
   if (center_khz > 10.0) {
-    snprintf(buf, sz, "cwcap_%s_%s_%.0fkHz_%s.wav", src, is_iq ? "iq" : "mono",
+    snprintf(buf, sz, "cwcap_%s_%s_%.1fkHz_%s.wav", src, is_iq ? "iq" : "mono",
              center_khz, ts);
   } else {
     snprintf(buf, sz, "cwcap_%s_%s_%s.wav", src, is_iq ? "iq" : "mono", ts);
