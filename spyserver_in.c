@@ -63,6 +63,7 @@ enum {
   SPYSERVER_STREAM_MODE_IQ_ONLY = 1,
   SPYSERVER_STREAM_FORMAT_UINT8 = 1,
   SPYSERVER_STREAM_FORMAT_INT16 = 2,
+  SPYSERVER_STREAM_FORMAT_INT24 = 3,
   SPYSERVER_STREAM_FORMAT_FLOAT = 4
 };
 
@@ -71,6 +72,7 @@ enum {
   SPYSERVER_MSG_CLIENT_SYNC = 1,
   SPYSERVER_MSG_UINT8_IQ = 100,
   SPYSERVER_MSG_INT16_IQ = 101,
+  SPYSERVER_MSG_INT24_IQ = 102,
   SPYSERVER_MSG_FLOAT_IQ = 103
 };
 
@@ -671,7 +673,8 @@ static int spyserver_connect_and_init(SpyServerSession *spy) {
   uint32_t init_msg_fmt =
       (spy->iq_format == SPYSERVER_STREAM_FORMAT_FLOAT)
           ? SPYSERVER_MSG_FLOAT_IQ
-          : ((spy->iq_format == SPYSERVER_STREAM_FORMAT_INT16)
+          : ((spy->iq_format == SPYSERVER_STREAM_FORMAT_INT16 ||
+              spy->iq_format == SPYSERVER_STREAM_FORMAT_INT24)
                  ? SPYSERVER_MSG_INT16_IQ
                  : SPYSERVER_MSG_UINT8_IQ);
   atomic_store_explicit(&spy->ring_fmt, init_msg_fmt, memory_order_relaxed);
@@ -695,9 +698,9 @@ static int spyserver_connect_and_init(SpyServerSession *spy) {
           : 7020.0;
   int init_gain = spy->state->spyserver_gain;
   ma_mutex_unlock(&spy->state->state_mutex);
-  spy_set_setting(spy, SPYSERVER_SETTING_STREAMING_ENABLED, 1);
   spyserver_in_set_gain_index(spy, init_gain);
   spyserver_in_set_freq_khz(spy, user_khz);
+  spy_set_setting(spy, SPYSERVER_SETTING_STREAMING_ENABLED, 1);
   spy_set_status(spy, "Connected: SpyServer %s (%.0f kSPS)", spy->host_spec,
                  spy->fs_hz / 1000.0);
   return 0;
@@ -824,9 +827,11 @@ static void *spyserver_net_worker(void *p) {
 
         if (retry_tune) {
           pthread_mutex_lock(&spy->tx_lock);
-          if (spy->sock_fd >= 0 && spy->target_hz == target_hz)
+          if (spy->sock_fd >= 0 && spy->target_hz == target_hz) {
             spy_set_setting_locked(spy, SPYSERVER_SETTING_IQ_FREQUENCY,
                                    target_hz);
+            spy_set_setting_locked(spy, SPYSERVER_SETTING_STREAMING_ENABLED, 1);
+          }
           pthread_mutex_unlock(&spy->tx_lock);
         }
 
@@ -847,6 +852,22 @@ static void *spyserver_net_worker(void *p) {
           }
           ma_mutex_unlock(&spy->state->state_mutex);
         }
+      } else if (msg_type == SPYSERVER_MSG_INT24_IQ && hdr.BodySize >= 6) {
+        if (have_seq && hdr.SequenceNumber != expected_seq)
+          fprintf(stderr, "[SPYSERVER] Dropped %u IQ frames\n",
+                  hdr.SequenceNumber - expected_seq);
+        expected_seq = hdr.SequenceNumber + 1;
+        have_seq = 1;
+        uint32_t pairs = hdr.BodySize / 6u;
+        int16_t *s16 = (int16_t *)body;
+        for (uint32_t p = 0; p < pairs; p++) {
+          const uint8_t *src = body + p * 6u;
+          s16[2u * p] = (int16_t)((uint16_t)src[1] | ((uint16_t)src[2] << 8));
+          s16[2u * p + 1u] = (int16_t)((uint16_t)src[4] | ((uint16_t)src[5] << 8));
+        }
+        if (gain_flags < 31u)
+          atomic_store_explicit(&spy->gain_flags, gain_flags, memory_order_relaxed);
+        iq_ring_push(spy, body, pairs * 4u, SPYSERVER_MSG_INT16_IQ);
       } else if ((msg_type == SPYSERVER_MSG_FLOAT_IQ &&
                   hdr.BodySize >= 8) ||
                  (msg_type == SPYSERVER_MSG_INT16_IQ &&
@@ -866,6 +887,9 @@ static void *spyserver_net_worker(void *p) {
         if (gain_flags < 31u)
           atomic_store_explicit(&spy->gain_flags, gain_flags, memory_order_relaxed);
         iq_ring_push(spy, body, aligned, msg_type);
+      } else if (msg_type != 2u) {
+        fprintf(stderr, "[SPYSERVER] Unhandled msg_type=%u (body=%u bytes)\n",
+                msg_type, hdr.BodySize);
       }
     }
 
