@@ -353,6 +353,7 @@ void kiwisdr_in_set_freq_khz(KiwiSdrSession *kiwi, double user_khz) {
   snprintf(cmd, sizeof(cmd), "SET mod=iq low_cut=-5000 high_cut=5000 freq=%.3f",
            rf_khz);
   ws_send_text(kiwi, &kiwi->sock_fd, cmd);
+  ws_send_text(kiwi, &kiwi->sock_fd, "SET compression=0");
   if (has_wf) {
     snprintf(cmd, sizeof(cmd), "SET zoom=8 cf=%.3f", rf_khz);
     ws_send_text(kiwi, &kiwi->wf_fd, cmd);
@@ -423,6 +424,9 @@ static void ring_push(KiwiSdrSession *k, float *s, uint32_t n) {
 }
 
 static void push_kiwi_iq(KiwiSdrSession *k, const uint8_t *pkt, size_t len) {
+  if ((pkt[3] & 0x10u) && k->pkts_rx == 0)
+    fprintf(stderr, "[KIWISDR] Warning: compressed SND packet (flags=0x%02x)\n",
+            pkt[3]);
   if (!(pkt[3] & 0x08u) || len <= 20 || ((len - 20) & 3u) != 0)
     return;
 
