@@ -146,6 +146,7 @@ struct SpyServerSession {
   int decim_ready;
   uint32_t can_control;
   uint32_t dev_center_hz;
+  uint32_t cur_iq_hz;
   uint32_t min_iq_hz;
   uint32_t max_iq_hz;
   SdrPolyDecimator decim;
@@ -325,6 +326,9 @@ void spyserver_in_set_freq_khz(SpyServerSession *spy, double user_khz) {
     }
   }
   memset(spy->state->acq_accum, 0, sizeof(spy->state->acq_accum));
+  spy->state->avg_noise_floor = 0.0;
+  memset(spy->state->local_noise_floor, 0, sizeof(spy->state->local_noise_floor));
+  spy->state->dyn_squelch_offset = 0.0;
   spy->state->spot_count = 0;
   spy->state->dial_khz = user_khz + iq_off_khz - sdr_vis_center_khz(spy->state);
   ma_mutex_unlock(&spy->state->state_mutex);
@@ -754,9 +758,13 @@ static void *spyserver_net_worker(void *p) {
         spy->can_control = sync->CanControl;
         if ((first_sync || prev_control == 0) && sync->CanControl != 0)
           spy->sync_retries = 0;
+        uint32_t prev_iq_hz = spy->cur_iq_hz;
         spy->dev_center_hz = sync->DeviceCenterFrequency;
+        spy->cur_iq_hz = sync->IQCenterFrequency;
         spy->min_iq_hz = sync->MinimumIQCenterFrequency;
         spy->max_iq_hz = sync->MaximumIQCenterFrequency;
+        int iq_jumped = (sync->IQCenterFrequency > 0 && prev_iq_hz > 0 &&
+                         abs((int)sync->IQCenterFrequency - (int)prev_iq_hz) > 2000);
         uint32_t target_hz = spy->target_hz;
         double wanted_edge = spy->wanted_edge_khz;
         int in_range = (target_hz >= sync->MinimumIQCenterFrequency &&
@@ -785,6 +793,27 @@ static void *spyserver_net_worker(void *p) {
                                                                : actual_iq_khz);
         }
         pthread_mutex_unlock(&spy->tx_lock);
+        if (iq_jumped) {
+          pthread_mutex_lock(&spy->ring_lock);
+          uint32_t rh = atomic_load_explicit(&spy->ring_head, memory_order_acquire);
+          atomic_store_explicit(&spy->ring_tail, rh, memory_order_release);
+          pthread_mutex_unlock(&spy->ring_lock);
+          ma_mutex_lock(&spy->state->state_mutex);
+          for (int i = 0; i < MAX_STATIONS; i++) {
+            if (spy->state->stations[i].active) {
+              flush_station_log(spy->state, &spy->state->stations[i]);
+              spy->state->stations[i].active = 0;
+            }
+          }
+          memset(spy->state->acq_accum, 0, sizeof(spy->state->acq_accum));
+          memset(spy->state->acq_tf_ring, 0, sizeof(spy->state->acq_tf_ring));
+          memset(spy->state->display_spectrum, 0, sizeof(spy->state->display_spectrum));
+          spy->state->avg_noise_floor = 0.0;
+          memset(spy->state->local_noise_floor, 0, sizeof(spy->state->local_noise_floor));
+          spy->state->dyn_squelch_offset = 0.0;
+          spy->state->spot_count = 0;
+          ma_mutex_unlock(&spy->state->state_mutex);
+        }
 
         fprintf(stderr,
                 "[SPYSERVER] SYNC: control=%u, dev=%u Hz, iq=%u Hz (range "

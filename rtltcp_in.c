@@ -169,6 +169,9 @@ void rtltcp_in_set_freq_khz(RtlTcpSession *tcp, double user_khz) {
     }
   }
   memset(tcp->state->acq_accum, 0, sizeof(tcp->state->acq_accum));
+  tcp->state->avg_noise_floor = 0.0;
+  memset(tcp->state->local_noise_floor, 0, sizeof(tcp->state->local_noise_floor));
+  tcp->state->dyn_squelch_offset = 0.0;
   tcp->state->spot_count = 0;
   tcp->state->dial_khz = user_khz + tcp->state->iq_offset_khz - sdr_vis_center_khz(tcp->state);
   double up_khz = tcp->state->upconverter_khz;

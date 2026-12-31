@@ -608,11 +608,20 @@ void acquire_new_stations(DecoderState *state, double *residual_mags,
   double rel_floor = res_max * 0.012;
   if (rel_floor < band_max_mag * 0.0018)
     rel_floor = band_max_mag * 0.0018;
+  if (rel_floor < state->avg_noise_floor * 3.5)
+    rel_floor = state->avg_noise_floor * 3.5;
   double sql_scale = effective_sql / 3.8;
   const double min_mag = 0.008;
   const int fail_cd = 350;
 
-  for (int attempt = 0; attempt < MAX_STATIONS; attempt++) {
+  int unverified_active = 0;
+  for (int j = 0; j < MAX_STATIONS; j++)
+    if (state->stations[j].active && !state->stations[j].verified)
+      unverified_active++;
+  if (unverified_active >= 6)
+    return;
+
+  for (int attempt = 0; attempt < MAX_STATIONS && unverified_active < 6; attempt++) {
     double best_score = 0.0;
     int peak_bin = find_best_peak_bin(state, residual_mags, bin_cooldown, nbins,
                                       rel_floor, sql_scale, &best_score);
@@ -626,6 +635,8 @@ void acquire_new_stations(DecoderState *state, double *residual_mags,
       init_tracker(st, state->next_track_id++, peak_bin, residual_mags);
       st->last_frame_snr = best_score;
       replay_pretrigger_history(state, st, peak_mag, step_ms, effective_sql);
+      if (st->active && !st->verified)
+        unverified_active++;
       if (!st->active) {
         for (int d = -3; d <= 3; d++) {
           int cb = peak_bin + d;

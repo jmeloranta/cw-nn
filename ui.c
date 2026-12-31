@@ -20,6 +20,7 @@ typedef struct {
   UiSpectrum *spectrum;
   GtkWidget *window;
   GtkWidget *spot_label;
+  GtkWidget *trk_label;
   GtkWidget *nb_label;
   guint tick_id;
   int shutting_down;
@@ -29,6 +30,8 @@ typedef struct {
   char last_spot[96];
   unsigned long last_nb;
   int last_nb_on;
+  int last_ver;
+  int last_unver;
 } SkimmerAppCtx;
 
 static SkimmerAppCtx g_ctx;
@@ -66,6 +69,7 @@ static gboolean on_ui_tick(gpointer user_data) {
   unsigned long cur_nb = 0;
   int cur_nb_on = 1;
   int cur_bins = 0;
+  int cur_ver = 0, cur_unver = 0;
 
   ma_mutex_lock(&g_ctx.state->state_mutex);
   ui_toolbar_update(g_ctx.toolbar);
@@ -77,6 +81,14 @@ static gboolean on_ui_tick(gpointer user_data) {
   cur_nb = g_ctx.state->nb_blanked_frames;
   cur_nb_on = g_ctx.state->noise_blanker;
   cur_bins = g_ctx.state->active_bins;
+  for (int i = 0; i < MAX_STATIONS; i++) {
+    if (g_ctx.state->stations[i].active) {
+      if (g_ctx.state->stations[i].verified)
+        cur_ver++;
+      else
+        cur_unver++;
+    }
+  }
   ma_mutex_unlock(&g_ctx.state->state_mutex);
 
   update_window_title(cur_bins);
@@ -84,6 +96,13 @@ static gboolean on_ui_tick(gpointer user_data) {
   if (strcmp(g_ctx.last_spot, spot_copy) != 0) {
     gtk_label_set_text(GTK_LABEL(g_ctx.spot_label), spot_copy);
     snprintf(g_ctx.last_spot, sizeof(g_ctx.last_spot), "%s", spot_copy);
+  }
+  if (g_ctx.last_ver != cur_ver || g_ctx.last_unver != cur_unver) {
+    char trk_buf[32];
+    snprintf(trk_buf, sizeof(trk_buf), "Trk: %dV/%dU", cur_ver, cur_unver);
+    gtk_label_set_text(GTK_LABEL(g_ctx.trk_label), trk_buf);
+    g_ctx.last_ver = cur_ver;
+    g_ctx.last_unver = cur_unver;
   }
   if (g_ctx.last_nb != cur_nb || g_ctx.last_nb_on != cur_nb_on) {
     char nb_buf[48];
@@ -189,6 +208,12 @@ static void on_app_activate(GtkApplication *app, gpointer user_data) {
   gtk_label_set_ellipsize(GTK_LABEL(g_ctx.spot_label), PANGO_ELLIPSIZE_END);
   gtk_box_append(GTK_BOX(status_bar), g_ctx.spot_label);
 
+  g_ctx.trk_label = gtk_label_new("Trk: 0V/0U");
+  gtk_label_set_width_chars(GTK_LABEL(g_ctx.trk_label), 12);
+  gtk_label_set_max_width_chars(GTK_LABEL(g_ctx.trk_label), 12);
+  gtk_label_set_xalign(GTK_LABEL(g_ctx.trk_label), 1.0f);
+  gtk_box_append(GTK_BOX(status_bar), g_ctx.trk_label);
+
   g_ctx.nb_label = gtk_label_new("NB Blanked: 0");
   gtk_label_set_width_chars(GTK_LABEL(g_ctx.nb_label), 18);
   gtk_label_set_max_width_chars(GTK_LABEL(g_ctx.nb_label), 18);
@@ -208,6 +233,8 @@ int run_gtk_ui(DecoderState *state, AudioSession *session) {
   g_ctx.session = session;
   g_ctx.last_nb = (unsigned long)-1;
   g_ctx.last_nb_on = -1;
+  g_ctx.last_ver = -1;
+  g_ctx.last_unver = -1;
 
   GtkApplication *app =
       gtk_application_new("org.hamradio.cwskimmer", G_APPLICATION_NON_UNIQUE);

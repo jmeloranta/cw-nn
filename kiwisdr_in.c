@@ -282,6 +282,9 @@ void kiwisdr_in_set_freq_khz(KiwiSdrSession *kiwi, double user_khz) {
         kiwi->state->stations[i].active = 0;
       }
     memset(kiwi->state->acq_accum, 0, sizeof(kiwi->state->acq_accum));
+    kiwi->state->avg_noise_floor = 0.0;
+    memset(kiwi->state->local_noise_floor, 0, sizeof(kiwi->state->local_noise_floor));
+    kiwi->state->dyn_squelch_offset = 0.0;
     kiwi->state->spot_count = 0;
     kiwi->state->dial_khz = new_dial;
   }
