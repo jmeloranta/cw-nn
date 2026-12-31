@@ -22,11 +22,15 @@ const char *encode_symbol(char c);
 #endif
 
 #if __has_include("nn_ctc_weights.h")
+#define NN_CTC_BLOB NN_CTC_RAW_BLOB
 #include "nn_ctc_weights.h"
+#undef NN_CTC_BLOB
 #if !defined(NN_CTC_WEIGHTS_VERSION) || NN_CTC_WEIGHTS_VERSION != 11
 #warning                                                                       \
     "nn_ctc_weights.h is out of date — disabling CTC NN (run 'make train-ctc')"
 #define NN_DISABLE_STALE_CTC 1
+#else
+#define NN_CTC_BLOB NN_CTC_RAW_BLOB
 #endif
 #else
 #define NN_DISABLE_STALE_CTC 1
