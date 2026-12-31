@@ -108,14 +108,14 @@ static void mix_iq_to_if_state(const float *iq_in, float *mono_out,
       y += hist_r[idx] * g_iq_fir_r[m] - hist_i[idx] * g_iq_fir_i[m];
     }
 
-    /* Fixed 4.0x nominal gain + slow-release limiter (~1.7s) above 0.85 */
+    /* Auto-gain up to ~15.4x (peak floor 0.22) + slow-release limiter (~1.7s) */
     double ay = fabs(y) * 4.0;
     if (ay > peak)
       peak = 0.98 * peak + 0.02 * ay;
     else
       peak = 0.999997 * peak + 0.000003 * ay;
-    if (peak < 0.85)
-      peak = 0.85;
+    if (peak < 0.22)
+      peak = 0.22;
 
     double gain = 4.0 * (0.85 / peak);
     double out = y * gain;
