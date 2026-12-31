@@ -97,9 +97,15 @@ double eval_station_correlator_snr(const DecoderState *state,
       (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
   int is_weak_sig = (est_contrast < 6.5 && st->est_dot_ms >= 40.0);
   double long_thresh = st->prev_long_win ? 70.0 : 80.0;
-  int use_long_win = (st->verified && st->early_redecoded &&
-                      (st->est_dot_ms >= long_thresh || is_weak_sig ||
-                       (close_qrm && st->est_dot_ms >= 58.0)));
+  int use_dx_narrow = (st->verified && st->early_redecoded && !close_qrm &&
+                       st->est_dot_ms >= 62.0 && est_contrast < 5.8);
+  int use_long_win = use_dx_narrow
+                         ? 2
+                         : ((st->verified && st->early_redecoded &&
+                             (st->est_dot_ms >= long_thresh || is_weak_sig ||
+                              (close_qrm && st->est_dot_ms >= 58.0)))
+                                ? 1
+                                : 0);
   if (use_long_win != st->prev_long_win) {
     st->has_prev_iq = 0;
     st->prev_long_win = use_long_win;

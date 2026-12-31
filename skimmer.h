@@ -13,6 +13,8 @@
 #define WIN_SIZE 3840      // 3840-sample Hann window (20 ms, ~100 Hz main lobe)
 #define CORR_WIN_SIZE                                                          \
   7680 // 7680-sample Hann window (40 ms, ~50 Hz narrowband matched filter)
+#define DX_NARROW_WIN_SIZE                                                     \
+  17280 // 17280-sample Hann window (90 ms, ~22 Hz ultra-narrow DX filter)
 #define PRETRIG_RING_SIZE                                                      \
   524288               // 2.73 s circular audio history for pre-trigger replay
 #define FFT_SIZE 16384 // Zero-padded to 16384 points (11.71875 Hz/bin)
@@ -200,6 +202,7 @@ typedef struct {
   float corr_ring[PRETRIG_RING_SIZE];
   int corr_head;
   double corr_hann_window[CORR_WIN_SIZE];
+  double dx_narrow_hann_window[DX_NARROW_WIN_SIZE];
 
   char source_name[128];
   atomic_int is_wav_mode;

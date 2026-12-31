@@ -161,17 +161,22 @@ static double eval_probe_mag_buf(const DecoderState *state,
   double dphi = (2.0 * M_PI * freq_hz) / SAMPLE_RATE;
   double sum_i = 0.0, sum_q = 0.0;
 
-  if (use_long_win) {
-    double start_phase = iq_phase + dphi * (CORR_WIN_SIZE - WIN_SIZE);
-    int start_idx = (state->corr_head + PRETRIG_RING_SIZE - CORR_WIN_SIZE) %
+  if (use_long_win > 0) {
+    int use_narrow = (use_long_win == 2 &&
+                      state->dx_narrow_hann_window[DX_NARROW_WIN_SIZE / 2] > 0.0);
+    int wlen = use_narrow ? DX_NARROW_WIN_SIZE : CORR_WIN_SIZE;
+    const double *wtab = use_narrow ? state->dx_narrow_hann_window
+                                    : state->corr_hann_window;
+    double start_phase = iq_phase + dphi * (wlen - WIN_SIZE);
+    int start_idx = (state->corr_head + PRETRIG_RING_SIZE - wlen) %
                     PRETRIG_RING_SIZE;
-    correlate_samples(state->corr_ring, state->corr_hann_window, CORR_WIN_SIZE,
+    correlate_samples(state->corr_ring, wtab, wlen,
                       start_idx, PRETRIG_RING_SIZE, start_phase, dphi, &sum_i,
                       &sum_q);
     if (close_qrm)
       subtract_long_win_qrm(state, snap, st_idx, st, start_idx, dphi,
                             start_phase, &sum_i, &sum_q);
-    double scale = (double)WIN_SIZE / (double)CORR_WIN_SIZE;
+    double scale = (double)WIN_SIZE / (double)wlen;
     sum_i *= scale;
     sum_q *= scale;
   } else {
@@ -369,17 +374,22 @@ void correlator_eval_5probe_iq(const DecoderState *state,
     double f = st->kf_freq_hz + offsets[k];
     double dphi = (2.0 * M_PI * f) / SAMPLE_RATE;
     double si = 0.0, sq = 0.0;
-    if (use_long_win) {
-      double start_phase = st->iq_phase + dphi * (CORR_WIN_SIZE - WIN_SIZE);
-      int start_idx = (state->corr_head + PRETRIG_RING_SIZE - CORR_WIN_SIZE) %
+    if (use_long_win > 0) {
+      int use_narrow = (use_long_win == 2 &&
+                        state->dx_narrow_hann_window[DX_NARROW_WIN_SIZE / 2] > 0.0);
+      int wlen = use_narrow ? DX_NARROW_WIN_SIZE : CORR_WIN_SIZE;
+      const double *wtab = use_narrow ? state->dx_narrow_hann_window
+                                      : state->corr_hann_window;
+      double start_phase = st->iq_phase + dphi * (wlen - WIN_SIZE);
+      int start_idx = (state->corr_head + PRETRIG_RING_SIZE - wlen) %
                       PRETRIG_RING_SIZE;
-      correlate_samples(state->corr_ring, state->corr_hann_window,
-                        CORR_WIN_SIZE, start_idx, PRETRIG_RING_SIZE,
+      correlate_samples(state->corr_ring, wtab,
+                        wlen, start_idx, PRETRIG_RING_SIZE,
                         start_phase, dphi, &si, &sq);
       if (close_qrm)
         subtract_long_win_qrm(state, snap, st_idx, st, start_idx, dphi,
                               start_phase, &si, &sq);
-      double scale = (double)WIN_SIZE / (double)CORR_WIN_SIZE;
+      double scale = (double)WIN_SIZE / (double)wlen;
       si *= scale;
       sq *= scale;
     } else {
@@ -428,7 +438,8 @@ void correlator_pull_afc(StationTracker *st, int close_qrm, double mag_l,
       }
     }
     double prev_hz = st->kf_freq_hz;
-    double target_hz = prev_hz + offset_hz * 0.35;
+    double afc_gain = (st->prev_long_win == 2) ? 0.14 : 0.35;
+    double target_hz = prev_hz + offset_hz * afc_gain;
     if (fabs(target_hz - bin_to_hz(st->anchor_bin)) <= 18.0) {
       kalman_update_freq(st, target_hz, dt_s);
       (void)prev_hz;

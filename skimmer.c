@@ -605,6 +605,7 @@ int main(int argc, char **argv) {
   }
   window_init_hann(state->hann_window, WIN_SIZE);
   window_init_hann(state->corr_hann_window, CORR_WIN_SIZE);
+  window_init_hann(state->dx_narrow_hann_window, DX_NARROW_WIN_SIZE);
   state->ring_fill = WIN_SIZE / 2;
   state->log_file = fopen(state->log_path, "a");
   if (!state->log_file) {
