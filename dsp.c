@@ -359,8 +359,7 @@ void process_fft_frame(DecoderState *state, double step_ms) {
       disp_mags[b] = 0.0;
     }
 
-    if (span_hz > 7000.0)
-      subtract_spectral_background(disp_mags, nbins);
+    subtract_spectral_background(disp_mags, nbins);
 
     for (int b = 0; b < nbins; b++) {
       state->display_spectrum[b] =

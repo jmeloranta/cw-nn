@@ -260,6 +260,8 @@ void redecode_early_characters(DecoderState *state, StationTracker *st) {
         st->last_callsign[0] = '\0';
         st->verified = 1;
         early_ctc_verified = 1;
+        wlen = 0;
+        wstart = st->early_buf_len;
         emit_word_and_space(state, st, early_ctc, 1);
       }
     }
