@@ -155,7 +155,7 @@ background noise from any `tests/Winrad*.wav` I/Q recordings:
 # Full data generation and training from scratch
 make train
 
-# Retrain only the CTC v10 sequence model (pass USE_GGML=1 for GPU validation)
+# Retrain only the CTC v11 sequence model (also exports weights/general.ctc)
 make USE_GGML=1 train-ctc
 
 # Dump verified off-air CTC records and fine-tune existing nn_ctc_weights.h
@@ -163,9 +163,8 @@ make real_iaru.bin
 make USE_GGML=1 finetune-ctc
 
 # Build all 3 runtime .ctc weight profiles (general.ctc, contest.ctc, dx.ctc):
-# 1. Train base general/clean CTC weights and save as weights/general.ctc
+# 1. Train base general/clean CTC weights (automatically saves weights/general.ctc)
 make USE_GGML=1 train-ctc
-mkdir -p weights && ./train_nn_ctc --export-ctc weights/general.ctc
 
 # 2. Fine-tune on hard pileups/QSB/QRM and save as weights/contest.ctc
 make USE_GGML=1 finetune-ctc-hard
@@ -287,6 +286,9 @@ Regression tests and fixtures live in `tests/` (driven by `tests/run_tests.sh`):
 # Run all 6 standard regression and contest capture suites
 make check-all
 
+# Run Weak-DX QSB/flutter benchmark (compares NN vs Viterbi on tests/test_dx.wav)
+make USE_GGML=1 dx-test
+
 # Run full-band 48 kHz IARU contest capture checks (--iq-offset -24)
 make iaru-fullband-test
 make USE_GGML=1 nn-iaru-fullband-test
@@ -295,7 +297,7 @@ make USE_GGML=1 nn-iaru-fullband-test
 bash tests/run_tests.sh all
 
 # Run individual test suites
-make test nn-tests contest-test nn-contest-test iaru-contest-test nn-iaru-contest-test iaru-fullband-test nn-iaru-fullband-test
+make test nn-tests contest-test nn-contest-test dx-test iaru-contest-test nn-iaru-contest-test iaru-fullband-test nn-iaru-fullband-test
 
 # Build and run ThreadSanitizer data-race verification (with OpenMP enabled)
 make tsan-test
