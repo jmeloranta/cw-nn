@@ -1070,12 +1070,8 @@ static int ctc_prepare_frames(const NNMorseState *nn, double target_dot_ms,
   int decimate = (desired_stride + cap_stride / 2) / cap_stride;
   if (decimate < 1)
     decimate = 1;
-  int n_steps = (nn->ctc_len + decimate - 1) / decimate;
-  if (n_steps > CTC10_T_IN)
-    n_steps = CTC10_T_IN;
-  int start_i = (nn->ctc_len - 1) - (n_steps - 1) * decimate;
-  if (start_i < 0)
-    start_i = 0;
+  int max_raw = CTC10_T_IN * decimate;
+  int start_i = (nn->ctc_len > max_raw) ? (nn->ctc_len - max_raw) : 0;
   int T_in = 0;
   for (int i = start_i; i < nn->ctc_len && T_in < CTC10_T_IN; i += decimate)
     memcpy(frames_out[T_in++], nn->ctc_frames[i], sizeof(float) * CTC10_FEAT);
