@@ -6,6 +6,7 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <time.h>
 
 #define MON_RATE 48000
@@ -15,10 +16,10 @@
 #define MON_IN_MASK (MON_IN_RING - 1)
 #define MON_DECIM (SAMPLE_RATE / MON_RATE)
 #define MON_PITCH_HZ 650.0
-#define MON_PREFILL 24000    /* 500 ms initial jitter buffer at 48 kHz */
-#define MON_REBUFFER 1920    /* 40 ms (1 period) recovery cushion after underrun */
-#define MON_LOW_WATER 12000  /* 250 ms: gently expand to prevent drain */
-#define MON_HIGH_WATER 36000 /* 750 ms: gently contract to prevent lag */
+#define MON_PREFILL 12000    /* 250 ms initial jitter buffer at 48 kHz */
+#define MON_REBUFFER 3840    /* 80 ms recovery cushion after underrun */
+#define MON_LOW_WATER 6000   /* 125 ms: gently expand to prevent drain */
+#define MON_HIGH_WATER 18000 /* 375 ms: gently contract to prevent lag */
 
 static pthread_mutex_t g_mon_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_in_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -282,7 +283,7 @@ static void mon_process_block(const float *samples, unsigned int frame_count) {
       unsigned int used = h - t;
       double rate_step = 1.0;
       if (started >= 1) {
-        double target = 24000.0;
+        double target = 12000.0;
         double err = (target - (double)used) / target;
         if (err > 1.0)
           err = 1.0;
@@ -314,6 +315,7 @@ static void mon_process_block(const float *samples, unsigned int frame_count) {
 
 static void *mon_worker(void *arg) {
   (void)arg;
+  (void)setpriority(PRIO_PROCESS, 0, -5);
   float chunk[4096];
   while (!atomic_load_explicit(&g_thread_stop, memory_order_acquire)) {
     unsigned int h = atomic_load_explicit(&g_in_head, memory_order_acquire);
@@ -449,7 +451,7 @@ void mon_out_push(const DecoderState *state, const float *samples,
     memcpy(g_in_ring, samples + first, (frame_count - first) * sizeof(float));
   }
   atomic_store_explicit(&g_in_head, h + frame_count, memory_order_release);
-  if (used < 16384u) {
+  if (used < 32768u || mon_out_buffered() < 9600u) {
     pthread_mutex_lock(&g_in_lock);
     pthread_cond_signal(&g_in_cond);
     pthread_mutex_unlock(&g_in_lock);
