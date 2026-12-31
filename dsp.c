@@ -65,7 +65,7 @@ static void prune_duplicate_stations(DecoderState *state, int *bin_cooldown) {
         continue;
       double f_i = state->stations[i].kf_freq_hz;
       double f_j = state->stations[j].kf_freq_hz;
-      if (fabs(f_i - f_j) < 150.0) {
+      if (fabs(f_i - f_j) < 95.0) {
         if (state->stations[i].verified && !state->stations[j].verified)
           cooldown_pruned_track(state, &state->stations[j], bin_cooldown);
         else if (!state->stations[i].verified && state->stations[j].verified)
