@@ -5,6 +5,9 @@
 #include "nn_acq.h"
 #include "skimmer.h"
 #include <math.h>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -173,6 +176,9 @@ int main(int argc, char **argv) {
   const int total_samples = WIN_SIZE + (NN_ACQ_FRAMES - 1) * HOP_SIZE;
   const int half_b = NN_ACQ_BINS / 2;
 
+#ifdef _OPENMP
+  omp_set_max_active_levels(1);
+#endif
 #pragma omp parallel
   {
     float *buf = malloc((size_t)total_samples * sizeof(float));
