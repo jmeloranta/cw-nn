@@ -946,39 +946,40 @@ int main(int argc, char **argv) {
                     : 0};
         dec->ring_fill = dec->corr_head = 0;
         memset(dec->corr_ring, 0, sizeof(dec->corr_ring));
-        StationTracker st = {0};
-        init_tracker(&st, 1, bin, dummy);
-        st.verified = st.early_redecoded = 1;
-        st.nn.enabled = 2;
-        st.kf_freq_hz = fhz + rand_range(&rng, -7.0, 7.0);
-        st.est_dot_ms = est_dot;
-        st.qrm_collision =
+        StationTracker *stp = &dec->stations[0];
+        memset(stp, 0, sizeof(*stp));
+        init_tracker(stp, 1, bin, dummy);
+        stp->verified = stp->early_redecoded = 1;
+        stp->nn.enabled = 2;
+        stp->kf_freq_hz = fhz + rand_range(&rng, -7.0, 7.0);
+        stp->est_dot_ms = est_dot;
+        stp->qrm_collision =
             ((sc.qrm1.active && fabs(sc.qrm1.hz - fhz) <= 220.0) ||
              (sc.qrm2.active && fabs(sc.qrm2.hz - fhz) <= 220.0));
-        nn_morse_set_qrm(&st.nn, st.qrm_collision);
+        nn_morse_set_qrm(&stp->nn, stp->qrm_collision);
         int cold_start = (rand_u(&rng) < NN_CFG_COLD_START_PROB);
         if (!cold_start) {
-          feed_seg(dec, &st, &rng, ntbl, &sc, 0,
+          feed_seg(dec, stp, &rng, ntbl, &sc, 0,
                    ((int)((dot * 4.0 / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
           for (int p = 0; p < 1; p++) {
             for (int e = 0; e < 3; e++) {
-              feed_seg(dec, &st, &rng, ntbl, &sc, 1,
+              feed_seg(dec, stp, &rng, ntbl, &sc, 1,
                        ((int)((dot / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
-              feed_seg(dec, &st, &rng, ntbl, &sc, 0,
+              feed_seg(dec, stp, &rng, ntbl, &sc, 0,
                        ((int)((dot / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
             }
-            feed_seg(dec, &st, &rng, ntbl, &sc, 1,
+            feed_seg(dec, stp, &rng, ntbl, &sc, 1,
                      ((int)((dot * 3.0 / 1000.0) * SAMPLE_RATE)) & ~3, NULL, 0);
             if (p < 2)
-              feed_seg(dec, &st, &rng, ntbl, &sc, 0,
+              feed_seg(dec, stp, &rng, ntbl, &sc, 0,
                        ((int)((dot * 3.0 / 1000.0) * SAMPLE_RATE)) & ~3, NULL,
                        0);
           }
         } else {
-          st.env_high = st.env_low * rand_range(&rng, 1.4, 3.2);
+          stp->env_high = stp->env_low * rand_range(&rng, 1.4, 3.2);
         }
         double lead_sil = dot * rand_range(&rng, 1.5, 8.0);
-        feed_seg(dec, &st, &rng, ntbl, &sc, 0,
+        feed_seg(dec, stp, &rng, ntbl, &sc, 0,
                  ((int)((lead_sil / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
         double wpm_slope =
             (hard && rand_u(&rng) < 0.25) ? rand_range(&rng, -0.04, 0.04) : 0.0;
@@ -1008,7 +1009,7 @@ int main(int argc, char **argv) {
                              ? (dot * rand_range(&rng, 4.50, 5.50))
                              : (dot * rand_range(&rng, 5.50, 8.50))) *
                         farn_mult;
-            feed_seg(dec, &st, &rng, ntbl, &sc, 0,
+            feed_seg(dec, stp, &rng, ntbl, &sc, 0,
                      ((int)((wg / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
             if (recs[n].n_frames >= CTC_MAX_FRAMES) {
               truncated = 1;
@@ -1036,11 +1037,11 @@ int main(int argc, char **argv) {
                 d *= (1.0 - qsk_frac);
               sc.sig_amp = base_sig_amp * front_att;
             }
-            feed_seg(dec, &st, &rng, ntbl, &sc, 1,
+            feed_seg(dec, stp, &rng, ntbl, &sc, 1,
                      ((int)((d / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
             sc.sig_amp = base_sig_amp;
             if (pat[k + 1])
-              feed_seg(dec, &st, &rng, ntbl, &sc, 0,
+              feed_seg(dec, stp, &rng, ntbl, &sc, 0,
                        ((int)((cur_eg * rand_range(&rng, 0.85, 1.20) / 1000.0) *
                               SAMPLE_RATE)) &
                            ~3,
@@ -1056,10 +1057,10 @@ int main(int argc, char **argv) {
                                ? (cur_dot * rand_range(&rng, 3.55, 4.10))
                                : (cur_dot * rand_range(&rng, 2.50, 3.50))) *
                           farn_mult;
-            feed_seg(dec, &st, &rng, ntbl, &sc, 0,
+            feed_seg(dec, stp, &rng, ntbl, &sc, 0,
                      ((int)((cgap / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
           } else if (c + 1 == plen) {
-            feed_seg(dec, &st, &rng, ntbl, &sc, 0,
+            feed_seg(dec, stp, &rng, ntbl, &sc, 0,
                      ((int)((dot * rand_range(&rng, 3.5, 4.5) / 1000.0) *
                             SAMPLE_RATE)) &
                          ~3,
@@ -1069,7 +1070,7 @@ int main(int argc, char **argv) {
         if (!truncated && lcnt > 0 && recs[n].n_frames >= 4 * lcnt + 2) {
           final_lcnt = lcnt;
           final_wpm = wpm;
-          recs[n].is_qrm = st.qrm_collision;
+          recs[n].is_qrm = stp->qrm_collision;
           recs[n].is_hard = hard;
           recs[n].snr_db = (float)snr;
           break;
