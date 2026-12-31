@@ -709,14 +709,23 @@ static int open_ctc_bin(const char *path, FILE **out_fp) {
   *out_fp = fp;
   return (int)hdr[0];
 }
-static void load_record_subset(const CtcDataset *ds, const int *indices,
-                               int count, CtcRec *buf) {
+static int seek_64(FILE *fp, int64_t off) {
+#ifdef _WIN32
+  return _fseeki64(fp, off, SEEK_SET);
+#else
+  return fseeko(fp, (off_t)off, SEEK_SET);
+#endif
+}
+
+static int load_record_subset(const CtcDataset *ds, const int *indices,
+                              int count, CtcRec *buf) {
   int *sorted = malloc((size_t)count * sizeof(int));
   if (sorted) {
     memcpy(sorted, indices, (size_t)count * sizeof(int));
     qsort(sorted, (size_t)count, sizeof(int), cmp_int_asc);
   }
   const int *src = sorted ? sorted : indices;
+  int ok = 1;
   for (int i = 0; i < count; i++) {
     int vidx = src[i];
     FILE *fp = ds->fp_a;
@@ -727,11 +736,16 @@ static void load_record_subset(const CtcDataset *ds, const int *indices,
     }
     int64_t off =
         (int64_t)sizeof(uint32_t) * 3 + (int64_t)ridx * (int64_t)sizeof(CtcRec);
-    if (fseek(fp, (long)off, SEEK_SET) != 0 ||
-        fread(&buf[i], sizeof(CtcRec), 1, fp) != 1)
-      memset(&buf[i], 0, sizeof(CtcRec));
+    if (seek_64(fp, off) != 0 ||
+        fread(&buf[i], sizeof(CtcRec), 1, fp) != 1) {
+      fprintf(stderr, "[TRAIN-CTC] Failed reading record %d (offset %lld)\n",
+              ridx, (long long)off);
+      ok = 0;
+      break;
+    }
   }
   free(sorted);
+  return ok;
 }
 static void eval_val_set(const CtcNetV10 *net, const CtcRec *buf, int n_val,
                          double *out_wacc, double *out_cacc, double *out_pacc,
@@ -873,6 +887,20 @@ static int rec_is_hard_or_noisy(const CtcRec *r) {
   return (r->is_qrm || r->is_hard || r->snr_db < (float)NN_CFG_CURRIC_MIN_SNR);
 }
 
+static int should_train_rec(const CtcRec *r, int use_ft, int ep, int hard_focus,
+                            int idx) {
+  if (r->label_len <= 0 || r->label_len > CTC_MAX_LABEL ||
+      r->n_frames < 4 * r->label_len + 2)
+    return 0;
+  if (!use_ft && ep <= 7 && rec_koch_stage(r) > (ep * 2))
+    return 0;
+  if (!use_ft && ep <= NN_CFG_CURRIC_CLEAN_EPOCHS && rec_is_hard_or_noisy(r))
+    return 0;
+  if (hard_focus && !rec_is_hard_or_noisy(r) && ((idx & 3) != 0))
+    return 0;
+  return 1;
+}
+
 int main(int argc, char **argv) {
   const char *data_path = "nn_ctc_data.bin", *mix_path = NULL,
              *export_ctc_path = NULL, *in_ctc_path = NULL, *out_ctc_path = NULL;
@@ -883,6 +911,7 @@ int main(int argc, char **argv) {
       export_ctc_path = argv[++a];
     } else if (strcmp(argv[a], "--in-ctc") == 0 && a + 1 < argc) {
       in_ctc_path = argv[++a];
+      finetune = 1;
     } else if (strcmp(argv[a], "--out-ctc") == 0 && a + 1 < argc) {
       out_ctc_path = argv[++a];
     } else if (strcmp(argv[a], "--finetune") == 0) {
@@ -897,15 +926,25 @@ int main(int argc, char **argv) {
         mix_pct = 1;
       if (mix_pct > 50)
         mix_pct = 50;
+    } else if (argv[a][0] == '-') {
+      fprintf(stderr, "[TRAIN-CTC] Unknown or incomplete option: %s\n", argv[a]);
+      return 1;
     } else if (pos_arg == 0) {
       data_path = argv[a];
       pos_arg++;
     } else if (pos_arg == 1) {
       epochs = atoi(argv[a]);
+      if (epochs <= 0) {
+        fprintf(stderr, "[TRAIN-CTC] Invalid epoch count: %s\n", argv[a]);
+        return 1;
+      }
       pos_arg++;
     } else if (pos_arg == 2) {
       max_recs = atoi(argv[a]);
       pos_arg++;
+    } else {
+      fprintf(stderr, "[TRAIN-CTC] Unexpected extra argument: %s\n", argv[a]);
+      return 1;
     }
   }
   if (export_ctc_path) {
@@ -1022,13 +1061,15 @@ int main(int argc, char **argv) {
   nn_ggml_upload_weights((const float *)net, (size_t)CTC10_N_PARAMS);
 #endif
   float *w = (float *)net, *g = (float *)grad;
-  double best_wacc = -1.0, best_cer = 100.0;
+  double best_wacc = -1.0, best_cer = 100.0, plateau_cer = 100.0;
   float lr_mult = use_ft ? NN_CFG_CTC_FINETUNE_LR_MULT : 1.0f;
   int no_improve_lr = 0, no_improve_stop = 0, epochs_ran = 0;
   if (use_ft) {
     double cacc = 0.0, pacc = 0.0;
-    load_record_subset(&ds, perm, n_val, chunk_buf);
+    if (!load_record_subset(&ds, perm, n_val, chunk_buf))
+      return 1;
     eval_val_set(net, chunk_buf, n_val, &best_wacc, &cacc, &pacc, &best_cer);
+    plateau_cer = best_cer;
     printf("Epoch  0/%d | baseline  | val_acc=%.2f%% (clean=%.2f%% "
            "pileup=%.2f%%) | CER=%.2f%%\n",
            epochs, best_wacc, cacc, pacc, best_cer);
@@ -1048,7 +1089,8 @@ int main(int argc, char **argv) {
       int c_len = n_tr - c_start;
       if (c_len > CHUNK_RECS)
         c_len = CHUNK_RECS;
-      load_record_subset(&ds, perm + n_val + c_start, c_len, chunk_buf);
+      if (!load_record_subset(&ds, perm + n_val + c_start, c_len, chunk_buf))
+        return 1;
       for (int i = c_len - 1; i > 0; i--) {
         int j = (int)(rng_next(&rng) % (uint32_t)(i + 1));
         CtcRec tmp = chunk_buf[i];
@@ -1069,18 +1111,9 @@ int main(int argc, char **argv) {
             memset(grad, 0, sizeof(CtcNetV10));
             active_in_batch = 0;
             for (int k = 0; k < bs; k++) {
-              const CtcRec *rk = &chunk_buf[s + k];
-              if (rk->label_len <= 0 || rk->label_len > CTC_MAX_LABEL ||
-                  rk->n_frames < 4 * rk->label_len + 2)
-                continue;
-              if (!use_ft && ep <= 7 && rec_koch_stage(rk) > (ep * 2))
-                continue;
-              if (!use_ft && ep <= NN_CFG_CURRIC_CLEAN_EPOCHS &&
-                  rec_is_hard_or_noisy(rk))
-                continue;
-              if (hard_focus && !rec_is_hard_or_noisy(rk) && (((s + k) & 3) != 0))
-                continue;
-              active_in_batch++;
+              if (should_train_rec(&chunk_buf[s + k], use_ft, ep, hard_focus,
+                                   s + k))
+                active_in_batch++;
             }
             if (active_in_batch < 1)
               active_in_batch = 1;
@@ -1094,15 +1127,7 @@ int main(int argc, char **argv) {
             uint32_t lrng =
                 0x9E3779B9u ^ (uint32_t)((step + 1) * 747796405u + s + i);
             const CtcRec *r = &chunk_buf[s + i];
-            if (r->label_len <= 0 || r->label_len > CTC_MAX_LABEL ||
-                r->n_frames < 4 * r->label_len + 2)
-              continue;
-            if (!use_ft && ep <= 7 && rec_koch_stage(r) > (ep * 2))
-              continue;
-            if (!use_ft && ep <= NN_CFG_CURRIC_CLEAN_EPOCHS &&
-                rec_is_hard_or_noisy(r))
-              continue;
-            if (hard_focus && !rec_is_hard_or_noisy(r) && (((s + i) & 3) != 0))
+            if (!should_train_rec(r, use_ft, ep, hard_focus, s + i))
               continue;
             int nf =
                 (r->n_frames > CTC_MAX_FRAMES) ? CTC_MAX_FRAMES : r->n_frames;
@@ -1118,13 +1143,20 @@ int main(int argc, char **argv) {
             float phi_c = ((float)(rng_next(&lrng) & 0xFFFFFFu) / 16777216.0f) *
                           6.2831853f;
             float cc = cosf(phi_c), sc_p = sinf(phi_c);
-            for (int t = 0; t < nf; t++)
+            for (int t = 0; t < nf; t++) {
               for (int k = 0; k < 5; k++) {
                 float iv = jframes[t][16 + 2 * k],
                       qv = jframes[t][16 + 2 * k + 1];
                 jframes[t][16 + 2 * k] = iv * cc - qv * sc_p;
                 jframes[t][16 + 2 * k + 1] = iv * sc_p + qv * cc;
               }
+              for (int k = 0; k < 4; k++) {
+                float iv = jframes[t][28 + 2 * k],
+                      qv = jframes[t][28 + 2 * k + 1];
+                jframes[t][28 + 2 * k] = iv * cc - qv * sc_p;
+                jframes[t][28 + 2 * k + 1] = iv * sc_p + qv * cc;
+              }
+            }
             int T = ctc_fwd(net, jframes, nf, ca, &lrng);
             float l =
                 ctc_loss_and_grad(ca, T, r->labels, r->label_len, dlogits);
@@ -1202,24 +1234,19 @@ int main(int argc, char **argv) {
     nn_ggml_upload_weights((const float *)net, (size_t)CTC10_N_PARAMS);
 #endif
     double wacc = 0.0, cacc = 0.0, pacc = 0.0, cer = 0.0;
-    load_record_subset(&ds, perm, n_val, chunk_buf);
+    if (!load_record_subset(&ds, perm, n_val, chunk_buf))
+      return 1;
     eval_val_set(net, chunk_buf, n_val, &wacc, &cacc, &pacc, &cer);
     int full_alpha = (use_ft || ep >= 8);
     int improved_wacc = (wacc > best_wacc + 0.12),
-        improved_cer = (cer + 0.08 < best_cer);
-    if (full_alpha &&
-        (cer < best_cer || (cer <= best_cer + 0.05 && wacc > best_wacc))) {
+        improved_cer = (cer + 0.08 < plateau_cer);
+    if (cer < best_cer || (cer <= best_cer + 0.05 && wacc > best_wacc)) {
       best_cer = cer;
       best_wacc = wacc;
       *best_net = *net;
-    } else if (!full_alpha && (wacc > best_wacc || cer < best_cer)) {
-      if (wacc > best_wacc)
-        best_wacc = wacc;
-      if (cer < best_cer)
-        best_cer = cer;
-      *best_net = *net;
     }
     if (!full_alpha || improved_cer) {
+      plateau_cer = cer;
       no_improve_lr = 0;
     } else if (++no_improve_lr >= NN_CFG_CTC_LR_PATIENCE &&
                lr_mult > 0.0625f) {

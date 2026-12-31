@@ -219,8 +219,8 @@ typedef struct {
 } CwInterferer;
 
 typedef struct {
-  double freq_hz, true_freq_hz, anchor_hz, drift_hz_s, sig_amp, phase,
-      real_gain, elapsed_s, qrn_imp_amp, qsb_hz, qsb_depth,
+  double freq_hz, true_freq_hz, anchor_hz, drift_hz_s, sig_amp, qrm_ref_amp,
+      phase, real_gain, elapsed_s, qrn_imp_amp, qsb_hz, qsb_depth,
       flutter_hz, flutter_d, key_click_amp;
   int ramp_ms_tenths;
   CwInterferer qrm1, qrm2;
@@ -525,8 +525,9 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
     } else {
       sig = bb_q;
     }
-    double qrm = eval_cw_interferer(rng, &sc->qrm1, sc->sig_amp, dt) +
-                 eval_cw_interferer(rng, &sc->qrm2, sc->sig_amp, dt);
+    double qrm_ref = (sc->qrm_ref_amp > 0.0) ? sc->qrm_ref_amp : sc->sig_amp;
+    double qrm = eval_cw_interferer(rng, &sc->qrm1, qrm_ref, dt) +
+                 eval_cw_interferer(rng, &sc->qrm2, qrm_ref, dt);
     double bg = (sc->use_real && g_real_buf)
                     ? (sc->real_gain * (double)g_real_buf[sc->real_pos])
                     : (0.04 * (double)ntbl[ni]);
@@ -793,10 +794,16 @@ int main(int argc, char **argv) {
   if (total < 100)
     total = 100;
   load_scp_vocab("MASTER.SCP");
+  char tmp_path[512];
+  snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", out_path);
   CtcRec *recs = malloc((size_t)total * sizeof(CtcRec));
-  FILE *fp = fopen(out_path, "wb");
-  if (!recs || !fp)
+  FILE *fp = fopen(tmp_path, "wb");
+  if (!recs || !fp) {
+    if (fp)
+      fclose(fp);
+    free(recs);
     return 1;
+  }
   double dummy[NUM_BINS];
   for (int b = 0; b < NUM_BINS; b++) {
     dummy[b] = 2.5;
@@ -915,6 +922,7 @@ int main(int argc, char **argv) {
             .anchor_hz = bin_to_hz(bin),
             .drift_hz_s = hard ? rand_range(&rng, -3.0, 3.0) : 0.0,
             .sig_amp = 0.04 * pow(10.0, snr / 20.0) * 0.25,
+            .qrm_ref_amp = 0.04 * pow(10.0, snr / 20.0) * 0.25,
             .phase = rand_range(&rng, 0.0, 6.28),
             .real_gain = rand_range(&rng, 0.5, 1.2),
             .qsb_hz = has_qsb ? rand_range(&rng, 0.4, 3.8) : 0.2,
@@ -1011,7 +1019,7 @@ int main(int argc, char **argv) {
             else
               burst_scale = 1.0;
           }
-          double cur_dot = dot * burst_scale * (1.0 + wpm_slope * (c % 10));
+          double cur_dot = dot * burst_scale * (1.0 + wpm_slope * c);
           cur_dot =
               (cur_dot < 20.0) ? 20.0 : ((cur_dot > 165.0) ? 165.0 : cur_dot);
           if (phrase[c] == ' ') {
@@ -1101,13 +1109,19 @@ int main(int argc, char **argv) {
   }
   uint32_t hdr[3] = {(uint32_t)total, CTC_MAX_FRAMES, NN_CTC_FEAT_DIM};
   if (fwrite(hdr, sizeof(uint32_t), 3, fp) != 3 ||
-      fwrite(recs, sizeof(CtcRec), (size_t)total, fp) != (size_t)total) {
-    fprintf(stderr, "[GEN-CTC] Error writing %s\n", out_path);
-    fclose(fp);
+      fwrite(recs, sizeof(CtcRec), (size_t)total, fp) != (size_t)total ||
+      ferror(fp) != 0 || fclose(fp) != 0) {
+    fprintf(stderr, "[GEN-CTC] Error writing %s\n", tmp_path);
+    remove(tmp_path);
     free(recs);
     return 1;
   }
-  fclose(fp);
+  if (rename(tmp_path, out_path) != 0) {
+    perror("[GEN-CTC] rename failed");
+    remove(tmp_path);
+    free(recs);
+    return 1;
+  }
   free(recs);
   free(g_scp_calls);
   free(g_real_buf);
