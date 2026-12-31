@@ -1264,9 +1264,9 @@ int main(int argc, char **argv) {
       no_improve_stop = 0;
     else if (use_ft || ep >= NN_CFG_CTC_MIN_EPOCHS)
       no_improve_stop++;
-    printf("Epoch %2d/%d | loss=%.3f | val_acc=%.2f%% (clean=%.2f%% "
+    printf("Epoch %2d/%d | n=%d | loss=%.3f | val_acc=%.2f%% (clean=%.2f%% "
            "pileup=%.2f%%) | CER=%.2f%% (best_cer=%.2f%%)          \n",
-           ep, epochs, (tr_valid > 0) ? (tr_loss / tr_valid) : 0.0, wacc, cacc,
+           ep, epochs, tr_valid, (tr_valid > 0) ? (tr_loss / tr_valid) : 0.0, wacc, cacc,
            pacc, cer, best_cer);
     fflush(stdout);
     if (no_improve_stop >= NN_CFG_CTC_STOP_PATIENCE) {
