@@ -534,6 +534,12 @@ UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
   ui_toolbar_refresh_source_bar(tb, default_dev);
 
   tb->level_bar = gtk_level_bar_new_for_interval(0.0, 1.0);
+  gtk_level_bar_add_offset_value(GTK_LEVEL_BAR(tb->level_bar),
+                                 GTK_LEVEL_BAR_OFFSET_LOW, 0.20);
+  gtk_level_bar_add_offset_value(GTK_LEVEL_BAR(tb->level_bar),
+                                 GTK_LEVEL_BAR_OFFSET_HIGH, 0.85);
+  gtk_level_bar_add_offset_value(GTK_LEVEL_BAR(tb->level_bar),
+                                 GTK_LEVEL_BAR_OFFSET_FULL, 0.98);
   gtk_widget_set_size_request(tb->level_bar, 75, 14);
   gtk_widget_set_valign(tb->level_bar, GTK_ALIGN_CENTER);
   gtk_box_append(GTK_BOX(bar_top), tb->level_bar);
@@ -721,7 +727,8 @@ void ui_toolbar_update(UiToolbar *tb) {
     lvl_db = -60.0;
   if (lvl_db > 0.0)
     lvl_db = 0.0;
-  gtk_level_bar_set_value(GTK_LEVEL_BAR(tb->level_bar), (lvl_db + 60.0) / 60.0);
+  double bar_val = (state->clip_hold_frames > 0) ? 1.0 : ((lvl_db + 60.0) / 60.0);
+  gtk_level_bar_set_value(GTK_LEVEL_BAR(tb->level_bar), bar_val);
   char db_buf[64];
   if (state->clip_hold_frames > 0 || lvl_db >= -1.0)
     snprintf(db_buf, sizeof(db_buf), "CLIP (%.0f dB)", lvl_db);
