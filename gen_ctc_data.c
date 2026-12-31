@@ -317,13 +317,29 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
   }
 
   if (record && rec && rec->n_frames < CTC_MAX_FRAMES) {
-    if (((*tick_counter)++ % frame_stride) == 0) {
-      int last = (st->nn.ring_head + NN_WIN_TICKS - 1) % NN_WIN_TICKS;
-      float *dst = rec->frames[rec->n_frames++];
-      memcpy(dst, st->nn.ring[last], sizeof(float) * NN_FEAT_DIM);
-      dst[26] = st->nn.cur_dphi;
-      dst[27] = st->nn.cur_par;
-      memcpy(dst + 28, st->nn.cur_sub_iq, sizeof(float) * 8);
+    int phase = (*tick_counter) % frame_stride;
+    (*tick_counter)++;
+    int last = (st->nn.ring_head + NN_WIN_TICKS - 1) % NN_WIN_TICKS;
+    float cur_f[NN_CTC_FEAT_DIM];
+    memcpy(cur_f, st->nn.ring[last], sizeof(float) * NN_FEAT_DIM);
+    cur_f[26] = st->nn.cur_dphi;
+    cur_f[27] = st->nn.cur_par;
+    memcpy(cur_f + 28, st->nn.cur_sub_iq, sizeof(float) * 8);
+    memcpy(cur_f + 36, st->nn.cur_narrow5_iq, sizeof(float) * 10);
+    float *dst = rec->frames[rec->n_frames];
+    if (phase == 0) {
+      memcpy(dst, cur_f, sizeof(float) * NN_CTC_FEAT_DIM);
+    } else {
+      for (int c = 0; c < NN_CTC_FEAT_DIM; c++)
+        dst[c] += cur_f[c];
+    }
+    if (phase + 1 == frame_stride) {
+      if (frame_stride > 1) {
+        float inv_s = 1.0f / (float)frame_stride;
+        for (int c = 0; c < NN_CTC_FEAT_DIM; c++)
+          dst[c] *= inv_s;
+      }
+      rec->n_frames++;
     }
   }
 }

@@ -3,7 +3,7 @@
 
 #include "nn_morse.h"
 
-#define CTC10_VERSION 10
+#define CTC10_VERSION 11
 #define CTC10_T_IN 256
 #define CTC10_T 256
 #define CTC10_FEAT NN_CTC_FEAT_DIM /* 36 */

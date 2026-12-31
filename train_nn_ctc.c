@@ -26,7 +26,7 @@ typedef struct {
 
 #if __has_include("nn_ctc_weights.h")
 #include "nn_ctc_weights.h"
-#if defined(NN_CTC_WEIGHTS_VERSION) && NN_CTC_WEIGHTS_VERSION == 10
+#if defined(NN_CTC_WEIGHTS_VERSION) && NN_CTC_WEIGHTS_VERSION == 11
 #define TRAIN_HAS_EXISTING_CTC 1
 #else
 #define TRAIN_HAS_EXISTING_CTC 0
@@ -574,7 +574,7 @@ static int export_ctc_header(const CtcNetV10 *m, const char *path, int n_tot,
           "// CTC v10 Dilated-Conv1D+MHSA trained on %d phrases (%d epochs) | "
           "val phrase_acc=%.2f%%\n"
           "#ifndef NN_CTC_WEIGHTS_H\n#define NN_CTC_WEIGHTS_H\n"
-          "#define NN_CTC_WEIGHTS_VERSION 10\n"
+          "#define NN_CTC_WEIGHTS_VERSION 11\n"
           "#define NN_CTC_MAX_FRAMES %d\n#define NN_CTC_T %d\n"
           "#define NN_CTC_CLASSES %d\n"
           "#pragma GCC diagnostic push\n"
@@ -596,7 +596,7 @@ static int export_ctc_header(const CtcNetV10 *m, const char *path, int n_tot,
     remove(tmp_path);
     return 0;
   }
-  printf("[TRAIN-CTC] Exported %d params (v10) to %s\n", CTC10_N_PARAMS, path);
+  printf("[TRAIN-CTC] Exported %d params (v11) to %s\n", CTC10_N_PARAMS, path);
   return 1;
 }
 
@@ -620,7 +620,7 @@ static int export_ctc_binary(const CtcNetV10 *m, const char *path,
   }
   CtcBinHeader hdr = {0};
   memcpy(hdr.magic, "CWSKCTC\0", 8);
-  hdr.version = 10;
+  hdr.version = 11;
   hdr.n_params = (uint32_t)CTC10_N_PARAMS;
   hdr.val_acc = (float)phrase_acc;
   hdr.cer = (float)cer;
@@ -637,7 +637,7 @@ static int export_ctc_binary(const CtcNetV10 *m, const char *path,
     remove(tmp_path);
     return 0;
   }
-  printf("[TRAIN-CTC] Exported %d params (v10 binary) to %s\n", CTC10_N_PARAMS,
+  printf("[TRAIN-CTC] Exported %d params (v11 binary) to %s\n", CTC10_N_PARAMS,
          path);
   return 1;
 }
@@ -648,7 +648,7 @@ static int load_ctc_binary(CtcNetV10 *m, const char *path) {
     return 0;
   CtcBinHeader hdr;
   int ok = (fread(&hdr, sizeof(hdr), 1, fp) == 1 &&
-            memcmp(hdr.magic, "CWSKCTC\0", 8) == 0 && hdr.version == 10 &&
+            memcmp(hdr.magic, "CWSKCTC\0", 8) == 0 && hdr.version == 11 &&
             hdr.n_params == (uint32_t)CTC10_N_PARAMS &&
             fread(m, sizeof(float), (size_t)CTC10_N_PARAMS, fp) ==
                 (size_t)CTC10_N_PARAMS);
@@ -1001,7 +1001,7 @@ int main(int argc, char **argv) {
   if (finetune && !use_ft)
     printf("[TRAIN-CTC] Warning: --finetune requested but matching v10 weights "
            "not found; training from scratch\n");
-  printf("[TRAIN-CTC] %s v10 on %d sequences (%d base + %d mix from %d real | "
+  printf("[TRAIN-CTC] %s v11 on %d sequences (%d base + %d mix from %d real | "
          "max %d epochs, patience=%d)\n",
          use_ft ? "Fine-tuning" : "Training", n_tot, ds.n_a, ds.n_b_virtual,
          ds.n_b, epochs, NN_CFG_CTC_STOP_PATIENCE);
@@ -1155,6 +1155,12 @@ int main(int argc, char **argv) {
                       qv = jframes[t][28 + 2 * k + 1];
                 jframes[t][28 + 2 * k] = iv * cc - qv * sc_p;
                 jframes[t][28 + 2 * k + 1] = iv * sc_p + qv * cc;
+              }
+              for (int k = 0; k < 5; k++) {
+                float iv = jframes[t][36 + 2 * k],
+                      qv = jframes[t][36 + 2 * k + 1];
+                jframes[t][36 + 2 * k] = iv * cc - qv * sc_p;
+                jframes[t][36 + 2 * k + 1] = iv * sc_p + qv * cc;
               }
             }
             int T = ctc_fwd(net, jframes, nf, ca, &lrng);

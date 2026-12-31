@@ -23,7 +23,7 @@ const char *encode_symbol(char c);
 
 #if __has_include("nn_ctc_weights.h")
 #include "nn_ctc_weights.h"
-#if !defined(NN_CTC_WEIGHTS_VERSION) || NN_CTC_WEIGHTS_VERSION != 10
+#if !defined(NN_CTC_WEIGHTS_VERSION) || NN_CTC_WEIGHTS_VERSION != 11
 #warning                                                                       \
     "nn_ctc_weights.h is out of date — disabling CTC NN (run 'make train-ctc')"
 #define NN_DISABLE_STALE_CTC 1
@@ -110,10 +110,22 @@ void nn_morse_set_probe5_iq(NNMorseState *nn, const float probe5_iq[10]) {
   }
 }
 
+void nn_morse_set_narrow5_iq(NNMorseState *nn, const float narrow5_iq[10]) {
+  if (!nn)
+    return;
+  if (narrow5_iq) {
+    for (int i = 0; i < 10; i++)
+      nn->cur_narrow5_iq[i] =
+          clampf(narrow5_iq[i], -NN_CFG_PROBE5_IQ_CLAMP, NN_CFG_PROBE5_IQ_CLAMP);
+  } else {
+    memset(nn->cur_narrow5_iq, 0, sizeof(nn->cur_narrow5_iq));
+  }
+}
+
 int nn_morse_weights_loaded(void) { return NN_HAS_WEIGHTS; }
 _Static_assert(sizeof(CtcNetV10) == CTC10_N_PARAMS * sizeof(float),
                "CtcNetV10 layout mismatch");
-#define CTC_FILE_VERSION 10u
+#define CTC_FILE_VERSION 11u
 
 typedef struct {
   char magic[8];
@@ -375,6 +387,7 @@ void nn_morse_push_frame(NNMorseState *nn, double mag, double env_low,
     dst[26] = nn->cur_dphi;
     dst[27] = nn->cur_par;
     memcpy(dst + 28, nn->cur_sub_iq, sizeof(float) * 8);
+    memcpy(dst + 36, nn->cur_narrow5_iq, sizeof(float) * 10);
   }
   if (NN_HAS_WEIGHTS) {
     nn->p_key_down = eval_tone_slicer(nn);
@@ -1090,8 +1103,19 @@ static int ctc_prepare_frames(const NNMorseState *nn, double target_dot_ms,
   int max_raw = CTC10_T_IN * decimate;
   int start_i = (nn->ctc_len > max_raw) ? (nn->ctc_len - max_raw) : 0;
   int T_in = 0;
-  for (int i = start_i; i < nn->ctc_len && T_in < CTC10_T_IN; i += decimate)
-    memcpy(frames_out[T_in++], nn->ctc_frames[i], sizeof(float) * CTC10_FEAT);
+  for (int i = start_i; i < nn->ctc_len && T_in < CTC10_T_IN; i += decimate) {
+    int end_j = (i + decimate < nn->ctc_len) ? (i + decimate) : nn->ctc_len;
+    int cnt = end_j - i;
+    float inv_cnt = 1.0f / (float)cnt;
+    float *dst = frames_out[T_in++];
+    memset(dst, 0, sizeof(float) * CTC10_FEAT);
+    for (int j = i; j < end_j; j++) {
+      for (int c = 0; c < CTC10_FEAT; c++)
+        dst[c] += nn->ctc_frames[j][c];
+    }
+    for (int c = 0; c < CTC10_FEAT; c++)
+      dst[c] *= inv_cnt;
+  }
   if (T_in > 0 && target_dot_ms > 10.0) {
     double hop_ms = ((double)HOP_SIZE * 1000.0) / (double)SAMPLE_RATE;
     float tpd = (float)(target_dot_ms / hop_ms);

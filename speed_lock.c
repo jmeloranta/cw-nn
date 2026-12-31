@@ -525,8 +525,15 @@ static void dump_verified_ctc_record(DecoderState *state,
   int start_i = (st->nn.ctc_len > max_raw) ? (st->nn.ctc_len - max_raw) : 0;
   for (int i = start_i; i < st->nn.ctc_len && rec.n_frames < 256;
        i += decimate) {
-    memcpy(rec.frames[rec.n_frames++], st->nn.ctc_frames[i],
-           sizeof(float) * NN_CTC_FEAT_DIM);
+    int end_j = (i + decimate < st->nn.ctc_len) ? (i + decimate) : st->nn.ctc_len;
+    float inv_cnt = 1.0f / (float)(end_j - i);
+    float *dst = rec.frames[rec.n_frames++];
+    memset(dst, 0, sizeof(float) * NN_CTC_FEAT_DIM);
+    for (int j = i; j < end_j; j++)
+      for (int c = 0; c < NN_CTC_FEAT_DIM; c++)
+        dst[c] += st->nn.ctc_frames[j][c];
+    for (int c = 0; c < NN_CTC_FEAT_DIM; c++)
+      dst[c] *= inv_cnt;
   }
   if (rec.n_frames > 0 && dot_ms > 10.0) {
     double hop_ms = (HOP_SIZE * 1000.0) / SAMPLE_RATE;
