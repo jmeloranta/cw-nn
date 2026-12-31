@@ -436,8 +436,8 @@ static void *spyserver_dsp_worker(void *p) {
     uint32_t gf = atomic_load_explicit(&spy->gain_flags, memory_order_relaxed);
     double target_g = (gf > 0 && gf < 31u) ? (double)(1u << gf) : 1.0;
     if (target_g > 32.0) target_g = 32.0;
-    spy->gain_smooth = 0.96 * spy->gain_smooth + 0.04 * target_g;
-    float gs = (float)spy->gain_smooth;
+    spy->gain_smooth = target_g;
+    float gs = (float)target_g;
     if (fmt == SPYSERVER_MSG_FLOAT_IQ) {
       float *fp = (float *)chunk;
       uint32_t nf = take / 4u;
