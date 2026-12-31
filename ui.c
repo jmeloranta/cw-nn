@@ -130,7 +130,7 @@ static gboolean on_window_close_request(GtkWindow *win, gpointer user_data) {
   if (g_ctx.session) {
     audio_session_stop(g_ctx.session);
   }
-  if (g_ctx.state) {
+  if (g_ctx.state && g_ctx.state->config_path[0] != '\0') {
     ma_mutex_lock(&g_ctx.state->state_mutex);
     config_save(g_ctx.state);
     ma_mutex_unlock(&g_ctx.state->state_mutex);

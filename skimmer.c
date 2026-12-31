@@ -521,6 +521,8 @@ int main(int argc, char **argv) {
       ((test_env && test_env[0] == '1') || has_cli_wav) && !explicit_cfg;
   if (!skip_cfg)
     config_load(state);
+  else
+    state->config_path[0] = '\0';
 
   const char *wav_path = NULL;
   int width_explicit = (state->active_bins != 413) ? 1 : 0;

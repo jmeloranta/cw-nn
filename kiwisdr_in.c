@@ -755,21 +755,13 @@ static int open_kiwi_ws(KiwiSdrSession *k, const char *prefix, long long ts,
   return fd;
 }
 
-static void close_kiwi_fd(KiwiSdrSession *k) {
+static void close_kiwi_sockets_only(KiwiSdrSession *k) {
   pthread_mutex_lock(&k->tx_lock);
   int sfd = k->sock_fd;
   int wfd = k->wf_fd;
-  void *sssl = k->sock_ssl;
-  void *wssl = k->wf_ssl;
   k->sock_fd = -1;
   k->wf_fd = -1;
-  k->sock_ssl = NULL;
-  k->wf_ssl = NULL;
   pthread_mutex_unlock(&k->tx_lock);
-  if (sssl)
-    kiwi_ssl_free(sssl);
-  if (wssl)
-    kiwi_ssl_free(wssl);
   if (sfd >= 0) {
     shutdown(sfd, SHUT_RDWR);
     close(sfd);
@@ -778,6 +770,24 @@ static void close_kiwi_fd(KiwiSdrSession *k) {
     shutdown(wfd, SHUT_RDWR);
     close(wfd);
   }
+}
+
+static void free_kiwi_ssl_only(KiwiSdrSession *k) {
+  pthread_mutex_lock(&k->tx_lock);
+  void *sssl = k->sock_ssl;
+  void *wssl = k->wf_ssl;
+  k->sock_ssl = NULL;
+  k->wf_ssl = NULL;
+  pthread_mutex_unlock(&k->tx_lock);
+  if (sssl)
+    kiwi_ssl_free(sssl);
+  if (wssl)
+    kiwi_ssl_free(wssl);
+}
+
+static void close_kiwi_fd(KiwiSdrSession *k) {
+  close_kiwi_sockets_only(k);
+  free_kiwi_ssl_only(k);
 }
 
 /* Returns 1 if server allows external API (or status unreachable),
@@ -1175,11 +1185,12 @@ void kiwisdr_in_stop(KiwiSdrSession *k) {
     return;
   int was_running = k->rx_running || k->tx_running;
   atomic_store(&k->stop_flag, 1);
-  close_kiwi_fd(k);
+  close_kiwi_sockets_only(k);
   if (k->rx_running) {
     pthread_join(k->rx_thread, NULL);
     k->rx_running = 0;
   }
+  free_kiwi_ssl_only(k);
   if (k->tx_running) {
     pthread_join(k->tx_thread, NULL);
     k->tx_running = 0;
