@@ -271,8 +271,8 @@ static void mon_process_block(const float *samples, unsigned int frame_count) {
           g_agc = 0.992 * g_agc + 0.008 * aa;
         else
           g_agc *= 0.999965;
-        if (g_agc < 0.024)
-          g_agc = 0.024;
+        if (g_agc < 0.008)
+          g_agc = 0.008;
       }
       blanked_in_decim = 0;
 
