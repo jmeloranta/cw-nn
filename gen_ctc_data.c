@@ -214,6 +214,7 @@ typedef struct {
   const char *pat;
   int pos, pat_idx, is_mark, rem_samp, ramp_samp, total_samp;
   double dot_s, dah_ratio, ratio, hz, phase, amp;
+  double wr, wi, wsr, wsi;
   int active;
 } CwInterferer;
 
@@ -244,22 +245,24 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
            sizeof(float) * (size_t)(WIN_SIZE - first));
   }
 
-  int b0 = st->tracked_bin - 2;
-  b0 = (b0 < 0) ? 0 : ((b0 > NUM_BINS - 5) ? NUM_BINS - 5 : b0);
-  double bins5[5];
-  for (int k = 0; k < 5; k++) {
-    int idx = b0 + k, pos = ws;
-    double coeff = g_gz_coeff[idx], s1 = 0.0, s2 = 0.0;
-    for (int n = 0; n < WIN_SIZE; n += SIM_STRIDE) {
-      double s0 =
-          (double)dec->corr_ring[pos] * dec->hann_window[n] + coeff * s1 - s2;
-      s2 = s1;
-      s1 = s0;
-      pos += SIM_STRIDE;
-      if (pos >= PRETRIG_RING_SIZE)
-        pos -= PRETRIG_RING_SIZE;
+  double bins5[5] = {0};
+  if (record) {
+    int b0 = st->tracked_bin - 2;
+    b0 = (b0 < 0) ? 0 : ((b0 > NUM_BINS - 5) ? NUM_BINS - 5 : b0);
+    for (int k = 0; k < 5; k++) {
+      int idx = b0 + k, pos = ws;
+      double coeff = g_gz_coeff[idx], s1 = 0.0, s2 = 0.0;
+      for (int n = 0; n < WIN_SIZE; n += SIM_STRIDE) {
+        double s0 =
+            (double)dec->corr_ring[pos] * dec->hann_window[n] + coeff * s1 - s2;
+        s2 = s1;
+        s1 = s0;
+        pos += SIM_STRIDE;
+        if (pos >= PRETRIG_RING_SIZE)
+          pos -= PRETRIG_RING_SIZE;
+      }
+      bins5[k] = hypot(s1 - s2 * g_gz_cos[idx], s2 * g_gz_sin[idx]) * SIM_STRIDE;
     }
-    bins5[k] = hypot(s1 - s2 * g_gz_cos[idx], s2 * g_gz_sin[idx]) * SIM_STRIDE;
   }
 
   StationSnap snap[MAX_STATIONS] = {0};
@@ -291,8 +294,9 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
 
   double dt_s = step_ms / 1000.0;
   double corr_snr = eval_station_correlator_snr(dec, snap, 0, st, dt_s);
-  nn_morse_push_frame(&st->nn, st->last_corr_mag, st->env_low, st->env_high,
-                      bins5, step_ms, st->est_dot_ms);
+  if (record)
+    nn_morse_push_frame(&st->nn, st->last_corr_mag, st->env_low, st->env_high,
+                        bins5, step_ms, st->est_dot_ms);
   int tone_det = bayesian_tone_detect(st, corr_snr, 3.8);
   if (tone_det) {
     if (!st->is_tone_active) {
@@ -419,11 +423,17 @@ static inline double eval_cw_interferer(uint32_t *rng, CwInterferer *q,
         env = u * u * (3.0 - 2.0 * u);
       }
     }
-    double dp = 2.0 * M_PI * q->hz * dt;
-    q->phase += dp;
-    if (q->phase > 6.283185307179586)
-      q->phase -= 6.283185307179586;
-    out = q->amp * env * sin(q->phase);
+    if (q->wsr == 0.0 && q->wsi == 0.0) {
+      double dp = 2.0 * M_PI * q->hz * dt;
+      q->wsr = cos(dp);
+      q->wsi = sin(dp);
+      q->wr = cos(q->phase);
+      q->wi = sin(q->phase);
+    }
+    double nwr = q->wr * q->wsr - q->wi * q->wsi;
+    q->wi = q->wr * q->wsi + q->wi * q->wsr;
+    q->wr = nwr;
+    out = q->amp * env * q->wi;
   }
   q->rem_samp -= SIM_STRIDE;
   return out;
@@ -953,9 +963,9 @@ int main(int argc, char **argv) {
         stp->nn.enabled = 2;
         stp->kf_freq_hz = fhz + rand_range(&rng, -7.0, 7.0);
         stp->est_dot_ms = est_dot;
-        stp->qrm_collision =
-            ((sc.qrm1.active && fabs(sc.qrm1.hz - fhz) <= 220.0) ||
-             (sc.qrm2.active && fabs(sc.qrm2.hz - fhz) <= 220.0));
+        double d1 = fabs(sc.qrm1.hz - fhz), d2 = fabs(sc.qrm2.hz - fhz);
+        stp->qrm_collision = (sc.qrm1.active && d1 >= 150.0 && d1 < 200.0) ||
+                             (sc.qrm2.active && d2 >= 150.0 && d2 < 200.0);
         nn_morse_set_qrm(&stp->nn, stp->qrm_collision);
         int cold_start = (rand_u(&rng) < NN_CFG_COLD_START_PROB);
         if (!cold_start) {
@@ -1070,7 +1080,8 @@ int main(int argc, char **argv) {
         if (!truncated && lcnt > 0 && recs[n].n_frames >= 4 * lcnt + 2) {
           final_lcnt = lcnt;
           final_wpm = wpm;
-          recs[n].is_qrm = stp->qrm_collision;
+          recs[n].is_qrm = (sc.qrm1.active && d1 <= 220.0) ||
+                           (sc.qrm2.active && d2 <= 220.0);
           recs[n].is_hard = hard;
           recs[n].snr_db = (float)snr;
           break;
