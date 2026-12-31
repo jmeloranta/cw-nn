@@ -71,7 +71,8 @@ static int was_recently_spotted(const char *call, double rf_khz, int snr_db,
       continue;
     if ((now - recent_hist[i].ts) > SPOT_EXPIRY_SEC)
       continue;
-    if (strcmp(recent_hist[i].callsign, call) == 0) {
+    if (strcmp(recent_hist[i].callsign, call) == 0 &&
+        fabs(recent_hist[i].rf_khz - rf_khz) < 50.0) {
       if (fabs(recent_hist[i].rf_khz - rf_khz) < 0.26)
         return 1;
       if (recent_hist[i].snr_db >= snr_db)
@@ -344,7 +345,8 @@ static void record_spot(DecoderState *state, const StationTracker *st,
                  "%s", mode_tag);
       return;
     }
-    if (strcmp(state->spots[i].callsign, call) == 0 && df >= 260.0) {
+    if (strcmp(state->spots[i].callsign, call) == 0 && df >= 260.0 &&
+        df < 50000.0) {
       if (snr_db > state->spots[i].snr_db) {
         upgrade_slot = i;
         break;
