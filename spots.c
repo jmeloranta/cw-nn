@@ -425,14 +425,16 @@ static void record_spot(DecoderState *state, const StationTracker *st,
       return;
     }
     if (df < 45.0 && !in_db && state->spots[i].in_db) {
-      if (cand_is_hq && strcmp(mode_tag, "S&P") != 0) {
-        upgrade_slot = i;
-        break;
+      if (cand_is_hq && strcmp(mode_tag, "S&P") != 0 &&
+          !was_recently_spotted(call, rf_khz, snr_db, now) &&
+          !was_recently_sp(call, rf_khz, now)) {
+        log_sp_spot(state, call, freq_hz, rf_khz, wpm, snr_db, in_db, "S&P",
+                    ts, now);
       }
       return;
     }
   }
-  if (upgrade_slot < 0 && was_recently_spotted(call, rf_khz, snr_db, now)) {
+  if (was_recently_spotted(call, rf_khz, snr_db, now)) {
     return;
   }
 
