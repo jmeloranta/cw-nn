@@ -239,17 +239,31 @@ static void export_acq_header(const AcqNet *m, const char *path, int n_tot,
 }
 
 int main(int argc, char **argv) {
-  const char *data_path = (argc > 1) ? argv[1] : "nn_acq_data.bin";
-  int epochs = (argc > 2) ? atoi(argv[2]) : 16, bs = 64;
+  const char *data_path = "nn_acq_data.bin";
+  int epochs = 16, bs = 64, pos_arg = 0;
   const char *out_acq_path = "", *in_acq_path = "";
   float gate_thr = 0.90f;
-  for (int a = 3; a < argc; a++) {
+  for (int a = 1; a < argc; a++) {
     if (strcmp(argv[a], "--out-acq") == 0 && a + 1 < argc)
       out_acq_path = argv[++a];
     else if (strcmp(argv[a], "--in-acq") == 0 && a + 1 < argc)
       in_acq_path = argv[++a];
     else if (strcmp(argv[a], "--dx") == 0)
       gate_thr = 0.74f;
+    else if (argv[a][0] == '-') {
+      fprintf(stderr, "Unknown option: %s\n", argv[a]);
+      return 1;
+    } else if (pos_arg == 0) {
+      data_path = argv[a];
+      pos_arg++;
+    } else if (pos_arg == 1) {
+      epochs = atoi(argv[a]);
+      pos_arg++;
+    }
+  }
+  if (epochs < 1) {
+    fprintf(stderr, "[TRAIN-ACQ] Invalid epochs: %d\n", epochs);
+    return 1;
   }
   FILE *fp = fopen(data_path, "rb");
   uint32_t hdr[3];
@@ -289,20 +303,23 @@ int main(int argc, char **argv) {
   if (in_acq_path[0]) {
     FILE *ifp = fopen(in_acq_path, "rb");
     AcqFileHeader ihdr;
-    if (ifp && fread(&ihdr, sizeof(ihdr), 1, ifp) == 1 &&
-        memcmp(ihdr.magic, "CWSKACQ\0", 8) == 0 &&
-        ihdr.n_params == (uint32_t)ACQ_N_PARAMS) {
-      fread(&net, sizeof(net), 1, ifp);
-      printf("[TRAIN-ACQ] Loaded checkpoint %s\n", in_acq_path);
+    if (!ifp || fread(&ihdr, sizeof(ihdr), 1, ifp) != 1 ||
+        memcmp(ihdr.magic, "CWSKACQ\0", 8) != 0 ||
+        ihdr.n_params != (uint32_t)ACQ_N_PARAMS ||
+        fread(&net, sizeof(net), 1, ifp) != 1) {
+      fprintf(stderr, "[TRAIN-ACQ] Failed to load valid checkpoint: %s\n", in_acq_path);
+      if (ifp) fclose(ifp);
+      return 1;
     }
-    if (ifp) fclose(ifp);
+    fclose(ifp);
+    printf("[TRAIN-ACQ] Loaded checkpoint %s\n", in_acq_path);
   }
   best_net = net;
 
   float *m1 = calloc(ACQ_N_PARAMS, sizeof(float));
   float *m2 = calloc(ACQ_N_PARAMS, sizeof(float));
   int n_val = n_tot / 10, n_tr = n_tot - n_val, step = 0;
-  double best_score = -1.0, best_acc = 0.0;
+  double best_score = -1.0, best_acc = 0.0, best_vloss = 1e9;
 
   for (int ep = 1; ep <= epochs; ep++) {
     for (int i = n_tr - 1; i > 0; i--) {
@@ -344,31 +361,28 @@ int main(int argc, char **argv) {
       }
     }
     int ok = 0, tp90 = 0, fp90 = 0, fn90 = 0;
+    double vloss = 0.0;
     for (int i = 0; i < n_val; i++) {
       AcqCache ca;
       const AcqRec *r = &recs[perm[i]];
       acq_fwd(&net, r->patch, &ca);
-      int is_p = (r->label >= 0.5f);
-      if ((ca.prob >= 0.5f) == is_p)
-        ok++;
-      if (ca.prob >= gate_thr) {
-        if (is_p)
-          tp90++;
-        else
-          fp90++;
-      } else if (is_p) {
-        fn90++;
-      }
+      float y = r->label, p = ca.prob;
+      vloss += -(y * logf(p + 1e-7f) + (1.0f - y) * logf(1.0f - p + 1e-7f));
+      int is_p = (y >= 0.5f);
+      if ((p >= 0.5f) == is_p) ok++;
+      if (p >= gate_thr) {
+        if (is_p) tp90++; else fp90++;
+      } else if (is_p) fn90++;
     }
+    vloss /= n_val;
     double vacc = 100.0 * ok / n_val;
     double prec90 = (tp90 + fp90 > 0) ? (100.0 * tp90 / (tp90 + fp90)) : 0.0;
     double rec90 = (tp90 + fn90 > 0) ? (100.0 * tp90 / (tp90 + fn90)) : 0.0;
-    double f1_90 = (prec90 + rec90 > 0.0)
-                       ? (2.0 * prec90 * rec90 / (prec90 + rec90))
-                       : 0.0;
-    if (f1_90 > best_score) {
+    double f1_90 = (prec90 + rec90 > 0.0) ? (2.0 * prec90 * rec90 / (prec90 + rec90)) : 0.0;
+    if (f1_90 > best_score + 1e-6 || (fabs(f1_90 - best_score) <= 1e-6 && vloss < best_vloss)) {
       best_score = f1_90;
       best_acc = vacc;
+      best_vloss = vloss;
       best_net = net;
     }
     printf("Epoch %2d/%d | loss=%.4f | val_acc@0.5=%.2f%% | P@%.2f=%.2f%% R@%.2f=%.2f%% F1@%.2f=%.2f%%\n",

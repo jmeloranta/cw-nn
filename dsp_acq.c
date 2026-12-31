@@ -271,7 +271,7 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
   double bins5[5] = {band_noise_floor, band_noise_floor, band_noise_floor,
                      band_noise_floor, band_noise_floor};
 
-  for (int r = start_r; r < max_rewind; r++) {
+  for (int r = start_r; r <= max_rewind; r++) {
     double mag = mags[r];
     if (mag > st->env_high) {
       st->env_high = mag;
@@ -388,7 +388,7 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
     }
   }
 
-  st->iq_phase = fmod(-dphi * ((max_rewind - 1) * HOP_SIZE), 2.0 * M_PI);
+  st->iq_phase = fmod(-dphi * (max_rewind * HOP_SIZE), 2.0 * M_PI);
   if (st->iq_phase < 0.0)
     st->iq_phase += 2.0 * M_PI;
 }
@@ -454,11 +454,8 @@ static int find_best_peak_bin(const DecoderState *state,
         far_ok = 0;
     } else {
       for (int d = 12; d <= 14; d++) {
-        double thr = (d == 14) ? 28.0 : 35.0;
-        if ((b >= d && state->display_spectrum[b] <
-                           state->display_spectrum[b - d] * thr) ||
-            (b + d < nbins && state->display_spectrum[b] <
-                                  state->display_spectrum[b + d] * thr)) {
+        if ((b >= d && residual_mags[b - d] > residual_mags[b] * 2.5) ||
+            (b + d < nbins && residual_mags[b + d] > residual_mags[b] * 2.5)) {
           far_ok = 0;
           break;
         }
