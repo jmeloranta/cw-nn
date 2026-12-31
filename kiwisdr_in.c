@@ -601,20 +601,24 @@ static int open_kiwi_ws(KiwiSdrSession *k, const char *prefix, long long ts,
   freeaddrinfo(res);
   if (fd < 0)
     return -1;
-  char ws_key[28];
+  char ws_key[28], host_hdr[160];
   make_ws_key(ws_key);
+  if (strcmp(k->port, "80") == 0)
+    snprintf(host_hdr, sizeof(host_hdr), "%s", k->host);
+  else
+    snprintf(host_hdr, sizeof(host_hdr), "%s:%s", k->host, k->port);
   char req[768], resp[1024] = {0};
   snprintf(req, sizeof(req),
            "GET %s/%lld/%s HTTP/1.1\r\n"
-           "Host: %s:%s\r\n"
+           "Host: %s\r\n"
            "User-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
            "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36\r\n"
-           "Origin: http://%s:%s\r\n"
+           "Origin: http://%s\r\n"
            "Upgrade: websocket\r\n"
            "Connection: Upgrade\r\n"
            "Sec-WebSocket-Key: %s\r\n"
            "Sec-WebSocket-Version: 13\r\n\r\n",
-           prefix, ts, ep, k->host, k->port, k->host, k->port, ws_key);
+           prefix, ts, ep, host_hdr, host_hdr, ws_key);
   if (send(fd, req, strlen(req), MSG_NOSIGNAL) <= 0) {
     close(fd);
     return -1;
@@ -684,10 +688,14 @@ static int kiwi_check_ext_api(KiwiSdrSession *k) {
   freeaddrinfo(res);
   if (fd < 0)
     return 1;
-  char req[256], buf[4096];
+  char req[256], buf[4096], host_hdr[160];
+  if (strcmp(k->port, "80") == 0)
+    snprintf(host_hdr, sizeof(host_hdr), "%s", k->host);
+  else
+    snprintf(host_hdr, sizeof(host_hdr), "%s:%s", k->host, k->port);
   snprintf(req, sizeof(req),
-           "GET /status HTTP/1.0\r\nHost: %s:%s\r\nConnection: close\r\n\r\n",
-           k->host, k->port);
+           "GET /status HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n\r\n",
+           host_hdr);
   if (send(fd, req, strlen(req), MSG_NOSIGNAL) <= 0) {
     close(fd);
     return 1;
@@ -724,6 +732,12 @@ static int kiwi_check_ext_api(KiwiSdrSession *k) {
 }
 
 static int kiwi_connect(KiwiSdrSession *k) {
+  if (strstr(k->host, ".proxy.kiwisdr.com") != NULL) {
+    kiwi_set_status(k, "Unsupported: %s requires HTTPS/WSS (pick direct node)",
+                    k->host);
+    ui_kiwisdr_mark_refused(k->host, k->port);
+    return -2;
+  }
   int api_rc = kiwi_check_ext_api(k);
   if (api_rc < 0)
     return -2;
@@ -967,16 +981,23 @@ KiwiSdrSession *kiwisdr_in_start(DecoderState *state) {
   char *slash = strchr(k->host, '/');
   if (slash)
     *slash = '\0';
+  int explicit_port = 0;
   char *colon = strrchr(k->host, ':');
   char *first_colon = strchr(k->host, ':');
   if (colon && (colon == first_colon || k->host[0] == '[') && !strchr(colon, ']')) {
     *colon = '\0';
     snprintf(k->port, sizeof(k->port), "%s", colon + 1);
+    explicit_port = 1;
   }
   size_t hlen = strlen(k->host);
   if (hlen >= 2 && k->host[0] == '[' && k->host[hlen - 1] == ']') {
     memmove(k->host, k->host + 1, hlen - 2);
     k->host[hlen - 2] = '\0';
+  }
+  (void)explicit_port;
+  if (strstr(k->host, ".proxy.kiwisdr.com") != NULL &&
+      strcmp(k->port, "8073") == 0) {
+    snprintf(k->port, sizeof(k->port), "80");
   }
   k->state = state;
   k->sock_fd = -1;
