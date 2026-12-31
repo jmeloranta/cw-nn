@@ -134,6 +134,8 @@ real_iaru.bin: $(TARGET) $(TEST_DIR)/MASTER.SCP $(TEST_DIR)/Winrad_20090913_2025
 
 train-ctc: train_nn_ctc | nn_ctc_data.bin
 	./train_nn_ctc nn_ctc_data.bin 28
+	mkdir -p weights
+	if [ -f nn_ctc_weights.ctc ]; then cp -f nn_ctc_weights.ctc weights/general.ctc; else ./train_nn_ctc --export-ctc weights/general.ctc; fi
 	$(MAKE) $(TARGET)
 
 finetune-ctc: train_nn_ctc real_iaru.bin | nn_ctc_data.bin
