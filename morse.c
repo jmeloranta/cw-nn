@@ -199,7 +199,7 @@ static void handle_element_end(DecoderState *state, StationTracker *st,
     if (st->viterbi_len > 0 && gap >= word_gap_thresh && !hold_2word) {
       flush_viterbi_window(state, st, 1);
       clear_nn_valid(&st->nn);
-    } else if (st->viterbi_len >= 44 && gap >= st->est_dot_ms * 2.25) {
+    } else if (st->viterbi_len >= 22 && gap >= st->est_dot_ms * 2.25) {
       flush_viterbi_window(state, st, 0);
       clear_nn_valid(&st->nn);
     } else if (st->viterbi_len >= NN_MAX_SLOTS - 1) {

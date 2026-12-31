@@ -149,7 +149,10 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
     if (half < sizeof(left)) {
       memcpy(left, in_word, half);
       memcpy(right, in_word + half, half);
-      if (is_hamming_one(left, right) ||
+      int half_scp = (use_scp && half >= 4 &&
+                      ((has_callsign_shape(left) && calldb_exists(left)) ||
+                       (has_callsign_shape(right) && calldb_exists(right))));
+      if (half_scp || is_hamming_one(left, right) ||
           (st && st->last_callsign[0] != '\0' &&
            strlen(st->last_callsign) == half &&
            (is_hamming_one(left, st->last_callsign) ||
