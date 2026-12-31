@@ -262,7 +262,10 @@ static lua_State *ensure_tracker_vm(lua_State **slot) {
   open_minimal_lua_libs(L);
   register_cw_lib(L);
   prepend_lua_package_path(L, path);
-  if (luaL_dofile(L, path) != LUA_OK) {
+  lua_sethook(L, lua_watchdog_hook, LUA_MASKCOUNT, 500000);
+  int do_rc = luaL_dofile(L, path);
+  lua_sethook(L, NULL, 0, 0);
+  if (do_rc != LUA_OK) {
     fprintf(stderr, "[LUA] load failed (%s): %s\n", path, lua_tostring(L, -1));
     lua_close(L);
     return NULL;
@@ -448,7 +451,10 @@ static lua_State *ensure_verify_vm_locked(void) {
   open_minimal_lua_libs(L);
   register_cw_lib(L);
   prepend_lua_package_path(L, path);
-  if (luaL_dofile(L, path) != LUA_OK) {
+  lua_sethook(L, lua_watchdog_hook, LUA_MASKCOUNT, 500000);
+  int do_rc = luaL_dofile(L, path);
+  lua_sethook(L, NULL, 0, 0);
+  if (do_rc != LUA_OK) {
     fprintf(stderr, "[LUA] verify VM load failed (%s): %s\n", path,
             lua_tostring(L, -1));
     lua_close(L);
