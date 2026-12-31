@@ -383,11 +383,14 @@ static void record_spot(DecoderState *state, const StationTracker *st,
     if (!is_general_profile && df < sp_radius && state->spots[i].in_db &&
         strcmp(state->spots[i].callsign, call) != 0 &&
         (now - spot_times[i]) <= 180) {
+      int prev_was_sp = (strcmp(state->spots[i].mode_tag, "S&P") == 0);
+      int cur_is_runner = (strcmp(mode_tag, "CQ") == 0 || strcmp(mode_tag, "TEST") == 0);
       if ((cand_is_hq && strcmp(mode_tag, "S&P") != 0 && df < 25.0) ||
-          (in_db && df < 18.0 &&
-           (!is_sp_caller && !near_dup && state->spots[i].snr_db < 22 &&
-            (strcmp(st->runner_callsign, call) == 0 ||
-             (now - spot_times[i]) > 60)))) {
+          (in_db && df < 18.0 && !is_sp_caller && !near_dup &&
+           ((prev_was_sp && cur_is_runner) ||
+            (state->spots[i].snr_db < 22 &&
+             (strcmp(st->runner_callsign, call) == 0 ||
+              (now - spot_times[i]) > 60))))) {
         if (!near_dup && strcmp(state->spots[i].callsign, call) != 0) {
           log_sp_spot(state, state->spots[i].callsign, state->spots[i].freq_hz,
                       spot_rf_khz(state, state->spots[i].freq_hz),

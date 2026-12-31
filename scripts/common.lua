@@ -189,7 +189,7 @@ function M.extract_spots(ctx, opts)
     elseif next_done and tok == "TU" and is_spot_call(nxt, allow_ext)
         and in_scp_or_base(nxt)
         and (i + 2 > n or not rst_set[tokens[i + 2]:sub(1, 3)]) then
-      emit(nxt, allow_qso and "TEST" or "S&P", true, true)
+      emit(nxt, "TEST", true, true)
     elseif allow_qso and next_done and tok == "DE"
         and (i == s or is_spot_call(tokens[i - 1], allow_ext))
         and is_spot_call(nxt, allow_ext) then

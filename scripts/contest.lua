@@ -121,6 +121,12 @@ function pick_token(ctx)
       end
       local call_in_scp = has_db and cw.has_call_shape(call_w) and cw.in_scp(call_w)
       if not call_in_scp and #call_w >= 4 and #call_w <= 7 and not cw.is_abbrev(call_w) and call_w:match("^[A-Z0-9/]+$") then
+        if has_db and cw.has_call_shape(call_w) then
+          local sug = cw.scp_suggest(call_w)
+          if sug and sug ~= "" and cw.has_call_shape(sug) then
+            return tu_pfx .. sug .. (rest or "")
+          end
+        end
         if has_db and ctc ~= "" and conf >= 0.85 then
           for len = 6, 4, -1 do
             for i = 1, #ctc - len + 1 do
@@ -271,6 +277,28 @@ function pick_token(ctx)
     end
   end
 
+  if vit_has_space and has_db then
+    local changed_sp = false
+    local out_words = {}
+    for w in vit:gmatch("%S+") do
+      local wb, ws = split_portable(w)
+      if is_call_loose(wb) and not cw.in_scp(wb) then
+        local sug = cw.scp_suggest(wb)
+        if sug and sug ~= wb and cw.has_call_shape(sug) and cw.morse_dist(wb, sug) <= 2 then
+          out_words[#out_words + 1] = sug .. ws
+          changed_sp = true
+        else
+          out_words[#out_words + 1] = w
+        end
+      else
+        out_words[#out_words + 1] = w
+      end
+    end
+    if changed_sp then
+      return table.concat(out_words, " ")
+    end
+  end
+
   local snr = ctx.snr_db or 0.0
   local weak_or_qrm = ctx.qrm_collision or (snr > 0.0 and snr < 4.5)
   if not vit_has_space and has_db and not cands[1].in_scp and is_call_loose(v_base) then
@@ -289,7 +317,7 @@ function pick_token(ctx)
           or (#ctc >= 4 and conf >= 0.85 and nbr:sub(-#ctc) == ctc))
       local hq_1elem = (fd == 1 and nbr:sub(-2) == "HQ"
           and (snr <= 0.0 or snr >= 4.0))
-      local max_nbr_fd = 2
+      local max_nbr_fd = (after_tu or log_buf:match("TEST%s*$")) and 3 or 2
       local allow_nbr = ctc_agrees
           or hq_1elem
           or (not defer_short_de and fd <= max_nbr_fd)
