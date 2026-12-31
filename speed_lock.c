@@ -1,4 +1,5 @@
 #include "calldb.h"
+#include "mon_out.h"
 #include "morse_emit_internal.h"
 #include "nn_rerank.h"
 #include "nn_wpm.h"
@@ -728,7 +729,11 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
       used_caller_hyp = 1;
     }
   }
-  if (state->use_nn_decoder && nn_morse_ctc_weights_loaded() &&
+  int mon_low = (state->monitor_audio && mon_out_buffered() > 0 &&
+                 mon_out_buffered() < 5000);
+  if (mon_low && state->use_nn_decoder && nn_morse_ctc_weights_loaded())
+    atomic_store_explicit(&state->nn_throttle_hold, 75, memory_order_relaxed);
+  if (state->use_nn_decoder && nn_morse_ctc_weights_loaded() && !mon_low &&
       (st->verified || heavy_bug_w) && st->viterbi_len >= 1) {
     int has_sp = (strchr(decoded_word, ' ') != NULL);
     int vit_is_short_abbrev = !has_sp && is_valid_cw_abbrev(decoded_word) &&

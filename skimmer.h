@@ -191,6 +191,7 @@ typedef struct {
   double running_rms;
   double peak_dbfs;
   int clip_hold_frames;
+  atomic_int nn_throttle_hold;
   unsigned long nb_blanked_frames;
   int consecutive_blanked;
   int qrn_hold_frames;

@@ -697,6 +697,17 @@ void ui_toolbar_update(UiToolbar *tb) {
   }
 
   DecoderState *state = tb->state;
+  if (tb->nn_toggle && state->use_nn_decoder && nn_morse_weights_loaded()) {
+    int th = atomic_load_explicit(&state->nn_throttle_hold, memory_order_relaxed);
+    if (th > 0) {
+      atomic_fetch_sub_explicit(&state->nn_throttle_hold, 1, memory_order_relaxed);
+      gtk_button_set_label(GTK_BUTTON(tb->nn_toggle), "vit (cpu)");
+      gtk_widget_add_css_class(tb->nn_toggle, "warning");
+    } else {
+      gtk_button_set_label(GTK_BUTTON(tb->nn_toggle), "vit+nn");
+      gtk_widget_remove_css_class(tb->nn_toggle, "warning");
+    }
+  }
   double disp_sql = state->squelch_snr +
                     (state->auto_squelch ? state->dyn_squelch_offset : 0.0);
   if (disp_sql > 15.0)
