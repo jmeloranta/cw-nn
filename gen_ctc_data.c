@@ -811,6 +811,9 @@ int main(int argc, char **argv) {
     for (int i = 0; i < CORR_WIN_SIZE; i++)
       dec->corr_hann_window[i] =
           0.5 * (1.0 - cos((2.0 * M_PI * i) / (CORR_WIN_SIZE - 1)));
+    for (int i = 0; i < DX_NARROW_WIN_SIZE; i++)
+      dec->dx_narrow_hann_window[i] =
+          0.5 * (1.0 - cos((2.0 * M_PI * i) / (DX_NARROW_WIN_SIZE - 1)));
     dec->active_bins = 413;
     dec->avg_noise_floor = 2.5;
     for (int b = 0; b < NUM_BINS; b++)
