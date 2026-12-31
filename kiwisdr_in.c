@@ -30,6 +30,10 @@ static inline double sdr_vis_center_khz(const DecoderState *st) {
 #include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef HAVE_OPENSSL
+#include <openssl/err.h>
+#include <openssl/ssl.h>
+#endif
 
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
@@ -51,7 +55,16 @@ struct KiwiSdrSession {
   DecoderState *state;
   char host[128], port[16];
   const char *ws_pfx;
-  int sock_fd, wf_fd, rx_running, tx_running, has_seq, has_user_khz, gain_idx;
+  int sock_fd, wf_fd, use_tls, rx_running, tx_running, has_seq, has_user_khz, gain_idx;
+#ifdef HAVE_OPENSSL
+  SSL_CTX *ssl_ctx;
+  SSL *sock_ssl;
+  SSL *wf_ssl;
+#else
+  void *ssl_ctx;
+  void *sock_ssl;
+  void *wf_ssl;
+#endif
   atomic_int stop_flag, flush_req, skip_pkts, fade_rem, reset_dsp;
   pthread_t rx_thread, tx_thread;
   pthread_mutex_t tx_lock;
@@ -115,7 +128,43 @@ static void make_ws_key(char out[28]) {
   out[j] = '\0';
 }
 
-static int ws_send_locked(int fd, uint8_t op, const void *data, size_t len) {
+static int raw_send_all(int fd, void *ssl_ptr, const void *buf, size_t len) {
+  const uint8_t *p = (const uint8_t *)buf;
+  size_t sent = 0;
+  while (sent < len) {
+#ifdef HAVE_OPENSSL
+    if (ssl_ptr) {
+      int n = SSL_write((SSL *)ssl_ptr, p + sent, (int)(len - sent));
+      if (n <= 0)
+        return -1;
+      sent += (size_t)n;
+      continue;
+    }
+#else
+    (void)ssl_ptr;
+#endif
+    ssize_t n = send(fd, p + sent, len - sent, MSG_NOSIGNAL);
+    if (n <= 0)
+      return -1;
+    sent += (size_t)n;
+  }
+  return 0;
+}
+
+static ssize_t raw_recv_some(int fd, void *ssl_ptr, void *buf, size_t len) {
+#ifdef HAVE_OPENSSL
+  if (ssl_ptr) {
+    int r = SSL_read((SSL *)ssl_ptr, buf, (int)len);
+    return (r > 0) ? (ssize_t)r : -1;
+  }
+#else
+  (void)ssl_ptr;
+#endif
+  return recv(fd, buf, len, 0);
+}
+
+static int ws_send_locked(int fd, void *ssl_ptr, uint8_t op, const void *data,
+                          size_t len) {
   if (fd < 0 || len > 125)
     return -1;
   uint8_t mask[4] = {0x12, 0x34, 0x56, 0x78}, frame[140];
@@ -125,14 +174,7 @@ static int ws_send_locked(int fd, uint8_t op, const void *data, size_t len) {
   const uint8_t *src = (const uint8_t *)data;
   for (size_t i = 0; i < len; i++)
     frame[6 + i] = src[i] ^ mask[i & 3];
-  size_t tot = 6 + len, sent = 0;
-  while (sent < tot) {
-    ssize_t n = send(fd, frame + sent, tot - sent, MSG_NOSIGNAL);
-    if (n <= 0)
-      return -1;
-    sent += (size_t)n;
-  }
-  return 0;
+  return raw_send_all(fd, ssl_ptr, frame, 6 + len);
 }
 
 static int ws_send_fd(KiwiSdrSession *k, int *fd_ptr, uint8_t op,
@@ -140,7 +182,8 @@ static int ws_send_fd(KiwiSdrSession *k, int *fd_ptr, uint8_t op,
   if (!k)
     return -1;
   pthread_mutex_lock(&k->tx_lock);
-  int rc = ws_send_locked(*fd_ptr, op, data, len);
+  void *ssl_ptr = (fd_ptr == &k->wf_fd) ? (void *)k->wf_ssl : (void *)k->sock_ssl;
+  int rc = ws_send_locked(*fd_ptr, ssl_ptr, op, data, len);
   pthread_mutex_unlock(&k->tx_lock);
   return rc;
 }
@@ -148,14 +191,14 @@ static int ws_send_fd(KiwiSdrSession *k, int *fd_ptr, uint8_t op,
 static int ws_send_text(KiwiSdrSession *k, int *fd_ptr, const char *txt) {
   return ws_send_fd(k, fd_ptr, 0x01, txt, strlen(txt));
 }
-static int recv_exact(int fd, void *buf, size_t n) {
+static int recv_exact(int fd, void *ssl_ptr, void *buf, size_t n) {
   size_t got = 0;
   while (got < n) {
-    ssize_t r = recv(fd, (uint8_t *)buf + got, n - got, 0);
+    ssize_t r = raw_recv_some(fd, ssl_ptr, (uint8_t *)buf + got, n - got);
     if (r == 0)
       return -1;
     if (r < 0) {
-      if (errno == EINTR)
+      if (!ssl_ptr && errno == EINTR)
         continue;
       return -1;
     }
@@ -164,19 +207,20 @@ static int recv_exact(int fd, void *buf, size_t n) {
   return 0;
 }
 
-static int ws_recv_frame(int fd, uint8_t *out, size_t max_sz, size_t *out_len) {
+static int ws_recv_frame(int fd, void *ssl_ptr, uint8_t *out, size_t max_sz,
+                         size_t *out_len) {
   uint8_t h[2], tmp[1024];
-  if (recv_exact(fd, h, 2) < 0)
+  if (recv_exact(fd, ssl_ptr, h, 2) < 0)
     return -1;
   uint64_t plen = h[1] & 0x7Fu;
   if (plen == 126) {
     uint8_t b[2];
-    if (recv_exact(fd, b, 2) < 0)
+    if (recv_exact(fd, ssl_ptr, b, 2) < 0)
       return -1;
     plen = ((uint64_t)b[0] << 8) | b[1];
   } else if (plen == 127) {
     uint8_t b[8];
-    if (recv_exact(fd, b, 8) < 0)
+    if (recv_exact(fd, ssl_ptr, b, 8) < 0)
       return -1;
     plen = 0;
     for (int i = 0; i < 8; i++)
@@ -184,15 +228,15 @@ static int ws_recv_frame(int fd, uint8_t *out, size_t max_sz, size_t *out_len) {
   }
   if (h[1] & 0x80u) {
     uint8_t m[4];
-    if (recv_exact(fd, m, 4) < 0)
+    if (recv_exact(fd, ssl_ptr, m, 4) < 0)
       return -1;
   }
   uint64_t keep = (plen > max_sz) ? max_sz : plen, skip = plen - keep;
-  if (keep > 0 && recv_exact(fd, out, (size_t)keep) < 0)
+  if (keep > 0 && recv_exact(fd, ssl_ptr, out, (size_t)keep) < 0)
     return -1;
   while (skip > 0) {
     size_t c = (skip > sizeof(tmp)) ? sizeof(tmp) : (size_t)skip;
-    if (recv_exact(fd, tmp, c) < 0)
+    if (recv_exact(fd, ssl_ptr, tmp, c) < 0)
       return -1;
     skip -= c;
   }
@@ -413,7 +457,8 @@ static void push_kiwi_iq(KiwiSdrSession *k, const uint8_t *pkt, size_t len) {
   k->has_seq = 1;
   k->pkts_rx++;
   if (k->pkts_rx == 1)
-    kiwi_set_status(k, "Connected: KiwiSDR %s:%s", k->host, k->port);
+    kiwi_set_status(k, "Connected: KiwiSDR %s:%s%s", k->host, k->port,
+                    k->use_tls ? " (TLS)" : "");
   ma_mutex_lock(&k->state->state_mutex);
   double off_khz =
       k->state->iq_offset_khz - (KIWI_CENTER_OFFSET_KHZ - KIWI_AUDIO_IF_KHZ);
@@ -566,10 +611,57 @@ static int connect_with_timeout(int fd, const struct sockaddr *addr,
   fcntl(fd, F_SETFL, flags);
   return rc;
 }
+static void *kiwi_ssl_wrap(KiwiSdrSession *k, int fd) {
+  if (!k->use_tls)
+    return NULL;
+#ifdef HAVE_OPENSSL
+  if (!k->ssl_ctx) {
+    k->ssl_ctx = SSL_CTX_new(TLS_client_method());
+    if (k->ssl_ctx) {
+      static const unsigned char alpn[] = {8, 'h', 't', 't', 'p', '/', '1', '.', '1'};
+      SSL_CTX_set_verify(k->ssl_ctx, SSL_VERIFY_NONE, NULL);
+      SSL_CTX_set_alpn_protos(k->ssl_ctx, alpn, sizeof(alpn));
+    }
+  }
+  if (!k->ssl_ctx)
+    return NULL;
+  SSL *ssl = SSL_new(k->ssl_ctx);
+  if (!ssl)
+    return NULL;
+  SSL_set_fd(ssl, fd);
+  SSL_set_tlsext_host_name(ssl, k->host);
+  if (SSL_connect(ssl) != 1) {
+    SSL_free(ssl);
+    return NULL;
+  }
+  return ssl;
+#else
+  (void)fd;
+  return NULL;
+#endif
+}
+
+static void kiwi_ssl_free(void *ssl_ptr) {
+#ifdef HAVE_OPENSSL
+  if (ssl_ptr) {
+    SSL_shutdown((SSL *)ssl_ptr);
+    SSL_free((SSL *)ssl_ptr);
+  }
+#else
+  (void)ssl_ptr;
+#endif
+}
+
 static int open_kiwi_ws(KiwiSdrSession *k, const char *prefix, long long ts,
-                        const char *ep) {
+                        const char *ep, void **out_ssl) {
+  if (out_ssl)
+    *out_ssl = NULL;
   if (atomic_load(&k->stop_flag))
     return -1;
+#ifndef HAVE_OPENSSL
+  if (k->use_tls)
+    return -1;
+#endif
   struct addrinfo hints = {.ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM},
                   *res = NULL;
   if (getaddrinfo(k->host, k->port, &hints, &res) != 0)
@@ -601,9 +693,15 @@ static int open_kiwi_ws(KiwiSdrSession *k, const char *prefix, long long ts,
   freeaddrinfo(res);
   if (fd < 0)
     return -1;
+  void *ssl = k->use_tls ? kiwi_ssl_wrap(k, fd) : NULL;
+  if (k->use_tls && !ssl) {
+    close(fd);
+    return -1;
+  }
   char ws_key[28], host_hdr[160];
   make_ws_key(ws_key);
-  if (strcmp(k->port, "80") == 0)
+  if ((k->use_tls && strcmp(k->port, "443") == 0) ||
+      (!k->use_tls && strcmp(k->port, "80") == 0))
     snprintf(host_hdr, sizeof(host_hdr), "%s", k->host);
   else
     snprintf(host_hdr, sizeof(host_hdr), "%s:%s", k->host, k->port);
@@ -613,22 +711,25 @@ static int open_kiwi_ws(KiwiSdrSession *k, const char *prefix, long long ts,
            "Host: %s\r\n"
            "User-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
            "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36\r\n"
-           "Origin: http://%s\r\n"
+           "Origin: %s://%s\r\n"
            "Upgrade: websocket\r\n"
            "Connection: Upgrade\r\n"
            "Sec-WebSocket-Key: %s\r\n"
            "Sec-WebSocket-Version: 13\r\n\r\n",
-           prefix, ts, ep, host_hdr, host_hdr, ws_key);
-  if (send(fd, req, strlen(req), MSG_NOSIGNAL) <= 0) {
+           prefix, ts, ep, host_hdr, k->use_tls ? "https" : "http", host_hdr,
+           ws_key);
+  if (raw_send_all(fd, ssl, req, strlen(req)) < 0) {
+    kiwi_ssl_free(ssl);
     close(fd);
     return -1;
   }
   size_t rlen = 0;
   while (rlen + 1 < sizeof(resp)) {
-    ssize_t r = recv(fd, resp + rlen, 1, 0);
-    if (r < 0 && errno == EINTR)
+    ssize_t r = raw_recv_some(fd, ssl, resp + rlen, 1);
+    if (r < 0 && !ssl && errno == EINTR)
       continue;
     if (r <= 0) {
+      kiwi_ssl_free(ssl);
       close(fd);
       return -1;
     }
@@ -638,9 +739,12 @@ static int open_kiwi_ws(KiwiSdrSession *k, const char *prefix, long long ts,
       break;
   }
   if (!strstr(resp, " 101 ")) {
+    kiwi_ssl_free(ssl);
     close(fd);
     return -1;
   }
+  if (out_ssl)
+    *out_ssl = ssl;
   return fd;
 }
 
@@ -648,9 +752,17 @@ static void close_kiwi_fd(KiwiSdrSession *k) {
   pthread_mutex_lock(&k->tx_lock);
   int sfd = k->sock_fd;
   int wfd = k->wf_fd;
+  void *sssl = k->sock_ssl;
+  void *wssl = k->wf_ssl;
   k->sock_fd = -1;
   k->wf_fd = -1;
+  k->sock_ssl = NULL;
+  k->wf_ssl = NULL;
   pthread_mutex_unlock(&k->tx_lock);
+  if (sssl)
+    kiwi_ssl_free(sssl);
+  if (wssl)
+    kiwi_ssl_free(wssl);
   if (sfd >= 0) {
     shutdown(sfd, SHUT_RDWR);
     close(sfd);
@@ -688,25 +800,33 @@ static int kiwi_check_ext_api(KiwiSdrSession *k) {
   freeaddrinfo(res);
   if (fd < 0)
     return 1;
+  void *ssl = k->use_tls ? kiwi_ssl_wrap(k, fd) : NULL;
+  if (k->use_tls && !ssl) {
+    close(fd);
+    return 1;
+  }
   char req[256], buf[4096], host_hdr[160];
-  if (strcmp(k->port, "80") == 0)
+  if ((k->use_tls && strcmp(k->port, "443") == 0) ||
+      (!k->use_tls && strcmp(k->port, "80") == 0))
     snprintf(host_hdr, sizeof(host_hdr), "%s", k->host);
   else
     snprintf(host_hdr, sizeof(host_hdr), "%s:%s", k->host, k->port);
   snprintf(req, sizeof(req),
            "GET /status HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n\r\n",
            host_hdr);
-  if (send(fd, req, strlen(req), MSG_NOSIGNAL) <= 0) {
+  if (raw_send_all(fd, ssl, req, strlen(req)) < 0) {
+    kiwi_ssl_free(ssl);
     close(fd);
     return 1;
   }
   size_t got = 0;
   while (got + 1 < sizeof(buf)) {
-    ssize_t n = recv(fd, buf + got, sizeof(buf) - 1 - got, 0);
+    ssize_t n = raw_recv_some(fd, ssl, buf + got, sizeof(buf) - 1 - got);
     if (n <= 0)
       break;
     got += (size_t)n;
   }
+  kiwi_ssl_free(ssl);
   close(fd);
   buf[got] = '\0';
   char *body = strstr(buf, "\r\n\r\n");
@@ -732,12 +852,14 @@ static int kiwi_check_ext_api(KiwiSdrSession *k) {
 }
 
 static int kiwi_connect(KiwiSdrSession *k) {
-  if (strstr(k->host, ".proxy.kiwisdr.com") != NULL) {
-    kiwi_set_status(k, "Unsupported: %s requires HTTPS/WSS (pick direct node)",
+#ifndef HAVE_OPENSSL
+  if (k->use_tls) {
+    kiwi_set_status(k, "Unsupported: %s requires HTTPS/WSS (build with OpenSSL)",
                     k->host);
     ui_kiwisdr_mark_refused(k->host, k->port);
     return -2;
   }
+#endif
   int api_rc = kiwi_check_ext_api(k);
   if (api_rc < 0)
     return -2;
@@ -748,10 +870,11 @@ static int kiwi_connect(KiwiSdrSession *k) {
   long long ts = (long long)tv.tv_sec * 1000LL + tv.tv_usec / 1000LL;
   const char *pfx = k->ws_pfx ? k->ws_pfx : "/kiwi";
   char auth[96];
-  int fd = open_kiwi_ws(k, pfx, ts, "SND");
+  void *sssl = NULL, *wssl = NULL;
+  int fd = open_kiwi_ws(k, pfx, ts, "SND", &sssl);
   if (fd < 0 && !k->ws_pfx && !atomic_load(&k->stop_flag)) {
     pfx = "";
-    fd = open_kiwi_ws(k, pfx, ts, "SND");
+    fd = open_kiwi_ws(k, pfx, ts, "SND", &sssl);
   }
   if (fd < 0) {
     if (!atomic_load(&k->stop_flag))
@@ -759,10 +882,12 @@ static int kiwi_connect(KiwiSdrSession *k) {
                       k->host, k->port);
     return -1;
   }
-  int wfd = open_kiwi_ws(k, pfx, ts, "W/F");
+  int wfd = open_kiwi_ws(k, pfx, ts, "W/F", &wssl);
   pthread_mutex_lock(&k->tx_lock);
   if (atomic_load(&k->stop_flag)) {
     pthread_mutex_unlock(&k->tx_lock);
+    kiwi_ssl_free(sssl);
+    kiwi_ssl_free(wssl);
     close(fd);
     if (wfd >= 0)
       close(wfd);
@@ -771,6 +896,8 @@ static int kiwi_connect(KiwiSdrSession *k) {
   k->ws_pfx = pfx;
   k->sock_fd = fd;
   k->wf_fd = wfd;
+  k->sock_ssl = sssl;
+  k->wf_ssl = wssl;
   k->has_seq = 0;
   atomic_store(&k->skip_pkts, 3);
   atomic_store(&k->reset_dsp, 1);
@@ -823,6 +950,8 @@ static void *kiwisdr_worker(void *p) {
     pthread_mutex_lock(&k->tx_lock);
     int sfd = k->sock_fd;
     int wfd = k->wf_fd;
+    void *sssl = k->sock_ssl;
+    void *wssl = k->wf_ssl;
     pthread_mutex_unlock(&k->tx_lock);
     if (sfd < 0)
       break;
@@ -833,12 +962,15 @@ static void *kiwisdr_worker(void *p) {
       break;
     if (wfd >= 0 && (pfds[1].revents & (POLLIN | POLLHUP | POLLERR))) {
       size_t wlen = 0;
-      int wop = ws_recv_frame(wfd, msg, sizeof(msg) - 1, &wlen);
+      int wop = ws_recv_frame(wfd, wssl, msg, sizeof(msg) - 1, &wlen);
       if (wop < 0 || wop == 8) {
         pthread_mutex_lock(&k->tx_lock);
-        if (k->wf_fd == wfd)
+        if (k->wf_fd == wfd) {
           k->wf_fd = -1;
+          k->wf_ssl = NULL;
+        }
         pthread_mutex_unlock(&k->tx_lock);
+        kiwi_ssl_free(wssl);
         shutdown(wfd, SHUT_RDWR);
         close(wfd);
         wfd = -1;
@@ -850,7 +982,7 @@ static void *kiwisdr_worker(void *p) {
       }
     }
     if (pfds[0].revents & (POLLIN | POLLHUP | POLLERR)) {
-      int op = ws_recv_frame(sfd, msg, sizeof(msg) - 1, &len);
+      int op = ws_recv_frame(sfd, sssl, msg, sizeof(msg) - 1, &len);
       if (op < 0 || op == 8) {
         if (atomic_load(&k->stop_flag))
           break;
@@ -972,33 +1104,37 @@ KiwiSdrSession *kiwisdr_in_start(DecoderState *state) {
   atomic_init(&k->fade_rem, 0);
   atomic_init(&k->reset_dsp, 0);
   const char *raw = state->kiwisdr_host;
-  if (strncmp(raw, "http://", 7) == 0)
+  int want_tls = 0;
+  if (strncmp(raw, "https://", 8) == 0) {
+    raw += 8;
+    want_tls = 1;
+  } else if (strncmp(raw, "wss://", 6) == 0) {
+    raw += 6;
+    want_tls = 1;
+  } else if (strncmp(raw, "http://", 7) == 0) {
     raw += 7;
-  else if (strncmp(raw, "ws://", 5) == 0)
+  } else if (strncmp(raw, "ws://", 5) == 0) {
     raw += 5;
+  }
   snprintf(k->host, sizeof(k->host), "%s", raw);
-  snprintf(k->port, sizeof(k->port), "8073");
+  snprintf(k->port, sizeof(k->port), want_tls ? "443" : "8073");
   char *slash = strchr(k->host, '/');
   if (slash)
     *slash = '\0';
-  int explicit_port = 0;
   char *colon = strrchr(k->host, ':');
   char *first_colon = strchr(k->host, ':');
   if (colon && (colon == first_colon || k->host[0] == '[') && !strchr(colon, ']')) {
     *colon = '\0';
     snprintf(k->port, sizeof(k->port), "%s", colon + 1);
-    explicit_port = 1;
   }
   size_t hlen = strlen(k->host);
   if (hlen >= 2 && k->host[0] == '[' && k->host[hlen - 1] == ']') {
     memmove(k->host, k->host + 1, hlen - 2);
     k->host[hlen - 2] = '\0';
   }
-  (void)explicit_port;
-  if (strstr(k->host, ".proxy.kiwisdr.com") != NULL &&
-      strcmp(k->port, "8073") == 0) {
-    snprintf(k->port, sizeof(k->port), "80");
-  }
+  if (strcmp(k->port, "443") == 0)
+    want_tls = 1;
+  k->use_tls = want_tls;
   k->state = state;
   k->sock_fd = -1;
   k->wf_fd = -1;
@@ -1053,6 +1189,12 @@ void kiwisdr_in_stop(KiwiSdrSession *k) {
             "underruns=%u, nb_blanked=%lu\n",
             k->pkts_rx, k->pkt_drops, k->pkt_stalls, k->underruns, nb);
   }
+#ifdef HAVE_OPENSSL
+  if (k->ssl_ctx) {
+    SSL_CTX_free(k->ssl_ctx);
+    k->ssl_ctx = NULL;
+  }
+#endif
   free(k);
 }
 int run_kiwisdr_quiet(DecoderState *state,

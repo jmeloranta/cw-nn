@@ -24,6 +24,11 @@ ifeq ($(shell pkg-config --exists librtlsdr && echo 1),1)
     LDFLAGS += $(shell pkg-config --libs librtlsdr)
 endif
 
+ifeq ($(shell pkg-config --exists openssl && echo 1),1)
+    CFLAGS += -DHAVE_OPENSSL $(shell pkg-config --cflags openssl)
+    LDFLAGS += $(shell pkg-config --libs openssl)
+endif
+
 ifeq ($(USE_GGML),1)
     CFLAGS += -DUSE_GGML
     LDFLAGS += -lggml -lggml-base

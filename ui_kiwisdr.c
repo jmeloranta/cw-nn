@@ -299,6 +299,8 @@ static void kiwi_list_free(KiwiList *list) {
 static int parse_host_port(const char *url, char **out_host, int *out_port) {
   if (!url || !*url)
     return 0;
+  int is_https = (strncmp(url, "https://", 8) == 0 ||
+                  strncmp(url, "wss://", 6) == 0);
   const char *p = strstr(url, "://");
   p = p ? (p + 3) : url;
   while (*p && isspace((unsigned char)*p))
@@ -312,7 +314,7 @@ static int parse_host_port(const char *url, char **out_host, int *out_port) {
 
   const char *host_start = p;
   const char *host_end = end;
-  int port = 8073;
+  int port = is_https ? 443 : 8073;
 
   if (*p == '[') {
     const char *rb = memchr(p + 1, ']', (size_t)(end - (p + 1)));
@@ -1002,6 +1004,9 @@ static gboolean row_match_fn(gpointer item, gpointer ud) {
   KiwiDialog *dlg = (KiwiDialog *)ud;
   if (gtk_check_button_get_active(GTK_CHECK_BUTTON(dlg->open_only_check))) {
     if (r->offline || r->no_api || r->users >= r->users_max)
+      return FALSE;
+    if (!r->api_verified && r->host &&
+        strstr(r->host, ".proxy.kiwisdr.com") != NULL)
       return FALSE;
   }
   const char *q = gtk_editable_get_text(GTK_EDITABLE(dlg->search_entry));
