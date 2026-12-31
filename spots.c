@@ -334,12 +334,9 @@ static void record_spot(DecoderState *state, const StationTracker *st,
         return;
     }
     if (strcmp(state->spots[i].callsign, call) == 0 && df < 260.0) {
-      state->spots[i].snr_db = snr_db;
+      if (snr_db > state->spots[i].snr_db)
+        state->spots[i].snr_db = snr_db;
       state->spots[i].wpm = wpm;
-      snprintf(state->spots[i].time_str, sizeof(state->spots[i].time_str), "%s",
-               ts);
-      spot_times[i] = now;
-      remember_recent_spot(call, rf_khz, snr_db, now);
       if (strchr(mode_tag, ' ') != NULL)
         snprintf(state->spots[i].mode_tag, sizeof(state->spots[i].mode_tag),
                  "%s", mode_tag);
@@ -489,11 +486,13 @@ static void record_spot(DecoderState *state, const StationTracker *st,
   if (state->spot_file) {
     struct stat fst;
     if (fstat(fileno(state->spot_file), &fst) == 0 && fst.st_size == 0)
-      fprintf(state->spot_file, "time,callsign,khz,wpm,snr_db,mode,in_db\n");
+      fprintf(state->spot_file, "date,time,callsign,khz,wpm,snr_db,mode,in_db\n");
+    char date_str[16];
+    strftime(date_str, sizeof(date_str), "%Y-%m-%d", localtime_r(&now, &tm_buf));
     double khz = (state->dial_khz > 0.0) ? (state->dial_khz + freq_hz / 1000.0)
                                          : (freq_hz / 1000.0);
-    fprintf(state->spot_file, "%s,%s,%.2f,%d,%d,%s,%d\n", ts, call, khz, wpm,
-            snr_db, final_tag, in_db);
+    fprintf(state->spot_file, "%s,%s,%s,%.2f,%d,%d,%s,%d\n", date_str, ts, call,
+            khz, wpm, snr_db, final_tag, in_db);
     fflush(state->spot_file);
   }
 }

@@ -1,7 +1,7 @@
 CC = gcc
 ARCH_FLAGS ?= $(shell $(CC) -march=native -mtune=native -E - </dev/null >/dev/null 2>&1 && echo "-march=native -mtune=native")
 BASE_CFLAGS = -O3 $(ARCH_FLAGS) -Wall -Wextra -std=c11 -fopenmp
-TRAIN_CFLAGS = $(BASE_CFLAGS) -ffast-math -fno-math-errno
+TRAIN_CFLAGS = $(BASE_CFLAGS) -ffast-math -fno-finite-math-only -fno-math-errno
 
 LUA_PKG := $(firstword $(foreach p,lua5.4 lua5.3 lua luajit,\
     $(if $(shell pkg-config --exists $(p) 2>/dev/null && echo 1),$(p))))
@@ -120,7 +120,7 @@ nn_ctc_data.bin: | gen_ctc_data $(NOISE_WAV)
 	./gen_ctc_data 180000 $@.tmp $(NOISE_WAV) && mv -f $@.tmp $@
 
 nn_ctc_weights.h: | train_nn_ctc nn_ctc_data.bin
-	rm -f $@ && ./train_nn_ctc nn_ctc_data.bin 28
+	./train_nn_ctc nn_ctc_data.bin 28
 endif
 
 real_iaru.bin: $(TARGET) $(TEST_DIR)/MASTER.SCP $(TEST_DIR)/Winrad_20090913_202519Z_7020kHz.wav
@@ -225,7 +225,7 @@ clean-weights:
 
 test: tests
 
-tests nn-tests check-all: $(TARGET) $(WAVS)
+tests nn-tests contest-test nn-contest-test check-all: $(TARGET) $(WAVS)
 	@TEST_DIR=$(TEST_DIR) bash $(TEST_DIR)/run_tests.sh $@
 
 dx-test viterbi-dx-test nn-dx-test: $(TARGET) $(TEST_DIR)/test_dx.wav
