@@ -324,7 +324,7 @@ void online_verify_enqueue(DecoderState *state, const DxSpot *sp,
     return;
   }
   pthread_mutex_lock(&g_q_lock);
-  if (!g_running) {
+  if (!g_running || g_stop) {
     pthread_mutex_unlock(&g_q_lock);
     telnet_spot_broadcast(state, sp);
     return;
