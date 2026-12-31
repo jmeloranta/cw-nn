@@ -423,6 +423,7 @@ static void *spyserver_dsp_worker(void *p) {
       memcpy(chunk + first, spy->iq_ring, take - first);
     }
     atomic_store_explicit(&spy->ring_tail, t + take, memory_order_release);
+    pthread_mutex_unlock(&spy->ring_lock);
 
     pthread_mutex_lock(&spy->tx_lock);
     double shift_khz = spy->dynamic_shift_khz;
@@ -465,7 +466,6 @@ static void *spyserver_dsp_worker(void *p) {
       sdr_decim_process_u8(&spy->decim, spy->state, chunk, take / 2u,
                            offset_khz, step_ms);
     }
-    pthread_mutex_unlock(&spy->ring_lock);
   }
   free(chunk);
   return NULL;

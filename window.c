@@ -219,7 +219,7 @@ static void sdr_decim_process_core(SdrPolyDecimator *d, DecoderState *state,
     double vi, vq;
     if (fmt_kind == 0) {
       vi = ((double)u8[2 * n] - 127.5) * (1.0 / 127.5);
-      vq = -((double)u8[2 * n + 1] - 127.5) * (1.0 / 127.5);
+      vq = ((double)u8[2 * n + 1] - 127.5) * (1.0 / 127.5);
     } else if (fmt_kind == 1) {
       vi = (double)s16[2 * n] * (1.0 / 32768.0);
       vq = (double)s16[2 * n + 1] * (1.0 / 32768.0);

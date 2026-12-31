@@ -291,6 +291,7 @@ void kiwisdr_in_set_freq_khz(KiwiSdrSession *kiwi, double user_khz) {
   kiwi->last_user_khz = user_khz;
   kiwi->has_user_khz = 1;
   int has_wf = kiwi->wf_fd >= 0;
+  int cur_gain_idx = kiwi->gain_idx;
   pthread_mutex_unlock(&kiwi->tx_lock);
   if (changed) {
     atomic_store(&kiwi->flush_req, 1);
@@ -307,7 +308,7 @@ void kiwisdr_in_set_freq_khz(KiwiSdrSession *kiwi, double user_khz) {
     snprintf(cmd, sizeof(cmd), "SET zoom=8 cf=%.3f", rf_khz);
     ws_send_text(kiwi, &kiwi->wf_fd, cmd);
   }
-  kiwisdr_in_set_gain_index(kiwi, kiwi->gain_idx);
+  kiwisdr_in_set_gain_index(kiwi, cur_gain_idx);
 }
 
 static void kiwi_send_init(KiwiSdrSession *k, double user_khz) {
