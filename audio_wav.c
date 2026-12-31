@@ -178,23 +178,34 @@ int wav_worker_prepare(AudioSession *sess) {
     sess->state->iq_offset_khz = 0.0;
   autodetect_iq_wav_filename(sess->state, sess->wav_path, 0,
                              sess->state->iq_offset_explicit);
-  if (sess->state->dial_khz > 0.0) {
-    if (sess->state->iq_mode && sess->state->dial_khz > IF_CENTER_KHZ)
-      sess->state->dial_khz += sess->state->iq_offset_khz - IF_CENTER_KHZ;
-  } else {
-    sess->state->dial_khz = prev_dial;
-  }
   ma_mutex_unlock(&sess->state->state_mutex);
 
   detect_iq_wav_width(sess->state, sess->wav_path);
   if (is_kiwi_cap) {
-    int bins = (int)llround(10000.0 / BIN_HZ) - MIN_BIN + 1;
+    int bins = (int)llround(10000.0 / BIN_HZ);
     if (bins < 160)
       bins = 160;
     ma_mutex_lock(&sess->state->state_mutex);
     sess->state->active_bins = bins;
     ma_mutex_unlock(&sess->state->state_mutex);
   }
+
+  ma_mutex_lock(&sess->state->state_mutex);
+  if (sess->state->dial_khz > 0.0) {
+    if (sess->state->iq_mode && !is_kiwi_cap &&
+        sess->state->dial_khz > IF_CENTER_KHZ) {
+      int ab = (sess->state->active_bins >= 160 &&
+                sess->state->active_bins <= NUM_BINS)
+                   ? sess->state->active_bins
+                   : 413;
+      double vis_center_khz =
+          0.5 * (bin_to_hz(0) + bin_to_hz(ab - 1)) / 1000.0;
+      sess->state->dial_khz += sess->state->iq_offset_khz - vis_center_khz;
+    }
+  } else {
+    sess->state->dial_khz = prev_dial;
+  }
+  ma_mutex_unlock(&sess->state->state_mutex);
 
   ma_uint32 ch = sess->state->iq_mode ? 2 : 1;
   ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, ch, SAMPLE_RATE);
