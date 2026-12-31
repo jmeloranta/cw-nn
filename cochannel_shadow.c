@@ -9,6 +9,7 @@
 #include <string.h>
 
 void spotter_process_station_text(DecoderState *state, StationTracker *st);
+void update_last_callsign(StationTracker *st, const char *w);
 
 typedef struct {
   int track_id;
@@ -78,12 +79,15 @@ static void shadow_flush_word(DecoderState *state, StationTracker *st,
        strcmp(word + wlen - 3, st->last_callsign + llen - 3) == 0))
     return;
 
+  if (st->est_dot_ms <= 1.0)
+    return;
   double speed_diff = fabs(sh->dot_ms - st->est_dot_ms) / st->est_dot_ms;
   if (speed_diff < 0.14 && wlen < 5)
     return;
 
   snprintf(sh->last_spotted, sizeof(sh->last_spotted), "%.*s",
            (int)sizeof(sh->last_spotted) - 1, word);
+  update_last_callsign(st, word);
   double saved_dot = st->est_dot_ms;
   st->est_dot_ms = sh->dot_ms;
   for (size_t i = 0; word[i]; i++) {
