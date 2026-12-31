@@ -730,7 +730,7 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
     }
   }
   int mon_low = (state->monitor_audio && mon_out_buffered() > 0 &&
-                 mon_out_buffered() < 5000);
+                 mon_out_buffered() < 1920);
   if (mon_low && state->use_nn_decoder && nn_morse_ctc_weights_loaded())
     atomic_store_explicit(&state->nn_throttle_hold, 75, memory_order_relaxed);
   if (state->use_nn_decoder && nn_morse_ctc_weights_loaded() && !mon_low &&
