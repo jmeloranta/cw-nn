@@ -304,8 +304,8 @@ int main(int argc, char **argv) {
       }
 
       double avg_nf = 0.0;
-      double local_nf[2 * 64 + 1] = {0};
-      double inst_local[2 * 64 + 1] = {0};
+      double local_nf[NUM_BINS] = {0};
+      double inst_local[NUM_BINS] = {0};
       for (int t = 0; t < NN_ACQ_FRAMES; t++) {
         double inst_nf = estimate_band_noise(raw_band[t], band_bins, NULL);
         if ((t & 3) == 0)

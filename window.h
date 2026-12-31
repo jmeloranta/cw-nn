@@ -6,8 +6,8 @@
 #include <stdint.h>
 
 #define SDR_DECIM_PHASES 64
-#define SDR_DECIM_TAPS 12
-#define SDR_DECIM_HIST 16 /* power of 2 >= SDR_DECIM_TAPS */
+#define SDR_DECIM_TAPS 64
+#define SDR_DECIM_HIST 64 /* power of 2 >= SDR_DECIM_TAPS */
 #define SDR_DECIM_MASK (SDR_DECIM_HIST - 1)
 
 typedef struct {
@@ -21,6 +21,9 @@ typedef struct {
   double iq_phase;
   double agc_peak;
   double cur_fc;
+  double mix_hist_r[64];
+  double mix_hist_i[64];
+  unsigned int mix_hpos;
   float poly[SDR_DECIM_PHASES][SDR_DECIM_TAPS];
 } SdrPolyDecimator;
 

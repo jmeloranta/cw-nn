@@ -4,6 +4,7 @@
 #include "morse.h"
 #include "wav_rec.h"
 #include <math.h>
+#include <pthread.h>
 #include <string.h>
 
 #ifndef M_PI
@@ -38,48 +39,53 @@ void compute_sinc_weights(double frac, double fc, double *weights, int taps) {
   }
 }
 
-void mix_iq_to_if(const float *iq_in, float *mono_out, uint32_t frames,
-                  double offset_khz, double *phase, double *agc_peak) {
+enum { IQ_FIR_TAPS = 63, IQ_FIR_HALF = 31 };
+static double g_iq_fir_r[IQ_FIR_TAPS], g_iq_fir_i[IQ_FIR_TAPS];
+static pthread_once_t g_iq_fir_once = PTHREAD_ONCE_INIT;
+
+static void init_iq_fir(void) {
+  const double fc = 41000.0 / SAMPLE_RATE;
+  const double f0 = 42000.0 / SAMPLE_RATE;
+  double wsum = 0.0;
+  for (int m = 0; m < IQ_FIR_TAPS; m++) {
+    int k = m - IQ_FIR_HALF;
+    double sinc = (k == 0) ? (2.0 * fc)
+                           : (sin(2.0 * M_PI * fc * k) / (M_PI * k));
+    double u = (double)m / (double)(IQ_FIR_TAPS - 1);
+    double win = 0.42 - 0.5 * cos(2.0 * M_PI * u) + 0.08 * cos(4.0 * M_PI * u);
+    double h = sinc * win;
+    wsum += h;
+    double ang = 2.0 * M_PI * f0 * k;
+    g_iq_fir_r[m] = h * cos(ang);
+    g_iq_fir_i[m] = h * sin(ang);
+  }
+  if (wsum > 0.0) {
+    for (int m = 0; m < IQ_FIR_TAPS; m++) {
+      g_iq_fir_r[m] /= wsum;
+      g_iq_fir_i[m] /= wsum;
+    }
+  }
+}
+
+static void mix_iq_to_if_state(const float *iq_in, float *mono_out,
+                               uint32_t frames, double offset_khz,
+                               double *phase, double *agc_peak,
+                               double *hist_r, double *hist_i,
+                               unsigned int *hpos_ptr) {
   const double shift_hz = IF_CENTER_HZ - (offset_khz * 1000.0);
   const double dphi = (2.0 * M_PI * shift_hz) / SAMPLE_RATE;
   double step_r = cos(dphi), step_i = sin(dphi);
   double wr = cos(*phase), wi = sin(*phase);
 
   /* 63-tap Blackman-windowed complex bandpass FIR centered at +42 kHz
-   * (half-BW = 41 kHz -> flat passband +1..+83 kHz, >55 dB image rejection
-   * for all negative IF frequencies < 0 Hz). */
-  enum { IQ_FIR_TAPS = 63, IQ_FIR_HALF = 31 };
-  static double fir_r[IQ_FIR_TAPS], fir_i[IQ_FIR_TAPS];
-  static int fir_ready = 0;
-  if (!fir_ready) {
-    const double fc = 41000.0 / SAMPLE_RATE;
-    const double f0 = 42000.0 / SAMPLE_RATE;
-    double wsum = 0.0;
-    for (int m = 0; m < IQ_FIR_TAPS; m++) {
-      int k = m - IQ_FIR_HALF;
-      double sinc = (k == 0) ? (2.0 * fc)
-                             : (sin(2.0 * M_PI * fc * k) / (M_PI * k));
-      double u = (double)m / (double)(IQ_FIR_TAPS - 1);
-      double win = 0.42 - 0.5 * cos(2.0 * M_PI * u) + 0.08 * cos(4.0 * M_PI * u);
-      double h = sinc * win;
-      wsum += h;
-      double ang = 2.0 * M_PI * f0 * k;
-      fir_r[m] = h * cos(ang);
-      fir_i[m] = h * sin(ang);
-    }
-    if (wsum > 0.0) {
-      for (int m = 0; m < IQ_FIR_TAPS; m++) {
-        fir_r[m] /= wsum;
-        fir_i[m] /= wsum;
-      }
-    }
-    fir_ready = 1;
-  }
-  static _Thread_local double hist_r[64], hist_i[64];
-  static _Thread_local unsigned int hpos = 0;
+   * (half-BW = 41 kHz -> passband +1..+83 kHz, -8.7 dB at 0 Hz,
+   * >55 dB image rejection below -7 kHz). */
+  pthread_once(&g_iq_fir_once, init_iq_fir);
+
+  unsigned int hpos = *hpos_ptr;
   if (*phase == 0.0 && *agc_peak <= 0.0035) {
-    memset(hist_r, 0, sizeof(hist_r));
-    memset(hist_i, 0, sizeof(hist_i));
+    memset(hist_r, 0, 64 * sizeof(double));
+    memset(hist_i, 0, 64 * sizeof(double));
     hpos = 0;
   }
 
@@ -89,7 +95,6 @@ void mix_iq_to_if(const float *iq_in, float *mono_out, uint32_t frames,
     double si = (double)iq_in[2 * i];
     double sq = (double)iq_in[2 * i + 1];
 
-    /* Complex frequency translation */
     double ri = si * wr - sq * wi;
     double rq = si * wi + sq * wr;
 
@@ -97,20 +102,18 @@ void mix_iq_to_if(const float *iq_in, float *mono_out, uint32_t frames,
     hist_r[hpos] = ri;
     hist_i[hpos] = rq;
 
-    /* Real part of complex FIR output: Re(sum (ri + j*rq)*(fir_r + j*fir_i)) */
     double y = 0.0;
     for (int m = 0; m < IQ_FIR_TAPS; m++) {
       unsigned int idx = (hpos - (unsigned int)m) & 63u;
-      y += hist_r[idx] * fir_r[m] - hist_i[idx] * fir_i[m];
+      y += hist_r[idx] * g_iq_fir_r[m] - hist_i[idx] * g_iq_fir_i[m];
     }
 
-    /* Fixed nominal IF gain (4.0x) with anti-clipping limiter above 0.85
-     * so strong stations or QRN in the wide passband never pump audio */
+    /* Fixed 4.0x nominal gain + slow-release limiter (~1.7s) above 0.85 */
     double ay = fabs(y) * 4.0;
     if (ay > peak)
       peak = 0.98 * peak + 0.02 * ay;
     else
-      peak = 0.99995 * peak + 0.00005 * ay;
+      peak = 0.999997 * peak + 0.000003 * ay;
     if (peak < 0.85)
       peak = 0.85;
 
@@ -131,19 +134,34 @@ void mix_iq_to_if(const float *iq_in, float *mono_out, uint32_t frames,
       wi *= inv_norm;
     }
   }
+  *hpos_ptr = hpos;
   *agc_peak = peak;
   *phase = fmod(*phase + dphi * frames, 2.0 * M_PI);
   if (*phase < 0.0)
     *phase += 2.0 * M_PI;
 }
 
-static void sdr_decim_build_poly(SdrPolyDecimator *d, double max_pass_hz) {
+void mix_iq_to_if(const float *iq_in, float *mono_out, uint32_t frames,
+                  double offset_khz, double *phase, double *agc_peak) {
+  static _Thread_local double tls_hist_r[64], tls_hist_i[64];
+  static _Thread_local unsigned int tls_hpos = 0;
+  mix_iq_to_if_state(iq_in, mono_out, frames, offset_khz, phase, agc_peak,
+                     tls_hist_r, tls_hist_i, &tls_hpos);
+}
+
+static inline double sdr_decim_clamp_fc(const SdrPolyDecimator *d,
+                                          double max_pass_hz) {
   double nyq_limit = (d->phase_step > 1.0) ? (0.42 / d->phase_step) : 0.42;
   double fc = max_pass_hz / (double)d->fs_hz;
   if (fc > nyq_limit)
     fc = nyq_limit;
-  if (fc < 0.05)
-    fc = 0.05;
+  if (fc < 0.005)
+    fc = 0.005;
+  return fc;
+}
+
+static void sdr_decim_build_poly(SdrPolyDecimator *d, double max_pass_hz) {
+  double fc = sdr_decim_clamp_fc(d, max_pass_hz);
   d->cur_fc = fc;
 
   double tmp[SDR_DECIM_TAPS];
@@ -160,11 +178,8 @@ static inline void sdr_decim_ensure_passband(SdrPolyDecimator *d,
   double need_hz = (fabs(offset_khz) + 48.0) * 1000.0;
   if (need_hz < 52000.0)
     need_hz = 52000.0;
-  double nyq_limit = (d->phase_step > 1.0) ? (0.42 / d->phase_step) : 0.42;
-  double want_fc = need_hz / (double)d->fs_hz;
-  if (want_fc > nyq_limit)
-    want_fc = nyq_limit;
-  if (fabs(want_fc - d->cur_fc) > 0.005)
+  double want_fc = sdr_decim_clamp_fc(d, need_hz);
+  if (fabs(want_fc - d->cur_fc) > 0.0005)
     sdr_decim_build_poly(d, need_hz);
 }
 
@@ -194,6 +209,11 @@ static void sdr_decim_process_core(SdrPolyDecimator *d, DecoderState *state,
   const uint8_t *u8 = (const uint8_t *)iq_ptr;
   const int16_t *s16 = (const int16_t *)iq_ptr;
   const float *f32 = (const float *)iq_ptr;
+  double dc_alpha = 0.0005 * ((double)SAMPLE_RATE / (double)d->fs_hz);
+  if (dc_alpha < 1e-5)
+    dc_alpha = 1e-5;
+  else if (dc_alpha > 0.002)
+    dc_alpha = 0.002;
 
   for (size_t n = 0; n < num_pairs; n++) {
     double vi, vq;
@@ -208,8 +228,8 @@ static void sdr_decim_process_core(SdrPolyDecimator *d, DecoderState *state,
       vq = (double)f32[2 * n + 1];
     }
 
-    d->dc_i += 0.0005 * (vi - d->dc_i);
-    d->dc_q += 0.0005 * (vq - d->dc_q);
+    d->dc_i += dc_alpha * (vi - d->dc_i);
+    d->dc_q += dc_alpha * (vq - d->dc_q);
 
     d->hist_head = (d->hist_head + 1) & SDR_DECIM_MASK;
     d->hist_i[d->hist_head] = vi - d->dc_i;
@@ -236,8 +256,9 @@ static void sdr_decim_process_core(SdrPolyDecimator *d, DecoderState *state,
 
       if (++out_n == 1024) {
         wav_rec_push_f32(state, iq_dec, out_n, 2);
-        mix_iq_to_if(iq_dec, mono, out_n, offset_khz, &d->iq_phase,
-                     &d->agc_peak);
+        mix_iq_to_if_state(iq_dec, mono, out_n, offset_khz, &d->iq_phase,
+                           &d->agc_peak, d->mix_hist_r, d->mix_hist_i,
+                           &d->mix_hpos);
         audio_process_chunk(state, mono, out_n, step_ms);
         out_n = 0;
       }
@@ -247,7 +268,9 @@ static void sdr_decim_process_core(SdrPolyDecimator *d, DecoderState *state,
 
   if (out_n > 0) {
     wav_rec_push_f32(state, iq_dec, out_n, 2);
-    mix_iq_to_if(iq_dec, mono, out_n, offset_khz, &d->iq_phase, &d->agc_peak);
+    mix_iq_to_if_state(iq_dec, mono, out_n, offset_khz, &d->iq_phase,
+                       &d->agc_peak, d->mix_hist_r, d->mix_hist_i,
+                       &d->mix_hpos);
     audio_process_chunk(state, mono, out_n, step_ms);
   }
 }
