@@ -23,11 +23,12 @@ hybrid neural network + Viterbi decoding pipeline.
   time-frequency patches to detect weak DX stations while rejecting key clicks,
   unkeyed carriers, and window sidelobes before allocating tracker slots.
 - **Hybrid Neural Network & Viterbi Decoding:** Combines a spectro-temporal
-  element/gap CNN, a 36-feature `CTC v10` 2-block Dilated Depthwise-Separable
+  element/gap CNN, a 46-feature `CTC v11` 2-block Dilated Depthwise-Separable
   Conv1D (`{1, 3}`) + 4-head Relative-Bias Multi-Head Self-Attention (MHSA)
   sequence decoder (with dual-hypothesis speed batching, optional `ggml`
-  Vulkan/GPU acceleration, complex 5-probe and sub-hop I/Q features, Kalman AFC
-  pull-in, and long-window DX integration), `MASTER.SCP` / ITU callsign beam
+  Vulkan/GPU acceleration, boxcar-averaged frames, simultaneous 40 ms + 90 ms `dx_narrow_hann_window`
+  5-probe I/Q features, sub-hop beat I/Q, verified pitch-hold Kalman AFC, and
+  multi-repeat CTC consensus), `MASTER.SCP` / ITU callsign beam
   search, multi-hypothesis speed locking, 8–42 WPM slow-CW & hand-key/Farnsworth timing tolerance,
   neural WPM estimation, cross-word reranking, and optional shadow-Viterbi
   `MASTER.SCP` spot rescue (`--hybrid-spots`).
@@ -41,8 +42,9 @@ hybrid neural network + Viterbi decoding pipeline.
 - **Background HamDB Verification:** Sends `MASTER.SCP`-verified run spots
   directly to Telnet while verifying non-SCP spots and S&P candidates in the
   background via HamDB (`libcurl`) with a 7-day local cache.
-- **Co-Channel, QSB & Pileup Separation:** Uses sub-bin 3-probe phasor
-  cancellation (`8`–`45 Hz` spacing), co-channel pileup shadow trackers, QSB
+- **Co-Channel, QSB & Pileup Separation:** Uses `95 Hz` adjacent-track
+  acquisition/merge separation, sub-bin 3-probe phasor cancellation (`8`–`45 Hz`
+  spacing), dual 40 ms + 90 ms narrow-filter (`~22 Hz` main lobe) I/Q probes, co-channel pileup shadow trackers, QSB
   trough tracking, and a toggleable QRN impulse noise blanker (`--nb` /
   `--no-nb`).
 - **DX Cluster & Logging:** Built-in Telnet DX spot server, CSV spot logging,
@@ -54,18 +56,18 @@ hybrid neural network + Viterbi decoding pipeline.
   validation `CER` early stopping, `--finetune` / `--hard-focus` / `--mix`
   checkpoint adaptation, and `--dump-ctc-data` real-capture dataset export.
 
-## CTC v10 Neural Architecture (`CtcNetV10`, 309,616 Parameters)
+## CTC v11 Neural Architecture (`CtcNetV10`, 312,816 Parameters)
 
 ```text
-                         INPUT FEATURES (Speed-Normalized)
-                        [ T = 256 frames x 36 features ]
-                 (envelope, 5 FFT bins, +/-9/+/-18 Hz I/Q, sub-hop beat)
+                         INPUT FEATURES (Speed-Normalized, Boxcar-Averaged)
+                        [ T = 256 frames x 46 features ]
+        (envelope, 5 FFT bins, 40ms + 90ms narrow 5-probe I/Q, sub-hop beat)
                                         |
                                         v
 +-------------------------------------------------------------------------------+
 
 |  STEM STAGE 1: Conv1D (k=5, stride=1, pad=2) + LeakyReLU (alpha=0.05)         |
-|  [ 256 x 36 ] --> [ 256 x 64 ]                                                |
+|  [ 256 x 46 ] --> [ 256 x 64 ]                                                |
 +---------------------------------------+---------------------------------------+
                                         |
                                         v
@@ -158,7 +160,7 @@ make train
 # Retrain only the CTC v11 sequence model (also exports weights/general.ctc)
 make USE_GGML=1 train-ctc
 
-# Dump verified off-air CTC records and fine-tune existing nn_ctc_weights.h
+# Dump verified off-air CTC records and fine-tune -> weights/general.ctc
 make real_iaru.bin
 make USE_GGML=1 finetune-ctc
 
@@ -166,9 +168,8 @@ make USE_GGML=1 finetune-ctc
 # 1. Train base general/clean CTC weights (automatically saves weights/general.ctc)
 make USE_GGML=1 train-ctc
 
-# 2. Fine-tune on hard pileups/QSB/QRM and save as weights/contest.ctc
-make USE_GGML=1 finetune-ctc-hard
-make USE_GGML=1 export-ctc
+# 2. Fine-tune on hard pileups/QSB/QRM -> weights/contest.ctc
+make USE_GGML=1 finetune-ctc-contest
 
 # 3. Fine-tune weights/general.ctc on the Weak-DX curriculum (-6..+14 dB SNR, Watterson QSB) -> weights/dx.ctc
 make USE_GGML=1 finetune-ctc-dx
