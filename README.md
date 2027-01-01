@@ -151,8 +151,9 @@ make USE_GGML=1
 
 ### Training & Fine-Tuning from Scratch
 Training is isolated from regular `make` builds, reads shared feature,
-curriculum, and early-stopping hyperparameters from `nn_config.h`, and samples
-background noise from any `tests/Winrad*.wav` I/Q recordings:
+curriculum (8-epoch clean-alphabet warmup before QRM/noise), and early-stopping
+hyperparameters from `nn_config.h`, and samples background noise from any
+`tests/Winrad*.wav` I/Q recordings:
 ```bash
 # Full data generation and training from scratch
 make train
@@ -160,18 +161,18 @@ make train
 # Retrain only the CTC v11 sequence model (also exports weights/general.ctc)
 make USE_GGML=1 train-ctc
 
-# Dump verified off-air CTC records and fine-tune -> weights/general.ctc
+# Build all 3 runtime .ctc weight profiles (general.ctc, contest.ctc, dx.ctc):
+# 1. Train base general CTC weights (28 epochs, automatically exports weights/general.ctc)
+make USE_GGML=1 train-ctc
+
+# 2. Capture off-air IARU sequences and fine-tune -> weights/general.ctc
 make real_iaru.bin
 make USE_GGML=1 finetune-ctc
 
-# Build all 3 runtime .ctc weight profiles (general.ctc, contest.ctc, dx.ctc):
-# 1. Train base general/clean CTC weights (automatically saves weights/general.ctc)
-make USE_GGML=1 train-ctc
-
-# 2. Fine-tune on hard pileups/QSB/QRM -> weights/contest.ctc
+# 3. Fine-tune on hard pileups/QSB/QRM -> weights/contest.ctc
 make USE_GGML=1 finetune-ctc-contest
 
-# 3. Fine-tune weights/general.ctc on the Weak-DX curriculum (-6..+14 dB SNR, Watterson QSB) -> weights/dx.ctc
+# 4. Fine-tune on Weak-DX curriculum (-6..+14 dB SNR, Watterson QSB) -> weights/dx.ctc
 make USE_GGML=1 finetune-ctc-dx
 
 # Extract manual .wav.ann annotations into real_manual.bin and fine-tune with --mix
