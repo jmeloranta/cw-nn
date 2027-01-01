@@ -233,6 +233,11 @@ static void advance_morse_qrm(uint32_t *rng, SimChan *sc) {
     sc->qrm_rem = SIM_STRIDE * 2;
 }
 
+static float (*g_tone_pool)[NN_TONE_WIN][NN_FEAT_DIM] = NULL;
+static int32_t *g_tone_y_pool = NULL;
+static int g_tone_pool_cap = 0;
+static int g_tone_pool_len = 0;
+
 static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
                      const float *ntbl, SimChan *sc, int down, int nsamp) {
   const double step_ms = (HOP_SIZE * 1000.0) / SAMPLE_RATE,
@@ -309,6 +314,16 @@ static void feed_seg(DecoderState *dec, StationTracker *st, uint32_t *rng,
     if ((dec->ring_fill += SIM_STRIDE) >= HOP_SIZE) {
       dec->ring_fill -= HOP_SIZE;
       step_sim_frame(dec, st, step_ms);
+      if (g_tone_pool && st->nn.has_key_prob &&
+          (rng_next(rng) % 12u) == 0u) {
+        int idx;
+#pragma omp atomic capture
+        idx = g_tone_pool_len++;
+        if (idx < g_tone_pool_cap) {
+          nn_morse_export_tone_win(&st->nn, g_tone_pool[idx]);
+          g_tone_y_pool[idx] = (down && sc->sig_amp > 0.0) ? 1 : 0;
+        }
+      }
     }
   }
   sc->phase = atan2(sp_i, sp_r);
@@ -330,6 +345,9 @@ int main(int argc, char **argv) {
   if (argc > 3)
     load_real_noise_wav(argv[3]);
   ElemRec *recs = calloc((size_t)total, sizeof(ElemRec));
+  g_tone_pool_cap = total;
+  g_tone_pool = malloc((size_t)g_tone_pool_cap * sizeof(*g_tone_pool));
+  g_tone_y_pool = malloc((size_t)g_tone_pool_cap * sizeof(int32_t));
   FILE *fp = fopen(out_path, "wb");
   if (!recs || !fp)
     return 1;
@@ -634,6 +652,16 @@ int main(int argc, char **argv) {
     free(ntbl);
     free(dec);
   }
+  int n_pool = (g_tone_pool_len < g_tone_pool_cap) ? g_tone_pool_len : g_tone_pool_cap;
+  if (g_tone_pool && n_pool > 1000) {
+    for (int n = 0; n < total; n++) {
+      int pi = n % n_pool;
+      memcpy(recs[n].x_tone, g_tone_pool[pi], sizeof(recs[n].x_tone));
+      recs[n].tone_y = g_tone_y_pool[pi];
+    }
+  }
+  free(g_tone_pool);
+  free(g_tone_y_pool);
   uint32_t hdr[3] = {(uint32_t)total, NN_WIN_TICKS, NN_FEAT_DIM};
   fwrite(hdr, sizeof(uint32_t), 3, fp);
   fwrite(recs, sizeof(ElemRec), (size_t)total, fp);
