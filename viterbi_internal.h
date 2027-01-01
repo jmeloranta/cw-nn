@@ -1,5 +1,5 @@
-#ifndef VITERBI_GRID_H
-#define VITERBI_GRID_H
+#ifndef VITERBI_INTERNAL_H
+#define VITERBI_INTERNAL_H
 
 #include "viterbi_internal.h"
 

@@ -289,7 +289,7 @@ distclean: clean clean-weights
 
 zip:
 	rm -f cw-nn.zip
-	zip -q cw-nn.zip *.c *.h scripts/*.lua tests/*.c tests/*.sh tests/MASTER.SCP MASTER.SCP README.md Makefile
+	zip -q cw-nn.zip *.c *.h scripts/*.lua tests/*.c tests/*.sh tests/MASTER.SCP MASTER.SCP README.md Makefile $(wildcard weights/*)
 	@echo "Created cw-nn.zip ($$(du -h cw-nn.zip | cut -f1))"
 
 help:
