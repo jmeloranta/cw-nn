@@ -155,8 +155,8 @@ curriculum (8-epoch clean-alphabet warmup before QRM/noise), and early-stopping
 hyperparameters from `nn_config.h`, and samples background noise from any
 `tests/Winrad*.wav` I/Q recordings:
 ```bash
-# Full data generation and training from scratch
-make train
+# Full data generation and training from scratch (pass USE_GGML=1 for GPU CTC training)
+make USE_GGML=1 train
 
 # Retrain only the CTC v11 sequence model (also exports weights/general.ctc)
 make USE_GGML=1 train-ctc
