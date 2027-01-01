@@ -147,6 +147,7 @@ static void rebuild_spots_panel(UiChannels *ch, int has_rf) {
     const DxSpot *sp = &copy[k];
     char *esc_call = g_markup_escape_text(sp->callsign, -1);
     char *esc_time = g_markup_escape_text(sp->time_str, -1);
+    char *esc_tag = g_markup_escape_text(sp->mode_tag, -1);
 
     char freq_str[24];
     if (has_rf)
@@ -158,16 +159,20 @@ static void rebuild_spots_panel(UiChannels *ch, int has_rf) {
     char markup[320];
     const char *call_col = sp->in_db ? "#7ee787" : "#79c0ff";
     const char *star = sp->in_db ? "*" : "";
+    const char *tag_col = (strcmp(sp->mode_tag, "TEST") == 0) ? "#ffa657" : "#a5d6ff";
     snprintf(markup, sizeof(markup),
              "<span foreground='#8b949e'>%s</span> "
              "<span foreground='%s' weight='bold'>%s%s</span> "
              "<span foreground='#e6edf3'>%s</span> "
              "<span foreground='#56d364'>%ddB</span> "
-             "<span foreground='#d29922'>%dWPM</span>",
-             esc_time, call_col, esc_call, star, freq_str, sp->snr_db, sp->wpm);
+             "<span foreground='#d29922'>%dWPM</span> "
+             "<span foreground='%s'>%s</span>",
+             esc_time, call_col, esc_call, star, freq_str, sp->snr_db, sp->wpm,
+             tag_col, esc_tag);
 
     g_free(esc_call);
     g_free(esc_time);
+    g_free(esc_tag);
 
     if (strcmp(ch->last_spot_markup[k], markup) != 0) {
       gtk_label_set_markup(GTK_LABEL(ch->spot_lbls[k]), markup);
@@ -282,7 +287,7 @@ UiChannels *ui_channels_create(GtkWidget *parent, DecoderState *state) {
 
   GtkWidget *spots_frame = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
   gtk_widget_add_css_class(spots_frame, "spots-panel");
-  gtk_widget_set_size_request(spots_frame, 380, -1);
+  gtk_widget_set_size_request(spots_frame, 420, -1);
   gtk_widget_set_margin_start(spots_frame, 6);
   gtk_paned_set_end_child(GTK_PANED(paned), spots_frame);
   gtk_paned_set_resize_end_child(GTK_PANED(paned), FALSE);

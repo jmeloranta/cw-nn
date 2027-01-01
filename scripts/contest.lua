@@ -345,13 +345,13 @@ end
 function extract_spots(ctx)
   local hits = common.extract_spots(ctx)
   local runner = ctx.runner_call or ""
-  if runner == "" then
-    return hits
-  end
   local filtered = {}
   for i = 1, #hits do
     local h = hits[i]
-    if h.call == runner or h.tag == "TEST" then
+    local is_run_tag = (h.tag == "TEST" or h.tag == "CQ")
+    if h.tag ~= "S&P" and not h.near_check and
+        (h.tag == "TEST" or (runner ~= "" and h.call == runner and is_run_tag) or
+         (runner == "" and h.tag == "CQ")) then
       filtered[#filtered + 1] = h
     end
   end
