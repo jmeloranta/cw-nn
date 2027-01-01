@@ -169,9 +169,9 @@ function M.extract_spots(ctx, opts)
         emit(tok, "TEST", true, false)
       elseif (in_db or is_hq) and next_done and nxt == tok
           and (i == s or tokens[i - 1] ~= "DE") then
-        local rep_tag = (allow_qso or is_hq) and "TEST" or "S&P"
+        local rep_tag = is_hq and "TEST" or (allow_qso and "QSO" or "S&P")
         emit(tok, rep_tag, true, not is_hq)
-      elseif allow_qso and in_db and hits >= 2
+      elseif allow_qso and ((in_db and hits >= 2) or hits >= 3)
           and (i == s or tokens[i - 1] ~= "DE") then
         emit(tok, "QSO", true, true)
       elseif allow_qso and in_db and next_done and rst_set[nxt:sub(1, 3)]
