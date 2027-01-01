@@ -56,7 +56,11 @@ static void feed_wav_decoder(DecoderState *state, ma_decoder *decoder,
         ma_mutex_unlock(&state->state_mutex);
         mix_iq_to_if(raw_buf, mono_buf, (ma_uint32)frames_read, offset_khz,
                      &iq_phase, &agc_peak);
-        audio_process_chunk(state, mono_buf, (ma_uint32)frames_read, step_ms);
+        if (state->monitor_audio && state->frame_count > 120 && mon_out_buffered() < 1920) {
+          mon_out_push(state, mono_buf, (ma_uint32)frames_read);
+        } else {
+          audio_process_chunk(state, mono_buf, (ma_uint32)frames_read, step_ms);
+        }
       } else {
         audio_process_chunk(state, raw_buf, (ma_uint32)frames_read, step_ms);
       }
@@ -73,7 +77,7 @@ static void feed_wav_decoder(DecoderState *state, ma_decoder *decoder,
         if (cur_mon && mon_out_buffered() > 0)
           mon_active = 1;
         if (cur_mon && mon_active) {
-          while (should_continue(ctx) && mon_out_buffered() > 105600)
+          while (should_continue(ctx) && mon_out_buffered() > 57600)
             usleep(4000);
         } else {
           struct timespec now;

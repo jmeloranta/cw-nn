@@ -130,7 +130,8 @@ static void step_station_group(DecoderState *state, const double *raw_mags,
     return;
 
   int is_dx_mode = (strstr(state->lua_path, "dx.lua") != NULL);
-  int nn_active = (state->use_nn_decoder && (nn_morse_weights_loaded() ||
+  int nn_throt = atomic_load_explicit(&state->nn_throttle_hold, memory_order_relaxed) > 0;
+  int nn_active = (!nn_throt && state->use_nn_decoder && (nn_morse_weights_loaded() ||
                                              nn_morse_ctc_weights_loaded()));
   DspScratch *sc = get_dsp_scratch();
   if (!sc)
@@ -316,7 +317,7 @@ void process_fft_frame(DecoderState *state, double step_ms) {
   /* Decimate FFT rate to 100 Hz on ultra-wide (> 24 kHz) spans or when
    * live WAV monitor buffer dips below 400 ms on slower CPUs */
   static int mon_relief_active = 0;
-  if (state->is_wav_mode && state->monitor_audio) {
+  if (!state->is_wav_mode && state->monitor_audio) {
     unsigned int mb = mon_out_buffered();
     if (mb > 0 && mb < 24000)
       mon_relief_active = 1;
@@ -488,8 +489,7 @@ void process_fft_frame(DecoderState *state, double step_ms) {
   double dt_s = step_ms / 1000.0;
   step_station_group(state, mags, residual_mags, state->bin_cooldown,
                      state->fail_count, nbins, 1, effective_sql, step_ms, dt_s);
-  if (!mon_starving)
-    step_station_group(state, mags, residual_mags, state->bin_cooldown,
+  step_station_group(state, mags, residual_mags, state->bin_cooldown,
                        state->fail_count, nbins, 0, effective_sql, step_ms, dt_s);
 
   for (int b = 0; b < nbins; b++) {
@@ -539,7 +539,7 @@ void process_fft_frame(DecoderState *state, double step_ms) {
   if (state->dyn_squelch_offset > 0.75 && state->qrn_hold_frames < 40)
     state->qrn_hold_frames = 40;
 
-  if (!mon_starving && state->frame_count >= 20 && state->avg_noise_floor >= 1e-6) {
+  if (state->frame_count >= 20 && state->avg_noise_floor >= 1e-6) {
     if (span_hz <= 24000.0) {
       acquire_new_stations(state, residual_mags, state->bin_cooldown,
                            band_max_mag, effective_sql, step_ms);

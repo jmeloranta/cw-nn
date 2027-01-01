@@ -26,6 +26,8 @@ int has_callsign_shape(const char *w) {
     else if (c != '/')
       return 0;
   }
+  if (isdigit((unsigned char)w[0]) && isdigit((unsigned char)w[1]))
+    return 0;
   return (letters >= 2 && digits >= 1 && isalnum((unsigned char)w[0]) &&
           isalnum((unsigned char)w[len - 1]));
 }

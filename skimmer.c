@@ -551,8 +551,8 @@ int main(int argc, char **argv) {
       max_threads = (nprocs > 8) ? 8 : ((nprocs > 1) ? nprocs : 1);
     } else {
       max_threads = (nprocs > 2) ? (nprocs - 1) : 1;
-      if (max_threads > 2)
-	max_threads = 2;
+      if (max_threads > 4)
+        max_threads = 4;
     }
   } else max_threads = omp_get_max_threads();
   omp_set_dynamic(0);

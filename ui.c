@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "mon_out.h"
 #include "config.h"
 #include "dsp.h"
 #include "telnet_spot.h"
@@ -85,10 +86,13 @@ static gboolean on_ui_tick(gpointer user_data) {
   cur_nb = g_ctx.state->nb_blanked_frames;
   cur_nb_on = g_ctx.state->noise_blanker;
   cur_bins = g_ctx.state->active_bins;
-  if (g_ctx.state->use_nn_decoder) {
-    int th = atomic_load_explicit(&g_ctx.state->nn_throttle_hold, memory_order_relaxed);
+  int th = atomic_load_explicit(&g_ctx.state->nn_throttle_hold, memory_order_relaxed);
+  int dropping = (g_ctx.state->monitor_audio && g_ctx.state->frame_count > 120 &&
+                  mon_out_buffered() < 1920);
+  if (dropping)
+    cur_nn_state = 3;
+  else if (g_ctx.state->use_nn_decoder)
     cur_nn_state = (th > 0) ? 2 : 1;
-  }
   for (int i = 0; i < MAX_STATIONS; i++) {
     if (g_ctx.state->stations[i].active) {
       if (g_ctx.state->stations[i].verified)
@@ -114,12 +118,14 @@ static gboolean on_ui_tick(gpointer user_data) {
   }
   if (g_ctx.last_nn_state != cur_nn_state) {
     g_ctx.last_nn_state = cur_nn_state;
-    if (cur_nn_state == 2)
-      gtk_label_set_markup(GTK_LABEL(g_ctx.nn_label), "<span foreground=\"#d29922\" weight=\"bold\">NN: THROTTLED</span>");
+    if (cur_nn_state == 3)
+      gtk_label_set_markup(GTK_LABEL(g_ctx.nn_label), "<span foreground=\"#f85149\" weight=\"bold\">DEC: DROP (CPU)</span>");
+    else if (cur_nn_state == 2)
+      gtk_label_set_markup(GTK_LABEL(g_ctx.nn_label), "<span foreground=\"#d29922\" weight=\"bold\">DEC: VIT (CPU)</span>");
     else if (cur_nn_state == 1)
-      gtk_label_set_text(GTK_LABEL(g_ctx.nn_label), "NN: OK");
+      gtk_label_set_text(GTK_LABEL(g_ctx.nn_label), "DEC: NN+VIT");
     else
-      gtk_label_set_text(GTK_LABEL(g_ctx.nn_label), "NN: OFF");
+      gtk_label_set_text(GTK_LABEL(g_ctx.nn_label), "DEC: VIT");
   }
   if (g_ctx.last_nb != cur_nb || g_ctx.last_nb_on != cur_nb_on) {
     char nb_buf[48];
@@ -231,9 +237,9 @@ static void on_app_activate(GtkApplication *app, gpointer user_data) {
   gtk_label_set_xalign(GTK_LABEL(g_ctx.trk_label), 1.0f);
   gtk_box_append(GTK_BOX(status_bar), g_ctx.trk_label);
 
-  g_ctx.nn_label = gtk_label_new("NN: OFF");
-  gtk_label_set_width_chars(GTK_LABEL(g_ctx.nn_label), 14);
-  gtk_label_set_max_width_chars(GTK_LABEL(g_ctx.nn_label), 14);
+  g_ctx.nn_label = gtk_label_new("DEC: VIT");
+  gtk_label_set_width_chars(GTK_LABEL(g_ctx.nn_label), 16);
+  gtk_label_set_max_width_chars(GTK_LABEL(g_ctx.nn_label), 16);
   gtk_label_set_xalign(GTK_LABEL(g_ctx.nn_label), 1.0f);
   gtk_box_append(GTK_BOX(status_bar), g_ctx.nn_label);
 

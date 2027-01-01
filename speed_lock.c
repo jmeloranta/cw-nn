@@ -983,8 +983,8 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
       used_caller_hyp = 1;
     }
   }
-  int mon_low = (state->monitor_audio && mon_out_buffered() > 0 &&
-                 mon_out_buffered() < 1920);
+  int mon_low = (state->monitor_audio && !state->quiet_mode &&
+                 state->frame_count > 60 && mon_out_buffered() < 9600);
   if (mon_low && state->use_nn_decoder && nn_morse_ctc_weights_loaded())
     atomic_store_explicit(&state->nn_throttle_hold, 75, memory_order_relaxed);
   if (state->use_nn_decoder && nn_morse_ctc_weights_loaded() && !mon_low &&

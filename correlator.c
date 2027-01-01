@@ -146,7 +146,8 @@ double eval_station_correlator_snr(const DecoderState *state,
   nn_morse_set_qrm(&st->nn, st->qrm_collision);
   nn_morse_set_probes(&st->nn, mag_l, mag_c, mag_r);
   nn_morse_set_beat_feats(&st->nn, dphi_norm, subhop_par, sub_iq);
-  if (st->nn.enabled) {
+  int nn_throt = atomic_load_explicit(&state->nn_throttle_hold, memory_order_relaxed) > 0;
+  if (st->nn.enabled && !nn_throt) {
     float probe5_iq[10] = {0};
     float narrow5_iq[10] = {0};
     correlator_eval_5probe_iq(state, snap, st, use_long_win, probe5_iq);

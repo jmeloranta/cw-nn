@@ -6,7 +6,7 @@
 static int is_valid_base_call(const char *s, size_t len) {
   if (len < 3 || len > 8)
     return 0;
-  if (isdigit((unsigned char)s[0]) && len < 4)
+  if (isdigit((unsigned char)s[0]) && (len < 4 || isdigit((unsigned char)s[1])))
     return 0;
 
   int letters = 0, digits = 0, pre_chars = 0, suf_letters = 0, seen_digit = 0,
