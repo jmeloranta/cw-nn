@@ -4,6 +4,7 @@
 #include "audio_internal.h"
 #include "dsp.h"
 #include "mon_out.h"
+#include "spotter.h"
 #include "wav_rec.h"
 #include <math.h>
 #include <stdio.h>
@@ -254,6 +255,8 @@ int audio_session_switch_source(AudioSession *sess, const char *wav_path,
   memset(st->corr_ring, 0, sizeof(st->corr_ring));
   memset(st->acq_accum, 0, sizeof(st->acq_accum));
   memset(st->bin_cooldown, 0, sizeof(st->bin_cooldown));
+  st->spot_count = 0;
+  spotter_clear_history();
   if (wav_path != NULL && wav_path[0] != '\0' && st->iq_mode) {
     st->active_bins = 0;
     if (!st->iq_offset_explicit)
