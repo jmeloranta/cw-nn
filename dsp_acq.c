@@ -16,7 +16,7 @@ static inline int wrap_ring_idx(int idx, int cap) {
 static double eval_ring_hop_iq(const DecoderState *state, int start_idx,
                                double dphi, double phase, double *out_i,
                                double *out_q) {
-  const int stride = 4;
+  const int stride = (state && state->active_bins > 413) ? 1 : 4;
   double step_phi = dphi * stride;
   double w_step_r = cos(step_phi), w_step_i = -sin(step_phi);
   double w_r = cos(phase), w_i = sin(phase);
@@ -45,7 +45,7 @@ static double eval_ring_hop_iq(const DecoderState *state, int start_idx,
 static double eval_ring_subhop_iq(const DecoderState *state, int start_idx,
                                   double dphi, double phase, double env_low,
                                   double env_high, float out_sub_iq[8]) {
-  const int stride = 4;
+  const int stride = (state && state->active_bins > 413) ? 1 : 4;
   const int sub_blocks = 4;
   const int sub_len = WIN_SIZE / sub_blocks;
   double step_phi = dphi * stride;
@@ -113,23 +113,24 @@ static double eval_ring_subhop_on_frac(const DecoderState *state, int start_idx,
   for (int s = 0; s < slices; s++) {
     int off = c0 + s * slen;
     int idx = wrap_ring_idx(start_idx + off, PRETRIG_RING_SIZE);
+    const int stride = (state && state->active_bins > 413) ? 1 : 4;
     double p0 = phase - dphi * off;
-    double step_phi = dphi * 4;
+    double step_phi = dphi * stride;
     double w_step_r = cos(step_phi), w_step_i = -sin(step_phi);
     double w_r = cos(p0), w_i = sin(p0);
     double si = 0.0, sq = 0.0;
-    for (int n = 0; n < slen; n += 4) {
+    for (int n = 0; n < slen; n += stride) {
       double x = (double)state->corr_ring[idx];
       si += x * w_r;
       sq += x * w_i;
       double next_w_r = w_r * w_step_r - w_i * w_step_i;
       w_i = w_r * w_step_i + w_i * w_step_r;
       w_r = next_w_r;
-      idx += 4;
+      idx += stride;
       if (idx >= PRETRIG_RING_SIZE)
         idx -= PRETRIG_RING_SIZE;
     }
-    double e = (si * si + sq * sq) * 16.0;
+    double e = (si * si + sq * sq) * (double)(stride * stride);
     e_sum += e;
     mom_sum += (double)s * e;
   }
@@ -172,6 +173,63 @@ static void eval_ring_5probe_iq(const DecoderState *state, int start_idx,
       norm_q = clamp;
     out_probe5_iq[2 * k] = (float)norm_i;
     out_probe5_iq[2 * k + 1] = (float)norm_q;
+  }
+}
+
+static void eval_ring_narrow5_iq(const DecoderState *state, int start_idx,
+                                 const StationTracker *st, double hop_phase,
+                                 float out_narrow5_iq[10]) {
+  if (state->dx_narrow_hann_window[DX_NARROW_WIN_SIZE / 2] <= 0.0) {
+    memset(out_narrow5_iq, 0, sizeof(float) * 10);
+    return;
+  }
+  static const double offsets[5] = {-2.0 * NN_CFG_PROBE_DF_HZ,
+                                    -NN_CFG_PROBE_DF_HZ, 0.0,
+                                    NN_CFG_PROBE_DF_HZ,
+                                    2.0 * NN_CFG_PROBE_DF_HZ};
+  double nl = (st->env_low > 1e-6) ? st->env_low : 1e-4;
+  double nh = (st->env_high > nl * (double)NN_CFG_ENV_HIGH_MIN_RATIO)
+                  ? st->env_high
+                  : (nl * (double)NN_CFG_ENV_HIGH_MIN_RATIO);
+  double span = nh - nl;
+  if (span < 1e-4)
+    span = 1e-4;
+
+  const int stride = (state && state->active_bins > 413) ? 1 : 4;
+  const int wlen = DX_NARROW_WIN_SIZE;
+  const double win_scale = (double)WIN_SIZE / (double)wlen;
+  const double clamp = (double)NN_CFG_PROBE5_IQ_CLAMP;
+  int narrow_start = wrap_ring_idx(start_idx + WIN_SIZE - wlen, PRETRIG_RING_SIZE);
+
+  for (int k = 0; k < 5; k++) {
+    double dp = (2.0 * M_PI * (st->kf_freq_hz + offsets[k])) / SAMPLE_RATE;
+    double p0 = hop_phase + dp * (wlen - WIN_SIZE);
+    double step_phi = dp * stride;
+    double w_step_r = cos(step_phi), w_step_i = -sin(step_phi);
+    double w_r = cos(p0), w_i = sin(p0);
+    double si = 0.0, sq = 0.0;
+    int idx = narrow_start;
+    for (int n = 0; n < wlen; n += stride) {
+      double x = (double)state->corr_ring[idx] * state->dx_narrow_hann_window[n];
+      si += x * w_r;
+      sq += x * w_i;
+      double next_w_r = w_r * w_step_r - w_i * w_step_i;
+      w_i = w_r * w_step_i + w_i * w_step_r;
+      w_r = next_w_r;
+      idx += stride;
+      if (idx >= PRETRIG_RING_SIZE)
+        idx -= PRETRIG_RING_SIZE;
+    }
+    si *= (double)stride * win_scale;
+    sq *= (double)stride * win_scale;
+    double norm_i = si / span;
+    double norm_q = sq / span;
+    if (norm_i < -clamp) norm_i = -clamp;
+    else if (norm_i > clamp) norm_i = clamp;
+    if (norm_q < -clamp) norm_q = -clamp;
+    else if (norm_q > clamp) norm_q = clamp;
+    out_narrow5_iq[2 * k] = (float)norm_i;
+    out_narrow5_iq[2 * k + 1] = (float)norm_q;
   }
 }
 
@@ -292,6 +350,8 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
           state, s_idx, dphi, hop_phase, st->env_low, st->env_high, sub_iq);
       float probe5_iq[10] = {0};
       eval_ring_5probe_iq(state, s_idx, st, hop_phase, probe5_iq);
+      float narrow5_iq[10] = {0};
+      eval_ring_narrow5_iq(state, s_idx, st, hop_phase, narrow5_iq);
       double coh = 0.0, dphi_norm = 0.0;
       if (st->has_prev_iq && mag > 1e-6) {
         double prev_mag = hypot(st->prev_iq_i, st->prev_iq_q);
@@ -309,6 +369,7 @@ static void replay_pretrigger_history(DecoderState *state, StationTracker *st,
       nn_morse_set_probes(&st->nn, mag_l, mag, mag_r);
       nn_morse_set_beat_feats(&st->nn, dphi_norm, subhop_par, sub_iq);
       nn_morse_set_probe5_iq(&st->nn, probe5_iq);
+      nn_morse_set_narrow5_iq(&st->nn, narrow5_iq);
       nn_morse_push_frame(&st->nn, mag, st->env_low, st->env_high, bins5,
                           step_ms, st->est_dot_ms);
       if ((mag / st->env_low) > 2.4) {

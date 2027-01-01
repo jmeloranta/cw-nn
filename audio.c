@@ -57,9 +57,6 @@ static void capture_data_callback(ma_device *pDevice, void *pOutput,
   DecoderState *state = (DecoderState *)pDevice->pUserData;
   if (!pInput || !state)
     return;
-  if (state->monitor_audio && !state->quiet_mode && state->frame_count > 100 &&
-      mon_out_buffered() < 1920)
-    return;
   const float *in = (const float *)pInput;
   float scaled[4096];
   double step_ms = ((double)HOP_SIZE / SAMPLE_RATE) * 1000.0;

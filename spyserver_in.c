@@ -696,7 +696,8 @@ static int spyserver_connect_and_init(SpyServerSession *spy) {
   ma_mutex_lock(&spy->state->state_mutex);
   double user_khz =
       (spy->state->dial_khz > 0.0)
-          ? (spy->state->dial_khz - spy->state->iq_offset_khz + sdr_vis_center_khz(spy->state))
+          ? (spy->state->dial_khz - spy->state->iq_offset_khz + IF_CENTER_KHZ +
+             sdr_vis_center_khz(spy->state))
           : 7020.0;
   int init_gain = spy->state->spyserver_gain;
   ma_mutex_unlock(&spy->state->state_mutex);

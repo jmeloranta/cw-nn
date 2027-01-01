@@ -56,7 +56,8 @@ static void feed_wav_decoder(DecoderState *state, ma_decoder *decoder,
         ma_mutex_unlock(&state->state_mutex);
         mix_iq_to_if(raw_buf, mono_buf, (ma_uint32)frames_read, offset_khz,
                      &iq_phase, &agc_peak);
-        if (state->monitor_audio && state->frame_count > 120 && mon_out_buffered() < 1920) {
+        if (state->monitor_audio && mon_out_is_open() &&
+            state->frame_count > 120 && mon_out_buffered() < 1920) {
           mon_out_push(state, mono_buf, (ma_uint32)frames_read);
         } else {
           audio_process_chunk(state, mono_buf, (ma_uint32)frames_read, step_ms);

@@ -135,7 +135,8 @@ static void rtlsdr_rx_cb(unsigned char *buf, uint32_t len, void *ctx) {
     return;
   }
   ma_mutex_lock(&rtl->state->state_mutex);
-  double offset_khz = rtl->state->iq_offset_khz;
+  double offset_khz =
+      rtl->state->iq_offset_khz - sdr_vis_center_khz(rtl->state);
   ma_mutex_unlock(&rtl->state->state_mutex);
 
   double step_ms = ((double)HOP_SIZE / SAMPLE_RATE) * 1000.0;
@@ -194,7 +195,7 @@ RtlSdrSession *rtlsdr_in_start(DecoderState *state, int rate_index) {
 
   ma_mutex_lock(&state->state_mutex);
   double user_khz = (state->dial_khz > 0.0)
-                        ? (state->dial_khz - state->iq_offset_khz + sdr_vis_center_khz(state))
+                        ? (state->dial_khz - state->iq_offset_khz + IF_CENTER_KHZ + sdr_vis_center_khz(state))
                         : 7020.0;
   int init_gain = state->rtlsdr_gain_tenths;
   ma_mutex_unlock(&state->state_mutex);

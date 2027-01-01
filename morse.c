@@ -108,6 +108,29 @@ static void handle_tone_onset(DecoderState *state, StationTracker *st,
   }
 }
 
+/* The element that closes a word gap belongs to the NEXT word. Hide its frames
+ * from the CTC decode of the previous word, then put them back. */
+static void flush_before_current_element(DecoderState *state, StationTracker *st,
+                                         double raw_dur, double gap,
+                                         int add_space) {
+  static _Thread_local float tail[NN_CTC_BUF_FRAMES][NN_CTC_FEAT_DIM];
+  NNMorseState *nn = &st->nn;
+  double lead = gap * 0.5, cap = st->est_dot_ms * 3.0;
+  if (lead > cap)
+    lead = cap;
+  int n = (int)((raw_dur + lead) / 5.0) + 3;
+  if (n > nn->ctc_len)
+    n = nn->ctc_len;
+  size_t row = sizeof(nn->ctc_frames[0]);
+  memcpy(tail, nn->ctc_frames[nn->ctc_len - n], (size_t)n * row);
+  nn->ctc_len -= n;
+  flush_viterbi_window(state, st, add_space);
+  if (nn->ctc_len + n <= NN_CTC_BUF_FRAMES) {
+    memcpy(nn->ctc_frames[nn->ctc_len], tail, (size_t)n * row);
+    nn->ctc_len += n;
+  }
+}
+
 static void handle_element_end(DecoderState *state, StationTracker *st,
                                double raw_dur, double gap) {
   double contrast = (st->env_low > 1e-6) ? (st->env_high / st->env_low) : 1.0;
@@ -197,13 +220,13 @@ static void handle_element_end(DecoderState *state, StationTracker *st,
         (st->verified && !is_de_4elem && st->viterbi_len <= hold_lim &&
          gap < word_gap_thresh * 1.45);
     if (st->viterbi_len > 0 && gap >= word_gap_thresh && !hold_2word) {
-      flush_viterbi_window(state, st, 1);
+      flush_before_current_element(state, st, raw_dur, gap, 1);
       clear_nn_valid(&st->nn);
     } else if (st->viterbi_len >= 22 && gap >= st->est_dot_ms * 2.25) {
-      flush_viterbi_window(state, st, 0);
+      flush_before_current_element(state, st, raw_dur, gap, 0);
       clear_nn_valid(&st->nn);
     } else if (st->viterbi_len >= NN_MAX_SLOTS - 1) {
-      flush_viterbi_window(state, st, 0);
+      flush_before_current_element(state, st, raw_dur, gap, 0);
       clear_nn_valid(&st->nn);
     }
     if (st->viterbi_len == 0)

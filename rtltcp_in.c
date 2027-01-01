@@ -294,7 +294,7 @@ static int rtltcp_connect_and_init(RtlTcpSession *tcp) {
   DecoderState *state = tcp->state;
   ma_mutex_lock(&state->state_mutex);
   double user_khz = (state->dial_khz > 0.0)
-                        ? (state->dial_khz - state->iq_offset_khz + sdr_vis_center_khz(state))
+                        ? (state->dial_khz - state->iq_offset_khz + IF_CENTER_KHZ + sdr_vis_center_khz(state))
                         : 7020.0;
   double up_khz = state->upconverter_khz;
   int init_gain = state->rtlsdr_gain_tenths;
@@ -382,7 +382,8 @@ static void *rtltcp_worker(void *p) {
       }
 
       ma_mutex_lock(&tcp->state->state_mutex);
-      double offset_khz = tcp->state->iq_offset_khz;
+      double offset_khz =
+          tcp->state->iq_offset_khz - sdr_vis_center_khz(tcp->state);
       ma_mutex_unlock(&tcp->state->state_mutex);
 
       size_t total = carry + (size_t)n, pairs = total / 2;

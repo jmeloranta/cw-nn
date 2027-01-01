@@ -60,6 +60,10 @@ static double g_nb_env = 0.0;
 static int g_nb_hold = 0;
 static int g_cnt = 0;
 
+int mon_out_is_open(void) {
+  return atomic_load_explicit(&g_open, memory_order_acquire);
+}
+
 unsigned int mon_out_buffered(void) {
   if (!atomic_load_explicit(&g_open, memory_order_acquire))
     return 0;

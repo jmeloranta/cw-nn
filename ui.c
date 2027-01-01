@@ -6,6 +6,7 @@
 #include "ui_channels.h"
 #include "ui_spectrum.h"
 #include "ui_toolbar.h"
+#include <locale.h>
 #include <glib-unix.h>
 #include <stdatomic.h>
 #include <gtk/gtk.h>
@@ -207,6 +208,8 @@ static void apply_dark_css(void) {
 
 static void on_app_activate(GtkApplication *app, gpointer user_data) {
   (void)user_data;
+  /* GTK switches to the user's locale; config, CSV and SDR commands need '.' */
+  setlocale(LC_NUMERIC, "C");
   apply_dark_css();
 
   GtkWidget *window = gtk_application_window_new(app);
