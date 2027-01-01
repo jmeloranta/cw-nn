@@ -822,7 +822,7 @@ int main(int argc, char **argv) {
   }
   double dummy[NUM_BINS];
   for (int b = 0; b < NUM_BINS; b++) {
-    dummy[b] = 2.5;
+    dummy[b] = 0.26;
     double dphi = (2.0 * M_PI * (MIN_BIN + b) * SIM_STRIDE) / FFT_SIZE;
     g_gz_cos[b] = cos(dphi);
     g_gz_sin[b] = sin(dphi);
@@ -848,9 +848,9 @@ int main(int argc, char **argv) {
       dec->dx_narrow_hann_window[i] =
           0.5 * (1.0 - cos((2.0 * M_PI * i) / (DX_NARROW_WIN_SIZE - 1)));
     dec->active_bins = 413;
-    dec->avg_noise_floor = 2.5;
+    dec->avg_noise_floor = 0.26;
     for (int b = 0; b < NUM_BINS; b++)
-      dec->local_noise_floor[b] = 2.5;
+      dec->local_noise_floor[b] = 0.26;
 #pragma omp for schedule(dynamic, 16) reduction(+ : hist_wpm, hist_len, valid_total)
     for (int n = 0; n < total; n++) {
       uint32_t rng = 0xA5A51234u ^ (uint32_t)(n * 2654435761u);
