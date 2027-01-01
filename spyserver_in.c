@@ -842,7 +842,7 @@ static void *spyserver_net_worker(void *p) {
               has_server_upconv ? wanted_edge : (actual_iq_khz - applied_shift);
           ma_mutex_lock(&spy->state->state_mutex);
           spy->state->dial_khz = actual_edge_khz - spy->state->upconverter_khz +
-                                 spy->state->iq_offset_khz - IF_CENTER_KHZ - sdr_vis_center_khz(spy->state);
+                                 spy->state->iq_offset_khz - IF_CENTER_KHZ;
           if (!has_server_upconv && !can_pan &&
               ((!sync->CanControl && !in_range) ||
                (diff_hz > 1000 && retries >= 3))) {
