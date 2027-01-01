@@ -24,6 +24,9 @@ int compare_doubles(const void *a, const void *b) {
 #define CTC_MAX_FRAMES 256
 #define CTC_MAX_LABEL 24
 #define WATTERSON_DELAY_MAX 256
+/* Live code merges tracks closer than 95 Hz and flags pairs under 200 Hz. */
+#define QRM_TRACK_MIN_HZ 95.0
+#define QRM_TRACK_MAX_HZ 200.0
 static _Thread_local float g_raw_ctc_buf[1280][NN_CTC_FEAT_DIM];
 
 static double g_gz_coeff[NUM_BINS], g_gz_cos[NUM_BINS], g_gz_sin[NUM_BINS];
@@ -274,7 +277,7 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
   snap[0].active = 1;
   snap[0].verified = 1;
   snap[0].confirmed_sig = 1;
-  if (sc && sc->qrm1.active && fabs(sc->qrm1.hz - st->kf_freq_hz) >= 150.0) {
+  if (sc && sc->qrm1.active && fabs(sc->qrm1.hz - st->kf_freq_hz) >= QRM_TRACK_MIN_HZ) {
     snap[1].freq_hz = sc->qrm1.hz;
     snap[1].iq_phase = sc->qrm1.phase;
     snap[1].env_high = st->env_high * sc->qrm1.ratio;
@@ -283,7 +286,7 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
     snap[1].verified = 1;
     snap[1].confirmed_sig = 1;
   }
-  if (sc && sc->qrm2.active && fabs(sc->qrm2.hz - st->kf_freq_hz) >= 150.0) {
+  if (sc && sc->qrm2.active && fabs(sc->qrm2.hz - st->kf_freq_hz) >= QRM_TRACK_MIN_HZ) {
     snap[2].freq_hz = sc->qrm2.hz;
     snap[2].iq_phase = sc->qrm2.phase;
     snap[2].env_high = st->env_high * sc->qrm2.ratio;
@@ -332,6 +335,37 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
     }
     rec->n_frames = idx + 1;
   }
+}
+
+/* Noise floor of the real recording around one bin, measured like the live
+ * estimator: 28th percentile of the neighbouring bins, averaged over the
+ * stretch of audio this record will use. */
+static double measure_real_floor(const DecoderState *dec, size_t start, int bin) {
+  enum { HALF = 28, WINS = 12 };
+  int lo = (bin > HALF) ? (bin - HALF) : 0;
+  int hi = (bin + HALF < dec->active_bins) ? (bin + HALF) : (dec->active_bins - 1);
+  double acc = 0.0;
+  for (int w = 0; w < WINS; w++) {
+    double mags[2 * HALF + 1];
+    int cnt = 0;
+    size_t base = (start + (size_t)w * (SAMPLE_RATE / 2)) % g_real_len;
+    for (int b = lo; b <= hi; b++) {
+      double s1 = 0.0, s2 = 0.0;
+      size_t pos = base;
+      for (int i = 0; i < WIN_SIZE; i += SIM_STRIDE) {
+        double s0 = (double)g_real_buf[pos] * dec->hann_window[i] + g_gz_coeff[b] * s1 - s2;
+        s2 = s1;
+        s1 = s0;
+        if ((pos += SIM_STRIDE) >= g_real_len)
+          pos -= g_real_len;
+      }
+      mags[cnt++] = hypot(s1 - s2 * g_gz_cos[b], s2 * g_gz_sin[b]) * SIM_STRIDE;
+    }
+    qsort(mags, (size_t)cnt, sizeof(double), compare_doubles);
+    acc += mags[(cnt * 28) / 100];
+  }
+  double nf = acc / WINS;
+  return (nf > 1e-4) ? nf : 1e-4;
 }
 
 static void pick_qrm_burst(uint32_t *rng, char out[32]) {
@@ -980,7 +1014,7 @@ int main(int argc, char **argv) {
         memset(stp, 0, sizeof(*stp));
         if (sc.flutter_hz > 0.0)
           sc.flutter_d = rand_range(&rng, 0.20, 0.55);
-        double nf_est = 1.74 * (use_real ? sc.real_gain : 1.0);
+        double nf_est = use_real ? (sc.real_gain * measure_real_floor(dec, sc.real_pos, bin)) : 1.74;
         double rec_nf[NUM_BINS];
         for (int b = 0; b < NUM_BINS; b++)
           rec_nf[b] = nf_est;
@@ -992,8 +1026,8 @@ int main(int argc, char **argv) {
         stp->kf_freq_hz = fhz + rand_range(&rng, -7.0, 7.0);
         stp->est_dot_ms = est_dot;
         double d1 = fabs(sc.qrm1.hz - fhz), d2 = fabs(sc.qrm2.hz - fhz);
-        stp->qrm_collision = (sc.qrm1.active && d1 <= 200.0) ||
-                             (sc.qrm2.active && d2 <= 200.0);
+        stp->qrm_collision = (sc.qrm1.active && d1 >= QRM_TRACK_MIN_HZ && d1 < QRM_TRACK_MAX_HZ) ||
+                             (sc.qrm2.active && d2 >= QRM_TRACK_MIN_HZ && d2 < QRM_TRACK_MAX_HZ);
         nn_morse_set_qrm(&stp->nn, stp->qrm_collision);
         int cold_start = (rand_u(&rng) < NN_CFG_COLD_START_PROB);
         if (!cold_start) {
@@ -1105,8 +1139,9 @@ int main(int argc, char **argv) {
                      &recs[n], 1);
           }
         }
-        int raw_n = recs[n].n_frames;
-        if (!truncated && lcnt > 0 && raw_n <= 1280) {
+        /* Only trailing silence can run past the buffer here; drop the excess. */
+        int raw_n = (recs[n].n_frames > 1280) ? 1280 : recs[n].n_frames;
+        if (!truncated && lcnt > 0) {
           int dec = fstride;
           int min_dec = (raw_n + CTC_MAX_FRAMES - 1) / CTC_MAX_FRAMES;
           if (dec < min_dec) dec = min_dec;
