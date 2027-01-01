@@ -16,6 +16,7 @@
 #endif
 
 #ifdef NN_WPM_DISABLE_STALE
+#undef NN_WPM_HAS_WEIGHTS
 static const int NN_WPM_HAS_WEIGHTS = 0;
 static const float WPM_W1[NN_WPM_C1][3][NN_WPM_FEAT] = {{{0}}};
 static const float WPM_B1[NN_WPM_C1] = {0};

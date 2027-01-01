@@ -251,7 +251,8 @@ int main(int argc, char **argv) {
   }
   fprintf(fp,
           "// Trained on %d samples (%d epochs) | val_wpm_mae=%.2f WPM\n"
-          "#ifndef NN_WPM_WEIGHTS_H\n#define NN_WPM_WEIGHTS_H\nstatic "
+          "#ifndef NN_WPM_WEIGHTS_H\n#define NN_WPM_WEIGHTS_H\n"
+          "#define NN_WPM_WEIGHTS_VERSION 1\nstatic "
           "const int NN_WPM_HAS_WEIGHTS = 1;\n",
           n_tot, epochs, best_mae);
   export_arr(fp, "static const float WPM_W1[NN_WPM_C1][3][NN_WPM_FEAT]",
