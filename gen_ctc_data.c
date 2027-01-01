@@ -23,7 +23,8 @@ int compare_doubles(const void *a, const void *b) {
 #define MAX_REAL_SAMPLES (SAMPLE_RATE * 96)
 #define CTC_MAX_FRAMES 256
 #define CTC_MAX_LABEL 24
-#define WATTERSON_DELAY_MAX 64
+#define WATTERSON_DELAY_MAX 256
+static _Thread_local float g_raw_ctc_buf[1280][NN_CTC_FEAT_DIM];
 
 static double g_gz_coeff[NUM_BINS], g_gz_cos[NUM_BINS], g_gz_sin[NUM_BINS];
 static float *g_real_buf = NULL;
@@ -316,31 +317,20 @@ static void step_sim_frame(DecoderState *dec, StationTracker *st,
     }
   }
 
-  if (record && rec && rec->n_frames < CTC_MAX_FRAMES) {
-    int phase = (*tick_counter) % frame_stride;
+  (void)frame_stride;
+  if (record && rec) {
+    int idx = *tick_counter;
     (*tick_counter)++;
-    int last = (st->nn.ring_head + NN_WIN_TICKS - 1) % NN_WIN_TICKS;
-    float cur_f[NN_CTC_FEAT_DIM];
-    memcpy(cur_f, st->nn.ring[last], sizeof(float) * NN_FEAT_DIM);
-    cur_f[26] = st->nn.cur_dphi;
-    cur_f[27] = st->nn.cur_par;
-    memcpy(cur_f + 28, st->nn.cur_sub_iq, sizeof(float) * 8);
-    memcpy(cur_f + 36, st->nn.cur_narrow5_iq, sizeof(float) * 10);
-    float *dst = rec->frames[rec->n_frames];
-    if (phase == 0) {
-      memcpy(dst, cur_f, sizeof(float) * NN_CTC_FEAT_DIM);
-    } else {
-      for (int c = 0; c < NN_CTC_FEAT_DIM; c++)
-        dst[c] += cur_f[c];
+    if (idx < 1280) {
+      int last = (st->nn.ring_head + NN_WIN_TICKS - 1) % NN_WIN_TICKS;
+      float *rdst = g_raw_ctc_buf[idx];
+      memcpy(rdst, st->nn.ring[last], sizeof(float) * NN_FEAT_DIM);
+      rdst[26] = st->nn.cur_dphi;
+      rdst[27] = st->nn.cur_par;
+      memcpy(rdst + 28, st->nn.cur_sub_iq, sizeof(float) * 8);
+      memcpy(rdst + 36, st->nn.cur_narrow5_iq, sizeof(float) * 10);
     }
-    if (phase + 1 == frame_stride) {
-      if (frame_stride > 1) {
-        float inv_s = 1.0f / (float)frame_stride;
-        for (int c = 0; c < NN_CTC_FEAT_DIM; c++)
-          dst[c] *= inv_s;
-      }
-      rec->n_frames++;
-    }
+    rec->n_frames = idx + 1;
   }
 }
 
@@ -791,12 +781,17 @@ static int is_rubber_stamp_word(const char *phrase, int start, int end) {
 }
 
 int main(int argc, char **argv) {
-  int dx_mode = 0, pos = 0;
+  int dx_mode = 0, hard_mode = 0, pos = 0;
+  uint32_t seed_base = 0xA5A51234u;
   int total = 180000;
   const char *out_path = "nn_ctc_data.bin";
   for (int a = 1; a < argc; a++) {
     if (strcmp(argv[a], "--dx") == 0) {
       dx_mode = 1;
+    } else if (strcmp(argv[a], "--hard") == 0) {
+      hard_mode = 1;
+    } else if (strcmp(argv[a], "--seed") == 0 && a + 1 < argc) {
+      seed_base = (uint32_t)strtoul(argv[++a], NULL, 0);
     } else if (pos == 0) {
       total = atoi(argv[a]);
       pos++;
@@ -821,6 +816,7 @@ int main(int argc, char **argv) {
     return 1;
   }
   double dummy[NUM_BINS];
+  (void)dummy;
   for (int b = 0; b < NUM_BINS; b++) {
     dummy[b] = 0.26;
     double dphi = (2.0 * M_PI * (MIN_BIN + b) * SIM_STRIDE) / FFT_SIZE;
@@ -853,7 +849,7 @@ int main(int argc, char **argv) {
       dec->local_noise_floor[b] = 0.26;
 #pragma omp for schedule(dynamic, 16) reduction(+ : hist_wpm, hist_len, valid_total)
     for (int n = 0; n < total; n++) {
-      uint32_t rng = 0xA5A51234u ^ (uint32_t)(n * 2654435761u);
+      uint32_t rng = seed_base ^ (uint32_t)(n * 2654435761u);
       int final_lcnt = 0;
       double final_wpm = 0.0;
       for (int attempt = 0; attempt < 6; attempt++) {
@@ -875,7 +871,7 @@ int main(int argc, char **argv) {
           pick_phrase(&rng, phrase);
         int plen = (int)strlen(phrase);
         int is_multi = (memchr(phrase, ' ', (size_t)plen) != NULL);
-        int hard = (rand_u(&rng) < NN_CFG_HARD_BUG_PROB);
+        int hard = hard_mode || (rand_u(&rng) < NN_CFG_HARD_BUG_PROB);
         double min_wpm =
             is_multi ? NN_CFG_CTC_PHRASE_MIN_WPM
                      : ((attempt >= 2) ? 18.0 : NN_CFG_CTC_MIN_WPM);
@@ -944,7 +940,7 @@ int main(int argc, char **argv) {
             .qsb_hz = has_qsb ? rand_range(&rng, 0.4, 3.8) : 0.2,
             .qsb_depth = has_qsb ? rand_range(&rng, dx_mode ? 0.30 : 0.25, 0.68) : 0.0,
             .flutter_hz = (dx_mode && rand_u(&rng) < 0.55) ? rand_range(&rng, 1.5, 7.5) : 0.0,
-            .flutter_d = dx_mode ? rand_range(&rng, 0.20, 0.55) : 0.0,
+            .flutter_d = 0.0,
             .ramp_ms_tenths = (hard && rand_u(&rng) < 0.35) ? (int)rand_range(&rng, 4.0, 12.0) : 40,
             .key_click_amp = (hard && rand_u(&rng) < 0.35) ? rand_range(&rng, 0.12, 0.38) : 0.0,
             .qrm1 = {.active = close_pileup || (rand_u(&rng) < (dx_mode ? 0.08 : 0.30)),
@@ -982,14 +978,22 @@ int main(int argc, char **argv) {
         memset(dec->corr_ring, 0, sizeof(dec->corr_ring));
         StationTracker *stp = &dec->stations[0];
         memset(stp, 0, sizeof(*stp));
-        init_tracker(stp, 1, bin, dummy);
+        if (sc.flutter_hz > 0.0)
+          sc.flutter_d = rand_range(&rng, 0.20, 0.55);
+        double nf_est = 1.74 * (use_real ? sc.real_gain : 1.0);
+        double rec_nf[NUM_BINS];
+        for (int b = 0; b < NUM_BINS; b++)
+          rec_nf[b] = nf_est;
+        dec->avg_noise_floor = nf_est;
+        memcpy(dec->local_noise_floor, rec_nf, sizeof(rec_nf));
+        init_tracker(stp, 1, bin, rec_nf);
         stp->verified = stp->early_redecoded = 1;
         stp->nn.enabled = 2;
         stp->kf_freq_hz = fhz + rand_range(&rng, -7.0, 7.0);
         stp->est_dot_ms = est_dot;
         double d1 = fabs(sc.qrm1.hz - fhz), d2 = fabs(sc.qrm2.hz - fhz);
-        stp->qrm_collision = (sc.qrm1.active && d1 >= 150.0 && d1 < 200.0) ||
-                             (sc.qrm2.active && d2 >= 150.0 && d2 < 200.0);
+        stp->qrm_collision = (sc.qrm1.active && d1 <= 200.0) ||
+                             (sc.qrm2.active && d2 <= 200.0);
         nn_morse_set_qrm(&stp->nn, stp->qrm_collision);
         int cold_start = (rand_u(&rng) < NN_CFG_COLD_START_PROB);
         if (!cold_start) {
@@ -1035,7 +1039,7 @@ int main(int argc, char **argv) {
             else
               burst_scale = 1.0;
           }
-          double cur_dot = dot * burst_scale * (1.0 + wpm_slope * c);
+          double cur_dot = dot * burst_scale * (1.0 + (wpm_slope / (double)(plen > 0 ? plen : 1)) * c);
           cur_dot =
               (cur_dot < 20.0) ? 20.0 : ((cur_dot > 165.0) ? 165.0 : cur_dot);
           if (phrase[c] == ' ') {
@@ -1045,7 +1049,7 @@ int main(int argc, char **argv) {
                         farn_mult;
             feed_seg(dec, stp, &rng, ntbl, &sc, 0,
                      ((int)((wg / 1000.0) * SAMPLE_RATE)) & ~3, &recs[n], 1);
-            if (recs[n].n_frames >= CTC_MAX_FRAMES) {
+            if (recs[n].n_frames >= 1280) {
               truncated = 1;
               break;
             }
@@ -1081,7 +1085,7 @@ int main(int argc, char **argv) {
                            ~3,
                        &recs[n], 1);
           }
-          if (recs[n].n_frames >= CTC_MAX_FRAMES) {
+          if (recs[n].n_frames >= 1280) {
             truncated = 1;
             break;
           }
@@ -1100,6 +1104,26 @@ int main(int argc, char **argv) {
                          ~3,
                      &recs[n], 1);
           }
+        }
+        int raw_n = recs[n].n_frames;
+        if (!truncated && lcnt > 0 && raw_n <= 1280) {
+          int dec = fstride;
+          int min_dec = (raw_n + CTC_MAX_FRAMES - 1) / CTC_MAX_FRAMES;
+          if (dec < min_dec) dec = min_dec;
+          if (dec < 1) dec = 1;
+          int out_f = 0;
+          for (int i = 0; i < raw_n && out_f < CTC_MAX_FRAMES; i += dec) {
+            int ej = (i + dec < raw_n) ? (i + dec) : raw_n;
+            float inv_c = 1.0f / (float)(ej - i);
+            float *dst = recs[n].frames[out_f++];
+            memset(dst, 0, sizeof(float) * NN_CTC_FEAT_DIM);
+            for (int j = i; j < ej; j++)
+              for (int c = 0; c < NN_CTC_FEAT_DIM; c++)
+                dst[c] += g_raw_ctc_buf[j][c];
+            for (int c = 0; c < NN_CTC_FEAT_DIM; c++)
+              dst[c] *= inv_c;
+          }
+          recs[n].n_frames = out_f;
         }
         if (!truncated && lcnt > 0 && recs[n].n_frames >= 4 * lcnt + 2) {
           final_lcnt = lcnt;

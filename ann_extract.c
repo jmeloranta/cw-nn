@@ -159,12 +159,19 @@ static int build_ctc_rec(const StationTracker *st, const char *text, CtcRec *rec
   if (decimate < 1)
     decimate = 1;
 
-  int max_raw = 256 * decimate;
-  if (raw_span > max_raw)
-    return 0;
+  int min_dec = (raw_span + 255) / 256;
+  if (decimate < min_dec)
+    decimate = min_dec;
   for (int i = s_idx; i <= e_idx && rec->n_frames < 256; i += decimate) {
-    memcpy(rec->frames[rec->n_frames++], st->nn.ctc_frames[i],
-           sizeof(float) * NN_CTC_FEAT_DIM);
+    int ej = (i + decimate <= e_idx) ? (i + decimate) : (e_idx + 1);
+    float inv_c = 1.0f / (float)(ej - i);
+    float *dst = rec->frames[rec->n_frames++];
+    memset(dst, 0, sizeof(float) * NN_CTC_FEAT_DIM);
+    for (int j = i; j < ej; j++)
+      for (int c = 0; c < NN_CTC_FEAT_DIM; c++)
+        dst[c] += st->nn.ctc_frames[j][c];
+    for (int c = 0; c < NN_CTC_FEAT_DIM; c++)
+      dst[c] *= inv_c;
   }
   if (rec->n_frames < 4 * rec->label_len + 2)
     return 0;

@@ -1250,6 +1250,10 @@ int main(int argc, char **argv) {
       best_cer = cer;
       best_wacc = wacc;
       *best_net = *net;
+      if (out_ctc_path)
+        export_ctc_binary(best_net, out_ctc_path, best_wacc, best_cer);
+      else
+        export_ctc_binary(best_net, "nn_ctc_weights.ctc", best_wacc, best_cer);
     }
     if (!full_alpha || improved_cer) {
       plateau_cer = cer;

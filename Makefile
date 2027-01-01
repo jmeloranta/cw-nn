@@ -142,7 +142,7 @@ finetune-ctc: train_nn_ctc real_iaru.bin | nn_ctc_data.bin
 	@set -e; \
 	mkdir -p weights; \
 	echo "=== Fine-tuning CTC weights (nn_ctc_data.bin + real_iaru.bin) -> weights/general.ctc ==="; \
-	cp -f nn_ctc_weights.h nn_ctc_weights_pre_ft.h && ./train_nn_ctc nn_ctc_data.bin 12 --finetune --mix real_iaru.bin --mix-pct 15 --out-ctc weights/general.ctc
+	cp -f nn_ctc_weights.h nn_ctc_weights_pre_ft.h && ./train_nn_ctc nn_ctc_data.bin 12 --finetune --in-ctc nn_ctc_weights.ctc --mix real_iaru.bin --mix-pct 15 --out-ctc weights/general.ctc
 	$(MAKE) $(TARGET)
 
 finetune-ctc-hard: finetune-ctc-contest
@@ -151,7 +151,7 @@ finetune-ctc-contest: gen_ctc_data train_nn_ctc $(NOISE_WAV)
 	@set -e; \
 	mkdir -p weights; \
 	echo "=== Generating fresh hard-curriculum CTC set & fine-tuning -> weights/contest.ctc ==="; \
-	./gen_ctc_data 96000 nn_ctc_hard.bin.tmp $(NOISE_WAV) && mv -f nn_ctc_hard.bin.tmp nn_ctc_hard.bin; \
+	./gen_ctc_data --hard --seed 0xB5B51234 96000 nn_ctc_hard.bin.tmp $(NOISE_WAV) && mv -f nn_ctc_hard.bin.tmp nn_ctc_hard.bin; \
 	cp -f nn_ctc_weights.h nn_ctc_weights_pre_ft.h && ./train_nn_ctc nn_ctc_hard.bin 10 --finetune --hard-focus --in-ctc weights/general.ctc --out-ctc weights/contest.ctc
 	$(MAKE) $(TARGET)
 
@@ -159,7 +159,7 @@ finetune-ctc-dx: gen_ctc_data train_nn_ctc $(NOISE_WAV)
 	@set -e; \
 	mkdir -p weights; \
 	echo "=== Generating Weak-DX CTC set & fine-tuning -> weights/dx.ctc ==="; \
-	./gen_ctc_data --dx 96000 nn_ctc_dx.bin.tmp $(NOISE_WAV) && mv -f nn_ctc_dx.bin.tmp nn_ctc_dx.bin; \
+	./gen_ctc_data --dx --seed 0xC6C61234 96000 nn_ctc_dx.bin.tmp $(NOISE_WAV) && mv -f nn_ctc_dx.bin.tmp nn_ctc_dx.bin; \
 	./train_nn_ctc nn_ctc_dx.bin 8 --finetune --in-ctc weights/general.ctc --out-ctc weights/dx.ctc
 # --- Other Neural Network Data & Training (Manual Only) ---
 
