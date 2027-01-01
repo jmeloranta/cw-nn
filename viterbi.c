@@ -85,15 +85,13 @@ static void backtrack_state(const ViterbiGrid *g, int n, int end_s, char *out,
   out[pos] = '\0';
 }
 
-double viterbi_segment_elements(const double *durs, const double *gaps, int n,
-                                double dot_ms, double dah_ms,
-                                double char_gap_ms, double lead_gap_ms,
-                                char *out_buf, size_t out_cap) {
-  if (n <= 0 || out_cap == 0) {
-    if (out_cap > 0)
-      out_buf[0] = '\0';
-    return 1e9;
-  }
+int viterbi_segment_nbest(const double *durs, const double *gaps, int n,
+                          double dot_ms, double dah_ms, double char_gap_ms,
+                          double lead_gap_ms, char out_cands[][64],
+                          double *out_costs, int max_cands) {
+  if (n <= 0 || max_cands <= 0)
+    return 0;
+
   if (n > NN_MAX_SLOTS)
     n = NN_MAX_SLOTS;
   if (dot_ms < 1.0)
@@ -221,41 +219,58 @@ double viterbi_segment_elements(const double *durs, const double *gaps, int n,
     }
   }
 
-  int best_s = 0;
-  for (int s = 1; s < 4; s++)
-    if (g.dp[n][s] < g.dp[n][best_s])
-      best_s = s;
-
-  if (nn_morse_viterbi_active() && nn_rerank_weights_loaded()) {
-    char cands[4][72];
-    double costs[4];
-    int n_cands = 0;
-    backtrack_state(&g, n, best_s, cands[0], sizeof(cands[0]));
-    costs[0] = g.dp[n][best_s];
-    n_cands = 1;
-    if (!is_known_token(cands[0])) {
-      for (int s = 0; s < 4 && n_cands < 4; s++) {
-        if (s == best_s || g.dp[n][s] > g.dp[n][best_s] + 1.85)
-          continue;
-        backtrack_state(&g, n, s, cands[n_cands], sizeof(cands[n_cands]));
-        int dup = 0;
-        for (int k = 0; k < n_cands; k++) {
-          if (strcmp(cands[n_cands], cands[k]) == 0) {
-            dup = 1;
-            break;
-          }
-        }
-        if (!dup) {
-          costs[n_cands] = g.dp[n][s];
-          n_cands++;
-        }
+  int order[4] = {0, 1, 2, 3};
+  for (int a = 0; a < 3; a++) {
+    for (int b = a + 1; b < 4; b++) {
+      if (g.dp[n][order[b]] < g.dp[n][order[a]]) {
+        int tmp = order[a];
+        order[a] = order[b];
+        order[b] = tmp;
       }
     }
-    int pick = (n_cands > 1) ? nn_rerank_pick_best(cands, costs, n_cands) : 0;
-    snprintf(out_buf, out_cap, "%s", cands[pick]);
-    return costs[pick];
   }
+  int n_cands = 0;
+  for (int i2 = 0; i2 < 4 && n_cands < max_cands; i2++) {
+    int st_id = order[i2];
+    if (g.dp[n][st_id] >= 1e8)
+      continue;
+    char cand[64];
+    backtrack_state(&g, n, st_id, cand, sizeof(cand));
+    if (cand[0] == '\0')
+      continue;
+    int dup = 0;
+    for (int k = 0; k < n_cands; k++) {
+      if (strcmp(out_cands[k], cand) == 0) {
+        dup = 1;
+        break;
+      }
+    }
+    if (!dup) {
+      snprintf(out_cands[n_cands], 64, "%s", cand);
+      out_costs[n_cands] = g.dp[n][st_id];
+      n_cands++;
+    }
+  }
+  return n_cands;
+}
 
-  backtrack_state(&g, n, best_s, out_buf, out_cap);
-  return g.dp[n][best_s];
+double viterbi_segment_elements(const double *durs, const double *gaps, int n,
+                                double dot_ms, double dah_ms,
+                                double char_gap_ms, double lead_gap_ms,
+                                char *out_buf, size_t out_cap) {
+  if (n <= 0 || out_cap == 0) {
+    if (out_cap > 0)
+      out_buf[0] = '\0';
+    return 1e9;
+  }
+  char cands[1][64];
+  double costs[1];
+  int nc = viterbi_segment_nbest(durs, gaps, n, dot_ms, dah_ms, char_gap_ms,
+                                 lead_gap_ms, cands, costs, 1);
+  if (nc <= 0) {
+    out_buf[0] = '\0';
+    return 1e9;
+  }
+  snprintf(out_buf, out_cap, "%s", cands[0]);
+  return costs[0];
 }

@@ -143,6 +143,111 @@ static double score_early_dot_hypothesis(const StationTracker *st,
   return (words > 0) ? (total_cost / (double)words) : 1e9;
 }
 
+static void pool_insert_cand(char cands[][64], double *costs, double *dots,
+                             double *dahs, int *count, int max_cands,
+                             const char *str, double cost, double dot,
+                             double dah) {
+  if (!str || str[0] == '\0' || max_cands <= 0)
+    return;
+  for (int i = 0; i < *count; i++) {
+    if (strcmp(cands[i], str) == 0) {
+      if (cost < costs[i]) {
+        costs[i] = cost;
+        if (dots) dots[i] = dot;
+        if (dahs) dahs[i] = dah;
+      }
+      return;
+    }
+  }
+  if (*count < max_cands) {
+    snprintf(cands[*count], 64, "%s", str);
+    costs[*count] = cost;
+    if (dots) dots[*count] = dot;
+    if (dahs) dahs[*count] = dah;
+    (*count)++;
+  } else {
+    int worst = 0;
+    for (int i = 1; i < *count; i++)
+      if (costs[i] > costs[worst]) worst = i;
+    if (cost < costs[worst]) {
+      snprintf(cands[worst], 64, "%s", str);
+      costs[worst] = cost;
+      if (dots) dots[worst] = dot;
+      if (dahs) dahs[worst] = dah;
+    }
+  }
+}
+
+int decode_nbest_with_speed_hypotheses(const double *durs, const double *gaps,
+                                       int n, double base_dot, double base_dah,
+                                       double base_cgap, double lead_gap,
+                                       char out_cands[][64], double *out_costs,
+                                       double *out_dots, double *out_dahs,
+                                       int max_cands) {
+  int count = 0;
+  char raw_cands[4][64];
+  double raw_costs[4];
+  int nc = viterbi_segment_nbest(durs, gaps, n, base_dot, base_dah, base_cgap,
+                                 lead_gap, raw_cands, raw_costs, 4);
+  for (int k = 0; k < nc; k++)
+    pool_insert_cand(out_cands, out_costs, out_dots, out_dahs, &count,
+                     max_cands, raw_cands[k], raw_costs[k], base_dot, base_dah);
+  if (n >= 3) {
+    double ratio = (base_dot > 1.0) ? (base_dah / base_dot) : 3.0;
+    double cand_dots[7] = {base_dot * 0.84, base_dot * 1.18,
+                           (base_dot >= 44.0) ? (base_dot * 0.62) : 0.0,
+                           base_dot * 1.70, 0.0, 0.0, 0.0};
+    double cand_dahs[7] = {base_dah * 0.84, base_dah * 1.18, base_dah * 0.62,
+                           base_dah * 1.70, 0.0, 0.0, 0.0};
+    double cand_bias[7] = {0.35, 0.35, 0.48, 0.48, 0.38, 0.30, 0.18};
+    int num_cands = 4;
+    double min_d = 1e9, max_d = 0.0;
+    for (int i = 0; i < n; i++) {
+      if (durs[i] >= 22.0 && durs[i] < min_d) min_d = durs[i];
+      if (durs[i] > max_d) max_d = durs[i];
+    }
+    if (min_d >= 24.0 && min_d < base_dot * 0.78) {
+      cand_dots[num_cands] = min_d;
+      cand_dahs[num_cands++] = min_d * ratio;
+    }
+    if (min_d >= 24.0 && min_d <= 85.0 && max_d / min_d >= 3.35) {
+      cand_dots[num_cands] = min_d;
+      cand_dahs[num_cands++] = (max_d < min_d * 4.25) ? max_d : (min_d * 4.00);
+    }
+    if (ratio > 3.25 || (min_d >= 24.0 && max_d / min_d >= 3.45)) {
+      double bug_dot = (min_d >= 24.0 && min_d < base_dot * 1.05) ? min_d : base_dot;
+      cand_dots[num_cands] = bug_dot;
+      cand_dahs[num_cands++] = bug_dot * 4.05;
+    }
+    for (int h = 0; h < num_cands; h++) {
+      double d = cand_dots[h], a = cand_dahs[h];
+      if (d < 24.0 || d > 125.0) continue;
+      if (a < d * 2.2) a = d * ratio;
+      double cg = (base_dot > 1.0 && base_cgap > base_dot * 3.1)
+                      ? (base_cgap * (d / base_dot)) : (d * 3.0);
+      int nh = viterbi_segment_nbest(durs, gaps, n, d, a, cg, lead_gap,
+                                     raw_cands, raw_costs, 3);
+      for (int k = 0; k < nh; k++)
+        pool_insert_cand(out_cands, out_costs, out_dots, out_dahs, &count,
+                         max_cands, raw_cands[k], raw_costs[k] + cand_bias[h], d, a);
+    }
+  }
+  for (int i = 0; i + 1 < count; i++) {
+    for (int j = i + 1; j < count; j++) {
+      if (out_costs[j] < out_costs[i]) {
+        char tc[64];
+        snprintf(tc, sizeof(tc), "%s", out_cands[i]);
+        snprintf(out_cands[i], 64, "%s", out_cands[j]);
+        snprintf(out_cands[j], 64, "%s", tc);
+        double tv = out_costs[i]; out_costs[i] = out_costs[j]; out_costs[j] = tv;
+        if (out_dots) { tv = out_dots[i]; out_dots[i] = out_dots[j]; out_dots[j] = tv; }
+        if (out_dahs) { tv = out_dahs[i]; out_dahs[i] = out_dahs[j]; out_dahs[j] = tv; }
+      }
+    }
+  }
+  return count;
+}
+
 void redecode_early_characters(DecoderState *state, StationTracker *st) {
   if (!st || st->early_redecoded || st->early_buf_len < 6)
     return;
@@ -783,10 +888,21 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
       (st->verified && state->use_nn_decoder && nn_morse_weights_loaded() &&
        st->early_redecoded && !speed_shifted && !heavy_bug_w);
   nn_morse_bind_viterbi(use_nn ? &st->nn : NULL);
-  decode_with_speed_hypotheses(st->viterbi_durs, st->viterbi_gaps,
-                               st->viterbi_len, word_dot, word_dah, word_cgap,
-                               st->viterbi_lead_gap_ms, decoded_word,
-                               sizeof(decoded_word), &win_dot, &win_dah);
+  char nbest_cands[NNR_MAX_NBEST][64];
+  double nbest_costs[NNR_MAX_NBEST];
+  double nbest_dots[NNR_MAX_NBEST];
+  double nbest_dahs[NNR_MAX_NBEST];
+  int n_nbest = decode_nbest_with_speed_hypotheses(
+      st->viterbi_durs, st->viterbi_gaps, st->viterbi_len, word_dot, word_dah,
+      word_cgap, st->viterbi_lead_gap_ms, nbest_cands, nbest_costs, nbest_dots,
+      nbest_dahs, 8);
+  if (n_nbest > 0) {
+    snprintf(decoded_word, sizeof(decoded_word), "%s", nbest_cands[0]);
+    win_dot = nbest_dots[0];
+    win_dah = nbest_dahs[0];
+  } else {
+    decoded_word[0] = '\0';
+  }
   if (state->use_nn_wpm && !heavy_bug_w && st->viterbi_len >= 4 &&
       !st->qrm_collision && st->est_dot_ms < 68.0 &&
       !has_qrm_chatter(st->viterbi_durs, st->viterbi_len)) {
@@ -952,6 +1068,48 @@ void flush_viterbi_window(DecoderState *state, StationTracker *st,
       return;
     }
     snprintf(decoded_word, sizeof(decoded_word), "%s", lua_word);
+  }
+  if (n_nbest > 0 && st->verified && st->viterbi_len >= 3) {
+    char pool_cands[NNR_MAX_NBEST][64];
+    double pool_costs[NNR_MAX_NBEST];
+    double pool_dots[NNR_MAX_NBEST];
+    double pool_dahs[NNR_MAX_NBEST];
+    int n_pool = 0;
+    for (int i = 0; i < n_nbest && n_pool < NNR_MAX_NBEST; i++) {
+      snprintf(pool_cands[n_pool], 64, "%.63s", nbest_cands[i]);
+      pool_costs[n_pool] = nbest_costs[i];
+      pool_dots[n_pool] = nbest_dots[i];
+      pool_dahs[n_pool] = nbest_dahs[i];
+      n_pool++;
+    }
+    const char *extra[2] = {decoded_word, win_ctc_ok ? win_ctc_word : NULL};
+    for (int e = 0; e < 2; e++) {
+      if (!extra[e] || extra[e][0] == '\0' || n_pool >= NNR_MAX_NBEST)
+        continue;
+      int found = 0;
+      for (int i = 0; i < n_pool; i++)
+        if (strcmp(pool_cands[i], extra[e]) == 0) found = 1;
+      if (!found) {
+        snprintf(pool_cands[n_pool], 64, "%s", extra[e]);
+        pool_costs[n_pool] = (n_nbest > 0) ? (nbest_costs[0] + 0.65) : 5.0;
+        pool_dots[n_pool] = win_dot;
+        pool_dahs[n_pool] = win_dah;
+        n_pool++;
+      }
+    }
+    if (n_pool > 1) {
+      int pick = nn_rerank_final_pick(
+          pool_cands, pool_costs, n_pool, orig_vit_word, decoded_word,
+          win_ctc_ok ? win_ctc_word : NULL, win_ctc_conf, win_ctc_ok,
+          st->viterbi_len, st->runner_callsign, st->last_callsign,
+          st->log_buf, env_snr, wpm);
+      if (pick >= 0 && pick < n_pool &&
+          strcmp(pool_cands[pick], decoded_word) != 0) {
+        snprintf(decoded_word, sizeof(decoded_word), "%s", pool_cands[pick]);
+        win_dot = pool_dots[pick];
+        win_dah = pool_dahs[pick];
+      }
+    }
   }
   int keep_ctc_sliding =
       (!add_word_space || (!st->verified && heavy_bug_w) ||

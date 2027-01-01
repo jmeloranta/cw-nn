@@ -3,6 +3,11 @@
 
 #include "nn_morse.h"
 #include "viterbi_internal.h"
+
+int viterbi_segment_nbest(const double *durs, const double *gaps, int n,
+                          double dot_ms, double dah_ms, double char_gap_ms,
+                          double lead_gap_ms, char out_cands[][64],
+                          double *out_costs, int max_cands);
 #include <stddef.h>
 
 #define VITERBI_GRID_ROWS (NN_MAX_SLOTS + 1)
