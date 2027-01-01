@@ -172,11 +172,12 @@ static int rejoin_split_tokens(StationTracker *st, const char *corrected,
             strcmp(prev, "IO") == 0 || strcmp(prev, "BO") == 0) &&
            strcmp(corrected, "TA") == 0)
     should_join = 1;
-  else if (wlen >= 1 && wlen <= 3 && prev_len >= 3 && prev_len <= 5 &&
-           !is_valid_cw_abbrev(prev) && strcmp(corrected, "TEST") != 0 && strcmp(corrected, "RST") != 0) {
+  else if (wlen >= 1 && wlen <= 5 && prev_len >= 2 && prev_len <= 5 &&
+           (prev_len + wlen) <= 9 && !is_valid_cw_abbrev(prev) &&
+           strcmp(corrected, "TEST") != 0 && strcmp(corrected, "RST") != 0) {
     char joined[24];
     snprintf(joined, sizeof(joined), "%.15s%.7s", prev, corrected);
-    int scp_hit = (use_scp && calldb_exists(joined));
+    int scp_hit = (calldb_count() > 0 && calldb_exists(joined));
     int repeat_hit = (st->last_callsign[0] != '\0' &&
                       strcmp(joined, st->last_callsign) == 0);
     int alpha_tail = 1;
@@ -184,12 +185,15 @@ static int rejoin_split_tokens(StationTracker *st, const char *corrected,
       if (!isalpha((unsigned char)corrected[k]))
         alpha_tail = 0;
     int after_de = (p >= 3 && strncmp(st->log_buf + p - 3, "DE ", 3) == 0);
+    int split_prefix_num =
+        (prev_len >= 2 && prev_len <= 3 && isdigit((unsigned char)corrected[0]) &&
+         (after_de || scp_hit || repeat_hit));
     int stray_alpha_suffix =
-        (alpha_tail && prev_len == 4 && has_callsign_shape(prev) &&
+        (alpha_tail && prev_len == 4 && wlen <= 3 && has_callsign_shape(prev) &&
          ((wlen == 1 && (after_de || !is_single_noise_letter(corrected, 1))) ||
           (wlen == 2 && after_de && !is_single_noise_letter(corrected, 2))));
     if (has_callsign_shape(joined) &&
-        (scp_hit || repeat_hit || stray_alpha_suffix)) {
+        (scp_hit || repeat_hit || split_prefix_num || stray_alpha_suffix)) {
       should_join = 1;
       formed_call = 1;
       snprintf(st->last_callsign, sizeof(st->last_callsign), "%.*s",
@@ -376,7 +380,10 @@ void emit_word_and_space(DecoderState *state, StationTracker *st,
       for (size_t k = 0; k < l2 && alpha2; k++)
         if (!isalpha((unsigned char)next[k]))
           alpha2 = 0;
-      if (alpha2 && l1 >= 3 && l1 <= 5 && l1 + l2 <= 8) {
+      int split_pfx = (l1 >= 2 && l1 <= 3 && l2 >= 3 && l2 <= 5 &&
+                       isdigit((unsigned char)next[0]));
+      if ((alpha2 && l1 >= 3 && l1 <= 5 && l1 + l2 <= 8) ||
+          (split_pfx && l1 + l2 <= 8)) {
         char merged[16];
         snprintf(merged, sizeof(merged), "%s%s", tok, next);
         int scp_hit = (use_scp && calldb_exists(merged));
@@ -384,8 +391,10 @@ void emit_word_and_space(DecoderState *state, StationTracker *st,
                           strcmp(merged, st->last_callsign) == 0);
         int split_4plus = (l1 == 4 && l2 <= 2 && has_callsign_shape(tok) &&
                            !is_single_noise_letter(next, l2));
+        int after_de_w = (st->log_idx >= 3 &&
+                          strncmp(st->log_buf + st->log_idx - 3, "DE ", 3) == 0);
         if (has_callsign_shape(merged) &&
-            (scp_hit || repeat_hit || split_4plus)) {
+            (scp_hit || repeat_hit || split_4plus || (split_pfx && after_de_w))) {
           char *after = strtok_r(NULL, " ", &saveptr);
           emit_single_token(state, st, merged, (after != NULL) ? 1 : add_space);
           tok = after;
