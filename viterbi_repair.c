@@ -39,9 +39,10 @@ static void try_blip_skip(ViterbiGrid *g, const double *durs,
       }
 
       char ch = '\0';
-      double c_cost = score_viterbi_char(
-          sub_durs, sub_gaps, 0, len, dot_ms, dah_ms, char_gap_ms, eff_cs,
-          eff_slash, eff_plen, eff_slen, eff_apunct, eff_rst, &ch);
+      int nn_off = (skip == 0) ? (i + 1) : i;
+      double c_cost = score_viterbi_char_at(
+          sub_durs, sub_gaps, 0, nn_off, len, dot_ms, dah_ms, char_gap_ms,
+          eff_cs, eff_slash, eff_plen, eff_slen, eff_apunct, eff_rst, &ch);
       if (c_cost >= 1e8)
         continue;
       if (blip_u >= 0.78 && len == 6 && skip > 0 && ch != '?')
@@ -109,8 +110,8 @@ static void try_fade_merge(ViterbiGrid *g, const double *durs,
         }
       }
       char ch = '\0';
-      double c_cost = score_viterbi_char(
-          sub_durs, sub_gaps, 0, len, dot_ms, dah_ms, char_gap_ms, eff_cs,
+      double c_cost = score_viterbi_char_at(
+          sub_durs, sub_gaps, 0, i, len, dot_ms, dah_ms, char_gap_ms, eff_cs,
           eff_slash, eff_plen, eff_slen, eff_apunct, eff_rst, &ch);
       if (c_cost >= 1e8)
         continue;

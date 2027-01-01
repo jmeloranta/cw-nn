@@ -22,6 +22,11 @@ double score_viterbi_char(const double *durs, const double *gaps, int start,
                           int len, double dot_ms, double dah_ms,
                           double char_gap_ms, int cs, int slash, int plen,
                           int slen, int apunct, int post_rst, char *out_ch);
+double score_viterbi_char_at(const double *durs, const double *gaps, int start,
+                             int nn_start, int len, double dot_ms,
+                             double dah_ms, double char_gap_ms, int cs,
+                             int slash, int plen, int slen, int apunct,
+                             int post_rst, char *out_ch);
 void advance_callsign_state(char ch, int cs, int slash, int plen, int slen,
                             int *next_cs, int *next_slash, int *next_pre,
                             int *next_suf, int *next_punct);

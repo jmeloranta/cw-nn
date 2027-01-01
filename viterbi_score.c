@@ -39,11 +39,12 @@ static double cw_char_prior_cost(char ch) {
   }
 }
 
-double score_viterbi_char(const double *durs, const double *gaps, int start,
-                          int len, double dot_ms, double dah_ms,
-                          double char_gap_ms, int callsign_state, int has_slash,
-                          int prefix_len, int suffix_len, int after_punct,
-                          int post_rst, char *out_ch) {
+double score_viterbi_char_at(const double *durs, const double *gaps, int start,
+                             int nn_start, int len, double dot_ms,
+                             double dah_ms, double char_gap_ms,
+                             int callsign_state, int has_slash, int prefix_len,
+                             int suffix_len, int after_punct, int post_rst,
+                             char *out_ch) {
   if (len < 1 || len > 6)
     return 1e9;
   if (dot_ms < 1.0)
@@ -75,15 +76,15 @@ double score_viterbi_char(const double *durs, const double *gaps, int start,
     if (u < thresh_u) {
       pat[k] = '.';
       double diff = (u - 1.0) / 0.38;
-      elem_cost += 0.5 * diff * diff + nn_morse_viterbi_mark_cost(start + k, 0);
+      elem_cost += 0.5 * diff * diff + nn_morse_viterbi_mark_cost(nn_start + k, 0);
     } else {
       pat[k] = '-';
       double sig_u =
           (u > dah_u && u <= dah_u * 1.75)
-              ? ((start == 0 && k == 0) ? (dah_u * 0.45) : (dah_u * 0.38))
+              ? ((nn_start == 0 && k == 0) ? (dah_u * 0.45) : (dah_u * 0.38))
               : sigma_dah_u;
       double diff = (u - dah_u) / sig_u;
-      elem_cost += 0.5 * diff * diff + nn_morse_viterbi_mark_cost(start + k, 1);
+      elem_cost += 0.5 * diff * diff + nn_morse_viterbi_mark_cost(nn_start + k, 1);
     }
 
     if (k > 0) {
@@ -103,9 +104,9 @@ double score_viterbi_char(const double *durs, const double *gaps, int start,
     return 1e9;
 
   double cost = elem_cost + cw_char_prior_cost(ch) +
-                nn_morse_viterbi_char_cost(start + len - 1, ch);
+                nn_morse_viterbi_char_cost(nn_start + len - 1, ch);
   if (ch == '+' || ch == '@')
-    cost += (ch == '+' && start == 0) ? 6.85 : 3.65;
+    cost += (ch == '+' && nn_start == 0) ? 6.85 : 3.65;
   else if (ch == '=' || ch == ',')
     cost += 2.35;
   if (after_punct && isalnum((unsigned char)ch))
@@ -124,7 +125,7 @@ double score_viterbi_char(const double *durs, const double *gaps, int start,
     }
   }
 
-  if (start == 0 && len == 3 && ch == 'K') {
+  if (nn_start == 0 && len == 3 && ch == 'K') {
     cost -= 0.35;
   }
 
@@ -176,6 +177,17 @@ double score_viterbi_char(const double *durs, const double *gaps, int start,
 
   *out_ch = ch;
   return cost;
+}
+
+double score_viterbi_char(const double *durs, const double *gaps, int start,
+                          int len, double dot_ms, double dah_ms,
+                          double char_gap_ms, int callsign_state, int has_slash,
+                          int prefix_len, int suffix_len, int after_punct,
+                          int post_rst, char *out_ch) {
+  return score_viterbi_char_at(durs, gaps, start, start, len, dot_ms, dah_ms,
+                               char_gap_ms, callsign_state, has_slash,
+                               prefix_len, suffix_len, after_punct, post_rst,
+                               out_ch);
 }
 
 void advance_callsign_state(char ch, int cur_cs, int cur_slash, int cur_pre,

@@ -1,5 +1,7 @@
+#define _POSIX_C_SOURCE 200809L
 #include "calldb.h"
 #include <ctype.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,6 +13,7 @@ static int edit_dist_bounded(const char *a, int la, const char *b, int lb,
 
 const char *encode_symbol(char c);
 
+static pthread_rwlock_t db_rwlock = PTHREAD_RWLOCK_INITIALIZER;
 static char (*db_calls)[MAX_CALL_LEN] = NULL;
 static int db_count = 0;
 static int db_cap = 0;
@@ -110,9 +113,10 @@ static int edit_dist_bounded(const char *a, int la, const char *b, int lb,
 }
 
 int calldb_load(const char *path) {
-  calldb_free();
-  if (!path || path[0] == '\0')
+  if (!path || path[0] == '\0') {
+    calldb_free();
     return -1;
+  }
   FILE *fp = fopen(path, "r");
   if (!fp && strcmp(path, "MASTER.SCP") == 0) {
     const char *fallbacks[] = {"master.scp", "../MASTER.SCP", "../master.scp",
@@ -120,14 +124,16 @@ int calldb_load(const char *path) {
     for (size_t k = 0; k < 4 && !fp; k++)
       fp = fopen(fallbacks[k], "r");
   }
-  if (!fp)
+  if (!fp) {
+    calldb_free();
     return -1;
+  }
 
-  db_cap = 65536;
-  db_calls = malloc((size_t)db_cap * MAX_CALL_LEN);
-  if (!db_calls) {
+  int new_cap = 65536, new_count = 0;
+  char (*new_calls)[MAX_CALL_LEN] = malloc((size_t)new_cap * MAX_CALL_LEN);
+  if (!new_calls) {
     fclose(fp);
-    db_cap = 0;
+    calldb_free();
     return -1;
   }
   char line[128];
@@ -141,66 +147,85 @@ int calldb_load(const char *path) {
     normalize_call(p, norm, sizeof(norm));
     if (strlen(norm) < 3)
       continue;
-    if (db_count >= db_cap) {
-      int new_cap = db_cap * 2;
+    if (new_count >= new_cap) {
+      int next_cap = new_cap * 2;
       char (*tmp)[MAX_CALL_LEN] =
-          realloc(db_calls, (size_t)new_cap * MAX_CALL_LEN);
+          realloc(new_calls, (size_t)next_cap * MAX_CALL_LEN);
       if (!tmp)
         break;
-      db_calls = tmp;
-      db_cap = new_cap;
+      new_calls = tmp;
+      new_cap = next_cap;
     }
-    memcpy(db_calls[db_count++], norm, MAX_CALL_LEN);
+    memcpy(new_calls[new_count++], norm, MAX_CALL_LEN);
   }
   fclose(fp);
 
-  if (db_count > 1) {
-    qsort(db_calls, (size_t)db_count, MAX_CALL_LEN, cmp_calls);
+  if (new_count > 1) {
+    qsort(new_calls, (size_t)new_count, MAX_CALL_LEN, cmp_calls);
     int unique = 1;
-    for (int i = 1; i < db_count; i++) {
-      if (strcmp(db_calls[i], db_calls[unique - 1]) != 0) {
+    for (int i = 1; i < new_count; i++) {
+      if (strcmp(new_calls[i], new_calls[unique - 1]) != 0) {
         if (unique != i)
-          memcpy(db_calls[unique], db_calls[i], MAX_CALL_LEN);
+          memcpy(new_calls[unique], new_calls[i], MAX_CALL_LEN);
         unique++;
       }
     }
-    db_count = unique;
+    new_count = unique;
   }
-  return db_count;
+
+  pthread_rwlock_wrlock(&db_rwlock);
+  char (*old_calls)[MAX_CALL_LEN] = db_calls;
+  db_calls = new_calls;
+  db_count = new_count;
+  db_cap = new_cap;
+  pthread_rwlock_unlock(&db_rwlock);
+  free(old_calls);
+  return new_count;
 }
 
 int calldb_exists(const char *callsign) {
-  if (!db_calls || db_count <= 0 || !callsign)
+  if (!callsign)
     return 0;
   char norm[MAX_CALL_LEN] = {0};
   normalize_call(callsign, norm, sizeof(norm));
   if (strlen(norm) < 3)
     return 0;
-  if (bsearch(norm, db_calls, (size_t)db_count, MAX_CALL_LEN, cmp_calls) !=
-      NULL)
-    return 1;
-  if (strchr(norm, '/') != NULL)
-    return lookup_slash_segments(norm);
-  return 0;
+  pthread_rwlock_rdlock(&db_rwlock);
+  int found = 0;
+  if (db_calls && db_count > 0) {
+    if (bsearch(norm, db_calls, (size_t)db_count, MAX_CALL_LEN, cmp_calls) !=
+        NULL)
+      found = 1;
+    else if (strchr(norm, '/') != NULL)
+      found = lookup_slash_segments(norm);
+  }
+  pthread_rwlock_unlock(&db_rwlock);
+  return found;
 }
 
 int calldb_has_prefix(const char *prefix) {
-  if (!db_calls || db_count <= 0 || !prefix)
+  if (!prefix)
     return 0;
   char norm[MAX_CALL_LEN] = {0};
   normalize_call(prefix, norm, sizeof(norm));
   size_t plen = strlen(norm);
   if (plen < 2 || plen >= MAX_CALL_LEN)
     return 0;
-  int lo = 0, hi = db_count;
-  while (lo < hi) {
-    int mid = lo + (hi - lo) / 2;
-    if (strncmp(db_calls[mid], norm, plen) < 0)
-      lo = mid + 1;
-    else
-      hi = mid;
+  pthread_rwlock_rdlock(&db_rwlock);
+  int found = 0;
+  if (db_calls && db_count > 0) {
+    int lo = 0, hi = db_count;
+    while (lo < hi) {
+      int mid = lo + (hi - lo) / 2;
+      if (strncmp(db_calls[mid], norm, plen) < 0)
+        lo = mid + 1;
+      else
+        hi = mid;
+    }
+    found = (lo < db_count && strncmp(db_calls[lo], norm, plen) == 0) ? 1 : 0;
   }
-  return (lo < db_count && strncmp(db_calls[lo], norm, plen) == 0) ? 1 : 0;
+  pthread_rwlock_unlock(&db_rwlock);
+  return found;
 }
 
 static int try_split_digit_delete(const char *cand, size_t len, char *out_call,
@@ -251,7 +276,8 @@ static int try_split_digit_delete(const char *cand, size_t len, char *out_call,
   }
   return 0;
 }
-int calldb_suggest_1char(const char *call, char *out_call, size_t cap) {
+static int calldb_suggest_1char_locked(const char *call, char *out_call,
+                                       size_t cap) {
   if (!db_calls || db_count <= 0 || !call || !out_call || cap < 2)
     return 0;
   char cand[MAX_CALL_LEN] = {0};
@@ -293,7 +319,15 @@ int calldb_suggest_1char(const char *call, char *out_call, size_t cap) {
   return try_split_digit_delete(cand, len, out_call, cap);
 }
 
-int calldb_suggest_morse(const char *call, char *out_call, size_t cap) {
+int calldb_suggest_1char(const char *call, char *out_call, size_t cap) {
+  pthread_rwlock_rdlock(&db_rwlock);
+  int rc = calldb_suggest_1char_locked(call, out_call, cap);
+  pthread_rwlock_unlock(&db_rwlock);
+  return rc;
+}
+
+static int calldb_suggest_morse_locked(const char *call, char *out_call,
+                                       size_t cap) {
   if (!db_calls || db_count <= 0 || !call || !out_call || cap < 2)
     return 0;
   char cand[MAX_CALL_LEN] = {0}, m_in[48], m_db[48], best[MAX_CALL_LEN] = {0};
@@ -336,11 +370,26 @@ int calldb_suggest_morse(const char *call, char *out_call, size_t cap) {
   return 0;
 }
 
-int calldb_count(void) { return db_count; }
+int calldb_suggest_morse(const char *call, char *out_call, size_t cap) {
+  pthread_rwlock_rdlock(&db_rwlock);
+  int rc = calldb_suggest_morse_locked(call, out_call, cap);
+  pthread_rwlock_unlock(&db_rwlock);
+  return rc;
+}
+
+int calldb_count(void) {
+  pthread_rwlock_rdlock(&db_rwlock);
+  int c = db_count;
+  pthread_rwlock_unlock(&db_rwlock);
+  return c;
+}
 
 void calldb_free(void) {
-  free(db_calls);
+  pthread_rwlock_wrlock(&db_rwlock);
+  char (*old_calls)[MAX_CALL_LEN] = db_calls;
   db_calls = NULL;
   db_count = 0;
   db_cap = 0;
+  pthread_rwlock_unlock(&db_rwlock);
+  free(old_calls);
 }
