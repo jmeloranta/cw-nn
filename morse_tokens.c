@@ -234,6 +234,22 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
       }
     }
   }
+  if (len >= 6 && len <= 9 && strchr(in_word, '/') == NULL &&
+      (calldb_count() <= 0 || !calldb_exists(in_word))) {
+    static const char *call_tails[] = {"KN", "GN", "GE", "GM", "GA", "GL",
+                                       "TU", "73", "SK", "AR", "DE", "BK"};
+    for (size_t i = 0; i < sizeof(call_tails) / sizeof(call_tails[0]); i++) {
+      if (strcmp(in_word + len - 2, call_tails[i]) == 0) {
+        char base_call[16];
+        snprintf(base_call, sizeof(base_call), "%.*s", (int)(len - 2), in_word);
+        if (has_callsign_shape(base_call) &&
+            (!use_scp || calldb_exists(base_call))) {
+          snprintf(out_word, out_cap, "%s %s", base_call, call_tails[i]);
+          return;
+        }
+      }
+    }
+  }
   if (use_scp && len >= 5 && len <= 9 && !calldb_exists(in_word)) {
     if (in_word[len - 1] == 'K') {
       char base_call[16];
@@ -241,18 +257,6 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
       if (has_callsign_shape(base_call) && calldb_exists(base_call)) {
         snprintf(out_word, out_cap, "%s K", base_call);
         return;
-      }
-    }
-    static const char *call_tails[] = {"GN", "GE", "GM", "GA", "GL", "TU",
-                                       "73", "SK", "AR", "DE", "BK"};
-    for (size_t i = 0; i < sizeof(call_tails) / sizeof(call_tails[0]); i++) {
-      if (len >= 6 && strcmp(in_word + len - 2, call_tails[i]) == 0) {
-        char base_call[16];
-        snprintf(base_call, sizeof(base_call), "%.*s", (int)(len - 2), in_word);
-        if (has_callsign_shape(base_call) && calldb_exists(base_call)) {
-          snprintf(out_word, out_cap, "%s %s", base_call, call_tails[i]);
-          return;
-        }
       }
     }
     if (len >= 6 && (strcmp(in_word + len - 2, "5N") == 0 ||
