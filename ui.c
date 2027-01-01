@@ -6,6 +6,7 @@
 #include "ui_spectrum.h"
 #include "ui_toolbar.h"
 #include <glib-unix.h>
+#include <stdatomic.h>
 #include <gtk/gtk.h>
 #include <signal.h>
 #include <math.h>
@@ -22,6 +23,7 @@ typedef struct {
   GtkWidget *spot_label;
   GtkWidget *trk_label;
   GtkWidget *nb_label;
+  GtkWidget *nn_label;
   guint tick_id;
   int shutting_down;
   int poll_div;
@@ -32,6 +34,7 @@ typedef struct {
   int last_nb_on;
   int last_ver;
   int last_unver;
+  int last_nn_state;
 } SkimmerAppCtx;
 
 static SkimmerAppCtx g_ctx;
@@ -70,6 +73,7 @@ static gboolean on_ui_tick(gpointer user_data) {
   int cur_nb_on = 1;
   int cur_bins = 0;
   int cur_ver = 0, cur_unver = 0;
+  int cur_nn_state = 0;
 
   ma_mutex_lock(&g_ctx.state->state_mutex);
   ui_toolbar_update(g_ctx.toolbar);
@@ -81,6 +85,10 @@ static gboolean on_ui_tick(gpointer user_data) {
   cur_nb = g_ctx.state->nb_blanked_frames;
   cur_nb_on = g_ctx.state->noise_blanker;
   cur_bins = g_ctx.state->active_bins;
+  if (g_ctx.state->use_nn_decoder) {
+    int th = atomic_load_explicit(&g_ctx.state->nn_throttle_hold, memory_order_relaxed);
+    cur_nn_state = (th > 0) ? 2 : 1;
+  }
   for (int i = 0; i < MAX_STATIONS; i++) {
     if (g_ctx.state->stations[i].active) {
       if (g_ctx.state->stations[i].verified)
@@ -103,6 +111,15 @@ static gboolean on_ui_tick(gpointer user_data) {
     gtk_label_set_text(GTK_LABEL(g_ctx.trk_label), trk_buf);
     g_ctx.last_ver = cur_ver;
     g_ctx.last_unver = cur_unver;
+  }
+  if (g_ctx.last_nn_state != cur_nn_state) {
+    g_ctx.last_nn_state = cur_nn_state;
+    if (cur_nn_state == 2)
+      gtk_label_set_markup(GTK_LABEL(g_ctx.nn_label), "<span foreground=\"#d29922\" weight=\"bold\">NN: THROTTLED</span>");
+    else if (cur_nn_state == 1)
+      gtk_label_set_text(GTK_LABEL(g_ctx.nn_label), "NN: OK");
+    else
+      gtk_label_set_text(GTK_LABEL(g_ctx.nn_label), "NN: OFF");
   }
   if (g_ctx.last_nb != cur_nb || g_ctx.last_nb_on != cur_nb_on) {
     char nb_buf[48];
@@ -214,6 +231,12 @@ static void on_app_activate(GtkApplication *app, gpointer user_data) {
   gtk_label_set_xalign(GTK_LABEL(g_ctx.trk_label), 1.0f);
   gtk_box_append(GTK_BOX(status_bar), g_ctx.trk_label);
 
+  g_ctx.nn_label = gtk_label_new("NN: OFF");
+  gtk_label_set_width_chars(GTK_LABEL(g_ctx.nn_label), 14);
+  gtk_label_set_max_width_chars(GTK_LABEL(g_ctx.nn_label), 14);
+  gtk_label_set_xalign(GTK_LABEL(g_ctx.nn_label), 1.0f);
+  gtk_box_append(GTK_BOX(status_bar), g_ctx.nn_label);
+
   g_ctx.nb_label = gtk_label_new("NB Blanked: 0");
   gtk_label_set_width_chars(GTK_LABEL(g_ctx.nb_label), 18);
   gtk_label_set_max_width_chars(GTK_LABEL(g_ctx.nb_label), 18);
@@ -235,6 +258,7 @@ int run_gtk_ui(DecoderState *state, AudioSession *session) {
   g_ctx.last_nb_on = -1;
   g_ctx.last_ver = -1;
   g_ctx.last_unver = -1;
+  g_ctx.last_nn_state = -1;
 
   GtkApplication *app =
       gtk_application_new("org.hamradio.cwskimmer", G_APPLICATION_NON_UNIQUE);
