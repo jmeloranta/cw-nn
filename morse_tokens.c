@@ -177,6 +177,13 @@ void split_glued_contest_tokens(const StationTracker *st, const char *in_word,
       return;
     }
   }
+  if (!whole_in_db && in_word[0] == 'B' && len >= 5 &&
+      has_callsign_shape(in_word + 1) &&
+      (calldb_count() <= 0 || calldb_exists(in_word + 1) ||
+       !has_callsign_shape(in_word))) {
+    snprintf(out_word, out_cap, "DE %s", in_word + 1);
+    return;
+  }
   if (len >= 4 && len <= 5 && isdigit((unsigned char)in_word[0]) &&
       isdigit((unsigned char)in_word[1]) &&
       strcmp(in_word + len - 2, "TU") == 0) {

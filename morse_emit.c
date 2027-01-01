@@ -245,6 +245,20 @@ static void emit_single_token(DecoderState *state, StationTracker *st,
   int wlen = (int)strlen(corrected);
   int glued_prev = (st->log_idx > 0 && st->log_buf[st->log_idx - 1] != ' ');
   int rejoined_call = rejoin_split_tokens(st, corrected, wlen);
+  if (!glued_prev && !rejoined_call && has_callsign_shape(corrected) &&
+      st->log_idx >= 2 && st->log_buf[st->log_idx - 1] == ' ' &&
+      st->log_buf[st->log_idx - 2] == 'B' &&
+      (st->log_idx == 2 || st->log_buf[st->log_idx - 3] == ' ')) {
+    st->log_buf[st->log_idx - 2] = 'D';
+    st->log_buf[st->log_idx - 1] = 'E';
+    append_char_log(st, ' ');
+    if (st->text_len >= 2 && st->rolling_text[st->text_len - 1] == ' ' &&
+        st->rolling_text[st->text_len - 2] == 'B') {
+      st->rolling_text[st->text_len - 2] = 'D';
+      st->rolling_text[st->text_len - 1] = 'E';
+      append_char_display(st, ' ');
+    }
+  }
 
   int has_qmark = (strchr(corrected, '?') != NULL), noise_chars = 0;
   for (int k = 0; k < wlen; k++) {
