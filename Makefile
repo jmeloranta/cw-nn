@@ -140,15 +140,19 @@ train-ctc: train_nn_ctc | nn_ctc_data.bin
 
 finetune-ctc: train_nn_ctc real_iaru.bin | nn_ctc_data.bin
 	@set -e; \
-	echo "=== Fine-tuning CTC weights (nn_ctc_data.bin + real_iaru.bin) ==="; \
-	cp -f nn_ctc_weights.h nn_ctc_weights_pre_ft.h && ./train_nn_ctc nn_ctc_data.bin 12 --finetune --mix real_iaru.bin --mix-pct 15
+	mkdir -p weights; \
+	echo "=== Fine-tuning CTC weights (nn_ctc_data.bin + real_iaru.bin) -> weights/general.ctc ==="; \
+	cp -f nn_ctc_weights.h nn_ctc_weights_pre_ft.h && ./train_nn_ctc nn_ctc_data.bin 12 --finetune --mix real_iaru.bin --mix-pct 15 --out-ctc weights/general.ctc
 	$(MAKE) $(TARGET)
 
-finetune-ctc-hard: gen_ctc_data train_nn_ctc $(NOISE_WAV)
+finetune-ctc-hard: finetune-ctc-contest
+
+finetune-ctc-contest: gen_ctc_data train_nn_ctc $(NOISE_WAV)
 	@set -e; \
-	echo "=== Generating fresh hard-curriculum CTC set & fine-tuning ==="; \
+	mkdir -p weights; \
+	echo "=== Generating fresh hard-curriculum CTC set & fine-tuning -> weights/contest.ctc ==="; \
 	./gen_ctc_data 96000 nn_ctc_hard.bin.tmp $(NOISE_WAV) && mv -f nn_ctc_hard.bin.tmp nn_ctc_hard.bin; \
-	cp -f nn_ctc_weights.h nn_ctc_weights_pre_ft.h && ./train_nn_ctc nn_ctc_hard.bin 10 --finetune --hard-focus
+	cp -f nn_ctc_weights.h nn_ctc_weights_pre_ft.h && ./train_nn_ctc nn_ctc_hard.bin 10 --finetune --hard-focus --in-ctc weights/general.ctc --out-ctc weights/contest.ctc
 	$(MAKE) $(TARGET)
 
 finetune-ctc-dx: gen_ctc_data train_nn_ctc $(NOISE_WAV)
@@ -294,4 +298,4 @@ help:
 	@echo "  Testing: tests | nn-tests | contest-test | nn-contest-test | iaru-contest-test | nn-iaru-contest-test | iaru-fullband-test | nn-iaru-fullband-test | check-all | tsan-test"
 	@echo "  NN/Data: train | train-ctc | real_iaru.bin | finetune-ctc | train-acq | clean-weights | update-scp"
 
-.PHONY: all clean distclean clean-weights test tests nn-tests contest-test nn-contest-test dx-test viterbi-dx-test nn-dx-test iaru-contest-test nn-iaru-contest-test iaru-fullband-test nn-iaru-fullband-test check-all update-scp format zip train train-ctc finetune-ctc train-acq tsan tsan-test help
+.PHONY: all clean distclean clean-weights test tests nn-tests contest-test nn-contest-test dx-test viterbi-dx-test nn-dx-test iaru-contest-test nn-iaru-contest-test iaru-fullband-test nn-iaru-fullband-test check-all update-scp format zip train train-ctc finetune-ctc finetune-ctc-contest finetune-ctc-hard finetune-ctc-dx train-acq tsan tsan-test help
