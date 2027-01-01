@@ -32,6 +32,7 @@ static RecentSpotEntry recent_hist[RECENT_SPOT_HIST];
 static int recent_hist_head = 0;
 static RecentSpotEntry recent_sp_hist[RECENT_SPOT_HIST];
 static int recent_sp_head = 0;
+static time_t wav_epoch_base = 0;
 
 static int call_in_db_or_base(const char *call);
 
@@ -183,11 +184,15 @@ void spotter_clear_history(void) {
   recent_hist_head = 0;
   memset(recent_sp_hist, 0, sizeof(recent_sp_hist));
   recent_sp_head = 0;
+  wav_epoch_base = 0;
 }
 
 static time_t spotter_now(const DecoderState *state) {
-  if (state && state->is_wav_mode)
-    return (time_t)(1000000 + (state->frame_count / 200));
+  if (state && state->is_wav_mode) {
+    if (wav_epoch_base == 0)
+      wav_epoch_base = time(NULL);
+    return wav_epoch_base + (time_t)(state->frame_count / 200);
+  }
   return time(NULL);
 }
 

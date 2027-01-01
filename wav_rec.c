@@ -24,9 +24,11 @@ typedef struct {
   atomic_ullong frames_pushed;
   int thread_started;
   int auto_named;
+  unsigned int part_idx;
   uint32_t sample_rate;
   uint16_t channels;
   uint64_t data_bytes;
+  char base_path[512];
   char path[512];
   char ann_path[520];
   char ts_tag[32];
@@ -138,6 +140,41 @@ void wav_rec_set_center_khz(DecoderState *state, double center_khz) {
   pthread_mutex_unlock(&g_rec_lock);
 }
 
+static int rotate_wav_part(WavRecorder *r) {
+  const uint64_t max_riff_data = 0xFF000000ULL;
+  if (r->data_bytes < max_riff_data)
+    return 1;
+  uint32_t clamped = (r->data_bytes > 0xFFFFFFFFULL - 36ULL)
+                         ? (0xFFFFFFFFU - 36U)
+                         : (uint32_t)r->data_bytes;
+  write_wav_header(r->fp, r->sample_rate, r->channels, clamped);
+  fclose(r->fp);
+  r->fp = NULL;
+
+  r->part_idx++;
+  const char *ext = strrchr(r->base_path, '.');
+  if (ext && strcmp(ext, ".wav") == 0) {
+    int stem_len = (int)(ext - r->base_path);
+    if (stem_len > 495)
+      stem_len = 495;
+    snprintf(r->path, sizeof(r->path), "%.*s_part%03u.wav", stem_len,
+             r->base_path, r->part_idx);
+  } else {
+    snprintf(r->path, sizeof(r->path), "%.495s_part%03u.wav", r->base_path,
+             r->part_idx);
+  }
+  r->fp = fopen(r->path, "wb");
+  if (!r->fp) {
+    fprintf(stderr, "[REC] Failed to open rollover file %s\n", r->path);
+    atomic_store(&r->stop_req, 1);
+    return 0;
+  }
+  r->data_bytes = 0;
+  write_wav_header(r->fp, r->sample_rate, r->channels, 0);
+  fprintf(stderr, "[REC] Split at 4 GB limit -> %s\n", r->path);
+  return 1;
+}
+
 static void drain_ring_to_file(WavRecorder *r) {
   for (;;) {
     size_t avail = ma_rb_available_read(&r->rb);
@@ -156,6 +193,8 @@ static void drain_ring_to_file(WavRecorder *r) {
       atomic_store(&r->stop_req, 1);
       break;
     }
+    if (!rotate_wav_part(r))
+      break;
   }
 }
 
@@ -204,6 +243,8 @@ int wav_rec_start(DecoderState *state, const char *custom_path, char *out_path,
     snprintf(g_rec.path, sizeof(g_rec.path), "%s", custom_path);
   else
     build_auto_filename(state, is_iq, &g_rec);
+  g_rec.part_idx = 1;
+  snprintf(g_rec.base_path, sizeof(g_rec.base_path), "%s", g_rec.path);
 
   g_rec.fp = fopen(g_rec.path, "wb");
   if (!g_rec.fp) {

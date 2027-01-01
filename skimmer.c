@@ -221,6 +221,8 @@ static int parse_args(int argc, char **argv, DecoderState *state,
                       const char **wav_path, int *width_explicit,
                       int *freq_explicit, int *offset_explicit) {
   int monitor_explicit = 0;
+  int lua_explicit = 0;
+  int ctc_explicit = 0;
   for (int i = 1; i < argc; i++) {
     const char *a = argv[i];
     int has_val = (i + 1 < argc), iv = 0;
@@ -264,27 +266,31 @@ static int parse_args(int argc, char **argv, DecoderState *state,
     } else if (strcmp(a, "--strict-db") == 0) {
       state->strict_db = 1;
     } else if (strcmp(a, "--mode") == 0 && has_val) {
-      if (apply_operating_mode(state, argv[++i], 0, 0) != 0) {
+      if (apply_operating_mode(state, argv[++i], lua_explicit, ctc_explicit) != 0) {
         fprintf(stderr, "Error: Unknown mode '%s'\n", argv[i]);
         return -1;
       }
     } else if (strncmp(a, "--mode=", 7) == 0) {
-      if (apply_operating_mode(state, a + 7, 0, 0) != 0) {
+      if (apply_operating_mode(state, a + 7, lua_explicit, ctc_explicit) != 0) {
         fprintf(stderr, "Error: Unknown mode '%s'\n", a + 7);
         return -1;
       }
     } else if (strcmp(a, "--lua") == 0 && has_val) {
       snprintf(state->lua_path, sizeof(state->lua_path), "%s", argv[++i]);
       state->mode_name[0] = '\0';
+      lua_explicit = 1;
     } else if (strncmp(a, "--lua=", 6) == 0) {
       snprintf(state->lua_path, sizeof(state->lua_path), "%s", a + 6);
       state->mode_name[0] = '\0';
+      lua_explicit = 1;
     } else if (strcmp(a, "--ctc-weights") == 0 && has_val) {
       snprintf(state->ctc_weights_path, sizeof(state->ctc_weights_path), "%s",
                argv[++i]);
+      ctc_explicit = 1;
     } else if (strncmp(a, "--ctc-weights=", 14) == 0) {
       snprintf(state->ctc_weights_path, sizeof(state->ctc_weights_path), "%s",
                a + 14);
+      ctc_explicit = 1;
     } else if (strcmp(a, "--telnet") == 0) {
       if (has_val && isdigit((unsigned char)argv[i + 1][0])) {
         if (!parse_int_arg(argv[++i], &iv) || iv <= 0 || iv > 65535)
