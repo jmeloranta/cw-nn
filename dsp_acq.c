@@ -494,7 +494,7 @@ static int find_best_peak_bin(const DecoderState *state,
     if (skirt_ghost)
       continue;
 
-    if (!heur_ok && use_nn_acq) {
+    if (use_nn_acq) {
       float patch[NN_ACQ_FRAMES][NN_ACQ_BINS];
       int half_f = NN_ACQ_BINS / 2;
       for (int t = 0; t < NN_ACQ_FRAMES; t++) {
@@ -505,7 +505,7 @@ static int find_best_peak_bin(const DecoderState *state,
               (bi >= 0 && bi < nbins) ? state->acq_tf_ring[row][bi] : 0.0f;
         }
       }
-      float acq_min_p = is_dx_mode ? 0.74f : 0.90f;
+      float acq_min_p = heur_ok ? NN_ACQ_MIN_P_RULES : (is_dx_mode ? NN_ACQ_MIN_P_NN_DX : NN_ACQ_MIN_P_NN);
       if (nn_acq_eval_patch(patch) < acq_min_p)
         continue;
     }

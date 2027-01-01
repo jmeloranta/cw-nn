@@ -226,9 +226,9 @@ static void export_acq_header(const AcqNet *m, const char *path, int n_tot,
           "// 2D TF Acquisition CNN trained on %d patches (%d epochs) | "
           "val_acc=%.2f%%\n"
           "#ifndef NN_ACQ_WEIGHTS_H\n#define NN_ACQ_WEIGHTS_H\n"
-          "#define NN_ACQ_WEIGHTS_VERSION 1\n"
+          "#define NN_ACQ_WEIGHTS_VERSION %d\n"
           "static const int NN_ACQ_HAS_WEIGHTS = 1;\n",
-          n_tot, epochs, val_acc);
+          n_tot, epochs, val_acc, NN_ACQ_VERSION);
   const float *p = (const float *)m;
   fprintf(fp, "static const float NN_ACQ_BLOB[%d] = {", ACQ_N_PARAMS);
   for (int i = 0; i < ACQ_N_PARAMS; i++)
@@ -305,6 +305,7 @@ int main(int argc, char **argv) {
     AcqFileHeader ihdr;
     if (!ifp || fread(&ihdr, sizeof(ihdr), 1, ifp) != 1 ||
         memcmp(ihdr.magic, "CWSKACQ\0", 8) != 0 ||
+        ihdr.version != NN_ACQ_VERSION ||
         ihdr.n_params != (uint32_t)ACQ_N_PARAMS ||
         fread(&net, sizeof(net), 1, ifp) != 1) {
       fprintf(stderr, "[TRAIN-ACQ] Failed to load valid checkpoint: %s\n", in_acq_path);
@@ -394,7 +395,7 @@ int main(int argc, char **argv) {
       AcqFileHeader bhdr;
       memset(&bhdr, 0, sizeof(bhdr));
       memcpy(bhdr.magic, "CWSKACQ\0", 8);
-      bhdr.version = 1u;
+      bhdr.version = NN_ACQ_VERSION;
       bhdr.n_params = (uint32_t)ACQ_N_PARAMS;
       bhdr.val_acc = (float)best_acc;
       bhdr.f1_score = (float)best_score;

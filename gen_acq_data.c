@@ -19,6 +19,7 @@ int compare_doubles(const void *a, const void *b) {
 }
 
 #define SIM_STRIDE 4
+#define ROW_HOP (NN_ACQ_ROW_HOPS * HOP_SIZE)
 #define MAX_REAL_SAMPLES (SAMPLE_RATE * 64)
 
 typedef struct {
@@ -173,8 +174,10 @@ int main(int argc, char **argv) {
   for (int i = 0; i < WIN_SIZE; i++)
     hann[i] = 0.5 * (1.0 - cos((2.0 * M_PI * i) / (WIN_SIZE - 1)));
 
-  const int total_samples = WIN_SIZE + (NN_ACQ_FRAMES - 1) * HOP_SIZE;
+  const int total_samples = WIN_SIZE + (NN_ACQ_FRAMES - 1) * ROW_HOP;
   const int half_b = NN_ACQ_BINS / 2;
+  const double nf_dn = 1.0 - pow(0.85, NN_ACQ_ROW_HOPS);
+  const double nf_up = 1.0 - pow(0.985, NN_ACQ_ROW_HOPS);
 
 #ifdef _OPENMP
   omp_set_max_active_levels(1);
@@ -233,6 +236,14 @@ int main(int argc, char **argv) {
           if ((tr >= 3 && duty >= 0.15 && duty <= 0.85) || !bg_save)
             break;
         }
+        if (bg_save && rand_u(&rng) < 0.40) {
+          int cut = ((int)(rand_range(&rng, 0.10, 0.60) * total_samples)) & ~(SIM_STRIDE - 1);
+          if (rand_u(&rng) < 0.75)
+            memcpy(buf, bg_save, (size_t)cut * sizeof(float));
+          else
+            memcpy(buf + total_samples - cut, bg_save + total_samples - cut,
+                   (size_t)cut * sizeof(float));
+        }
         free(bg_save);
         /* 55% of positives have 1..2 adjacent contest pileup signals */
         double qrm_p = dx_mode ? 0.22 : 0.55;
@@ -260,13 +271,16 @@ int main(int argc, char **argv) {
                           rand_range(&rng, 16.0, 42.0), 0.0, 1.0, 0.0, 0.0, &rng, NULL);
         } else if (neg_mode < 14u) {
           /* Broadband QRN / key-click impulse across 1..3 frames */
-          int click_f = (int)(rng_next(&rng) % (uint32_t)(NN_ACQ_FRAMES - 2));
-          int click_len = (1 + (int)(rng_next(&rng) % 2u)) * HOP_SIZE;
-          int s0 = click_f * HOP_SIZE;
-          double imp_amp = rand_range(&rng, 0.25, 0.90);
-          for (int i = 0; i < click_len && s0 + i < total_samples;
-               i += SIM_STRIDE)
-            buf[s0 + i] += (float)(imp_amp * rand_gauss(&rng));
+          int n_click = 1 + (int)(rng_next(&rng) % 12u);
+          for (int cc = 0; cc < n_click; cc++) {
+            int click_f = (int)(rng_next(&rng) % (uint32_t)(total_samples / HOP_SIZE - 3));
+            int click_len = (1 + (int)(rng_next(&rng) % 2u)) * HOP_SIZE;
+            int s0 = click_f * HOP_SIZE;
+            double imp_amp = rand_range(&rng, 0.25, 0.90);
+            for (int i = 0; i < click_len && s0 + i < total_samples;
+                 i += SIM_STRIDE)
+              buf[s0 + i] += (float)(imp_amp * rand_gauss(&rng));
+          }
         } else if (neg_mode < 16u) {
           double n_amp = 0.04 * pow(10.0, rand_range(&rng, 1.5, 5.5) / 20.0) * 0.30;
           int b_len = (2 + (int)(rng_next(&rng) % 4u)) * HOP_SIZE;
@@ -291,7 +305,7 @@ int main(int argc, char **argv) {
       const int band_bins = 2 * band_half + 1;
       if (!buf || !raw_band) continue;
       for (int t = 0; t < NN_ACQ_FRAMES; t++) {
-        int s0 = t * HOP_SIZE;
+        int s0 = t * ROW_HOP;
         for (int db = -band_half; db <= band_half; db++) {
           int fft_k = MIN_BIN + center_bin + db;
           double dphi = (2.0 * M_PI * fft_k * SIM_STRIDE) / FFT_SIZE;
@@ -320,11 +334,11 @@ int main(int argc, char **argv) {
           avg_nf = inst_nf;
           memcpy(local_nf, inst_local, sizeof(local_nf));
         } else {
-          double g_alpha = (inst_nf < avg_nf) ? 0.15 : 0.015;
+          double g_alpha = (inst_nf < avg_nf) ? nf_dn : nf_up;
           avg_nf = (1.0 - g_alpha) * avg_nf + g_alpha * inst_nf;
           double max_local_nf = avg_nf * 2.2;
           for (int b = 0; b < band_bins; b++) {
-            double alpha = (inst_local[b] < local_nf[b]) ? 0.15 : 0.015;
+            double alpha = (inst_local[b] < local_nf[b]) ? nf_dn : nf_up;
             local_nf[b] = (1.0 - alpha) * local_nf[b] + alpha * inst_local[b];
             if (local_nf[b] > max_local_nf)
               local_nf[b] = max_local_nf;

@@ -6,7 +6,7 @@
 
 #if __has_include("nn_acq_weights.h")
 #include "nn_acq_weights.h"
-#if !defined(NN_ACQ_WEIGHTS_VERSION) || NN_ACQ_WEIGHTS_VERSION != 1
+#if !defined(NN_ACQ_WEIGHTS_VERSION) || NN_ACQ_WEIGHTS_VERSION != NN_ACQ_VERSION
 #warning                                                                       \
     "nn_acq_weights.h out of date — disabling Acq NN (run 'make train-acq')"
 #define NN_ACQ_DISABLE_STALE 1
@@ -75,7 +75,7 @@ int nn_acq_load_weights(const char *path) {
   AcqFileHeader hdr;
   const uint32_t expected_params = (uint32_t)(sizeof(NNAcqView) / sizeof(float));
   if (fread(&hdr, sizeof(hdr), 1, fp) != 1 ||
-      memcmp(hdr.magic, "CWSKACQ\0", 8) != 0 || hdr.version != 1u ||
+      memcmp(hdr.magic, "CWSKACQ\0", 8) != 0 || hdr.version != NN_ACQ_VERSION ||
       hdr.n_params != expected_params) {
     fclose(fp);
     return 0;

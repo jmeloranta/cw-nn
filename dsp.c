@@ -505,7 +505,13 @@ void process_fft_frame(DecoderState *state, double step_ms) {
   if (!run_fft)
     return;
 
-  {
+  if ((unsigned long)state->frame_count >= state->acq_tf_due) {
+    unsigned long fc = (unsigned long)state->frame_count;
+    state->acq_tf_due += NN_ACQ_ROW_HOPS;
+    if (state->acq_tf_due <= fc)
+      state->acq_tf_due = fc + NN_ACQ_ROW_HOPS;
+    if (state->acq_tf_rows < NN_ACQ_FRAMES)
+      state->acq_tf_rows++;
     int row = state->acq_tf_head % NN_ACQ_FRAMES;
     for (int b = 0; b < nbins; b++) {
       double safe_nf = (state->local_noise_floor[b] > 1e-6)

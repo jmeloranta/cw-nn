@@ -812,6 +812,8 @@ static void *spyserver_net_worker(void *p) {
           }
           memset(spy->state->acq_accum, 0, sizeof(spy->state->acq_accum));
           memset(spy->state->acq_tf_ring, 0, sizeof(spy->state->acq_tf_ring));
+          spy->state->acq_tf_rows = 0;
+          spy->state->acq_tf_due = 0;
           memset(spy->state->display_spectrum, 0, sizeof(spy->state->display_spectrum));
           spy->state->avg_noise_floor = 0.0;
           memset(spy->state->local_noise_floor, 0, sizeof(spy->state->local_noise_floor));

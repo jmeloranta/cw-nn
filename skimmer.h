@@ -224,6 +224,8 @@ typedef struct {
   double acq_accum[NUM_BINS];
   float acq_tf_ring[NN_ACQ_FRAMES][NUM_BINS];
   int acq_tf_head;
+  int acq_tf_rows;
+  unsigned long acq_tf_due;
   unsigned long frame_count;
   int bin_cooldown[NUM_BINS];
   uint8_t fail_count[NUM_BINS];
