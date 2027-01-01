@@ -23,11 +23,13 @@ static void update_envelope_slicer(StationTracker *st, double mag,
     hold_target = 48;
 
   double eff_mag = mag;
-  if (st->env_high > st->env_low * 5.0 &&
-      (!st->is_tone_active || st->active_ms < 15.0)) {
-    double max_click_mult = (st->is_tone_active && st->active_ms < 12.0) ? 1.15 : 1.85;
+  if (st->env_high > st->env_low * 5.0) {
+    double max_click_mult = (!st->is_tone_active || st->active_ms < 15.0) ? 1.15 : 1.25;
     if (eff_mag > st->env_high * max_click_mult)
       eff_mag = st->env_high * max_click_mult;
+    if (st->verified && st->peak_mag > st->env_low * 4.0 &&
+        eff_mag > st->peak_mag * 1.18)
+      eff_mag = st->peak_mag * 1.18;
   }
 
   double word_sil_gate = (st->est_char_gap_ms * 1.25 > st->est_dot_ms * 4.5)
@@ -232,7 +234,8 @@ int bayesian_tone_detect(StationTracker *st, double snr, double squelch_snr) {
   if (nn_active) {
     int heavy_bug =
         (st->est_dot_ms > 1.0 && st->est_dah_ms > st->est_dot_ms * 3.55);
-    double nn_w = heavy_bug ? 0.0 : (st->qrm_collision ? 0.75 : 0.95);
+    double base_nn_w = (contrast > 14.0) ? 0.55 : ((contrast > 10.0) ? 0.75 : 0.95);
+    double nn_w = heavy_bug ? 0.0 : (st->qrm_collision ? 0.75 : base_nn_w);
     if (nn_w > 0.0)
       prior_on = ((1.0 - nn_w) * prior_on) + (nn_w * (double)st->nn.p_key_down);
   }

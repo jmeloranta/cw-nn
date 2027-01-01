@@ -89,10 +89,12 @@ static gboolean on_ui_tick(gpointer user_data) {
   int th = atomic_load_explicit(&g_ctx.state->nn_throttle_hold, memory_order_relaxed);
   int dropping = (g_ctx.state->monitor_audio && g_ctx.state->frame_count > 120 &&
                   mon_out_buffered() < 1920);
+  int is_net = (g_ctx.state->kiwisdr_mode || g_ctx.state->spyserver_mode ||
+                g_ctx.state->rtltcp_mode);
   if (dropping)
-    cur_nn_state = 3;
+    cur_nn_state = is_net ? 4 : 3;
   else if (g_ctx.state->use_nn_decoder)
-    cur_nn_state = (th > 0) ? 2 : 1;
+    cur_nn_state = (th > 0) ? 2 : (g_ctx.state->hybrid_spots ? 5 : 1);
   for (int i = 0; i < MAX_STATIONS; i++) {
     if (g_ctx.state->stations[i].active) {
       if (g_ctx.state->stations[i].verified)
@@ -118,10 +120,14 @@ static gboolean on_ui_tick(gpointer user_data) {
   }
   if (g_ctx.last_nn_state != cur_nn_state) {
     g_ctx.last_nn_state = cur_nn_state;
-    if (cur_nn_state == 3)
+    if (cur_nn_state == 4)
+      gtk_label_set_markup(GTK_LABEL(g_ctx.nn_label), "<span foreground=\"#f85149\" weight=\"bold\">DEC: DROP (NET)</span>");
+    else if (cur_nn_state == 3)
       gtk_label_set_markup(GTK_LABEL(g_ctx.nn_label), "<span foreground=\"#f85149\" weight=\"bold\">DEC: DROP (CPU)</span>");
     else if (cur_nn_state == 2)
       gtk_label_set_markup(GTK_LABEL(g_ctx.nn_label), "<span foreground=\"#d29922\" weight=\"bold\">DEC: VIT (CPU)</span>");
+    else if (cur_nn_state == 5)
+      gtk_label_set_text(GTK_LABEL(g_ctx.nn_label), "DEC: HYBRID");
     else if (cur_nn_state == 1)
       gtk_label_set_text(GTK_LABEL(g_ctx.nn_label), "DEC: NN+VIT");
     else

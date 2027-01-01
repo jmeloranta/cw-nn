@@ -407,20 +407,35 @@ static void on_nn_toggled(GtkToggleButton *btn, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
   if (!tb || tb->updating || !tb->state)
     return;
-  int on = gtk_toggle_button_get_active(btn) ? 1 : 0;
-  gtk_button_set_label(GTK_BUTTON(btn), on ? "vit+nn" : "vit");
   ma_mutex_lock(&tb->state->state_mutex);
-  tb->state->use_nn_decoder = on;
+  int nn_on = tb->state->use_nn_decoder ? 1 : 0;
+  int hyb_on = tb->state->hybrid_spots ? 1 : 0;
+  if (!nn_on) {
+    nn_on = 1;
+    hyb_on = 0;
+  } else if (!hyb_on) {
+    nn_on = 1;
+    hyb_on = 1;
+  } else {
+    nn_on = 0;
+    hyb_on = 0;
+  }
+  tb->state->use_nn_decoder = nn_on;
+  tb->state->hybrid_spots = hyb_on;
   for (int i = 0; i < MAX_STATIONS; i++) {
     if (!tb->state->stations[i].active)
       continue;
-    if (on)
+    if (nn_on)
       nn_morse_init(&tb->state->stations[i].nn);
     else
       tb->state->stations[i].nn.enabled = 0;
   }
   config_save(tb->state);
   ma_mutex_unlock(&tb->state->state_mutex);
+  tb->updating = 1;
+  gtk_toggle_button_set_active(btn, nn_on != 0);
+  gtk_button_set_label(GTK_BUTTON(btn), !nn_on ? "vit" : (hyb_on ? "hybrid" : "vit+nn"));
+  tb->updating = 0;
 }
 static void on_wpm_toggled(GtkToggleButton *btn, gpointer user_data) {
   UiToolbar *tb = (UiToolbar *)user_data;
@@ -617,8 +632,9 @@ UiToolbar *ui_toolbar_create(GtkWidget *parent, DecoderState *state,
   gtk_box_append(GTK_BOX(bar_bot), tb->nb_toggle);
 
   int has_nn = nn_morse_weights_loaded(),
-      nn_on = (has_nn && state->use_nn_decoder != 0);
-  tb->nn_toggle = gtk_toggle_button_new_with_label(nn_on ? "vit+nn" : "vit");
+      nn_on = (has_nn && state->use_nn_decoder != 0),
+      hyb_on = (nn_on && state->hybrid_spots != 0);
+  tb->nn_toggle = gtk_toggle_button_new_with_label(!nn_on ? "vit" : (hyb_on ? "hybrid" : "vit+nn"));
   tb->updating = 1;
   gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(tb->nn_toggle), nn_on);
   tb->updating = 0;
@@ -713,7 +729,7 @@ void ui_toolbar_update(UiToolbar *tb) {
       gtk_button_set_label(GTK_BUTTON(tb->nn_toggle), "vit (cpu)");
       gtk_widget_add_css_class(tb->nn_toggle, "warning");
     } else {
-      gtk_button_set_label(GTK_BUTTON(tb->nn_toggle), "vit+nn");
+      gtk_button_set_label(GTK_BUTTON(tb->nn_toggle), state->hybrid_spots ? "hybrid" : "vit+nn");
       gtk_widget_remove_css_class(tb->nn_toggle, "warning");
     }
   }

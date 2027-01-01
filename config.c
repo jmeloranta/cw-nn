@@ -127,6 +127,8 @@ int config_load(DecoderState *state) {
       state->nb_thresh = fmin(8.0, fmax(2.0, dv));
     } else if (strcmp(key, "use_nn_decoder") == 0 && parse_int(val, &iv)) {
       state->use_nn_decoder = iv ? 1 : 0;
+    } else if (strcmp(key, "hybrid_spots") == 0 && parse_int(val, &iv)) {
+      state->hybrid_spots = iv ? 1 : 0;
     } else if (strcmp(key, "use_nn_wpm") == 0 && parse_int(val, &iv)) {
       state->use_nn_wpm = iv ? 1 : 0;
     } else if (strcmp(key, "dial_khz") == 0 && parse_double(val, &dv) &&
@@ -260,6 +262,7 @@ int config_save(const DecoderState *state) {
   fprintf(fp, "noise_blanker=%d\n", state->noise_blanker ? 1 : 0);
   fprintf(fp, "nb_thresh=%.2f\n", state->nb_thresh);
   fprintf(fp, "use_nn_decoder=%d\n", state->use_nn_decoder ? 1 : 0);
+  fprintf(fp, "hybrid_spots=%d\n", state->hybrid_spots ? 1 : 0);
   fprintf(fp, "use_nn_wpm=%d\n", state->use_nn_wpm ? 1 : 0);
   fprintf(fp, "dial_khz=%.3f\n", user_vfo);
   fprintf(fp, "iq_offset_khz=%.3f\n", state->iq_offset_khz);
