@@ -241,6 +241,8 @@ int ann_extract_wav(DecoderState *state, const char *wav_path,
 
   state->is_wav_mode = 1;
   detect_iq_wav_width(state, wav_path);
+  if (state->active_bins <= 0)
+    state->active_bins = (NUM_BINS < 413) ? NUM_BINS : 413;
   ma_uint32 ch = state->iq_mode ? 2 : 1;
   ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, ch, SAMPLE_RATE);
   ma_decoder dec;

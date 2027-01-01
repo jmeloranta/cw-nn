@@ -271,7 +271,9 @@ static void emit_single_token(DecoderState *state, StationTracker *st,
         ch == 'T' || ch == '?')
       noise_chars++;
   }
-  int is_noise = (!rejoined_call && wlen >= 1 && strcmp(corrected, "TEST") != 0 &&
+  int in_scp = (!has_qmark && calldb_count() > 0 && in_calldb_or_base(corrected));
+  int is_noise = (!rejoined_call && !in_scp && wlen >= 1 &&
+                  strcmp(corrected, "TEST") != 0 &&
                   strcmp(corrected, "RST") != 0 &&
                   (noise_chars * 100 >= wlen * 65));
   int is_call = has_callsign_shape(corrected),
