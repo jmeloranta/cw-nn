@@ -165,8 +165,7 @@ make USE_GGML=1 train-ctc
 # 1. Train base general CTC weights (28 epochs, automatically exports weights/general.ctc)
 make USE_GGML=1 train-ctc
 
-# 2. Capture off-air IARU sequences and fine-tune -> weights/general.ctc
-make real_iaru.bin
+# 2. Capture off-air IARU sequences (real_iaru.bin) and fine-tune -> weights/general.ctc
 make USE_GGML=1 finetune-ctc
 
 # 3. Fine-tune on hard pileups/QSB/QRM -> weights/contest.ctc
