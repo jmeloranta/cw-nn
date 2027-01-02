@@ -8,14 +8,17 @@ hybrid neural network + Viterbi decoding pipeline.
 - **Wideband Multi-Channel Tracking:** Simultaneously acquires, tracks, and
   decodes dozens of CW signals across audio WAV files, Airspy / Airspy HF+
   receivers via SpyServer (with automatic DDC panning), RTL-SDR / `rtl_tcp`
-  streams, or KiwiSDR receivers up to 48 kHz spans, with center-of-spectrum
-  VFO alignment, mouse-wheel spectrum zoom/pan, wheel VFO/monitor/passband
-  tuning, and automatic channel-row centering and passband highlighting.
-- **Live Stream WAV Recorder & Annotation Logger:** Captures pre-DSP 192 kHz
+  streams, or KiwiSDR receivers (`http://` and verified `https://` TLS) up to
+  48 kHz spans, with center-of-spectrum VFO alignment, mouse-wheel spectrum
+  zoom/pan, wheel VFO/monitor/passband tuning, and automatic channel-row
+  centering and passband highlighting.
+- **Live Stream WAV Recorder & Annotation Logger:** Captures pre-DSP 48 kHz
   16-bit PCM `.wav` recordings (stereo I/Q for SDRs, mono audio for sound cards)
-  via the GTK4 `Rec` button or `--record`, automatically tagging SDR recordings
-  with the tuned center frequency and logging live callsign/frequency annotations
-  to `<recording>.ann` (`--extract-ann` converts `.ann` windows to `real_manual.bin`).
+  via the GTK4 `Rec` button or `--record` with automatic rollover splitting at
+  the 4 GB RIFF WAV limit (`_part002.wav`, etc.), automatically tagging SDR
+  recordings with the tuned center frequency and logging live callsign/frequency
+  annotations to `<recording>.ann` (`--extract-ann` converts mono or I/Q `.ann`
+  windows to `real_manual.bin`).
 - **Airspy SpyServer & KiwiSDR Browsers:** Connects to local or remote
   SpyServer nodes (`--spyserver`) and discovers public KiwiSDR receivers with
   local caching, `/status` availability probing, and one-click auto-connect.
@@ -39,9 +42,12 @@ hybrid neural network + Viterbi decoding pipeline.
   `.ctc` CTC weight files (`weights/contest.ctc`, `weights/general.ctc`,
   `weights/dx.ctc`) and Weak-DX acquisition weights (`weights/dx.acq`),
   falling back cleanly to compiled-in `nn_ctc_weights.h` and `nn_acq_weights.h`.
+  Explicit `--lua` and `--ctc-weights` overrides are preserved regardless of
+  flag ordering relative to `--mode`.
 - **Background HamDB Verification:** Sends `MASTER.SCP`-verified run spots
   directly to Telnet while verifying non-SCP spots and S&P candidates in the
-  background via HamDB (`libcurl`) with a 7-day local cache.
+  background via HamDB (`libcurl`) with a 7-day local cache and thread-safe
+  callsign database reloads.
 - **Co-Channel, QSB & Pileup Separation:** Uses `95 Hz` adjacent-track
   acquisition/merge separation, sub-bin 3-probe phasor cancellation (`8`–`45 Hz`
   spacing), dual 40 ms + 90 ms narrow-filter (`~22 Hz` main lobe) I/Q probes, co-channel pileup shadow trackers, QSB
@@ -123,15 +129,35 @@ hybrid neural network + Viterbi decoding pipeline.
       +--------------------------+            +---------------------------+
 ```
 ## Dependencies
+
+### Arch Linux Packages
+Install the required build toolchain, core libraries, and optional GPU/SDR/TLS
+packages via `pacman`:
+```bash
+# Required build tools and core libraries
+sudo pacman -S --needed base-devel pkgconf gtk4 lua curl openssl
+
+# Optional: GPU/CPU acceleration via ggml (install ggml-vulkan for Vulkan GPU support)
+sudo pacman -S --needed ggml ggml-vulkan
+
+# Optional: Direct RTL-SDR USB capture, zip packaging, and code formatting
+sudo pacman -S --needed rtl-sdr zip clang
+```
+*(Note: On Arch Linux, `ggml` splits hardware backends into separate packages
+such as `ggml-vulkan` and `ggml-blas`. Always upgrade `ggml` and its backend
+packages together in a single `sudo pacman -Syu` transaction.)*
+
+### General Linux / Debian / Ubuntu Dependencies
 - **Compiler & Build:** `gcc` (with `-std=c11` and `-fopenmp`), `make`,
   `pkg-config`
 - **Libraries:** `gtk4` (`libgtk-4-dev`), Lua (`lua5.4`, `lua5.3`, `lua`, or
   `luajit` development package via `pkg-config`), `libm`, `libpthread`, `libdl`
 - **Optional GPU Acceleration:** `ggml` (`libggml` + `libggml-base` with
   Vulkan, CUDA, or Metal backend) enabled via `make USE_GGML=1`
-- **Optional Network Support:** `libcurl` (`libcurl4-openssl-dev`) for
+- **Optional Network & TLS Support:** `libcurl` (`libcurl4-openssl-dev`) for
   KiwiSDR/SpyServer directory refreshes and background HamDB lookups (disable at
-  launch with `CWSKIMMER_NO_ONLINE_VERIFY=1` or toggle live in `Settings`)
+  launch with `CWSKIMMER_NO_ONLINE_VERIFY=1` or toggle live in `Settings`);
+  `openssl` (`libssl-dev`) for verified `https://` / `wss://` KiwiSDR sessions
 - **Optional Hardware Support:** Airspy / Airspy HF+ via `spyserver` (built-in
   TCP/IP client); `librtlsdr` (`librtlsdr-dev`) for direct RTL-SDR USB capture
 - **Optional Formatting:** `clang-format` (`sudo apt install clang-format`)
@@ -306,7 +332,7 @@ make tsan-test
 # Format C source and header files
 make format
 
-# Package C/H sources, trained weights, Lua scripts, MASTER.SCP, and tests into cw-nn.zip
+# Package C/H sources, runtime weights/*, Lua scripts, MASTER.SCP, and tests into cw-nn.zip
 make zip
 
 # Clean build artifacts (preserves trained weight headers and .bin datasets),
