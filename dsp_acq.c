@@ -522,19 +522,28 @@ static int find_best_peak_bin(const DecoderState *state,
         }
       }
     }
-    double s5 = heur_ok ? side5_r : 1.38;
+    int split_center = (residual_mags[b - 1] >= residual_mags[b] * 0.72 ||
+                        residual_mags[b + 1] >= residual_mags[b] * 0.72);
+    double s5 = heur_ok ? (split_center ? 1.12 : side5_r) : 1.38;
     if (!far_ok || residual_mags[b] <= rel_floor ||
         residual_mags[b] <= residual_mags[b - 5] * s5 ||
         residual_mags[b] <= residual_mags[b + 5] * s5)
       continue;
 
     /* Suppress Hann spectral-skirt / keying-splatter ghosts within +-3.5 kHz
-     * of a dominant (>= +33 dB) carrier */
+     * of a dominant carrier or unacquired strong peak */
     int skirt_ghost = 0;
     double cand_hz = bin_to_hz(b);
     for (int j = 0; j < MAX_STATIONS; j++) {
-      if (state->stations[j].active && state->stations[j].verified &&
-          fabs(state->stations[j].kf_freq_hz - cand_hz) <= 3500.0 &&
+      if (!state->stations[j].active)
+        continue;
+      double df_st = fabs(state->stations[j].kf_freq_hz - cand_hz);
+      if (df_st <= 260.0 &&
+          state->stations[j].env_high > residual_mags[b] * 1.45) {
+        skirt_ghost = 1;
+        break;
+      }
+      if (state->stations[j].verified && df_st <= 3500.0 &&
           state->stations[j].env_high > residual_mags[b] * 8.0) {
         skirt_ghost = 1;
         break;
@@ -544,9 +553,10 @@ static int find_best_peak_bin(const DecoderState *state,
     int k1 = (b + 60 < nbins) ? (b + 60) : (nbins - 1);
     for (int k = k0; k <= k1; k++) {
       int dk = abs(k - b);
-      if (dk >= 6) {
-        double mult = (dk <= 24) ? 10.0 : 14.0;
-        if (state->display_spectrum[k] > residual_mags[b] * mult) {
+      if (dk >= 4) {
+        double mult = (dk <= 16) ? 1.75 : ((dk <= 24) ? 6.0 : 14.0);
+        if (residual_mags[k] > residual_mags[b] * mult ||
+            state->display_spectrum[k] > residual_mags[b] * mult) {
           skirt_ghost = 1;
           break;
         }
@@ -555,7 +565,9 @@ static int find_best_peak_bin(const DecoderState *state,
     if (skirt_ghost)
       continue;
 
-    if (use_nn_acq) {
+    int obvious_strong = (heur_ok && inst_snr >= 16.0 &&
+                          state->acq_accum[b] >= 9.0);
+    if (use_nn_acq && !obvious_strong) {
       float patch[NN_ACQ_FRAMES][NN_ACQ_BINS];
       int half_f = NN_ACQ_BINS / 2;
       for (int t = 0; t < NN_ACQ_FRAMES; t++) {
